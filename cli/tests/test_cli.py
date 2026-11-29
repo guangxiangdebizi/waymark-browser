@@ -115,6 +115,14 @@ class CliTests(unittest.TestCase):
         self.assertIn("FAIL", out)
         self.assertIn("Target is not visible", out)
 
+    def test_tabs_show_which_agent_opened_them(self):
+        out = cli.show_tabs([
+            {"id": 1, "title": "Home", "url": "http://127.0.0.1:9510/home", "active": True},
+            {"id": 7, "title": "Result", "url": "https://example.test/r", "active": False, "openedBy": {"agent": "claude-code", "session": "s", "window": "cc #2"}},
+        ])
+        self.assertIn("*   1  Home\n", out)
+        self.assertIn("    7  Result  [opened by claude-code / cc #2]\n       https://example.test/r", out)
+
     def test_json_flag_after_subcommand(self):
         code, out = self.run_cli("status", "--json")
         self.assertEqual(json.loads(out)["session"], "s1")

@@ -161,11 +161,11 @@ UI language does not change website content, user input, raw audit records or MC
 | `screenshot` | Save a tab's screenshot to the trace folder (or return it inline) |
 | `stats` | Per-agent work, automation counts, token estimates and suggestions |
 | `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
-| `tabs` | list / new / active / close |
+| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy` |
 | `navigate` | url / back / forward / reload; returns any detected challenge |
-| `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, filled) |
+| `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"` |
 | `read` | Visible text, or the rendered DOM with `format: "html"`; reports truncation |
-| `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed |
+| `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |

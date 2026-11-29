@@ -66,7 +66,8 @@ export interface AppConfig {
 }
 
 export interface PageSummary { id: number; url: string; title: string; active: boolean; openedBy?: { agent: string; session?: string; window?: string } }
-export interface RefInfo { ref: string; role: string; name: string; snapshotId: string; line?: string }
+/** nameInferred: the element has no accessible name; `name` is a hint Waymark found (icon class, tooltip, link address, image file), shown in parentheses. */
+export interface RefInfo { ref: string; role: string; name: string; nameInferred?: boolean; snapshotId: string; line?: string }
 export interface SnapshotResult {
   id: string;
   pageId: number;

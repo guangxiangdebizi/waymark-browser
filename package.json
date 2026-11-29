@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Waymark: an open-source desktop browser for AI agents and humans to share - MCP control, isolated input, local CAPTCHA triage and a traceable action ledger.",
   "license": "MIT",
@@ -38,6 +38,7 @@
     "test:i18n": "tsx tests/localization_e2e.ts",
     "test:provenance": "tsx tests/provenance_e2e.ts",
     "test:inprocess": "tsx tests/inprocess_e2e.ts",
+    "test:feedback": "tsx tests/agent_feedback_e2e.ts",
     "bench:memory": "node benchmarks/memory/bench.mjs"
   },
   "engines": {

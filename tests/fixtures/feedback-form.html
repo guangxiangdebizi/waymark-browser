@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Form fixture</title>
+<style>input, textarea { display: block; margin: 4px 0 } iframe { width: 320px; height: 60px; display: block }</style></head><body>
+<h1>Checkout form</h1>
+<form onsubmit="event.preventDefault()">
+<label>Customer name <input id="name" value="Tom"></label>
+<label>City <input id="city"></label>
+<label>Comment <textarea id="comment"></textarea></label>
+<label>Promo code <input id="promo" name="promo_code" value="SPRING-10"></label>
+<label>Email <input id="email" type="email" autocomplete="email" value="tom@example.test"></label>
+<label>Locked <input id="locked" readonly value="fixed"></label>
+<label>Field 1 <input id="f1" type="password" value="pw-plain-1"></label>
+<label>Field 2 <input id="f2" autocomplete="cc-number" value="cardnum-plain-4111"></label>
+<label>Field 3 <input id="f3" autocomplete="section-pay billing cc-csc" value="csc-plain-737"></label>
+<label>Field 4 <input id="f4" autocomplete="one-time-code" value="otp-plain-9921"></label>
+<label>Field 5 <input id="f5" type="text" autocomplete="new-password" value="newpw-plain"></label>
+<label>Field 6 <input id="f6" type="text" autocomplete="username current-password" value="curpw-plain"></label>
+<label>Field 7 <input id="f7" name="cardnumber" value="cardname-plain-4242"></label>
+<label>Field 8 <input id="f8" name="verification_code" value="vcode-plain-5521"></label>
+<label>Field 9 <input id="f9" type="file"></label>
+<label>Field 10 <input id="f10" autocomplete="cc-exp"></label>
+<label><input type="checkbox" id="agree"> Agree to terms</label>
+<button type="button" id="plain">Plain button</button>
+</form>
+<div id="editor" contenteditable="true" aria-label="Rich editor" style="min-height:30px;border:1px solid #999"></div>
+<iframe id="inner" title="Same-origin frame" src="/frame"></iframe>
+<iframe id="rich" title="Design-mode frame" srcdoc="<body onload=&quot;document.designMode='on'&quot;>start</body>"></iframe>
+<iframe id="remote" title="Other-origin frame"></iframe>
+<script>
+  // Another origin on the same fixture server: 127.0.0.1 and localhost are different origins.
+  const other = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
+  document.getElementById('remote').src = location.protocol + '//' + other + ':' + location.port + '/frame';
+</script>
+</body></html>

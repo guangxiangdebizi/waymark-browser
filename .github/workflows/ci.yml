@@ -25,6 +25,16 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Use the runner's preinstalled Google Chrome for the feedback e2e
+        shell: pwsh
+        run: |
+          $chrome = if ($IsWindows) { Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe' } else { (Get-Command google-chrome, google-chrome-stable -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+          if (-not $chrome -or -not (Test-Path $chrome)) { Write-Error "Google Chrome is not installed on this runner"; exit 1 }
+          $version = if ($IsWindows) { (Get-Item $chrome).VersionInfo.ProductVersion } else { & $chrome --version }
+          Write-Output "Chrome: $chrome ($version)"
+          "WAYMARK_CHROME=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: What agents are told after acting (opened tabs, type focus, field values, icon names) in Chrome
+        run: npm run test:feedback
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts

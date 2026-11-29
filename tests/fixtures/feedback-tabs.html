@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Tabs fixture</title></head><body>
+<h1>Links that open tabs</h1>
+<p><a href="/landing?from=blank" target="_blank">Open landing in a new tab</a></p>
+<p><button type="button" onclick="window.open('/landing?from=script')">Open landing with window.open</button></p>
+<form action="/landing" target="_blank"><input type="hidden" name="from" value="form"><label>Query <input name="q"></label></form>
+<p><a href="#here">Jump on this page</a></p>
+<p><button type="button" onclick="document.querySelector('#count').textContent = String(Number(document.querySelector('#count').textContent) + 1)">Count up</button> <span id="count">0</span></p>
+<p><label>Note <input id="note"></label></p>
+<h2 id="here">Here</h2>
+</body></html>

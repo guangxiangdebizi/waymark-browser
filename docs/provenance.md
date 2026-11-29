@@ -46,7 +46,10 @@ it gave with `name_session`, otherwise split where the agent was idle for more t
 marked *inferred*.
 
 **Tabs.** A tab is `(run, pageId)`: page ids restart every launch. The manager shows which session opened a tab and
-which only used it. In the browser window, a tab an agent opened is badged with that agent's name instead of "AI".
+which only used it. A tab opened by an agent's step (a `target=_blank` link, `window.open`, a form) counts as opened by
+that agent: the `act` result reports it under `opened`, `tabs` lists the agent as `openedBy`, and the ledger has a
+`tabs.new` entry with `target.from` (the page acted on) and `target.via` (the action). In the browser window, a tab an
+agent opened with `tabs new` is badged with that agent's name instead of "AI".
 
 ## The agent manager (`/agents`, Ctrl+Shift+M)
 

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AppConfig, PageSummary, RefInfo, SnapshotResult } from '../types.js';
 import { fromRoot } from '../config.js';
-import { AuditLog } from '../audit/AuditLog.js';
+import { AuditLog, redactUrl } from '../audit/AuditLog.js';
 import type { PointerActor, PointerInput } from './InputActor.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { ClipboardCapability, ClipboardPasteInput } from '../capabilities/ClipboardProvider.js';
@@ -111,6 +111,9 @@ export class BrowserRuntime {
 
   /** Pages opened by an agent call, and the hook the desktop shell uses to badge the tab with that agent. */
   private openers = new Map<number, Actor>();
+  /** Tabs already reported as opened by a step, so two overlapping steps do not both claim one. */
+  private reportedTabs = new Set<number>();
+  private creatingTabs = 0;
   private tabOpenedHook?: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>;
   setTabOpenedHook(hook: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>): void { this.tabOpenedHook = hook; }
   openerOf(pageId: number): Actor | undefined { return this.openers.get(pageId); }
@@ -334,10 +337,11 @@ export class BrowserRuntime {
     await this.claim(pageId);
     let shownLines: number | undefined;
     try {
-      const { saved, refs } = await this.capture(pageId, page);
+      const { saved, refs, storedText } = await this.capture(pageId, page);
       shownLines = saved.text.split('\n').length;
       this.fresh.delete(pageId);
-      this.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: shownLines, contentHash: contentHash(saved.text) } });
+      // contentHash covers the ledger copy, so it cannot be used to confirm a guessed field value.
+      this.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: shownLines, contentHash: contentHash(storedText) } });
       return saved;
     } finally { this.release(pageId, shownLines); }
   }
@@ -346,7 +350,7 @@ export class BrowserRuntime {
    * Collect visible interactive elements. Refs are stamped on the element and kept while it exists, so a ref from an
    * earlier snapshot stays valid and a later capture can report exactly which elements appeared or disappeared.
    */
-  private async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo> }> {
+  private async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; storedText: string }> {
     const data = await page.evaluate(`(() => {
       // Visible to a person: has size, no transparent/hidden ancestor, not clipped away by an overflow:hidden|clip ancestor.
       // Scroll containers (overflow:auto|scroll) do not count as clipping: their content is reachable by scrolling.
@@ -377,16 +381,95 @@ export class BrowserRuntime {
         (el instanceof HTMLInputElement ? el.placeholder || (['button', 'submit', 'reset'].includes(el.type) ? el.value : '') : '') ||
         (el instanceof HTMLSelectElement ? '' : el.textContent) || el.getAttribute('name') || ''
       );
+      // Fields whose value is never shown: passwords, payment cards, one-time codes, files, and fields named like them.
+      const SECRET_HINT = /(^|[^a-z])(pass(word|wd|code|phrase)?|pwd|pin|cvv2?|cvc2?|csc|otp|ssn)([^a-z]|$)|card.?(number|num|no)|cc.?(num|csc|cvv|exp)|security.?code|one.?time|verif(y|ication).?code|sms.?code|auth.?code|密码|口令|卡号|验证码|校验码|安全码|动态码/i;
+      const secretField = (el) => {
+        if (el.type === 'password' || el.type === 'file') return true;
+        const tokens = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
+        if (tokens.some(token => token.startsWith('cc-') || token === 'one-time-code' || token.endsWith('-password'))) return true;
+        return SECRET_HINT.test([el.name, el.id, el.getAttribute('aria-label'), labelOf(el), el.placeholder].filter(Boolean).join(' '));
+      };
+      const VALUE_LIMIT = 60;
+      const shownValue = (value) => {
+        const chars = Array.from(value);
+        return chars.length > VALUE_LIMIT ? JSON.stringify(chars.slice(0, VALUE_LIMIT).join('') + '…') + ' (' + chars.length + ' chars)' : JSON.stringify(value);
+      };
+      // [what the agent is shown, what the ledger keeps]: the ledger never gets a field's value.
       const stateOf = (el) => {
         if (el instanceof HTMLSelectElement) {
           const options = Array.from(el.options).filter(o => !o.disabled).map(o => clean(o.label || o.text)).filter(Boolean);
           const shown = options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '');
-          return ' selected=' + JSON.stringify(clean(el.selectedOptions[0]?.label || '')) + ' options=[' + shown + ']';
+          const state = ' selected=' + JSON.stringify(clean(el.selectedOptions[0]?.label || '')) + ' options=[' + shown + ']';
+          return [state, state];
         }
-        if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) return el.checked ? ' checked' : ' unchecked';
-        if ((el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type)) || el instanceof HTMLTextAreaElement) return el.value ? ' filled' : ' empty';
+        if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) return el.checked ? [' checked', ' checked'] : [' unchecked', ' unchecked'];
+        if ((el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type)) || el instanceof HTMLTextAreaElement) {
+          if (!el.value) return [' empty', ' empty'];
+          return [secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(el.value), ' filled'];
+        }
         const expanded = el.getAttribute('aria-expanded');
-        return expanded ? ' expanded=' + expanded : '';
+        return expanded ? [' expanded=' + expanded, ' expanded=' + expanded] : ['', ''];
+      };
+      // Name from content when an element has no text: alt of images, aria-label of parts, <title> of SVG icons.
+      const fromContent = (node, depth) => {
+        if (depth > 6) return '';
+        const parts = [];
+        for (const child of Array.from(node.childNodes)) {
+          if (child.nodeType === 3) { parts.push(child.textContent); continue; }
+          if (child.nodeType !== 1 || child.getAttribute('aria-hidden') === 'true') continue;
+          const label = child.getAttribute('aria-label');
+          if (label && label.trim()) { parts.push(label); continue; }
+          const tag = child.tagName.toLowerCase();
+          if (tag === 'img' || (tag === 'input' && child.type === 'image')) { parts.push(child.hasAttribute('alt') ? child.getAttribute('alt') : child.getAttribute('title') || ''); continue; }
+          if (tag === 'svg') { parts.push(child.querySelector('title')?.textContent || child.getAttribute('title') || ''); continue; }
+          const inner = fromContent(child, depth + 1);
+          parts.push(inner.trim() ? inner : child.getAttribute('title') || '');
+        }
+        return parts.join(' ');
+      };
+      // Inferred names (shown in parentheses): hints the page left for people or developers, never the accessible name.
+      const GENERIC = new Set(['icon', 'icons', 'iconfont', 'ico', 'i', 'btn', 'button', 'buttons', 'header', 'toolbar', 'nav', 'navbar', 'bar', 'item', 'link', 'wrap', 'wrapper', 'container', 'box', 'svg', 'img', 'image', 'sprite', 'fa', 'fas', 'far', 'fab', 'fal', 'fad', 'fat', 'solid', 'regular', 'light', 'thin', 'duotone', 'brands', 'sharp', 'fw', 'lg', 'sm', 'xs', 'xl', 'bi', 'ri', 'mdi', 'ti', 'la', 'las', 'lar', 'lab', 'el', 'anticon', 'glyphicon', 'material', 'symbols', 'outlined', 'round', 'rounded', 'filled', 'fill', 'outline', 'line', 'default', 'primary', 'secondary', 'active', 'small', 'large', 'mini', 'inner', 'outer', 'main', 'common', 'global', 'ui', 'js', 'is', 'has']);
+      const words = (token) => token.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9\\u00c0-\\uffff]+/)
+        .filter(word => word && !GENERIC.has(word) && !/^[0-9]+x?$/.test(word)).join(' ');
+      const ICON_CLASS = /icon|btn|^(fa|fas|far|fab|bi|ri|mdi|ti|las|lar|lab)-/i;
+      const iconOfClass = (node) => {
+        for (const token of (node.getAttribute('class') || '').split(/\\s+/)) if (ICON_CLASS.test(token)) { const w = words(token); if (w) return w; }
+        return '';
+      };
+      const inferredName = (el) => {
+        const hinted = [el, ...Array.from(el.querySelectorAll('[data-tooltip],[data-title],[data-original-title],[data-bs-original-title]')).slice(0, 10)];
+        for (const node of hinted) for (const attr of ['data-tooltip', 'data-title', 'data-original-title', 'data-bs-original-title']) {
+          const hint = clean(node.getAttribute(attr));
+          if (hint) return { name: '(tooltip: ' + hint + ')' };
+        }
+        for (const use of Array.from(el.querySelectorAll('use')).slice(0, 5)) {
+          const ref = use.getAttribute('href') || use.getAttribute('xlink:href') || '';
+          const w = ref.includes('#') ? words(ref.slice(ref.lastIndexOf('#') + 1)) : '';
+          if (w) return { name: '(icon: ' + w + ')' };
+        }
+        for (const node of [...Array.from(el.querySelectorAll('[class]')).slice(0, 20), el]) { const w = iconOfClass(node); if (w) return { name: '(icon: ' + w + ')' }; }
+        if (el instanceof HTMLAnchorElement && /^https?:$/.test(el.protocol)) {
+          const samePage = el.origin === location.origin && el.pathname === location.pathname && el.search === location.search;
+          if (!(samePage && el.hash)) return { link: el.href };
+        }
+        const img = el.matches('img,input[type="image"]') ? el : el.querySelector('img');
+        const src = img ? img.getAttribute('src') || '' : '';
+        if (src && !src.startsWith('data:')) {
+          let file = src.split(/[?#]/)[0].split('/').pop() || '';
+          try { file = decodeURIComponent(file); } catch { /* keep as written */ }
+          file = clean(file.replace(/\\.[a-z0-9]{2,5}$/i, ''));
+          if (file) return { name: '(image: ' + file + ')' };
+        }
+        return { name: '' };
+      };
+      const textField = (el) => el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type));
+      const named = (el) => {
+        const name = nameOf(el);
+        if (name || textField(el)) return { name };
+        const content = clean((el instanceof HTMLInputElement ? el.alt : '') || fromContent(el, 0));
+        if (content) return { name: content };
+        const inferred = inferredName(el);
+        return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
       };
       const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[contenteditable="true"]';
       window.__agentRefSeq = window.__agentRefSeq || 0;
@@ -406,29 +489,41 @@ export class BrowserRuntime {
         let ref = target.getAttribute('data-agent-ref');
         if (!ref) { ref = 'e' + (++window.__agentRefSeq); target.setAttribute('data-agent-ref', ref); }
         const role = el.getAttribute('role') || (el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
-        items.push({ ref, role, name: nameOf(el), state: stateOf(el) });
+        const [state, stored] = stateOf(el);
+        items.push({ ref, role, ...named(el), state, stored });
       }
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
       return { items, headings };
-    })()`) as { items: Array<{ ref: string; role: string; name: string; state: string }>; headings: string[] };
+    })()`) as { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[] };
     const id = randomUUID();
+    const url = page.url();
+    const title = await page.title();
     const refs = new Map<string, RefInfo>();
-    const lines = [`Page: ${await page.title()}`, `URL: ${page.url()}`, `Snapshot: ${id}`, '', ...data.headings, ''];
+    const storedLines = new Map<string, string>();
+    const header = [`Page: ${title}`, `URL: ${url}`, `Snapshot: ${id}`, '', ...data.headings, ''];
+    const lines = [...header];
+    const kept = [...header];
     for (const item of data.items) {
-      const line = `[ref=${item.ref}] ${item.role} ${JSON.stringify(item.name)}${item.state}`;
+      // A link known only by where it goes is named after its address, with credential-like parameters masked.
+      const name = item.link ? `(link: ${linkLabel(item.link, url)})` : item.name;
+      const start = `[ref=${item.ref}] ${item.role} ${JSON.stringify(name)}`;
+      const line = start + item.state;
       // An element the agent is not told about again keeps the snapshot it was last observed in (trace basis).
       const seen = unchangedFrom?.get(item.ref);
-      refs.set(item.ref, { ref: item.ref, role: item.role, name: item.name, snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
+      refs.set(item.ref, { ref: item.ref, role: item.role, name, ...(item.inferred || item.link ? { nameInferred: true } : {}), snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
+      storedLines.set(item.ref, start + item.stored);
       lines.push(line);
+      kept.push(start + item.stored);
     }
     this.refs.set(pageId, refs);
-    const saved = this.audit.saveSnapshot({ id, pageId, url: page.url(), title: await page.title(), text: lines.join('\n'), refs: Object.fromEntries(refs) });
-    this.snapshotHashes.set(id, saved.hash);
+    // The agent sees field values; the ledger copy of the snapshot keeps only filled/empty, like the ledger's fill entries.
+    const persisted = this.audit.saveSnapshot({ id, pageId, url, title, text: kept.join('\n'), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
+    this.snapshotHashes.set(id, persisted.hash);
     // Only snapshots that a live ref still points at are needed as a trace basis; drop the rest (no growth over time).
     const live = new Set([...this.refs.values()].flatMap(map => [...map.values()].map(info => info.snapshotId)));
     for (const key of this.snapshotHashes.keys()) if (!live.has(key)) this.snapshotHashes.delete(key);
-    return { saved, refs };
+    return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text };
   }
 
   /** Wait until the DOM stops changing (quietMs without mutations) and finite CSS animations/transitions end, bounded by maxMs. */
@@ -502,6 +597,8 @@ export class BrowserRuntime {
       const commit = looksLikeCommit(info?.role, info?.name);
       const pacedMs = input.kind === 'copy' ? 0 : await this.pace({ pageId: input.page, kind: input.kind, commit });
       await this.captureDone(page);
+      // Tabs that exist now; any other tab registered by the end of the step was opened by it (link, window.open, form).
+      const known = new Set(this.pages.keys());
       const started = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, status: 'started', detail: { pacedMs } });
       const start = Date.now();
       try {
@@ -524,6 +621,7 @@ export class BrowserRuntime {
           if (input.ref && kind && (kind.tag === 'SELECT' || ['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(kind.type))) await this.fillField(input.page, page, input.ref, value);
           else {
             if (input.ref) await this.focusText(input.page, page, input.ref, false);
+            else await this.assertTypingTarget(page);
             await this.typeText(page, value);
           }
         } else if (input.kind === 'paste') {
@@ -546,9 +644,10 @@ export class BrowserRuntime {
         const readyState = await page.evaluate('document.readyState').catch(() => null);
         if (readyState === 'loading') await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
         await this.settle(page);
+        const opened = await this.openedTabs(input, page, known);
         const after = await this.pageState(page);
         if (input.kind === 'paste') { const meter = meters.getStore(); if (meter) meter.pastes++; }
-        const event = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, after, durationMs: Date.now() - start, status: 'success', detail: { pacedMs, input: this.meter() } });
+        const event = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, after, durationMs: Date.now() - start, status: 'success', detail: { pacedMs, input: this.meter(), ...(opened.length ? { opened: opened.map(tab => tab.id) } : {}) } });
         await this.capturePage(page, event);
         const changes = input.kind === 'copy' ? undefined : await this.changes(input.page, page, previous, before.url).catch(() => undefined) as { added?: string[]; changed?: string[]; snapshot?: string } | undefined;
         shownLines = changes ? changes.snapshot ? changes.snapshot.split('\n').length : (changes.added?.length ?? 0) + (changes.changed?.length ?? 0) : 0;
@@ -557,7 +656,12 @@ export class BrowserRuntime {
           if (commit || input.kind === 'press' || info?.role === 'submit') this.pinnedPages.set(input.page, 'shows the result of a submission');
           else this.pinnedPages.delete(input.page);
         }
-        return { ok: true, traceId: event.id, before, after, changes, challenge: await this.settledHook(input.page) };
+        // Reported only when the step opened a tab: the changes above describe the page acted on, not the new tab.
+        const report = opened.length ? {
+          opened,
+          note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}; changes describe page ${input.page}. To continue in the new tab, use page ${opened[0].id}.`
+        } : {};
+        return { ok: true, traceId: event.id, before, after, changes, ...report, challenge: await this.settledHook(input.page) };
       } catch (error) {
         const failed = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: { pacedMs, input: this.meter() } });
         await this.capturePage(page, failed);
@@ -567,6 +671,73 @@ export class BrowserRuntime {
   }
 
   private timeout(): number { return this.config.browser.actionTimeoutMs ?? 5000; }
+
+  /**
+   * Tabs that appeared while a step ran: each is reported with its id, address and title, attributed to the acting
+   * agent (tabs list shows it as openedBy) and recorded in the ledger as tabs.new on that page, like tabs it opens itself.
+   */
+  private async openedTabs(input: ActInput, source: Page, known: Set<number>): Promise<Array<{ id: number; url: string; title: string }>> {
+    const unclaimed = () => [...this.pages].filter(([id, page]) => !known.has(id) && !this.reportedTabs.has(id) && !page.isClosed());
+    if (!unclaimed().length) return [];
+    // A tab another call is creating right now registers before it is claimed: let that finish first.
+    for (const deadline = Date.now() + 3000; this.creatingTabs > 0 && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 25));
+    const fresh = unclaimed();
+    if (!fresh.length) return [];
+    const actor = currentActor();
+    const found = await Promise.all(fresh.map(async ([id, page]) => {
+      // Chromium links a popup to the page that opened it: a tab with another opener came from somewhere else.
+      const opener = await page.opener().catch(() => null);
+      if (opener && opener !== source) return undefined;
+      this.reportedTabs.add(id);
+      // A new tab starts blank and then loads its address; report the address it was opened for.
+      if (!page.url() || page.url() === 'about:blank') await page.waitForURL(url => url.href !== 'about:blank', { timeout: 2000, waitUntil: 'commit' }).catch(() => undefined);
+      await page.waitForLoadState('domcontentloaded', { timeout: this.timeout() }).catch(() => undefined);
+      // The page filter can drop a window once it has an address (Waymark's own windows): those are not agent tabs.
+      if (page.isClosed() || this.pages.get(id) !== page) return undefined;
+      if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport).catch(() => undefined);
+      return { id, page, url: page.url(), title: await page.title().catch(() => '') };
+    }));
+    const opened: Array<{ id: number; url: string; title: string }> = [];
+    for (const tab of found) {
+      if (!tab) continue;
+      if (actor && !this.openers.has(tab.id)) this.openers.set(tab.id, actor);
+      this.audit.record({ pageId: tab.id, action: 'tabs.new', target: { from: input.page, via: input.kind, ...(input.ref ? { ref: input.ref } : {}) }, after: { url: tab.url, title: tab.title }, status: 'success' });
+      try { await this.tabOpenedHook?.(tab.id, actor, tab.page); } catch { /* badge only */ }
+      opened.push({ id: tab.id, url: tab.url, title: tab.title });
+    }
+    return opened.sort((a, b) => a.id - b.id);
+  }
+
+  /**
+   * `type` without a ref types at the caret: refuse when no editable control has focus, instead of reporting success for
+   * keystrokes that went nowhere. Focus inside an iframe of another origin cannot be inspected and is let through.
+   */
+  private async assertTypingTarget(page: Page): Promise<void> {
+    const focus = await page.evaluate(`(() => {
+      let doc = document, el = doc.activeElement;
+      for (let depth = 0; depth < 10; depth++) {
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        if (!el || (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME')) break;
+        let inner = null;
+        try { inner = el.contentDocument; } catch { inner = null; }
+        if (!inner) return { ok: true };
+        doc = inner; el = inner.activeElement;
+      }
+      if (doc.designMode === 'on' || (el && el.isContentEditable)) return { ok: true };
+      if (!el || el === doc.body || el === doc.documentElement) return { ok: false };
+      const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') || el.type || '').toLowerCase(), role = (el.getAttribute('role') || '').toLowerCase();
+      const textual = tag === 'textarea' || (tag === 'input' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden'].includes(type));
+      const readOnly = Boolean(el.readOnly || el.disabled || el.getAttribute('aria-readonly') === 'true' || el.getAttribute('aria-disabled') === 'true');
+      if ((textual || ['textbox', 'searchbox', 'combobox'].includes(role)) && !readOnly) return { ok: true };
+      const wrap = el.closest && el.closest('label');
+      const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || (wrap && wrap.innerText) || el.getAttribute('title') || el.getAttribute('placeholder') || (textual ? '' : el.innerText) || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+      const ref = el.getAttribute('data-agent-ref');
+      return { ok: false, what: (readOnly ? 'read-only ' : '') + (role || (tag === 'input' ? type || 'text' : tag)) + ' ' + JSON.stringify(name) + (ref ? ' [ref=' + ref + ']' : '') };
+    })()`) as { ok: boolean; what?: string };
+    if (focus.ok) return;
+    const where = focus.what ? `focus is on ${focus.what}` : 'nothing has focus';
+    throw new Error(`Nothing to type into: ${where}. To enter text into a field, pass its ref (act kind "type" with ref; CLI: waymark type PAGE TEXT --ref eN), or click the field first; to send keys such as Enter or Tab, use press.`);
+  }
 
   private async pointOf(pageId: number, ref: string): Promise<{ x: number; y: number }> {
     const locator = this.locator(pageId, ref);
@@ -711,9 +882,16 @@ export class BrowserRuntime {
 
   private async newPage(url: string): Promise<PageSummary> {
     const context = this.context!;
-    const page = this.pageFactory ? await this.pageFactory('about:blank') : await context.newPage();
+    // A tab made here is opened by tabs new, not by a step another agent is running meanwhile (see openedTabs).
+    this.creatingTabs++;
+    let page: Page;
+    let id: number;
+    try {
+      page = this.pageFactory ? await this.pageFactory('about:blank') : await context.newPage();
+      id = this.register(page);
+      this.reportedTabs.add(id);
+    } finally { this.creatingTabs--; }
     if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport);
-    const id = this.register(page);
     await this.goto(page, url);
     this.activePage = id;
     return { id, url: page.url(), title: await page.title(), active: true };
@@ -744,6 +922,7 @@ export class BrowserRuntime {
     this.fresh.delete(id);
     this.pinnedPages.delete(id);
     this.openers.delete(id);
+    this.reportedTabs.delete(id);
     if (this.activePage === id) this.activePage = order[index + 1] ?? order[index - 1] ?? 0;
   }
 
@@ -809,6 +988,18 @@ export class BrowserRuntime {
     if (!found) throw new Error('No Chromium executable found; set browser.executablePath');
     return found;
   }
+}
+
+/** How a link named only by its address is shown: path on this site, host and path elsewhere; secrets in the query masked. */
+function linkLabel(href: string, pageUrl: string): string {
+  const masked = redactUrl(href);
+  try {
+    const target = new URL(masked);
+    let origin = '';
+    try { origin = new URL(pageUrl).origin; } catch { /* not a URL */ }
+    const path = target.pathname + target.search;
+    return (target.origin === origin ? path : target.host + (path === '/' ? '' : path)).slice(0, 120);
+  } catch { return masked.slice(0, 120); }
 }
 
 function required(value: string | undefined, name: string): string { if (!value) throw new Error(`${name} is required`); return value; }
