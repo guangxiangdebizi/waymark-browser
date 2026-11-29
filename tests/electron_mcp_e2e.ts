@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const BASE = process.env.WAYMARK_URL ?? 'http://127.0.0.1:9510';
-const fixture = createServer((_req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(readFileSync(resolve('tests/fixtures/basic.html'))); });
+const fixture = createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(readFileSync(resolve('tests/fixtures', req.url?.startsWith('/tabs') ? 'feedback-tabs.html' : 'basic.html'))); });
 await new Promise<void>(r => fixture.listen(0, '127.0.0.1', r));
 const address = fixture.address();
 if (!address || typeof address === 'string') throw new Error('fixture port unavailable');
@@ -71,6 +71,18 @@ try {
   const trace = unwrap(await client.callTool({ name: 'audit', arguments: { action: 'get', id: clicked.traceId } }));
   assert.equal(trace.snapshot.id, snapshot.id);
   assert.equal(trace.event.capabilities[0].id, 'action.pointer.bezier');
+  // A target=_blank link opens a native tab through the shell's window-open handler: the act result names it.
+  await client.callTool({ name: 'navigate', arguments: { action: 'url', page: created.id, url: `http://127.0.0.1:${address.port}/tabs` } });
+  const tabsSnapshot = unwrap(await client.callTool({ name: 'snapshot', arguments: { page: created.id } }));
+  const blankLink = (Object.values(tabsSnapshot.refs) as any[]).find(ref => ref.name === 'Open landing in a new tab');
+  assert.ok(blankLink, tabsSnapshot.text);
+  const popup = unwrap(await client.callTool({ name: 'act', arguments: { page: created.id, kind: 'click', ref: blankLink.ref } }));
+  assert.equal(popup.opened?.length, 1, JSON.stringify(popup));
+  assert.equal(popup.opened[0].url, `http://127.0.0.1:${address.port}/landing?from=blank`);
+  assert.match(popup.note, new RegExp(`opened tab ${popup.opened[0].id}\\b`));
+  const withPopup = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }));
+  assert.ok(withPopup.find((tab: any) => tab.id === popup.opened[0].id)?.openedBy, 'tab opened by an action carries its opener');
+  await client.callTool({ name: 'tabs', arguments: { action: 'close', page: popup.opened[0].id } });
   await client.callTool({ name: 'tabs', arguments: { action: 'close', page: created.id } });
   const remaining = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }));
   assert.equal(remaining.find(tab => tab.active)?.id, homeTab.id);
@@ -85,7 +97,7 @@ try {
   }
   assert.ok(ambient, 'No autonomous ambient mouse event was generated');
   assert.equal(ambient.detail.clicked, false);
-  console.log('ELECTRON E2E PASS: home tab + cockpit guards + pause lease + native app tab + MCP + virtual clipboard + click + snapshot trace + autonomous ambient mouse');
+  console.log('ELECTRON E2E PASS: home tab + cockpit guards + pause lease + native app tab + MCP + virtual clipboard + click + snapshot trace + tab opened by an action + autonomous ambient mouse');
 } finally {
   await client.close();
   await new Promise<void>(r => fixture.close(() => r()));

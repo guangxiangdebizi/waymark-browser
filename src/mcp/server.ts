@@ -32,7 +32,7 @@ export interface McpOptions {
 }
 
 export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBroker, options: McpOptions = {}): McpServer {
-  const server = new McpServer({ name: 'waymark', version: '0.6.0' });
+  const server = new McpServer({ name: 'waymark', version: '0.6.1' });
   const identities = options.identities ?? new IdentityRegistry();
   const actorFor = (extra?: RequestExtra): Actor => identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId });
   // Every tool call runs as its actor: ledger entries it writes carry agent, session and call id, and one mcp.call
@@ -108,7 +108,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('screenshot', async args => runtime.screenshot(args.page, args)));
 
   server.registerTool('tabs', {
-    description: 'List, open, activate, or close browser tabs.',
+    description: 'List, open, activate, or close browser tabs. Tabs an agent opened, directly or through an action, list it as openedBy.',
     inputSchema: { action: z.enum(['list', 'new', 'close', 'active']), page: z.number().int().optional(), url: z.string().optional() }
   }, wrap('tabs', async args => runtime.tabs(args.action, args.page, args.url)));
 
@@ -118,7 +118,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('navigate', async args => runtime.navigateAction(args.page, args.action, args.url)));
 
   server.registerTool('snapshot', {
-    description: 'Capture the visible interactive elements with refs, labels and state (selected option and options of selects, checked/unchecked, filled/empty). Elements hidden from people (transparent, clipped, zero-size) are left out. A ref stays valid while its element exists; navigation invalidates refs.',
+    description: 'Capture the visible interactive elements with refs, labels and state (selected option and options of selects, checked/unchecked, empty, or filled with value="..." cut at 60 characters; password, payment card, one-time-code and file fields show only filled). An element without an accessible name gets an inferred one in parentheses, e.g. "(icon: search)", "(image: logo)", "(link: /path)", "(tooltip: ...)"; such refs carry nameInferred. Elements hidden from people (transparent, clipped, zero-size) are left out. A ref stays valid while its element exists; navigation invalidates refs.',
     inputSchema: { page: z.number().int(), mode: z.enum(['full', 'interactive']).optional(), depth: z.number().optional() }
   }, wrap('snapshot', async args => runtime.snapshot(args.page)));
 
@@ -128,7 +128,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('read', async args => runtime.read(args.page, args.limit, args.format)));
 
   server.registerTool('act', {
-    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. fill takes fields [{ref, value}] and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text at the caret (or into ref). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state, or the full snapshot after a navigation, so a new snapshot is rarely needed.',
+    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. fill takes fields [{ref, value}] and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
     inputSchema: {
       page: z.number().int(), kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']),
       ref: z.string().optional(), value: z.string().optional(), fields: z.array(z.object({ ref: z.string(), value: z.string() })).optional(),

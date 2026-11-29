@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Icons fixture</title>
+<style>
+  button, a, [role="button"] { display: inline-block; min-width: 24px; min-height: 24px; margin: 4px }
+  .sprite { width: 16px; height: 16px; display: inline-block }
+</style></head><body>
+<h1>Toolbar</h1>
+<svg style="display:none"><symbol id="icon-login" viewBox="0 0 16 16"><path d="M1 1h14v14H1z"/></symbol></svg>
+<nav>
+  <button id="aria" aria-label="Close dialog"><svg width="16" height="16"><path d="M2 2l12 12"/></svg></button>
+  <span id="lbl">Profile page</span>
+  <a id="labelled" href="/profile" aria-labelledby="lbl"><img src="/img/avatar.png" width="20" height="20"></a>
+  <button id="titled" title="Settings"><i class="icon icon-settings sprite"></i></button>
+  <button id="alt"><img src="/img/search.png" alt="Search" width="16" height="16"></button>
+  <a id="altlink" href="/topic/harmony"><img src="/img/banner.png" alt="鸿蒙高校创新赛" width="40" height="20"></a>
+  <a id="svgtitle" href="/"><svg width="16" height="16"><title>Home</title><path d="M2 8l6-6 6 6"/></svg></a>
+  <button id="use"><svg width="16" height="16"><use href="#icon-login"></use></svg></button>
+  <button id="cls" class="header-btn"><span class="iconfont icon-write sprite"></span></button>
+  <button id="fa" class="header-icon"><i class="fa fa-solid fa-bell sprite"></i></button>
+  <div id="rolebtn" role="button" class="toolbar-btn btn-share sprite"></div>
+  <button id="tip" data-tooltip="Download report"><svg width="16" height="16"><path d="M8 2v10"/></svg></button>
+  <a id="imglink" href="/activity/spring-sale?ref=home"><img src="/img/banner-2.png" width="40" height="20"></a>
+  <button id="imgbtn"><img src="/assets/upload-cloud.svg" width="16" height="16"></button>
+  <a id="decorative" href="https://other.example/news/today"><img src="/img/deco.png" alt="" width="20" height="20"></a>
+  <a id="tokenlink" href="/reset?user=7&amp;token=tok-plain-77"><img src="/img/key.png" width="16" height="16"></a>
+  <button id="texted">Save draft</button>
+</nav>
+</body></html>

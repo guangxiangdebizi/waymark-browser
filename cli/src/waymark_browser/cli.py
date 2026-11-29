@@ -42,10 +42,17 @@ def show_status(status: dict) -> str:
     return "\n".join(lines)
 
 
+def opened_by(tab: dict) -> str:
+    who = tab.get("openedBy") or {}
+    if not who.get("agent"):
+        return ""
+    return f"  [opened by {who['agent']}" + (f" / {who['window']}" if who.get("window") else "") + "]"
+
+
 def show_tabs(tabs: list) -> str:
     if not tabs:
         return "No tabs."
-    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}\n       {tab.get('url')}" for tab in tabs)
+    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{opened_by(tab)}\n       {tab.get('url')}" for tab in tabs)
 
 
 def collapse_started(events: list) -> list:
@@ -229,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("page", type=int)
     p.add_argument("ref")
     p.add_argument("option")
-    p = sub.add_parser("type", help="type text with the keyboard provider, into REF or at the caret")
+    p = sub.add_parser("type", help="type text with the keyboard provider, into REF or at the caret of the focused field (fails if none has focus)")
     p.add_argument("page", type=int)
     p.add_argument("text")
     p.add_argument("--ref")
