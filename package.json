@@ -40,6 +40,7 @@
     "test:inprocess": "tsx tests/inprocess_e2e.ts",
     "test:feedback": "tsx tests/agent_feedback_e2e.ts",
     "test:tools": "tsx tests/agent_tools_e2e.ts",
+    "test:target": "tsx tests/page_target_e2e.ts",
     "test:reconnect": "tsx tests/reconnect_e2e.ts",
     "test:idle-rules": "tsx tests/idle_rules_e2e.ts",
     "test:downloads": "tsx tests/downloads_e2e.ts",

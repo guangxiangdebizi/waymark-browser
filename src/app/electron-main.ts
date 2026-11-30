@@ -8,6 +8,7 @@ import { loadConfig, fromRoot } from '../config.js';
 import { createTranslator } from '../i18n.js';
 import { ExternalNavigation, externalTarget } from './external-protocol.js';
 import { cookieUrl, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
+import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -52,6 +53,9 @@ let shell: BrowserWindow;
 let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
+// The runtime (same process, see inprocess.ts) maps its tabs to ours by DevTools target id, so it can tell an agent
+// whether the user, the page or a crash ended a tab (browser/TabEvents.ts).
+setShellTargetResolver(targetId => webContents.fromDevToolsTargetId(targetId)?.id);
 
 function layout(): void {
   if (!shell || shell.isDestroyed() || shell.isMinimized()) return;
@@ -108,6 +112,12 @@ function close(id: number): void {
   if (activeId && tabs.has(activeId)) activate(activeId); else { activeId = 0; publish(); }
 }
 
+/** A close the user asked for (tab strip, Ctrl+W, tab menu): said before the tab goes, so the runtime can pass it on. */
+function closeByUser(id: number): void {
+  if (tabs.has(id)) reportShellTabEnd(id, 'user');
+  close(id);
+}
+
 function normalize(input: string): string {
   const value = input.trim();
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return value;
@@ -137,8 +147,11 @@ function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', b
   contents.on('zoom-changed', (_event, direction) => zoom(id, direction === 'in' ? 1 : -1));
   contents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });
   contents.on('context-menu', (_event, params) => pageMenu(id, contents, params));
+  contents.on('render-process-gone', (_event, details) => { if (details.reason !== 'clean-exit') reportShellTabEnd(id, 'crash'); });
+  // A tab that ends without close() was closed by its own page (window.close) or torn down by Electron.
   contents.on('destroyed', () => {
     if (!tabs.delete(id)) return;
+    reportShellTabEnd(id, 'page');
     if (activeId === id) activeId = [...tabs.keys()].at(-1) ?? 0;
     if (activeId) activate(activeId); else publish();
   });
@@ -207,7 +220,7 @@ function shortcut(input: Input): boolean {
   const key = input.key.toLowerCase();
   const order = [...tabs.keys()];
   if (ctrl && key === 't') { createTab(randomUUID(), HOME_URL, 'user'); shellCommand('focus-address'); return true; }
-  if (ctrl && key === 'w') { if (activeId) close(activeId); return true; }
+  if (ctrl && key === 'w') { if (activeId) closeByUser(activeId); return true; }
   if (ctrl && key === 'l' || input.key === 'F6') { shellCommand('focus-address'); return true; }
   if (ctrl && key === 'r' || input.key === 'F5') { history(activeId, 'reload'); return true; }
   if (input.alt && input.key === 'ArrowLeft') { history(activeId, 'back'); return true; }
@@ -272,8 +285,8 @@ function tabMenu(id: number): void {
     { label: t("复制网址"), click: () => clipboard.writeText(state.view.webContents.getURL()) },
     { label: t("复制此标签页"), click: () => createTab(randomUUID(), state.view.webContents.getURL(), 'user') },
     { type: 'separator' },
-    { label: t("关闭标签页"), click: () => close(id) },
-    { label: t("关闭其他标签页"), enabled: tabs.size > 1, click: () => [...tabs.keys()].filter(other => other !== id).forEach(close) }
+    { label: t("关闭标签页"), click: () => closeByUser(id) },
+    { label: t("关闭其他标签页"), enabled: tabs.size > 1, click: () => [...tabs.keys()].filter(other => other !== id).forEach(closeByUser) }
   ]).popup({ window: shell });
 }
 
@@ -370,7 +383,7 @@ app.whenReady().then(async () => {
 ipcMain.handle('tabs:list', () => listTabs());
 ipcMain.handle('tabs:new', (_event, url?: string) => createTab(randomUUID(), url ? normalize(url) : HOME_URL, 'user'));
 ipcMain.handle('tabs:active', (_event, id: number) => activate(id));
-ipcMain.handle('tabs:close', (_event, id: number) => close(id));
+ipcMain.handle('tabs:close', (_event, id: number) => closeByUser(id));
 ipcMain.handle('tabs:navigate', (_event, id: number, url: string) => navigate(id, url));
 ipcMain.handle('tabs:history', (_event, id: number, action: 'back' | 'forward' | 'reload' | 'stop' | 'home') => history(id, action));
 ipcMain.handle('tabs:zoom', (_event, id: number, step: number) => zoom(id, step));

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AppConfig, PageSummary, RefInfo, SnapshotResult } from '../types.js';
 import { fromRoot } from '../config.js';
-import { AuditLog, redactUrl } from '../audit/AuditLog.js';
+import { AuditLog, redactUrl, sessionKey } from '../audit/AuditLog.js';
 import type { PointerActor, PointerInput } from './InputActor.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { ClipboardCapability, ClipboardPasteInput } from '../capabilities/ClipboardProvider.js';
@@ -14,7 +14,11 @@ import { HumanPacing, clampDelay, looksLikeCommit, type PacingContext, type Paci
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../capabilities/slots.js';
 import { FastKeyboard, HumanKeyboard, type KeyboardActor } from './HumanKeyboard.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentActor, type Actor } from '../audit/Actor.js';
+import { currentActor, LOCAL_UI_ACTOR, openedByCaller, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
+import { WaymarkError, usage } from '../errors.js';
+import { closedMessage, parsePageRef, publicReason, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
+import { hasShellTargets, onShellTabEnd, shellIdForTarget, type ShellTabEvent } from './TabEvents.js';
+import type { WaitSpec } from '../mcp/normalize.js';
 
 /** What the local automation layer did for one agent step, so the dashboard can count it. */
 export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: number; pastes: number; pacedMs: number }
@@ -23,7 +27,8 @@ const newMeter = (): InputMeter => ({ pointerPaths: 0, clicks: 0, keystrokes: 0,
 import { domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from './Cookies.js';
 
 export interface ActInput {
-  page: number;
+  /** A tab id or a PageRef word; left out, the caller's current tab (see resolvePage). */
+  page?: PageRef;
   kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type';
   ref?: string;
   fields?: Array<{ ref: string; value: string }>;
@@ -38,6 +43,17 @@ export interface ActInput {
  * browser after its DevTools connection dropped (sleep/wake): tabs keep their ids and refs, matched by target id.
  */
 export interface RuntimeDriver { context: BrowserContext; close(): Promise<void>; reconnect?(): Promise<BrowserContext> }
+
+/** An act input whose tab has been resolved to an id. */
+type ActOn = ActInput & { page: number };
+
+/** The tab a call resolved to, and how (results echo both as page and pageFrom). */
+export interface ResolvedPage { id: number; from: PageFrom; note?: string }
+
+/** Kept for this long, at most this many: enough to explain a closed tab to the agents that used it. */
+const TOMBSTONE_MS = 24 * 3600 * 1000;
+const TOMBSTONE_LIMIT = 200;
+const NOTICE_LIMIT = 10;
 
 /** Error for a step that was running when the DevTools connection dropped; it is never repeated automatically. */
 export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
@@ -117,6 +133,7 @@ export class BrowserRuntime {
       unrestorable: (_pageId, origin, reason) => { this.unrestorable.set(origin, reason); },
       refs: pageId => [...this.refs.get(pageId)?.keys() ?? []]
     }, audit);
+    this.stopShellEvents = onShellTabEnd(event => this.shellTabEnded(event));
   }
 
   /** Pages opened by an agent call, and the hook the desktop shell uses to badge the tab with that agent. */
@@ -133,6 +150,21 @@ export class BrowserRuntime {
   private closing = false;
   private lastCall = Date.now();
   private disconnects = 0;
+  /** Per caller (session key): the tab it works in, and the tab its last step opened. */
+  private focus = new Map<string, number>();
+  private lastOpened = new Map<string, number>();
+  /** Closed tabs, so a later call on one says who closed it, when, and what to use instead. */
+  private tombstones = new Map<number, Tombstone>();
+  private pendingClose = new Map<number, CloseReason>();
+  private crashed = new Set<number>();
+  private titles = new Map<number, string>();
+  private shellIds = new Map<number, number>();
+  private notices = new Map<string, Notice[]>();
+  /** Refs handed out since each page's last navigation, and the navigation that retired the ones before. */
+  private seenRefs = new Map<number, Set<string>>();
+  private navigations = new Map<number, { at: string; url: string; before: Set<string> }>();
+  private captureUrls = new Map<number, string>();
+  private stopShellEvents?: () => void;
   private tabOpenedHook?: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>;
   setTabOpenedHook(hook: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>): void { this.tabOpenedHook = hook; }
   openerOf(pageId: number): Actor | undefined { return this.openers.get(pageId); }
@@ -186,10 +218,10 @@ export class BrowserRuntime {
    * maxWidth captures at a smaller scale (no image library: the browser renders it smaller), so a 2560 px HiDPI view
    * comes back at most maxWidth pixels wide; width and height are always reported.
    */
-  async screenshot(pageId: number, options: { fullPage?: boolean; format?: 'png' | 'jpeg'; inline?: boolean; maxWidth?: number } = {}): Promise<unknown> {
-    if (options.maxWidth !== undefined && !(Number.isInteger(options.maxWidth) && options.maxWidth >= 100 && options.maxWidth <= 10000)) throw new Error('maxWidth must be a whole number of pixels between 100 and 10000');
-    await this.launch();
-    this.assertAllowed(pageId);
+  async screenshot(pageRef: PageRef | undefined, options: { fullPage?: boolean; format?: 'png' | 'jpeg'; inline?: boolean; maxWidth?: number } = {}): Promise<unknown> {
+    if (options.maxWidth !== undefined && !(Number.isInteger(options.maxWidth) && options.maxWidth >= 100 && options.maxWidth <= 10000)) throw usage('maxWidth must be a whole number of pixels between 100 and 10000', { maxWidth: 1200 });
+    const target = await this.enter(pageRef, 'read');
+    const pageId = target.id;
     const page = this.page(pageId);
     await this.claim(pageId);
     try {
@@ -206,7 +238,7 @@ export class BrowserRuntime {
       const event = this.audit.record({ pageId, action: 'screenshot', before: state, after: state, status: 'success', detail: { bytes: bytes.length, fullPage: Boolean(options.fullPage), format: type, ...(size ? { width: size.width, height: size.height } : {}), ...(options.maxWidth ? { maxWidth: options.maxWidth, scaled } : {}) } });
       const file = this.audit.saveScreenshot(event.id, bytes, type === 'jpeg' ? 'jpg' : 'png');
       if (file) this.audit.attachScreenshot(event, file);
-      return { pageId, ...state, traceId: event.id, file, path: file ? this.audit.screenshotPath(file) : undefined, bytes: bytes.length, format: type, ...(size ?? {}), ...(scaled === false ? { note: 'This browser could not capture at a smaller scale; the image is full size.' } : {}), ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
+      return { pageId, ...this.echo(target), ...state, traceId: event.id, file, path: file ? this.audit.screenshotPath(file) : undefined, bytes: bytes.length, format: type, ...(size ?? {}), ...(scaled === false ? { note: 'This browser could not capture at a smaller scale; the image is full size.' } : {}), ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
     } finally { this.release(pageId); }
   }
 
@@ -240,19 +272,19 @@ export class BrowserRuntime {
    * into the downloads folder; it never opens the file. The ledger records the address (masked), name, size, hash and
    * scan result, never the content. `inline` also returns files up to 4 MB as base64; larger ones are read in parts.
    */
-  async download(pageId: number, input: { url?: string; ref?: string; maxBytes?: number; timeoutMs?: number; inline?: boolean }): Promise<DownloadRecord & { base64?: string; pageUrl: string }> {
-    if (Boolean(input.url) === Boolean(input.ref)) throw new Error('download needs either url (an http or https address) or ref (a link from the snapshot), not both');
+  async download(pageRef: PageRef | undefined, input: { url?: string; ref?: string; maxBytes?: number; timeoutMs?: number; inline?: boolean }): Promise<DownloadRecord & { base64?: string; pageUrl: string; page: number; pageFrom?: PageFrom }> {
+    if (Boolean(input.url) === Boolean(input.ref)) throw usage('download needs either url (an http or https address) or ref (a link from the snapshot), not both', { url: 'https://example.com/report.pdf' });
     if (input.ref) checkRefs({ kind: 'click', ref: input.ref });
-    if (input.maxBytes !== undefined && !(Number.isInteger(input.maxBytes) && input.maxBytes > 0)) throw new Error('maxBytes must be a positive whole number');
-    await this.launch();
-    this.assertAllowed(pageId);
+    if (input.maxBytes !== undefined && !(Number.isInteger(input.maxBytes) && input.maxBytes > 0)) throw usage('maxBytes must be a positive whole number');
+    const target = await this.enter(pageRef, 'write');
+    const pageId = target.id;
     const page = this.page(pageId);
     await this.claim(pageId);
     const start = Date.now();
     let address = input.url;
     try {
       if (input.ref) {
-        address = await this.locator(pageId, input.ref).evaluate(el => {
+        address = await (await this.liveLocator(pageId, input.ref)).evaluate(el => {
           const link = el.closest('a[href],area[href]') as HTMLAnchorElement | HTMLAreaElement | null;
           return link ? link.href : '';
         }, undefined, { timeout: this.timeout() });
@@ -270,7 +302,7 @@ export class BrowserRuntime {
       this.audit.record({ pageId, action: 'download', target: { url: resolved, ...(input.ref ? { ref: input.ref } : {}) }, before: state, after: state, durationMs: Date.now() - start, status: record.status === 'saved' ? 'success' : 'warning',
         detail: { id: record.id, name: record.name, bytes: record.bytes, sha256: record.sha256, contentType: record.contentType, scan: record.scan, executable: record.executable, status: record.status } });
       const inline = input.inline && record.status === 'saved' && record.bytes <= 4 * 1024 * 1024 ? { base64: (await this.downloads.read(record.id, 0, record.bytes || 1)).base64 } : {};
-      return { ...record, pageUrl: state.url, ...inline };
+      return { ...record, ...this.echo(target), pageUrl: state.url, ...inline };
     } catch (error) {
       this.audit.record({ pageId, action: 'download', target: { url: address ? safeAddress(address, page.url()) : undefined, ...(input.ref ? { ref: input.ref } : {}) }, durationMs: Date.now() - start, status: 'failure', error: message(error) });
       throw error;
@@ -286,19 +318,19 @@ export class BrowserRuntime {
     this.audit.record({ action: 'download.delete', status: 'success', detail: { id } });
     return result;
   }
-  private assertNotPaused(): void { if (this.paused) throw new Error('The user has paused automation in Waymark; wait for the user to resume before retrying.'); }
+  private assertNotPaused(): void { if (this.paused) throw new WaymarkError('PAUSED', 'The user has paused automation in Waymark; wait for the user to resume before retrying.'); }
 
   /**
    * Run JavaScript in a page and return its JSON-serializable result. Off unless the owner sets
    * browser.allowPageScripts: a page script can read and change anything the page can, so it is the owner's choice.
    * The script is not stored in the ledger (only its length and hash), nor is the result.
    */
-  async evaluate(pageId: number, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
-    if (!this.config.browser.allowPageScripts) throw new Error('Page scripts are off: a script can read and change anything the page can, so Waymark runs them only when the owner allows it. To allow them, set "browser": { "allowPageScripts": true } in the settings file and restart Waymark (docs/page-scripts.md). Without scripts, use read (text or --html) and snapshot.');
-    if (!expression.trim()) throw new Error('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()');
+  async evaluate(pageRef: PageRef | undefined, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
+    if (!this.config.browser.allowPageScripts) throw new WaymarkError('PAGE_SCRIPTS_OFF', 'Page scripts are off: a script can read and change anything the page can, so Waymark runs them only when the owner allows it. To allow them, set "browser": { "allowPageScripts": true } in the settings file and restart Waymark (docs/page-scripts.md). Without scripts, use read (text or --html) and snapshot.', { howToEnable: { browser: { allowPageScripts: true } } });
+    if (!expression.trim()) throw usage('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()', { expression: 'document.title' });
     const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
-    await this.launch();
-    this.assertAllowed(pageId);
+    const target = await this.enter(pageRef, 'write');
+    const pageId = target.id;
     const page = this.page(pageId);
     await this.claim(pageId);
     const start = Date.now();
@@ -316,7 +348,7 @@ export class BrowserRuntime {
       const state = await this.pageState(page);
       this.audit.record({ pageId, action: 'evaluate', before: state, after: state, durationMs: Date.now() - start, status: 'success', detail: { ...script, resultLength: json.length, truncated } });
       shownLines = Math.ceil(Math.min(json.length, limit) / 120);
-      return { pageId, ...state, ...(truncated ? { resultJson: json.slice(0, limit), truncated: true, resultLength: json.length } : { result: value === undefined ? null : value }), ...this.idleNotice(pageId) };
+      return { pageId, ...this.echo(target), ...state, ...(truncated ? { resultJson: json.slice(0, limit), truncated: true, resultLength: json.length } : { result: value === undefined ? null : value }), ...this.idleNotice(pageId) };
     } catch (error) {
       this.audit.record({ pageId, action: 'evaluate', durationMs: Date.now() - start, status: 'failure', error: message(error), detail: script });
       throw error;
@@ -356,6 +388,340 @@ export class BrowserRuntime {
     finally { this.waiting.delete(pageId); this.observedAt.set(pageId, Date.now()); }
   }
 
+  /**
+   * wait for a duration, visible text, text to go away, a CSS selector or an address (see normalizeWait). The result
+   * says which tab, whether it matched, how long it took and where the page is now, so a read is often not needed.
+   */
+  async wait(pageRef: PageRef | undefined, spec: WaitSpec): Promise<{ matched: boolean; page: number; pageFrom?: PageFrom; waitedMs: number; url: string; title: string }> {
+    const target = await this.enter(pageRef, 'read');
+    const started = Date.now();
+    const timeout = spec.timeout ?? 10000;
+    const matched = await this.waitOn(target.id, async page => {
+      if (spec.kind === 'time') { await page.waitForTimeout(Math.min(Number(spec.value), spec.timeout ?? 30000)); return true; }
+      if (spec.kind === 'selector') return await page.waitForSelector(String(spec.value), { timeout }).then(() => true, () => false);
+      if (spec.kind === 'url') {
+        const match = grepMatcher(String(spec.value));
+        return match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false);
+      }
+      return await page.getByText(String(spec.value)).first().waitFor({ timeout, state: spec.kind === 'noText' ? 'hidden' : 'visible' }).then(() => true, () => false);
+    });
+    const page = this.page(target.id);
+    const state = await this.pageState(page).catch(() => ({ url: page.url(), title: '' }));
+    // As before, waiting out a duration is not a ledger step; waiting for something is.
+    if (spec.kind !== 'time') this.audit.record({ pageId: target.id, action: 'wait', target: { for: spec.kind, value: spec.kind === 'url' ? redactUrl(String(spec.value)) : String(spec.value).slice(0, 200) }, status: matched ? 'success' : 'failure', detail: { matched } });
+    return { matched, ...this.echo(target), waitedMs: Date.now() - started, ...state };
+  }
+
+  // ---------------------------------------------------------------- which tab a call is about
+
+  /** Session key of the caller, when it can be told apart from others (an unidentified caller has no current tab). */
+  private keyOf(actor: Actor | undefined): string | undefined {
+    if (!actor || (actor.agent === 'unknown' && !actor.session)) return undefined;
+    return sessionKey(actor);
+  }
+
+  private alive(id: number): boolean { const page = this.pages.get(id); return Boolean(page && !page.isClosed()); }
+
+  /** Live tabs this caller opened (same agent, same session), oldest first. */
+  private tabsOf(actor: Actor | undefined): number[] {
+    if (!actor) return [];
+    const owned = openedByCaller([...this.openers].map(([id, opener]) => ({ id, openedBy: { agent: opener.agent, session: opener.session } })), actor);
+    return owned.map(tab => tab.id).filter(id => this.alive(id)).sort((a, b) => a - b);
+  }
+
+  /** Common start of every call on one tab: launched, not paused, tab resolved, not held by a person. */
+  private async enter(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string } = {}): Promise<ResolvedPage> {
+    await this.launch();
+    this.assertNotPaused();
+    const target = await this.resolvePage(pageRef, intent, options);
+    this.assertAllowed(target.id);
+    return target;
+  }
+
+  /**
+   * Find the tab a call is about. A number is used as given. Without one (or with "current"): the tab this session
+   * worked in last; else the only tab it opened; else, for reads only, the tab shown in the window; else navigate with
+   * a url opens a new tab, and anything else is refused with the list of tabs (PAGE_REQUIRED). A current tab that was
+   * closed is reported (PAGE_CLOSED), never silently swapped for another, unless this session closed it itself.
+   */
+  async resolvePage(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string } = {}): Promise<ResolvedPage> {
+    const parsed = parsePageRef(pageRef);
+    const actor = currentActor();
+    const key = this.keyOf(actor);
+    let resolved: ResolvedPage | undefined;
+    if (parsed.kind === 'id') {
+      if (!this.alive(parsed.id)) throw this.tombstones.has(parsed.id) ? await this.closedError(parsed.id) : this.missingPage(parsed.id);
+      resolved = { id: parsed.id, from: 'explicit' };
+    } else if (parsed.kind === 'active') {
+      if (!this.alive(this.activePage)) throw await this.pageRequired(intent, 'No tab is shown in the window right now.');
+      resolved = { id: this.activePage, from: 'active' };
+    } else if (parsed.kind === 'opened') {
+      const id = key ? this.lastOpened.get(key) : undefined;
+      if (id === undefined) throw await this.pageRequired(intent, 'No step of this session has opened a tab yet, so page "opened" names nothing.');
+      if (!this.alive(id)) throw await this.closedError(id);
+      resolved = { id, from: 'opened' };
+    } else if (parsed.kind === 'url') {
+      const fragment = parsed.fragment.toLowerCase();
+      const matches = this.tabsOf(actor).filter(id => this.pages.get(id)!.url().toLowerCase().includes(fragment));
+      if (matches.length === 1) resolved = { id: matches[0], from: 'url' };
+      else if (!matches.length) throw await this.pageRequired(intent, `No tab this session opened has an address containing ${JSON.stringify(parsed.fragment)}.`);
+      else throw new WaymarkError('AMBIGUOUS_PAGE', `${matches.length} tabs this session opened have an address containing ${JSON.stringify(parsed.fragment)}; pass the tab id.`, { candidates: await this.brief(matches, actor) });
+    } else {
+      const focus = key ? this.focus.get(key) : undefined;
+      if (focus !== undefined) {
+        if (this.alive(focus)) resolved = { id: focus, from: 'session' };
+        else {
+          this.focus.delete(key!);
+          const tomb = this.tombstones.get(focus);
+          const closedHere = tomb?.closedBy.key !== undefined && tomb.closedBy.key === key;
+          if (!closedHere) {
+            if (intent === 'navigate' && options.url) {
+              resolved = await this.openForCaller('navigate');
+              resolved.note = `${tomb ? closedMessage(tomb).replace(/^Unknown or closed page: \d+\. /, '') : `Tab ${focus} is gone.`} Opened tab ${resolved.id} for this address instead.`;
+            } else throw await this.closedError(focus);
+          }
+        }
+      }
+      if (!resolved) {
+        const mine = this.tabsOf(actor);
+        if (mine.length === 1) resolved = { id: mine[0], from: 'only-tab' };
+        else if (intent === 'read' && this.alive(this.activePage)) resolved = { id: this.activePage, from: 'active' };
+        else if (intent === 'navigate' && options.url) resolved = await this.openForCaller('navigate');
+        else throw await this.pageRequired(intent);
+      }
+    }
+    // Reading the tab a person is looking at does not make it this session's tab: writes there still need its id.
+    if (key && resolved.from !== 'active') this.focus.set(key, resolved.id);
+    return resolved;
+  }
+
+  /** page always; pageFrom (and a note) only when the tab was not given as a number. */
+  private echo(target: ResolvedPage): { page: number; pageFrom?: PageFrom; note?: string } {
+    return { page: target.id, ...(target.from !== 'explicit' ? { pageFrom: target.from } : {}), ...(target.note ? { note: target.note } : {}) };
+  }
+
+  /** A new tab for the caller (navigate with a url and no tab to use): theirs, like tabs new. */
+  private async openForCaller(via: string): Promise<ResolvedPage> {
+    const created = await this.newPage('about:blank');
+    const actor = currentActor();
+    if (actor) this.openers.set(created.id, actor);
+    this.rememberOpened(created.id, actor);
+    this.audit.record({ pageId: created.id, action: 'tabs.new', target: { via }, after: { url: created.url, title: created.title }, status: 'success' });
+    try { await this.tabOpenedHook?.(created.id, actor, this.page(created.id)); } catch { /* badge only */ }
+    return { id: created.id, from: 'new-tab' };
+  }
+
+  private rememberOpened(id: number, actor: Actor | undefined): void {
+    const key = this.keyOf(actor);
+    if (key) this.lastOpened.set(key, id);
+  }
+
+  /** Tabs as an agent needs them to choose: id, title, address, and which are shown or its own. */
+  private async brief(ids: number[], actor: Actor | undefined): Promise<Array<{ id: number; title: string; url: string; active?: true; yours?: true }>> {
+    const mine = new Set(this.tabsOf(actor));
+    const result = [];
+    for (const id of ids) {
+      const page = this.pages.get(id);
+      if (!page || page.isClosed()) continue;
+      const title = await page.title().catch(() => this.titles.get(id) ?? '');
+      this.titles.set(id, title);
+      result.push({ id, title, url: redactUrl(page.url()), ...(id === this.activePage ? { active: true as const } : {}), ...(mine.has(id) ? { yours: true as const } : {}) });
+    }
+    return result;
+  }
+
+  private async pageRequired(intent: 'read' | 'write' | 'navigate', why?: string): Promise<WaymarkError> {
+    const actor = currentActor();
+    const tabs = await this.brief([...this.pages.keys()], actor);
+    const reason = why ?? (intent === 'read'
+      ? 'No page given and no tab to read: this session has no current tab and no tab is shown in the window.'
+      : 'No page given, and this session has no tab of its own to act in. Waymark acts without an explicit page only in a tab this session opened or used, never in a tab a person may be using.');
+    return new WaymarkError('PAGE_REQUIRED', `${reason} Pass page with one of the tab ids listed in tabs, or open one: navigate {"url": "https://..."}.`, { tabs, example: { page: tabs[0]?.id ?? 1 } });
+  }
+
+  /** A tab that was closed: who closed it, when, what it showed, and the tabs to use instead. */
+  private async closedError(id: number): Promise<WaymarkError> {
+    const tomb = this.tombstones.get(id);
+    if (!tomb) return this.missingPage(id);
+    const actor = currentActor();
+    const key = this.keyOf(actor);
+    // The error itself tells this caller; a queued notice about the same tab would only repeat it.
+    if (key) {
+      const queue = this.notices.get(key)?.filter(notice => notice.page !== id);
+      if (queue?.length) this.notices.set(key, queue); else this.notices.delete(key);
+    }
+    const yourTabs = await this.brief(this.tabsOf(actor), actor);
+    const activeTab = this.alive(this.activePage) ? (await this.brief([this.activePage], actor))[0] : undefined;
+    const hints = [tomb.lastUrl ? `Reopen it with navigate {"url": ${JSON.stringify(tomb.lastUrl)}} (opens a new tab)` : 'Open a tab with navigate {"url": "..."}'];
+    if (yourTabs.length) hints.push(`or pass page ${yourTabs[0].id} (${yourTabs.length === 1 ? 'your other tab' : 'one of your tabs'})`);
+    return new WaymarkError('PAGE_CLOSED', closedMessage(tomb), {
+      page: id, closedBy: publicReason(tomb.closedBy), closedAt: tomb.closedAt, lastUrl: tomb.lastUrl, lastTitle: tomb.lastTitle,
+      yourTabs, activeTab, hint: hints.join(', ') + '.'
+    });
+  }
+
+  /** Synchronous form used where a tab is looked up directly (page()). */
+  private missingPage(id: number): WaymarkError {
+    const tomb = this.tombstones.get(id);
+    if (tomb) return new WaymarkError('PAGE_CLOSED', closedMessage(tomb), { page: id, closedBy: publicReason(tomb.closedBy), closedAt: tomb.closedAt, lastUrl: tomb.lastUrl, lastTitle: tomb.lastTitle });
+    const page = this.pages.get(id);
+    if (page && page.isClosed()) {
+      const reason = this.pendingClose.get(id) ?? { kind: 'unknown' as const };
+      return new WaymarkError('PAGE_CLOSED', `Unknown or closed page: ${id}. Tab ${id} has just been closed.`, { page: id, closedBy: publicReason(reason), lastUrl: redactUrl(page.url()) });
+    }
+    const knownIds = [...this.pages.keys()].filter(other => this.alive(other));
+    return new WaymarkError('PAGE_UNKNOWN', `Unknown or closed page: ${id}. No tab has had this id since Waymark started; open tabs: ${knownIds.join(', ') || 'none'}.`, { page: id, knownIds });
+  }
+
+  /** Why the next close of this tab happens; an API close (tabs close) always wins over what the shell reports. */
+  noteClosing(pageId: number, reason: CloseReason, options: { override?: boolean } = {}): void {
+    if (options.override === false && this.pendingClose.has(pageId)) return;
+    this.pendingClose.set(pageId, reason);
+  }
+
+  /** How a caller closing a tab through Waymark is recorded: a person at the CLI is the user, anyone else an agent. */
+  private closeReasonOf(actor: Actor | undefined): CloseReason {
+    const key = this.keyOf(actor) ?? 'internal';
+    if (actor?.agent === 'human') return { kind: 'user', key };
+    return { kind: 'agent', agent: actor?.agent ?? 'waymark', session: actor?.session, window: actor?.window, key };
+  }
+
+  /** The desktop shell said how one of its tabs ended (TabEvents). */
+  private shellTabEnded(event: ShellTabEvent): void {
+    const live = [...this.shellIds].find(([, shellId]) => shellId === event.shellId)?.[0];
+    if (live !== undefined && this.pages.has(live)) {
+      if (event.kind === 'crash') { this.pageCrashed(live); return; }
+      this.noteClosing(live, { kind: event.kind }, { override: false });
+      return;
+    }
+    // The runtime saw the target go first: correct the record it made without a reason.
+    const tomb = [...this.tombstones.values()].find(item => item.shellId === event.shellId);
+    if (!tomb || tomb.closedBy.kind !== 'unknown' || event.kind === 'crash') return;
+    tomb.closedBy = { kind: event.kind };
+    for (const queue of this.notices.values()) for (const notice of queue) if (notice.page === tomb.page && notice.type === 'tab_closed') notice.by = event.kind;
+  }
+
+  private pageCrashed(id: number): void {
+    if (this.crashed.has(id)) return;
+    this.crashed.add(id);
+    this.noteClosing(id, { kind: 'crash' }, { override: false });
+    this.notify(id, { type: 'tab_crashed', page: id, at: new Date().toISOString(), lastUrl: this.lastUrlOf(id), title: this.titles.get(id) });
+  }
+
+  private lastUrlOf(id: number): string | undefined {
+    try { return redactUrl(this.pages.get(id)?.url() ?? '') || undefined; } catch { return undefined; }
+  }
+
+  /** Queue a notice for the sessions that care about a tab: the one that opened it and any working in it. */
+  private notify(id: number, notice: Notice, except?: string): void {
+    const keys = new Set<string>();
+    const opener = this.openers.get(id);
+    const openerKey = this.keyOf(opener);
+    if (openerKey) keys.add(openerKey);
+    for (const [key, focused] of this.focus) if (focused === id) keys.add(key);
+    if (except) keys.delete(except);
+    for (const key of keys) {
+      const queue = this.notices.get(key) ?? [];
+      queue.push({ ...notice });
+      this.notices.set(key, queue.slice(-NOTICE_LIMIT));
+    }
+    if (this.notices.size > 500) for (const key of [...this.notices.keys()].slice(0, this.notices.size - 500)) this.notices.delete(key);
+  }
+
+  /** Notices for this caller since its last call, once. */
+  takeNotices(actor: Actor | undefined): Notice[] {
+    const key = this.keyOf(actor);
+    const queue = key ? this.notices.get(key) : undefined;
+    if (!key || !queue?.length) return [];
+    this.notices.delete(key);
+    return queue;
+  }
+
+  /** Remember a tab that went away, tell the sessions that used it, and record closes Waymark did not make itself. */
+  private bury(id: number, page: Page, reason: CloseReason): void {
+    const now = Date.now();
+    let url = '';
+    try { url = redactUrl(page.url()); } catch { /* no address */ }
+    const opener = this.openers.get(id);
+    const tomb: Tombstone = {
+      page: id, closedAt: new Date(now).toISOString(), closedBy: reason, lastUrl: url || undefined, lastTitle: this.titles.get(id),
+      openedBy: opener ? { agent: opener.agent, session: opener.session, window: opener.window } : undefined, shellId: this.shellIds.get(id)
+    };
+    this.tombstones.set(id, tomb);
+    for (const [other, old] of this.tombstones) if (now - Date.parse(old.closedAt) > TOMBSTONE_MS) this.tombstones.delete(other);
+    while (this.tombstones.size > TOMBSTONE_LIMIT) this.tombstones.delete(this.tombstones.keys().next().value!);
+    // A close through Waymark (tabs close) is already in the ledger as tabs.close with its caller.
+    if (reason.key === undefined) {
+      try { this.audit.record({ actor: reason.kind === 'user' ? LOCAL_UI_ACTOR : SYSTEM_ACTOR, pageId: id, action: 'tabs.closed', status: 'info', before: { url, title: tomb.lastTitle ?? '' }, detail: { by: reason.kind } }); } catch { /* bookkeeping only */ }
+    }
+    this.notify(id, { type: 'tab_closed', page: id, at: tomb.closedAt, by: reason.kind, ...(reason.agent ? { agent: reason.agent } : {}), lastUrl: tomb.lastUrl, title: tomb.lastTitle }, reason.key);
+  }
+
+  // ---------------------------------------------------------------- refs that no longer work
+
+  /** A page moved to another document: its refs are retired (and remembered, to say so if one is used again). */
+  private markNavigated(pageId: number, url: string): void {
+    const before = new Set([...this.seenRefs.get(pageId) ?? [], ...this.refs.get(pageId)?.keys() ?? []]);
+    this.navigations.set(pageId, { at: new Date().toISOString(), url: redactUrl(url), before });
+    this.seenRefs.set(pageId, new Set());
+    this.captureUrls.set(pageId, url);
+  }
+
+  private noteRefs(pageId: number, url: string, refs: Iterable<string>): void {
+    const previous = this.captureUrls.get(pageId);
+    if (previous !== undefined && withoutHash(previous) !== withoutHash(url)) this.markNavigated(pageId, url);
+    this.captureUrls.set(pageId, url);
+    const seen = this.seenRefs.get(pageId) ?? new Set<string>();
+    for (const ref of refs) seen.add(ref);
+    this.seenRefs.set(pageId, seen);
+  }
+
+  /** Why a ref does not work: the page navigated, the element went away, it belongs to another tab, or it never existed. */
+  private staleRef(pageId: number, ref: string, gone = false): WaymarkError {
+    const known = this.refs.get(pageId);
+    const navigation = this.navigations.get(pageId);
+    const elsewhere = [...this.refs].find(([id, map]) => id !== pageId && map.has(ref) && this.alive(id))?.[0];
+    let reason: 'navigated' | 'removed' | 'other-page' | 'no-snapshot' | 'unknown';
+    let why: string;
+    const extra: Record<string, unknown> = {};
+    if (gone) {
+      const now = this.pages.get(pageId)?.url() ?? '';
+      const then = this.captureUrls.get(pageId);
+      reason = then && now && withoutHash(then) !== withoutHash(now) ? 'navigated' : 'removed';
+      if (reason === 'navigated') extra.navigatedTo = redactUrl(now);
+      why = reason === 'navigated' ? `page ${pageId} has moved on to ${redactUrl(now)}, so the element is gone` : `that element is no longer on page ${pageId} (the page removed or re-rendered it)`;
+    } else if (navigation?.before.has(ref) && !known?.has(ref)) {
+      reason = 'navigated';
+      Object.assign(extra, { navigatedTo: navigation.url, at: navigation.at });
+      why = `page ${pageId} navigated to ${navigation.url} after that ref was handed out, and navigation retires refs`;
+    } else if (this.seenRefs.get(pageId)?.has(ref)) {
+      reason = 'removed';
+      why = `that element is no longer on page ${pageId}`;
+    } else if (elsewhere !== undefined) {
+      reason = 'other-page';
+      extra.otherPage = elsewhere;
+      why = `${ref} is a ref of page ${elsewhere}, not page ${pageId}; pass page ${elsewhere}`;
+    } else if (!known) {
+      reason = 'no-snapshot';
+      why = `page ${pageId} has not been snapshotted since it last loaded`;
+    } else {
+      reason = 'unknown';
+      why = `page ${pageId} has no element with that ref`;
+    }
+    return new WaymarkError('STALE_REF', `Stale or unknown ref ${ref}: ${why}; take a fresh snapshot`, { ref, page: pageId, reason, ...extra });
+  }
+
+  /** The element behind a ref, checked to still be there: a removed element fails at once instead of after the timeout. */
+  private async liveLocator(pageId: number, ref: string) {
+    const locator = this.locator(pageId, ref);
+    if (await locator.count() === 0) {
+      // A node moved in the page (detached and inserted again) keeps its ref; give it a moment.
+      const back = await locator.waitFor({ state: 'attached', timeout: 400 }).then(() => true, () => false);
+      if (!back) throw this.staleRef(pageId, ref, true);
+    }
+    return locator;
+  }
+
   /** Wait out the pacing model's reaction time; returns the ms waited. */
   private async pace(context: Omit<PacingContext, 'sinceObservedMs' | 'shownLines'> & { pageId: number }): Promise<number> {
     const { pageId, ...rest } = context;
@@ -382,7 +748,7 @@ export class BrowserRuntime {
 
   async launch(): Promise<void> {
     if (this.reconnecting) await this.reconnecting;
-    if (this.context && this.connectionFailed) throw new Error(`${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.context && this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
     if (this.context && this.driver?.reconnect && Date.now() - this.lastCall > (this.config.browser.connectionProbeAfterMs ?? 60000)) await this.probeConnection();
     this.lastCall = Date.now();
     if (this.context) return;
@@ -459,7 +825,7 @@ export class BrowserRuntime {
     this.audit.record({ action: 'browser.unresponsive', status: 'warning', detail: { quietMs: Date.now() - this.lastCall } });
     this.connectionLost(context);
     if (this.reconnecting) await this.reconnecting;
-    if (this.connectionFailed) throw new Error(`${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
   }
 
   /** Take the new connection's pages; a tab that existed before keeps its id, refs and opener. */
@@ -475,7 +841,7 @@ export class BrowserRuntime {
       if (id !== undefined) { this.register(page, id); kept.push(id); }
       else this.register(page);
     }
-    for (const id of previous) if (!kept.includes(id)) this.unregister(id);
+    for (const id of previous) if (!kept.includes(id)) this.unregister(id, { kind: 'reconnect' });
     this.watch(context);
     this.lostAt = undefined;
     if (this.config.browser.ambientMouse.enabled) this.ambient.start();
@@ -484,6 +850,7 @@ export class BrowserRuntime {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.stopShellEvents?.();
     this.ambient.stop();
     if (this.driver) await this.driver.close();
     else if (this.context) await this.context.close();
@@ -510,20 +877,24 @@ export class BrowserRuntime {
     return { imported: list.length, domains };
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageId?: number, url?: string): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string): Promise<unknown> {
     await this.launch();
-    if (action !== 'list' && this.paused) throw new Error('The user has paused automation in Waymark; wait for the user to resume before retrying.');
+    if (action !== 'list') this.assertNotPaused();
     if (action !== 'list') await this.ambient.yield();
     if (action === 'new') {
       const created = await this.newPage(url ?? 'about:blank');
       const actor = currentActor();
       if (actor) this.openers.set(created.id, actor);
+      this.rememberOpened(created.id, actor);
+      const key = this.keyOf(actor);
+      if (key) this.focus.set(key, created.id);
       this.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
       try { await this.tabOpenedHook?.(created.id, actor, this.page(created.id)); } catch { /* badge only */ }
       return { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
     }
     if (action === 'active') {
-      if (!pageId) throw new Error('page is required for tabs.active');
+      if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.active, e.g. {"action": "active", "page": 3}', { action: 'active', page: 3 });
+      const pageId = (await this.resolvePage(pageRef, 'write')).id;
       const page = this.page(pageId);
       await page.bringToFront();
       await this.pageActivator?.(page);
@@ -532,11 +903,15 @@ export class BrowserRuntime {
       return { pageId };
     }
     if (action === 'close') {
-      if (!pageId) throw new Error('page is required for tabs.close');
+      if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.close, e.g. {"action": "close", "page": 3}', { action: 'close', page: 3 });
+      const pageId = (await this.resolvePage(pageRef, 'write')).id;
       const closing = this.page(pageId);
       const before = await this.pageState(closing);
-      if (this.pageCloser) await this.pageCloser(closing);
-      else await closing.close();
+      this.noteClosing(pageId, this.closeReasonOf(currentActor()));
+      try {
+        if (this.pageCloser) await this.pageCloser(closing);
+        else await closing.close();
+      } catch (error) { this.pendingClose.delete(pageId); throw error; }
       this.unregister(pageId);
       this.audit.record({ pageId, action: 'tabs.close', before, status: 'success' });
       return { closed: pageId };
@@ -546,9 +921,18 @@ export class BrowserRuntime {
     return pages;
   }
 
-  async navigateAction(pageId: number, action: 'url' | 'back' | 'forward' | 'reload', url?: string): Promise<unknown> {
-    await this.launch();
-    this.assertAllowed(pageId);
+  async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: { newTab?: boolean } = {}): Promise<unknown> {
+    if (action === 'url' && !url) throw usage('url is required: navigate {"url": "https://example.com"}', { url: 'https://example.com' });
+    let target: ResolvedPage;
+    if (options.newTab) {
+      await this.launch();
+      this.assertNotPaused();
+      target = await this.openForCaller('navigate');
+      const key = this.keyOf(currentActor());
+      if (key) this.focus.set(key, target.id);
+      this.assertAllowed(target.id);
+    } else target = await this.enter(pageRef, action === 'url' ? 'navigate' : 'write', { url });
+    const pageId = target.id;
     this.agentPage = pageId;
     const page = this.page(pageId);
     const before = await this.pageState(page);
@@ -563,6 +947,7 @@ export class BrowserRuntime {
       else if (action === 'forward') await page.goForward({ waitUntil: 'domcontentloaded' });
       else await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(this.config.browser.settleMs);
+      this.markNavigated(pageId, page.url());
       this.refs.delete(pageId);
       this.fresh.delete(pageId);
       this.pinnedPages.delete(pageId);
@@ -570,7 +955,7 @@ export class BrowserRuntime {
       const after = await this.pageState(page);
       const event = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, after, durationMs: Date.now() - start, status: 'success' });
       await this.capturePage(page, event);
-      return { pageId, ...after, traceId: event.id, challenge: await this.settledHook(pageId) };
+      return { pageId, ...this.echo(target), ...after, traceId: event.id, challenge: await this.settledHook(pageId) };
     } catch (raw) {
       const error = this.unlessDisconnected(raw, epoch, pageId);
       const failed = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error) });
@@ -579,9 +964,9 @@ export class BrowserRuntime {
     } finally { this.release(pageId, shownLines); }
   }
 
-  async snapshot(pageId: number): Promise<SnapshotResult> {
-    await this.launch();
-    this.assertAllowed(pageId);
+  async snapshot(pageRef: PageRef | undefined, options: { mode?: 'full' | 'interactive'; depth?: number } = {}): Promise<SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string }> {
+    const target = await this.enter(pageRef, 'read');
+    const pageId = target.id;
     this.agentPage = pageId;
     const page = this.page(pageId);
     await this.claim(pageId);
@@ -592,7 +977,11 @@ export class BrowserRuntime {
       this.fresh.delete(pageId);
       // contentHash covers the ledger copy, so it cannot be used to confirm a guessed field value.
       this.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: shownLines, contentHash: contentHash(storedText) } });
-      return { ...saved, ...this.idleNotice(pageId) };
+      // mode and depth were accepted and silently ignored before: say so instead (the snapshot is always every visible control).
+      const ignored = [...(options.mode === 'full' ? ['mode "full"'] : []), ...(options.depth !== undefined ? ['depth'] : [])];
+      const echo = this.echo(target);
+      const note = [echo.note, ignored.length ? `${ignored.join(' and ')} ${ignored.length > 1 ? 'are' : 'is'} not supported: a snapshot always lists every visible interactive element and the h1-h3 headings. Use read for page text.` : undefined].filter(Boolean).join(' ');
+      return { ...saved, ...echo, ...(note ? { note } : {}), ...this.idleNotice(pageId) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -749,6 +1138,7 @@ export class BrowserRuntime {
     const id = randomUUID();
     const url = page.url();
     const title = await page.title();
+    this.titles.set(pageId, title);
     const refs = new Map<string, RefInfo>();
     const storedLines = new Map<string, string>();
     const header = [`Page: ${title}`, `URL: ${url}`, `Snapshot: ${id}`, '', ...data.headings, ''];
@@ -767,6 +1157,7 @@ export class BrowserRuntime {
       kept.push(start + item.stored);
     }
     this.refs.set(pageId, refs);
+    this.noteRefs(pageId, url, refs.keys());
     // The agent sees field values; the ledger copy of the snapshot keeps only filled/empty, like the ledger's fill entries.
     const persisted = this.audit.saveSnapshot({ id, pageId, url, title, text: kept.join('\n'), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
     this.snapshotHashes.set(id, persisted.hash);
@@ -812,11 +1203,11 @@ export class BrowserRuntime {
    * `nextOffset` is where the next part starts. `grep` keeps only matching lines, as "LINE: text" (line numbers count
    * from 1 in the full text), and offset/limit then apply to those lines.
    */
-  async read(pageId: number, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; url: string; title: string; text: string; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice }> {
+  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice }> {
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const match = options.grep ? grepMatcher(options.grep) : undefined;
-    await this.launch();
-    this.assertAllowed(pageId);
+    const target = await this.enter(pageRef, 'read');
+    const pageId = target.id;
     const page = this.page(pageId);
     await this.claim(pageId);
     let shownLines: number | undefined;
@@ -824,6 +1215,7 @@ export class BrowserRuntime {
       const expression = format === 'html' ? 'document.documentElement?.outerHTML ?? ""' : 'document.body?.innerText ?? ""';
       const text = await page.evaluate(expression) as string;
       const title = await page.title();
+      this.titles.set(pageId, title);
       let source = text;
       let matches: number | undefined;
       if (match) {
@@ -834,9 +1226,12 @@ export class BrowserRuntime {
       const end = offset + (limit ?? this.config.browser.readLimit);
       const clipped = source.slice(offset, end);
       const truncated = end < source.length;
-      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format, textLength: clipped.length, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
+      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
       shownLines = Math.ceil(clipped.length / 120);
-      return { pageId, url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...this.idleNotice(pageId) };
+      // Markdown is not implemented: say that the text is plain text instead of passing it off as markdown.
+      const echo = this.echo(target);
+      const markdown = format === 'markdown' ? { format: 'text' as const, note: [echo.note, 'markdown is not implemented yet; this is the plain visible text.'].filter(Boolean).join(' ') } : {};
+      return { pageId, ...echo, ...markdown, url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...this.idleNotice(pageId) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -846,10 +1241,10 @@ export class BrowserRuntime {
 
   private meter(): InputMeter | undefined { const meter = meters.getStore(); return meter ? { ...meter } : undefined; }
 
-  private async actMetered(input: ActInput): Promise<unknown> {
-    checkRefs(input);
-    await this.launch();
-    this.assertAllowed(input.page);
+  private async actMetered(raw: ActInput): Promise<unknown> {
+    checkRefs(raw);
+    const resolved = await this.enter(raw.page, 'write');
+    const input: ActOn = { ...raw, page: resolved.id };
     this.agentPage = input.page;
     const page = this.page(input.page);
     await this.claim(input.page);
@@ -896,12 +1291,12 @@ export class BrowserRuntime {
           await this.focusText(input.page, page, required(input.ref, 'ref'), false);
           await this.clipboard.invoke({ page, text: input.value ?? await this.clipboard.read() });
         } else if (input.kind === 'copy') {
-          const locator = this.locator(input.page, required(input.ref, 'ref'));
+          const locator = await this.liveLocator(input.page, required(input.ref, 'ref'));
           const text = await locator.inputValue().catch(async () => await locator.textContent() ?? '');
           await this.clipboard.write(text);
         } else if (input.kind === 'press') {
           const key = required(input.key, 'key');
-          if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw new Error(`press takes a key name such as Enter, Tab, ArrowDown or Control+A; to enter text use kind "type" or "fill"`);
+          if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or Control+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
           await page.keyboard.press(key);
         } else if (input.kind === 'scroll') {
           const amount = (input.amount ?? 3) * 160;
@@ -913,6 +1308,7 @@ export class BrowserRuntime {
         if (readyState === 'loading') await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
         await this.settle(page);
         const opened = await this.openedTabs(input, page, known);
+        if (opened.length) this.rememberOpened(opened[0].id, currentActor());
         const after = await this.pageState(page);
         if (input.kind === 'paste') { const meter = meters.getStore(); if (meter) meter.pastes++; }
         const event = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, after, durationMs: Date.now() - start, status: 'success', detail: { pacedMs, input: this.meter(), ...(opened.length ? { opened: opened.map(tab => tab.id) } : {}) } });
@@ -929,7 +1325,7 @@ export class BrowserRuntime {
           opened,
           note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}; changes describe page ${input.page}. To continue in the new tab, use page ${opened[0].id}.`
         } : {};
-        return { ok: true, traceId: event.id, before, after, changes, ...report, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
+        return { ok: true, ...this.echo(resolved), traceId: event.id, before, after, changes, ...report, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
       } catch (raw) {
         const error = this.unlessDisconnected(raw, epoch, input.page);
         const failed = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: { pacedMs, input: this.meter() } });
@@ -944,14 +1340,14 @@ export class BrowserRuntime {
   /** A step that failed because the connection dropped under it: say so, and that it was not repeated. */
   private unlessDisconnected(error: unknown, epoch: number, pageId: number): unknown {
     if (this.disconnects === epoch) return error;
-    return new Error(`${CONNECTION_LOST}. Waymark reconnected but did not repeat the step, which may or may not have taken effect: take a snapshot of page ${pageId} before doing it again.`);
+    return new WaymarkError('CONNECTION_LOST', `${CONNECTION_LOST}. Waymark reconnected but did not repeat the step, which may or may not have taken effect: take a snapshot of page ${pageId} before doing it again.`, { page: pageId, mayHaveTakenEffect: true });
   }
 
   /**
    * Tabs that appeared while a step ran: each is reported with its id, address and title, attributed to the acting
    * agent (tabs list shows it as openedBy) and recorded in the ledger as tabs.new on that page, like tabs it opens itself.
    */
-  private async openedTabs(input: ActInput, source: Page, known: Set<number>): Promise<Array<{ id: number; url: string; title: string }>> {
+  private async openedTabs(input: ActOn, source: Page, known: Set<number>): Promise<Array<{ id: number; url: string; title: string }>> {
     const unclaimed = () => [...this.pages].filter(([id, page]) => !known.has(id) && !this.reportedTabs.has(id) && !page.isClosed());
     if (!unclaimed().length) return [];
     // A tab another call is creating right now registers before it is claimed: let that finish first.
@@ -970,7 +1366,9 @@ export class BrowserRuntime {
       // The page filter can drop a window once it has an address (Waymark's own windows): those are not agent tabs.
       if (page.isClosed() || this.pages.get(id) !== page) return undefined;
       if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport).catch(() => undefined);
-      return { id, page, url: page.url(), title: await page.title().catch(() => '') };
+      const title = await page.title().catch(() => '');
+      this.titles.set(id, title);
+      return { id, page, url: page.url(), title };
     }));
     const opened: Array<{ id: number; url: string; title: string }> = [];
     for (const tab of found) {
@@ -1015,7 +1413,7 @@ export class BrowserRuntime {
   }
 
   private async pointOf(pageId: number, ref: string): Promise<{ x: number; y: number }> {
-    const locator = this.locator(pageId, ref);
+    const locator = await this.liveLocator(pageId, ref);
     await locator.scrollIntoViewIfNeeded({ timeout: this.timeout() }).catch(() => undefined);
     const box = await locator.boundingBox({ timeout: this.timeout() });
     if (!box) throw new Error(`Target ${ref} is not visible; take a snapshot to see what is on screen`);
@@ -1023,7 +1421,7 @@ export class BrowserRuntime {
   }
 
   private async kindOf(pageId: number, ref: string): Promise<{ tag: string; type: string; role: string; checked: boolean }> {
-    return await this.locator(pageId, ref).evaluate(el => ({
+    return await (await this.liveLocator(pageId, ref)).evaluate(el => ({
       tag: el.tagName, type: (el as HTMLInputElement).type ?? '', role: el.getAttribute('role') ?? '', checked: Boolean((el as HTMLInputElement).checked)
     }), undefined, { timeout: this.timeout() });
   }
@@ -1089,8 +1487,9 @@ export class BrowserRuntime {
   pageCount(): number { return [...this.pages.values()].filter(page => !page.isClosed()).length; }
 
   private assertAllowed(pageId: number): void {
-    if (this.paused) throw new Error('The user has paused automation in Waymark; wait for the user to resume before retrying.');
-    this.guard(pageId);
+    this.assertNotPaused();
+    try { this.guard(pageId); }
+    catch (error) { throw error instanceof WaymarkError ? error : new WaymarkError('HUMAN_TAKEOVER', message(error), { page: pageId }); }
   }
 
   getAmbientMouseState(): { enabled: boolean; moving: boolean } { return this.ambient.state(); }
@@ -1186,13 +1585,23 @@ export class BrowserRuntime {
       const gone = () => { if (this.pages.get(id) === page && !this.lostAt && !this.reconnecting) this.unregister(id); };
       if (this.driver?.reconnect) setImmediate(gone); else gone();
     });
-    if (this.driver?.reconnect) void this.targetIdOf(page).then(target => { if (target && this.pages.get(id) === page) this.pageTargets.set(id, target); });
+    page.on('crash', () => { if (this.pages.get(id) === page) this.pageCrashed(id); });
+    // The DevTools target id survives a reconnect, and maps the tab to the desktop shell's own tab (close reasons).
+    if (this.driver?.reconnect || hasShellTargets()) void this.targetIdOf(page).then(target => {
+      if (!target || this.pages.get(id) !== page) return;
+      if (this.driver?.reconnect) this.pageTargets.set(id, target);
+      const shellId = shellIdForTarget(target);
+      if (shellId !== undefined) this.shellIds.set(id, shellId);
+    });
     // A window registered before its first load (blank URL) is checked again once it has one.
-    if (!page.url() || page.url() === 'about:blank') page.once('framenavigated', () => { if (!this.pageFilter(page)) this.unregister(id); });
+    if (!page.url() || page.url() === 'about:blank') page.once('framenavigated', () => { if (!this.pageFilter(page)) this.unregister(id, null); });
     return id;
   }
 
-  private unregister(id: number): void {
+  /** Forget a tab. `reason` says why it closed when nothing more specific was noted; null: not a tab (Waymark's own window). */
+  private unregister(id: number, reason?: CloseReason | null): void {
+    const page = this.pages.get(id);
+    if (page && reason !== null) this.bury(id, page, this.pendingClose.get(id) ?? reason ?? { kind: 'unknown' });
     const order = [...this.pages.keys()];
     const index = order.indexOf(id);
     this.pages.delete(id);
@@ -1205,12 +1614,19 @@ export class BrowserRuntime {
     this.openers.delete(id);
     this.reportedTabs.delete(id);
     this.pageTargets.delete(id);
+    this.pendingClose.delete(id);
+    this.crashed.delete(id);
+    this.titles.delete(id);
+    this.shellIds.delete(id);
+    this.seenRefs.delete(id);
+    this.navigations.delete(id);
+    this.captureUrls.delete(id);
     if (this.activePage === id) this.activePage = order[index + 1] ?? order[index - 1] ?? 0;
   }
 
   private page(id: number): Page {
     const page = this.pages.get(id);
-    if (!page || page.isClosed()) throw new Error(`Unknown or closed page: ${id}`);
+    if (!page || page.isClosed()) throw this.missingPage(id);
     return page;
   }
 
@@ -1219,26 +1635,28 @@ export class BrowserRuntime {
     for (const [id, page] of this.pages) {
       if (page.isClosed()) continue;
       const opener = this.openers.get(id);
-      result.push({ id, url: page.url(), title: await page.title(), active: id === this.activePage, ...(opener ? { openedBy: { agent: opener.agent, session: opener.session, window: opener.window } } : {}) });
+      const title = await page.title();
+      this.titles.set(id, title);
+      result.push({ id, url: page.url(), title, active: id === this.activePage, ...(opener ? { openedBy: { agent: opener.agent, session: opener.session, window: opener.window } } : {}) });
     }
     return result;
   }
 
   private locator(pageId: number, ref: string) {
     const info = this.refs.get(pageId)?.get(ref);
-    if (!info) throw new Error(`Stale or unknown ref ${ref}; take a fresh snapshot`);
+    if (!info) throw this.staleRef(pageId, ref);
     return this.page(pageId).locator(`[data-agent-ref="${ref}"]`);
   }
 
-  private basisFor(input: ActInput): { snapshotId: string; hash?: string } | undefined {
+  private basisFor(input: ActOn): { snapshotId: string; hash?: string } | undefined {
     const ref = input.ref ?? input.fields?.[0]?.ref;
     if (!ref) return undefined;
     const info = this.refs.get(input.page)?.get(ref);
-    if (!info) throw new Error(`Stale or unknown ref ${ref}; take a fresh snapshot`);
+    if (!info) throw this.staleRef(input.page, ref);
     return { snapshotId: info.snapshotId, hash: this.snapshotHashes.get(info.snapshotId) };
   }
 
-  private actionCapabilities(input: ActInput): Array<{ id: string; version: string }> {
+  private actionCapabilities(input: ActOn): Array<{ id: string; version: string }> {
     if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select') return [this.actor.manifest];
     if (input.kind === 'fill' || input.kind === 'type') return [this.actor.manifest, this.keyboardFor(this.page(input.page)).manifest];
     if (input.kind === 'paste' || input.kind === 'copy') return [this.clipboard.manifest];
@@ -1252,7 +1670,12 @@ export class BrowserRuntime {
     return { ref: input.ref, key: input.key, direction: input.direction, amount: input.amount };
   }
 
-  private async pageState(page: Page): Promise<{ url: string; title: string }> { return { url: page.url(), title: await page.title() }; }
+  private async pageState(page: Page): Promise<{ url: string; title: string }> {
+    const title = await page.title();
+    const id = this.ids.get(page);
+    if (id) this.titles.set(id, title);
+    return { url: page.url(), title };
+  }
 
   private resolveExecutable(): string | undefined {
     if (this.config.browser.executablePath !== 'auto') return fromRoot(this.config.browser.executablePath);
@@ -1271,6 +1694,9 @@ export class BrowserRuntime {
     return found;
   }
 }
+
+/** An address without its #fragment: moving to an anchor keeps the document (and its refs). */
+function withoutHash(url: string): string { const at = url.indexOf('#'); return at < 0 ? url : url.slice(0, at); }
 
 function safeAddress(address: string, base: string): string { try { return new URL(address, base).href; } catch { return address.slice(0, 200); } }
 
@@ -1309,13 +1735,13 @@ export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): voi
   const valid = /^e[0-9]+$/;
   const bad = (ref: string) => {
     const pair = /^(e[0-9]+)=/.exec(ref);
-    return new Error(pair
+    return usage(pair
       ? `Invalid ref "${ref}": it looks like REF=VALUE. Pass fields as [{"ref": "${pair[1]}", "value": "..."}] (CLI: waymark fill PAGE ${pair[1]}=VALUE).`
       : `Invalid ref "${ref}": refs look like e12 and come from the page's snapshot.`);
   };
   if (input.ref !== undefined && !valid.test(input.ref)) throw bad(input.ref);
   if (input.kind === 'fill') {
-    if (!input.fields?.length) throw new Error('fill needs fields: [{"ref": "e12", "value": "..."}] (CLI: waymark fill PAGE e12=VALUE ...).');
+    if (!input.fields?.length) throw usage('fill needs fields: [{"ref": "e12", "value": "..."}] or {"e12": "..."} (CLI: waymark fill PAGE e12=VALUE ...).', { kind: 'fill', fields: { e12: '...' } });
     for (const field of input.fields) if (!valid.test(field.ref)) throw bad(field.ref);
   }
 }
@@ -1333,14 +1759,14 @@ export function grepMatcher(pattern: string): (line: string) => boolean {
   const literal = /^\/(.+)\/([a-z]*)$/.exec(pattern);
   if (literal) {
     let regex: RegExp;
-    try { regex = new RegExp(literal[1], literal[2].replace(/[gy]/g, '')); } catch (error) { throw new Error(`Invalid grep pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
+    try { regex = new RegExp(literal[1], literal[2].replace(/[gy]/g, '')); } catch (error) { throw usage(`Invalid grep pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
     return line => regex.test(line);
   }
   const needle = pattern.toLowerCase();
   return line => line.toLowerCase().includes(needle);
 }
 
-function required(value: string | undefined, name: string): string { if (!value) throw new Error(`${name} is required`); return value; }
+function required(value: string | undefined, name: string): string { if (!value) throw usage(`${name} is required`); return value; }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 /** Hash of what the page showed, without the per-capture snapshot id, so identical page states compare equal. */
 function contentHash(text: string): string { return createHash('sha256').update(text.replace(/^Snapshot: .*$/m, '')).digest('hex').slice(0, 16); }

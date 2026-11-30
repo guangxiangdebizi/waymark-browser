@@ -37,7 +37,32 @@ DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class WaymarkError(RuntimeError):
-    """Raised for connection problems and tool errors reported by the app."""
+    """Raised for connection problems and tool errors reported by the app.
+
+    ``code`` is the app's error code (PAGE_CLOSED, STALE_REF, ...) when it gave one, and ``data`` the rest of the
+    error object (a hint, the tabs to use instead, an example of the right call).
+    """
+
+    def __init__(self, message: str, code: str | None = None, data: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.data = data or {}
+
+
+# Process exit code for each error code; src/errors.ts has the same table (a test keeps the two in step).
+EXIT_CODES = {
+    "USAGE": 2, "PAGE_REQUIRED": 2, "AMBIGUOUS_PAGE": 2, "PAGE_SCRIPTS_OFF": 2,
+    "PAUSED": 4, "HUMAN_TAKEOVER": 4,
+    "PAGE_CLOSED": 5, "PAGE_UNKNOWN": 5,
+    "STALE_REF": 6,
+    "CONNECTION_LOST": 7,
+    "TIMEOUT": 1,
+}
+
+
+def exit_code(code: str | None) -> int:
+    """1 for a failure without a known code; 3 is kept for expectations a step did not meet."""
+    return EXIT_CODES.get(code or "", 1)
 
 
 class NotRunningError(WaymarkError):
@@ -81,8 +106,9 @@ def unwrap(result: dict) -> Any:
     except json.JSONDecodeError:
         value = body
     if result.get("isError"):
-        message = value.get("error") if isinstance(value, dict) else value
-        raise WaymarkError(str(message))
+        if isinstance(value, dict):
+            raise WaymarkError(str(value.get("error")), code=value.get("code"), data=value)
+        raise WaymarkError(str(value))
     return value
 
 

@@ -13,7 +13,9 @@ from .client import Client, NotRunningError, WaymarkError
 
 def serve(client: Client, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout, on_down: Callable[[], bool] | None = None) -> int:
     def emit(message: dict) -> None:
-        stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        # ASCII-only JSON (\uXXXX escapes) is valid in any console code page, and costs a model nothing: the client
+        # decodes the JSON before the text reaches it.
+        stdout.write(json.dumps(message, ensure_ascii=True) + "\n")
         stdout.flush()
 
     for line in stdin:

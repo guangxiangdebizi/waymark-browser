@@ -85,7 +85,7 @@ waymark session s:refund-batch-7     # every step, with errors
 waymark stats --days 7               # ddddocr runs, pointer paths, tokens, suggestions
 ```
 
-All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. Every command has examples in `waymark COMMAND --help`. Calls to a Waymark on this machine (127.0.0.1, localhost) never go through a system or `HTTP_PROXY` proxy. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly.
+All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. Every command has examples in `waymark COMMAND --help`. Calls to a Waymark on this machine (127.0.0.1, localhost) never go through a system or `HTTP_PROXY` proxy. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly; the arguments can also be `key=value` (typed by the tool's schema), `key:=json`, `key==text`, `@FILE`, `--args-file FILE` or `-` (stdin), which needs no quoting in PowerShell. PAGE can be left out of page commands (the tab this session used last). `--ascii` (or `WAYMARK_ASCII=1`) prints ASCII-only JSON for consoles that are not UTF-8. Exit codes: 2 bad arguments or no tab, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 other failures.
 
 | Command | What it does |
 |---|---|

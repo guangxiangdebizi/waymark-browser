@@ -2,22 +2,229 @@
 from __future__ import annotations
 
 import argparse
+import codecs
+import os
 import re
 import json
 import subprocess
 import sys
 from datetime import datetime
-from typing import Any
+from itertools import zip_longest
+from typing import Any, Callable, Optional
 
 from . import __version__, app, bridge, identity
-from .client import Client, WaymarkError
+from .client import Client, WaymarkError, exit_code
+
+# --ascii (or WAYMARK_ASCII=1, or an output stream that cannot hold Unicode): JSON with \uXXXX escapes, text with
+# backslash escapes. Both decode back to the original in any code page.
+OUTPUT = {"ascii": False}
+
+
+def setup_streams(env: Optional[dict] = None) -> None:
+    """Run first, before argument parsing can print anything.
+
+    UTF-8 by default (Windows consoles and pipes otherwise use the ANSI code page, e.g. GBK, and an emoji or a
+    private-use character in a page title raised UnicodeEncodeError). An explicit PYTHONIOENCODING is respected: only
+    its error handler is made safe, so characters it cannot hold are escaped instead of failing.
+    """
+    env = os.environ if env is None else env
+    explicit = env.get("PYTHONIOENCODING", "")
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            if not explicit:
+                stream.reconfigure(encoding="utf-8", errors="replace" if name == "stdin" else "backslashreplace")
+            elif ":" not in explicit and name != "stdin":
+                stream.reconfigure(errors="backslashreplace")
+        except (LookupError, ValueError, OSError):
+            pass
+
+
+def unicode_stream(stream: Any) -> bool:
+    encoding = getattr(stream, "encoding", None)
+    if not encoding:
+        return True  # in-memory streams (tests) hold any text
+    try:
+        return codecs.lookup(encoding).name.startswith("utf")
+    except LookupError:
+        return False
+
+
+def wants_ascii(args: argparse.Namespace, env: Optional[dict] = None) -> bool:
+    env = os.environ if env is None else env
+    return bool(getattr(args, "ascii", False)) or env.get("WAYMARK_ASCII", "").lower() in ("1", "true", "yes") or not unicode_stream(sys.stdout)
 
 
 def emit(value: Any, as_json: bool) -> None:
     if as_json or not isinstance(value, str):
-        print(json.dumps(value, ensure_ascii=False, indent=2))
+        print(json.dumps(value, ensure_ascii=OUTPUT["ascii"], indent=2))
     else:
-        print(value)
+        print(value.encode("ascii", "backslashreplace").decode("ascii") if OUTPUT["ascii"] else value)
+
+
+def read_text(path: str) -> str:
+    """A file's text (- is stdin). UTF-8, UTF-8 with BOM and UTF-16 with BOM (what Windows PowerShell 5's > and
+    Out-File write) are all understood."""
+    data = sys.stdin.buffer.read() if path == "-" and hasattr(sys.stdin, "buffer") else None
+    if data is None:
+        if path == "-":
+            return sys.stdin.read()
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except OSError as error:
+            raise SystemExit(f"cannot read {path}: {error.strerror or error}")
+    if data.startswith(codecs.BOM_UTF16_LE) or data.startswith(codecs.BOM_UTF16_BE):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
+# ----- arguments for `waymark call`: JSON, @FILE, - (stdin), key=value, key:=json, key==text
+
+PAIR = re.compile(r"^([A-Za-z_]\w*(?:\.\w+)*)(:=|==|=)(.*)$", re.S)
+
+
+def schema_types(prop: Any) -> set:
+    """JSON Schema types a property allows (type, or the branches of anyOf / oneOf)."""
+    found: set = set()
+    if not isinstance(prop, dict):
+        return found
+    kind = prop.get("type")
+    if isinstance(kind, str):
+        found.add(kind)
+    elif isinstance(kind, list):
+        found.update(kind)
+    for key in ("anyOf", "oneOf", "allOf"):
+        for branch in prop.get(key) or []:
+            found |= schema_types(branch)
+    return found
+
+
+def coerce(raw: str, prop: Any) -> Any:
+    """key=value takes the type the tool's schema gives the key: page=2 is a number, mine=true a boolean, grep=2026
+    stays text (grep is a string). Keys the schema does not describe stay text."""
+    types = schema_types(prop)
+    if not types:
+        return raw
+    if types & {"integer", "number"}:
+        if re.fullmatch(r"-?\d+", raw):
+            return int(raw)
+        if "number" in types and re.fullmatch(r"-?\d+\.\d*|-?\.\d+", raw):
+            return float(raw)
+    if "boolean" in types and raw.lower() in ("true", "false"):
+        return raw.lower() == "true"
+    if types & {"array", "object"} and "string" not in types:
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+    return raw
+
+
+def parse_call_args(tokens: list, tool: Optional[str] = None, tools: Optional[Callable[[], list]] = None) -> dict:
+    """The arguments of `waymark call TOOL ...` in any of the forms that survive a shell:
+
+    - one JSON object as before, '{"page": 2}'; or @args.json (a file); or - (read the JSON from stdin)
+    - key=value (typed by the tool's schema), key:=json (a raw JSON value), key==text (always text);
+      a dotted key nests: fields.e4=Tom gives {"fields": {"e4": "Tom"}}
+    The forms combine: @base.json page=3 overrides page.
+    """
+    result: dict = {}
+    rest = list(tokens)
+    if rest and (rest[0] == "-" or rest[0].startswith("@") or rest[0].lstrip().startswith("{")):
+        first = rest.pop(0)
+        source = "stdin" if first == "-" else first[1:] if first.startswith("@") else "the argument"
+        text = read_text("-") if first == "-" else read_text(first[1:]) if first.startswith("@") else first
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise SystemExit(f"Arguments must be JSON ({source}): {error}. PowerShell drops the inner quotes of '{{\"page\": 2}}': write the JSON to a file and pass @file.json, or use key=value (page=2).")
+        if not isinstance(data, dict):
+            raise SystemExit(f"Arguments must be a JSON object such as {{\"page\": 2}} ({source})")
+        result.update(data)
+    pairs = []
+    for token in rest:
+        match = PAIR.match(token)
+        if not match:
+            raise SystemExit(f"call: {token!r} is not key=value. Arguments are JSON, @FILE, - (stdin), or key=value / key:=json / key==text, e.g. waymark call wait page=2 ms=6000")
+        pairs.append(match.groups())
+    props: dict = {}
+    if tools and any(sep == "=" for _, sep, _ in pairs):
+        found = next((item for item in tools() if item.get("name") == tool), None)
+        props = ((found or {}).get("inputSchema") or {}).get("properties") or {}
+    for key, sep, raw in pairs:
+        if sep == ":=":
+            try:
+                value = json.loads(raw)
+            except json.JSONDecodeError as error:
+                raise SystemExit(f"call: {key}:= needs a JSON value ({error}), e.g. fields:='{{\"e4\": \"Tom\"}}'")
+        elif sep == "==":
+            value = raw
+        else:
+            value = coerce(raw, props.get(key) if "." not in key else None)
+        target = result
+        *parents, last = key.split(".")
+        for part in parents:
+            target = target.setdefault(part, {})
+            if not isinstance(target, dict):
+                raise SystemExit(f"call: {key} nests inside {part}, which is not an object")
+        target[last] = value
+    return result
+
+
+# ----- PAGE is optional: left out, the app uses the tab this agent session worked in last.
+
+PAGE_WORDS = ("current", "opened", "active")
+
+
+def page_arg(text: str) -> Any:
+    """argparse type for PAGE: a tab id becomes a number; anything else is kept as given (see fix_positionals)."""
+    return int(text) if text.isdigit() else text
+
+
+def is_page(value: Any) -> bool:
+    if isinstance(value, int):
+        return True
+    text = str(value)
+    return text.isdigit() or text.lower() in PAGE_WORDS or (text.lower().startswith("url:") and len(text) > 4)
+
+
+# The positionals after PAGE, per command. `waymark click e12` puts e12 in PAGE first; it is moved along here.
+AFTER_PAGE = {"click": ["ref"], "hover": ["ref"], "goto": ["target"], "select": ["ref", "option"], "type": ["text"],
+              "paste": ["ref", "text"], "press": ["key"], "scroll": ["direction"], "eval": ["expression"],
+              "download": ["target"], "fill": ["pairs"]}
+
+
+def fix_positionals(args: argparse.Namespace) -> None:
+    names = AFTER_PAGE.get(args.command)
+    page = getattr(args, "page", None)
+    if page is None or is_page(page):
+        return
+    if names is None:
+        raise SystemExit(f"{args.command}: {page!r} is not a PAGE. PAGE is a tab id (e.g. 3), current, opened, active or url:<part of the address>; leave it out to use your current tab.")
+    values = [page]
+    for name in names:
+        value = getattr(args, name, None)
+        if isinstance(value, list):
+            values.extend(value)
+        elif value is not None:
+            values.append(value)
+    args.page = None
+    if names == ["pairs"]:
+        args.pairs = values
+        return
+    if len(values) > len(names):
+        raise SystemExit(f"{args.command}: {page!r} is not a PAGE (a tab id such as 3, current, opened, active or url:...)")
+    for name, value in zip_longest(names, values):
+        setattr(args, name, value)
+
+
+def with_page(args: argparse.Namespace, arguments: dict) -> dict:
+    """Tool arguments with page first when one was given; without it the app picks the session's current tab."""
+    page = getattr(args, "page", None)
+    return {"page": page, **arguments} if page is not None else dict(arguments)
 
 
 def fmt_time(ts: str) -> str:
@@ -118,7 +325,7 @@ def show_read(page: dict, args: argparse.Namespace) -> str:
     if page.get("matches") is not None and not text:
         return f"No lines match {args.grep!r}."
     if page.get("truncated"):
-        hint = f"waymark read {args.page} --offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
+        hint = f"waymark read {str(args.page) + ' ' if args.page is not None else ''}--offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
         text += f"\n[truncated: {page.get('nextOffset')} of {page.get('sourceLength') if not args.grep else 'the matching'} characters shown so far; continue with `{hint}`]"
     if page.get("idle"):
         text += f"\n[note: idle behaviour left this page at {page['idle'].get('url')} ({page['idle'].get('restored')})]"
@@ -298,13 +505,16 @@ def build_parser() -> argparse.ArgumentParser:
                                          "waymark fill 3 e4=Tom e5=tom@example.com",
                                          "waymark click 3 e7",
                                          "waymark read 3 --grep price             # only the lines that mention price",
+                                         "waymark read --grep price               # PAGE left out: the tab you used last",
                                          "waymark tabs --mine                     # the tabs you opened",
+                                         "waymark call wait page=3 ms=2000        # any tool; key=value works in PowerShell too",
                                          "Run `waymark COMMAND --help` for each command's own examples."))
     parser.add_argument("--url", help="Waymark base URL (default $WAYMARK_URL or http://127.0.0.1:9510)")
     parser.add_argument("--json", action="store_true", help="print raw JSON")
     parser.add_argument("--agent", help="who is driving (default $WAYMARK_AGENT, else detected from the agent's environment, else 'human' in a terminal)")
     parser.add_argument("--session", help="session id to group commands under (default $WAYMARK_SESSION or the agent's own session id)")
     parser.add_argument("--window", help="label for your window or worker, e.g. 'codex #2' (default $WAYMARK_WINDOW)")
+    parser.add_argument("--ascii", action="store_true", help="ASCII-only output: JSON with \\uXXXX escapes (also $WAYMARK_ASCII=1; automatic when the console cannot show Unicode)")
     parser.add_argument("--version", action="version", version=f"waymark-browser {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     # Accept --json/--url after the subcommand too (`waymark audit --json`); SUPPRESS keeps the global value otherwise.
@@ -314,6 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--agent", default=argparse.SUPPRESS, help="who is driving: claude-code, codex, workbuddy, human... (default $WAYMARK_AGENT or auto-detected)")
     common.add_argument("--session", default=argparse.SUPPRESS, help="your session id, kept across commands (default $WAYMARK_SESSION or the agent's own)")
     common.add_argument("--window", default=argparse.SUPPRESS, help="label of your window or worker (default $WAYMARK_WINDOW)")
+    common.add_argument("--ascii", action="store_true", default=argparse.SUPPRESS, help="ASCII-only output (JSON escapes)")
     original_add_parser = sub.add_parser
     sub.add_parser = lambda *a, **k: original_add_parser(*a, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter, **k)  # type: ignore[method-assign]
 
@@ -339,64 +550,69 @@ def build_parser() -> argparse.ArgumentParser:
         "waymark tabs --mine          # only tabs you (this agent and session) opened",
         "waymark tabs close 5         # same as: waymark close 5"))
     p.add_argument("action", nargs="?", default="list", choices=["list", "close", "activate"])
-    p.add_argument("page", nargs="?", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("--mine", action="store_true", help="only the tabs this agent and session opened")
     p = sub.add_parser("open", help="open a URL in a new tab")
     p.add_argument("target", metavar="url")
-    p = sub.add_parser("goto", help="navigate a tab")
-    p.add_argument("page", type=int)
+    p = sub.add_parser("goto", help="navigate a tab (PAGE left out: your current tab, or a new one)")
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("target", metavar="url")
     for name in ("back", "forward", "reload", "close"):
         p = sub.add_parser(name, help=f"{name} a tab" + (" (same as: tabs close PAGE)" if name == "close" else ""))
-        p.add_argument("page", type=int)
+        p.add_argument("page", nargs=None if name == "close" else "?", type=page_arg)
     p = sub.add_parser("snapshot", help="list interactive elements with refs")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p = sub.add_parser("read", help="read page text (or rendered HTML), in parts or filtered", epilog=examples(
         "waymark read 3                          # from the start, up to the read limit",
         "waymark read 3 --offset 30000           # the next part (a truncated read prints the offset to use)",
         "waymark read 3 --grep 'refund'          # matching lines only, as LINE: text",
-        "waymark read 3 --grep '/total:\\s*\\d+/'  # a regular expression"))
-    p.add_argument("page", type=int)
+        "waymark read 3 --grep '/total:\\s*\\d+/'  # a regular expression",
+        "waymark read --grep refund              # PAGE left out: the tab you used last"))
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("--html", action="store_true")
     p.add_argument("--limit", type=int, help="characters to return")
     p.add_argument("--offset", type=int, help="start this many characters in")
     p.add_argument("--grep", metavar="PATTERN", help="only lines containing PATTERN (case-insensitive), or /regex/flags")
     p = sub.add_parser("click", help="click an element ref from the last snapshot")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
     p = sub.add_parser("hover", help="hover an element ref")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
     p = sub.add_parser("fill", help="fill inputs: REF=VALUE ... (or REF VALUE ...)", epilog=examples(
         "waymark fill 3 e4=Tom e5=tom@example.com",
         "waymark fill 3 e4 Tom e5 tom@example.com      # the older pair form still works",
         "waymark fill 3 'e9=a=b'                       # only the first = splits: the value is a=b",
+        "waymark fill e4=Tom                            # PAGE left out: the tab you used last",
         "Refs come from `waymark snapshot PAGE`; selects take the option label, checkboxes true/false."))
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("pairs", nargs="+", metavar="REF=VALUE")
     p = sub.add_parser("select", help="choose an option by its label in a select or combobox")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
     p.add_argument("option")
     p = sub.add_parser("type", help="type text with the keyboard provider, into REF or at the caret of the focused field (fails if none has focus)", epilog=examples(
         "waymark type 3 'hello world' --ref e4   # click e4, then type",
-        "waymark type 3 ' and more'              # at the caret of the field that has focus"))
-    p.add_argument("page", type=int)
-    p.add_argument("text")
+        "waymark type 3 ' and more'              # at the caret of the field that has focus",
+        "waymark type --ref e4 --text-file msg.txt  # long text, quotes or several lines: from a file (- for stdin)"))
+    p.add_argument("page", nargs="?", type=page_arg)
+    p.add_argument("text", nargs="?")
     p.add_argument("--ref")
+    p.add_argument("--text-file", metavar="PATH", help="read the text from this file (- for stdin) instead of the argument")
     p = sub.add_parser("paste", help="paste text into an element through the clipboard provider")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
-    p.add_argument("text")
+    p.add_argument("text", nargs="?")
+    p.add_argument("--text-file", metavar="PATH", help="read the text from this file (- for stdin)")
     p = sub.add_parser("press", help="press a key, e.g. Enter or Control+A")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("key")
     p = sub.add_parser("scroll", help="scroll the page")
-    p.add_argument("page", type=int)
-    p.add_argument("direction", nargs="?", default="down", choices=["up", "down", "left", "right"])
+    p.add_argument("page", nargs="?", type=page_arg)
+    p.add_argument("direction", nargs="?", help="up, down (default), left or right")
     p.add_argument("--amount", type=float, default=3)
     p = sub.add_parser("wait", help="wait for text, a CSS selector or a number of milliseconds")
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--text")
     group.add_argument("--selector")
@@ -413,14 +629,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", nargs="?", default="list", choices=["list", "status", "ai_failed", "ai_resolved", "human_start", "cancel"])
     p.add_argument("id", nargs="?")
     p = sub.add_parser("activate", help="bring a tab to the front")
-    p.add_argument("page", type=int)
+    p.add_argument("page", type=page_arg)
     p = sub.add_parser("screenshot", help="save a screenshot of a tab (PNG)", epilog=examples(
         "waymark screenshot 3                           # kept in Waymark's trace folder (on the app's machine); prints its path",
         "waymark screenshot 3 --out shot.png            # written here, also when the app runs on another machine",
         "waymark screenshot 3 --jpeg --max-width 1200 --out shot.jpg",
         "waymark screenshot 3 --out - > shot.png        # raw image bytes on stdout",
         "waymark screenshot 3 --base64                  # base64 text on stdout, for pipes that are not binary-safe"))
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("-o", "--out", "--output", dest="output", help="write the image to this file here, or - for raw bytes on stdout")
     p.add_argument("--base64", action="store_true", help="print the image as base64 on stdout")
     p.add_argument("--max-width", type=int, help="at most this many pixels wide (captured smaller, e.g. 1200)")
@@ -432,7 +648,7 @@ def build_parser() -> argparse.ArgumentParser:
         "waymark download 3 /files/data.csv --out - > data.csv          # relative to the tab's page; raw bytes on stdout",
         "Limits: 50 MB and 60 s unless set lower (--max-bytes, --timeout) or changed by the owner (downloads in the settings file).",
         "Waymark never opens downloaded files. Unless the owner configured a scanner, files are not scanned for malware."))
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("target", metavar="URL|REF")
     p.add_argument("-o", "--out", dest="output", help="also write the file here: a file name, a folder, or - for stdout")
     p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
@@ -451,7 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
         "waymark eval 3 '(() => [...document.links].map(a => a.href))()'",
         "waymark eval 3 --file script.js             # or --file - to read stdin",
         'Off by default: the owner sets "browser": {"allowPageScripts": true} in the settings file (docs/page-scripts.md).'))
-    p.add_argument("page", type=int)
+    p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("expression", nargs="?")
     p.add_argument("--file", help="read the expression from this file (- for stdin)")
     p.add_argument("--timeout", type=int, default=10000, help="milliseconds (max 30000)")
@@ -491,9 +707,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from-cdp", metavar="URL", help="import straight from another Chromium's DevTools endpoint, e.g. http://127.0.0.1:9222")
     p.add_argument("--domain", action="append", help="only cookies for this domain and its subdomains (repeatable)")
     sub.add_parser("tools", help="list MCP tools exposed by the app")
-    p = sub.add_parser("call", help="call any MCP tool with JSON arguments")
+    p = sub.add_parser("call", help="call any MCP tool: JSON, @FILE, - (stdin) or key=value arguments", epilog=examples(
+        "waymark call wait page=2 ms=6000                  # key=value, typed by the tool's schema (page and ms are numbers)",
+        "waymark call act kind=fill fields.e4=Tom fields.e5=tom@example.com",
+        "waymark call read page=2 grep==2026               # key==text: always text",
+        "waymark call act kind=fill fields:='{\"e4\": \"Tom\"}'  # key:=json: a raw JSON value",
+        "waymark call read @args.json                      # JSON from a file (UTF-8, or UTF-16 as Windows PowerShell writes it)",
+        "waymark call read --args-file args.json           # the same; in PowerShell @name is splatting, so quote '@args.json' or use this",
+        "Get-Content args.json | waymark call read -       # JSON from stdin",
+        "waymark call read '{\"page\": 2}'                   # one JSON object, as before (POSIX shells)"))
     p.add_argument("tool")
-    p.add_argument("arguments", nargs="?", default="{}")
+    p.add_argument("arguments", nargs="*", metavar="ARGS", help="JSON, @FILE, - (stdin), or key=value / key:=json / key==text")
+    p.add_argument("--args-file", metavar="PATH", help="read the arguments as JSON from this file (- for stdin); key=value arguments may follow")
     p = sub.add_parser("mcp", help="stdio MCP bridge for clients without HTTP support")
     p.add_argument("--autostart", action="store_true", help="start the app if it is not running")
     return parser
@@ -511,7 +736,13 @@ def run(args: argparse.Namespace) -> int:
     if command == "doctor":
         return app.doctor(args.app_dir, args.url)
 
+    OUTPUT["ascii"] = wants_ascii(args)
     # Malformed input is reported before anything connects or waits (issue #6: a bad fill took 8 s to fail).
+    fix_positionals(args)
+    if command == "scroll":
+        args.direction = args.direction or "down"
+        if args.direction not in ("up", "down", "left", "right"):
+            raise SystemExit(f"scroll: direction must be up, down, left or right, not {args.direction!r}")
     fields = parse_fields(args.pairs) if command == "fill" else None
     if command in ("click", "hover", "select", "paste") or (command == "type" and args.ref):
         check_ref(args.ref)
@@ -524,6 +755,12 @@ def run(args: argparse.Namespace) -> int:
         raise SystemExit(f"downloads {args.action} needs an ID from `waymark downloads`")
     if command == "screenshot" and args.base64 and args.output:
         raise SystemExit("screenshot: use either --out or --base64")
+    if command in ("type", "paste") and args.text is not None and args.text_file:
+        raise SystemExit(f"{command}: give the text or --text-file, not both")
+    if command in ("type", "paste") and args.text_file:
+        args.text = read_text(args.text_file)
+    if command == "type" and args.text is None:
+        raise SystemExit("type needs TEXT or --text-file PATH, e.g. waymark type 'hello' --ref e4")
 
     who = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None))
     if command == "mcp":
@@ -555,41 +792,44 @@ def run(args: argparse.Namespace) -> int:
         tab = client.call("tabs", {"action": "new", "url": args.target})
         emit(tab if as_json else f"Opened tab {tab['id']}: {tab.get('title')}\n{tab.get('url')}", as_json)
     elif command == "goto":
-        emit(client.call("navigate", {"action": "url", "page": args.page, "url": args.target}), True)
+        emit(client.call("navigate", with_page(args, {"action": "url", "url": args.target})), True)
     elif command in ("back", "forward", "reload"):
-        emit(client.call("navigate", {"action": command, "page": args.page}), True)
+        emit(client.call("navigate", with_page(args, {"action": command})), True)
     elif command == "close":
         emit(client.call("tabs", {"action": "close", "page": args.page}), True)
     elif command == "snapshot":
-        snap = client.call("snapshot", {"page": args.page})
+        snap = client.call("snapshot", with_page(args, {}))
         emit(snap if as_json else snap["text"], as_json)
     elif command == "read":
-        arguments = {"page": args.page, "format": "html" if args.html else "text"}
+        arguments = with_page(args, {"format": "html" if args.html else "text"})
         for key in ("limit", "offset", "grep"):
             if getattr(args, key) is not None:
                 arguments[key] = getattr(args, key)
         page = client.call("read", arguments)
         emit(page if as_json else show_read(page, args), as_json)
     elif command in ("click", "hover"):
-        emit(client.call("act", {"page": args.page, "kind": command, "ref": args.ref}), True)
+        emit(client.call("act", with_page(args, {"kind": command, "ref": args.ref})), True)
     elif command == "fill":
-        emit(client.call("act", {"page": args.page, "kind": "fill", "fields": fields}), True)
+        emit(client.call("act", with_page(args, {"kind": "fill", "fields": fields})), True)
     elif command == "select":
-        emit(client.call("act", {"page": args.page, "kind": "select", "ref": args.ref, "value": args.option}), True)
+        emit(client.call("act", with_page(args, {"kind": "select", "ref": args.ref, "value": args.option})), True)
     elif command == "type":
-        arguments = {"page": args.page, "kind": "type", "value": args.text}
+        arguments = with_page(args, {"kind": "type", "value": args.text})
         if args.ref:
             arguments["ref"] = args.ref
         emit(client.call("act", arguments), True)
     elif command == "paste":
-        emit(client.call("act", {"page": args.page, "kind": "paste", "ref": args.ref, "value": args.text}), True)
+        arguments = with_page(args, {"kind": "paste", "ref": args.ref})
+        if args.text is not None:
+            arguments["value"] = args.text  # without text: whatever the clipboard provider holds
+        emit(client.call("act", arguments), True)
     elif command == "press":
-        emit(client.call("act", {"page": args.page, "kind": "press", "key": args.key}), True)
+        emit(client.call("act", with_page(args, {"kind": "press", "key": args.key})), True)
     elif command == "scroll":
-        emit(client.call("act", {"page": args.page, "kind": "scroll", "direction": args.direction, "amount": args.amount}), True)
+        emit(client.call("act", with_page(args, {"kind": "scroll", "direction": args.direction, "amount": args.amount})), True)
     elif command == "wait":
         kind, value = ("text", args.text) if args.text is not None else ("selector", args.selector) if args.selector is not None else ("time", args.ms)
-        result = client.call("wait", {"page": args.page, "for": kind, "value": value, "timeout": args.timeout})
+        result = client.call("wait", with_page(args, {"for": kind, "value": value, "timeout": args.timeout}))
         emit(result, True)
         return 0 if result.get("matched") else 1
     elif command == "audit":
@@ -610,7 +850,7 @@ def run(args: argparse.Namespace) -> int:
     elif command == "screenshot":
         # The bytes travel back over HTTP (inline), so --out and stdout work when the app runs on another machine.
         inline = bool(args.output) or args.base64
-        arguments = {"page": args.page, "fullPage": args.full, "format": "jpeg" if args.jpeg else "png", "inline": inline}
+        arguments = with_page(args, {"fullPage": args.full, "format": "jpeg" if args.jpeg else "png", "inline": inline})
         if args.max_width:
             arguments["maxWidth"] = args.max_width
         shot = client.call("screenshot", arguments)
@@ -632,7 +872,7 @@ def run(args: argparse.Namespace) -> int:
             shot["savedTo"] = args.output
         emit(shot if as_json else describe_shot(shot), as_json)
     elif command == "download":
-        arguments = {"action": "fetch", "page": args.page, ("ref" if REF.match(args.target) else "url"): args.target}
+        arguments = {"action": "fetch", **with_page(args, {}), ("ref" if REF.match(args.target) else "url"): args.target}
         if args.max_bytes:
             arguments["maxBytes"] = args.max_bytes
         if args.timeout:
@@ -662,7 +902,7 @@ def run(args: argparse.Namespace) -> int:
             else:
                 emit({**record, "savedTo": saved} if as_json else describe_download(record, saved), as_json)
     elif command == "eval":
-        emit(client.call("evaluate", {"page": args.page, "expression": script, "timeoutMs": args.timeout}), True)
+        emit(client.call("evaluate", with_page(args, {"expression": script, "timeoutMs": args.timeout})), True)
     elif command == "whoami":
         server_view = client.call("whoami")
         local = {"agent": who.agent, "source": who.source, "session": who.session, "window": who.window}
@@ -745,28 +985,33 @@ def run(args: argparse.Namespace) -> int:
         tools = client.tools()
         emit(tools if as_json else "\n".join(f"{tool['name']:<14} {tool.get('description', '')}" for tool in tools), as_json)
     elif command == "call":
-        try:
-            arguments = json.loads(args.arguments)
-        except json.JSONDecodeError as error:
-            raise SystemExit(f"Arguments must be JSON: {error}")
+        tokens = (["-" if args.args_file == "-" else "@" + args.args_file] if args.args_file else []) + list(args.arguments)
+        arguments = parse_call_args(tokens, args.tool, client.tools)
         emit(client.call(args.tool, arguments), True)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Before parsing: argparse errors echo the arguments, which may hold non-ASCII text.
+    setup_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         return 0
-    for stream in (sys.stdin, sys.stdout, sys.stderr):
-        # MCP over stdio is UTF-8 by spec; page titles are often non-ASCII on Windows consoles too.
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    if args.command == "mcp":
+        # MCP over stdio is UTF-8 by spec, whatever PYTHONIOENCODING says.
+        for stream in (sys.stdin, sys.stdout):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         return run(args)
     except WaymarkError as error:
+        # Exit codes by error code (client.EXIT_CODES): 2 usage, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost.
         print(f"waymark: {error}", file=sys.stderr)
-        return 1
+        hint = error.data.get("hint") if isinstance(error.data, dict) else None
+        if hint:
+            print(f"hint: {hint}", file=sys.stderr)
+        return exit_code(error.code)
     except KeyboardInterrupt:
         return 130

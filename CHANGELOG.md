@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased — fewer round trips: tabs by default, lenient arguments, every refusal says what to do next
+
+Which tab a call is about (A):
+
+- **`page` is optional.** A call without `page` goes to the tab this agent session used last, or to the only tab it opened. `navigate {url}` with no tab of its own opens one for the session. Reads (`snapshot`, `read`, `wait`, `screenshot`) by a session with no tab of its own fall back to the tab shown in the window; `act`, `evaluate`, `download` and back/forward/reload never do: they fail with `PAGE_REQUIRED` and the list of tabs, so an agent never types into a tab a person is using. Results say which tab: `page`, and `pageFrom` (`session`, `only-tab`, `active`, `new-tab`, `opened`, `url`) when it was not given. Sessions are told apart by their session (MCP session, `X-Waymark-Session`, the CLI's `--session`); a caller Waymark cannot identify keeps the old behaviour.
+- **Words for tabs.** `page` also takes `"current"`, `"opened"` (the tab your last step opened), `"active"` (the tab shown in the window) and `"url:<part of the address>"` (one of your tabs; several matches fail with `AMBIGUOUS_PAGE` and the candidates).
+- **Lenient arguments.** `wait {ms}`, `{text}`, `{noText}`, `{selector}` or `{url}`, each with an optional `timeout`; the result adds `waitedMs`, `url` and `title`. `navigate {url}` needs no `action` (`"goto"` and `newTab: true` also work). `tabs` without an action lists; `open` and `activate` are accepted. `act` `fields` may be an object, `{"e4": "Tom"}`, and values may be numbers or booleans. The older forms (`wait {page, for, value}`, `navigate {action: "url"}`, `fields: [{ref, value}]`) keep working. Arguments that still cannot be understood fail with `USAGE` and a corrected `example`.
+- **Nothing silently ignored.** `snapshot` with `mode: "full"` or `depth` says in `note` that they are not supported; `read` with `format: "markdown"` returns `format: "text"` and says markdown is not implemented yet.
+
+Errors, closed tabs and stale refs (B):
+
+- **Error codes.** A failed call keeps its `error` string and adds `code` and the data needed to go on: `USAGE`, `PAGE_REQUIRED`, `PAGE_CLOSED`, `PAGE_UNKNOWN`, `AMBIGUOUS_PAGE`, `STALE_REF`, `PAUSED`, `HUMAN_TAKEOVER`, `CONNECTION_LOST` (with `mayHaveTakenEffect`), `PAGE_SCRIPTS_OFF`, `TIMEOUT` (src/errors.ts). The ledger's `mcp.call` entry records the code.
+- **Closed tabs explained.** A call on a closed tab says who closed it (the user, which agent, the page itself, a crash, or a lost connection), how long ago, what it showed (title, and address with secrets masked), the caller's other tabs, the tab shown in the window, and how to reopen it. Messages still start with `Unknown or closed page: N`. When a session's current tab was closed by someone else, its next page-less call is told so (`PAGE_CLOSED`) instead of being moved to another tab; a tab it closed itself is just forgotten. In the desktop app the shell reports user closes (tab strip, Ctrl+W, tab menu), pages that close themselves and renderer crashes; closes Waymark did not make itself are in the ledger as `tabs.closed`.
+- **Notices.** What happened to a session's tabs since its last call (`tab_closed`, `tab_crashed`) comes once, with its next result, as `notices`.
+- **Stale refs explained.** `STALE_REF` gives a `reason`: the page `navigated` (with `navigatedTo`), the element was `removed`, the ref belongs to another tab (`other-page`), or the page has no snapshot yet. A ref whose element is gone now fails at once instead of after the 5 s locate timeout. Messages still start with `Stale or unknown ref`.
+
+CLI (C):
+
+- **UTF-8 on every console**, set up before arguments are parsed (argument errors that echo non-ASCII text included). An explicit `PYTHONIOENCODING` is respected, with characters it cannot hold escaped. `--ascii` or `WAYMARK_ASCII=1` (automatic when the output cannot hold Unicode) prints JSON with `\uXXXX` escapes. The stdio MCP bridge always writes ASCII JSON, which costs a model nothing.
+- **Arguments without JSON quoting.** `waymark call TOOL key=value ...` (typed by the tool's schema), `key:=json`, `key==text`, dotted keys nest (`fields.e4=Tom`); `@args.json`, `--args-file args.json` and `-` read the JSON from a file or stdin (UTF-8, or UTF-16 with BOM as Windows PowerShell writes it). `type` and `paste` take `--text-file PATH|-`.
+- **PAGE is optional** in page commands: `waymark click e12`, `waymark read --grep price`, `waymark goto https://...`.
+- **Exit codes by error code:** 2 bad arguments or no tab, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 other failures. The error's hint is printed on stderr.
+
 ## v0.6.1 — agents see what their steps did; idle behaviour under agent control; downloads; safer external links, sturdier setup and stdio
 
 What agents are told after acting (#6):

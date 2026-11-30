@@ -1,0 +1,92 @@
+import { usage } from '../errors.js';
+
+/**
+ * Which tab a call is about. A number is a tab id; the words name a tab relative to the caller (one agent session):
+ *  - `current` (also: page left out) the tab this session worked in last
+ *  - `opened`  the tab the session's last step opened (a target=_blank link, window.open, tabs new)
+ *  - `active`  the tab shown in the window, the one a person is looking at
+ *  - `url:...` the one tab this session opened whose address contains the text
+ */
+export type PageRef = number | `${number}` | 'current' | 'opened' | 'active' | `url:${string}`;
+
+/** How a call's tab was found; results say so (pageFrom) whenever it was not given as a number. */
+export type PageFrom = 'explicit' | 'session' | 'only-tab' | 'active' | 'new-tab' | 'opened' | 'url';
+
+export type ParsedPageRef =
+  | { kind: 'id'; id: number }
+  | { kind: 'current' }
+  | { kind: 'opened' }
+  | { kind: 'active' }
+  | { kind: 'url'; fragment: string };
+
+export const PAGE_REF_HINT = 'page is a tab id such as 3, or "current", "opened", "active" or "url:<part of the address>"';
+
+export function parsePageRef(value: unknown): ParsedPageRef {
+  if (value === undefined || value === null) return { kind: 'current' };
+  if (typeof value === 'number' && Number.isInteger(value)) return { kind: 'id', id: value };
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^\d+$/.test(text)) return { kind: 'id', id: Number(text) };
+    const word = text.toLowerCase();
+    if (word === '' || word === 'current') return { kind: 'current' };
+    if (word === 'opened' || word === 'active') return { kind: word };
+    if (/^url:./i.test(text)) return { kind: 'url', fragment: text.slice(4) };
+  }
+  throw usage(`Invalid page ${JSON.stringify(value)}: ${PAGE_REF_HINT}.`, { page: 3 });
+}
+
+/** Why a tab went away. `key` (the closing caller's session key) stays inside the runtime. */
+export interface CloseReason {
+  kind: 'user' | 'agent' | 'page' | 'crash' | 'reconnect' | 'unknown';
+  agent?: string;
+  session?: string;
+  window?: string;
+  key?: string;
+}
+
+export interface Tombstone {
+  page: number;
+  closedAt: string;
+  closedBy: CloseReason;
+  lastUrl?: string;
+  lastTitle?: string;
+  openedBy?: { agent: string; session?: string; window?: string };
+  shellId?: number;
+}
+
+/** Told once, with the next result of the session it concerns. */
+export interface Notice {
+  type: 'tab_closed' | 'tab_crashed';
+  page: number;
+  at: string;
+  by?: CloseReason['kind'];
+  agent?: string;
+  lastUrl?: string;
+  title?: string;
+}
+
+/** The public part of a close reason (no session key). */
+export function publicReason(reason: CloseReason): Omit<CloseReason, 'key'> {
+  const { key: _key, ...rest } = reason;
+  return Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)) as Omit<CloseReason, 'key'>;
+}
+
+export function ago(fromIso: string, now = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - Date.parse(fromIso)) / 1000));
+  if (seconds < 90) return `${seconds} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 360) / 10} h`;
+}
+
+/** "Unknown or closed page: 2. Tab 2 was closed by the user 3 min ago; it showed "Inbox" (https://...)." */
+export function closedMessage(tomb: Tombstone, now = Date.now()): string {
+  const by = tomb.closedBy;
+  const who = by.kind === 'user' ? ' by the user'
+    : by.kind === 'agent' ? ` by ${by.agent && by.agent !== 'unknown' ? `agent ${by.agent}` : 'an agent'}`
+    : by.kind === 'page' ? ' by the page itself (window.close)'
+    : by.kind === 'crash' ? ' after its page crashed'
+    : by.kind === 'reconnect' ? ' while the browser connection was being restored (the tab was gone afterwards)'
+    : '';
+  const shown = tomb.lastTitle ? `; it showed ${JSON.stringify(tomb.lastTitle)}${tomb.lastUrl ? ` (${tomb.lastUrl})` : ''}` : tomb.lastUrl ? `; it showed ${tomb.lastUrl}` : '';
+  return `Unknown or closed page: ${tomb.page}. Tab ${tomb.page} was closed${who} ${ago(tomb.closedAt, now)} ago${shown}.`;
+}

@@ -130,12 +130,29 @@ waymark audit
 waymark pause / waymark resume
 waymark --agent codex screenshot 2 --out page.png --max-width 1200   # 应用在别的机器上运行时也能取回
 waymark tabs --mine             # 只看自己打开的标签页
+waymark read --grep price       # 省略 PAGE：使用本会话上次操作的标签页
 waymark download 2 e9 --out .   # 下载链接指向的文件，取回到本机（docs/downloads.md）
 waymark sessions --of codex     # 每个 agent 按会话看它做了什么
 waymark stats                   # 自动化统计、token 估算、改进建议
 ```
 
-所有命令都支持 `--json`，并记录是谁执行的（`--agent`，或从 agent 的环境变量自动识别；在终端里手动执行记为 `human`）。
+所有命令都支持 `--json`，并记录是谁执行的（`--agent`，或从 agent 的环境变量自动识别；在终端里手动执行记为 `human`）。PAGE 可以省略：命令会使用本 agent 会话上次操作的标签页；`goto` 在没有可用标签页时会新开一个。
+
+#### Windows 与 PowerShell
+
+- **所有控制台都输出 UTF-8**，页面标题里的 emoji 或私有区字符不会再引发 `UnicodeEncodeError`。如果读取输出的程序按控制台代码页（GBK、cp1252 等）解码，请加 `--ascii` 或设置 `WAYMARK_ASCII=1`：JSON 会用 `\uXXXX` 转义，在任何编码下都能还原。在 Python 里请用 `subprocess.run(..., encoding="utf-8")` 读取。显式设置的 `PYTHONIOENCODING` 会被尊重，无法表示的字符会被转义。
+- **不用再写 JSON 引号。** PowerShell 会吞掉 `'{"page": 2}'` 里的内层引号，所以 `waymark call` 也接受 `key=value`（按工具的参数定义转换类型），或者从文件读取：
+
+```powershell
+waymark call wait page=2 ms=6000                     # page 和 ms 在参数定义里是数字
+waymark call act kind=fill fields.e4=Tom             # 带点的键会嵌套
+waymark call read page=2 grep==2026                  # == 强制按文本传
+'{"page": 2, "ms": 6000}' | Out-File args.json       # UTF-16 或 UTF-8，有无 BOM 均可
+waymark call wait --args-file args.json              # 或写成 '@args.json'（要加引号：PowerShell 里 @name 是 splatting）
+waymark type --ref e4 --text-file message.txt        # 长文本、带引号或多行的文本
+```
+
+- **退出码说明失败原因**：2 参数错误或缺少标签页，4 用户已暂停，5 标签页已关闭或不存在，6 ref 失效，7 连接中断，1 其他。stderr 上的 `hint:` 行会说明下一步怎么做。
 
 全部命令见 [`cli/README.md`](cli/README.md)。
 

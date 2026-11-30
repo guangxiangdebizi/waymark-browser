@@ -144,12 +144,29 @@ waymark audit                        # the ledger, newest last
 waymark pause                        # agents are refused until `waymark resume`
 waymark --agent codex screenshot 2 --out page.png --max-width 1200   # also works when the app runs elsewhere
 waymark tabs --mine                  # only the tabs you opened
+waymark read --grep price            # PAGE left out: the tab this session used last
 waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
 waymark sessions --of codex          # what each agent did, session by session
 waymark stats                        # automation counts, tokens, suggestions
 ```
 
-Every command accepts `--json`, and records who ran it (`--agent`, or detected from the agent's environment; `human` in a terminal).
+Every command accepts `--json`, and records who ran it (`--agent`, or detected from the agent's environment; `human` in a terminal). PAGE can be left out: the command then uses the tab this agent session used last, and `goto` opens a new tab when there is none.
+
+#### Windows and PowerShell
+
+- **Output is UTF-8 on every console**, so an emoji or a private-use character in a page title no longer raises `UnicodeEncodeError`. If the program that reads the output decodes it with the console code page (GBK, cp1252...), add `--ascii` or set `WAYMARK_ASCII=1`: JSON then comes with `\uXXXX` escapes and decodes the same everywhere. In Python, read it with `subprocess.run(..., encoding="utf-8")`. An explicit `PYTHONIOENCODING` is respected; characters it cannot hold are escaped.
+- **No JSON quoting needed.** PowerShell drops the inner quotes of `'{"page": 2}'`, so `waymark call` also takes its arguments as `key=value`, typed by the tool's schema, or from a file:
+
+```powershell
+waymark call wait page=2 ms=6000                     # page and ms are numbers in the schema
+waymark call act kind=fill fields.e4=Tom fields.e5=tom@example.com   # dotted keys nest
+waymark call read page=2 grep==2026                  # == keeps the value as text
+'{"page": 2, "ms": 6000}' | Out-File args.json       # UTF-16 or UTF-8, with or without BOM
+waymark call wait --args-file args.json              # or '@args.json' (quoted: @name is splatting in PowerShell)
+waymark type --ref e4 --text-file message.txt        # long text, quotes or several lines
+```
+
+- **Exit codes** say what went wrong: 2 bad arguments or no tab given, 4 paused by the user, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 anything else. A `hint:` line on stderr says what to do next.
 
 See [`cli/README.md`](cli/README.md) for every command.
 
