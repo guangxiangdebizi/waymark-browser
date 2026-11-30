@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -59,7 +60,9 @@ async function call(name: string, args: unknown = {}) {
   return value;
 }
 const python = process.env.WAYMARK_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
-const cli = (...args: string[]) => execFileSync(python, ['-m', 'waymark_browser', '--url', base, '--agent', 'codex', ...args], { env: { ...process.env, PYTHONPATH: resolve('cli/src'), PYTHONIOENCODING: 'utf-8' }, encoding: 'utf8' });
+// Asynchronous: the fixture site runs in this process and must keep answering while the CLI (and Electron) use it.
+const run = promisify(execFile);
+const cli = async (...args: string[]) => (await run(python, ['-m', 'waymark_browser', '--url', base, '--agent', 'codex', ...args], { env: { ...process.env, PYTHONPATH: resolve('cli/src'), PYTHONIOENCODING: 'utf-8' }, encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 })).stdout;
 try {
   const started = Date.now();
   for (;;) {
@@ -103,13 +106,13 @@ try {
   // 4. The CLI brings the same bytes to the caller, by id and by a new download, checked by SHA-256.
   const here = join(directory, 'here');
   mkdirSync(here);
-  cli('downloads', 'get', record.id, '--out', here);
+  await cli('downloads', 'get', record.id, '--out', here);
   assert.equal(sha256(readFileSync(join(here, 'q3-report.pdf'))), record.sha256);
-  const second = cli('--json', 'download', String(tab.id), link, '--out', join(here, 'again.pdf'));
+  const second = await cli('--json', 'download', String(tab.id), link, '--out', join(here, 'again.pdf'));
   const secondRecord = JSON.parse(second);
   assert.equal(secondRecord.sha256, record.sha256);
   assert.equal(sha256(readFileSync(join(here, 'again.pdf'))), record.sha256);
-  assert.match(cli('downloads'), new RegExp(record.id));
+  assert.match(await cli('downloads'), new RegExp(record.id));
 
   // 5. The ledger knows who downloaded what, never the cookie, the link token or the content.
   const events = await (await fetch(`${base}/api/audit/events?limit=200`)).json() as Array<{ action: string; status: string; actor?: { agent: string }; detail?: { sha256?: string } }>;
