@@ -200,3 +200,12 @@ export class IdentityRegistry {
     return identify({ headers: request.headers, query, clientInfo: session?.clientInfo, mcpSession: request.sessionId, declared: this.declarations.get(this.declarationKey(request)) });
   }
 }
+
+/**
+ * Tabs this caller opened (tabs list with mine): same agent, and the same session when the caller has one. A caller
+ * Waymark cannot identify (agent "unknown") owns nothing, so it never sees another caller's tabs as its own.
+ */
+export function openedByCaller<T extends { openedBy?: { agent: string; session?: string } }>(tabs: T[], actor: Pick<Actor, 'agent' | 'session'>): T[] {
+  if (!actor.agent || actor.agent === 'unknown') return [];
+  return tabs.filter(tab => tab.openedBy?.agent === actor.agent && (!actor.session || tab.openedBy.session === actor.session));
+}

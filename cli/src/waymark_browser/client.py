@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import ipaddress
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Iterable
 
@@ -16,6 +18,22 @@ from . import __version__
 DEFAULT_URL = "http://127.0.0.1:9510"
 PROTOCOL_VERSION = "2025-03-26"
 END_MARKER = "\n[END_UNTRUSTED_PAGE_CONTENT"
+
+
+def is_loopback(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").strip("[]").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+# The app normally runs on this machine. A system proxy (Windows Internet settings, HTTP_PROXY) must not carry calls to
+# 127.0.0.1: Windows' "<local>" bypass only covers dotless names, so loopback calls went through the proxy, slowly, and
+# failed with "connection refused" whenever the proxy was off.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class WaymarkError(RuntimeError):
@@ -90,7 +108,8 @@ class Client:
         for key, value in {**self.headers, **(headers or {})}.items():
             request.add_header(key, value)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            opener = DIRECT if is_loopback(self.url) else urllib.request.build_opener()
+            with opener.open(request, timeout=self.timeout) as response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session and not self.stateless:
                     self.session_id = session

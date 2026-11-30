@@ -88,14 +88,20 @@ try {
   assert.equal(remaining.find(tab => tab.active)?.id, homeTab.id);
   const closedAt = Date.now();
   let ambient: any;
-  while (Date.now() - closedAt < 15000) {
-    const events = unwrap(await client.callTool({ name: 'audit', arguments: { action: 'list', limit: 200 } }));
+  let events: any[] = [];
+  // A tick is written to the ledger when it ends, and a tick may run to its 20 s watchdog plus one step in flight (8 s)
+  // and its undo before it ends, after a pause of up to 3.5 s: up to ~40 s for the first entry, so wait up to 45 s.
+  // The loop ends as soon as one arrives (normally within a few seconds).
+  while (Date.now() - closedAt < 45000) {
+    events = unwrap(await client.callTool({ name: 'audit', arguments: { action: 'list', limit: 200 } }));
     // The start page is a Waymark page: idle behaviour may move and scroll there, but never clicks or leaves it.
     ambient = events.find(event => (event.action === 'mouse.ambient' || event.action.startsWith('idle.')) && event.pageId === homeTab.id && Date.parse(event.timestamp) >= closedAt);
     if (ambient) break;
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
-  assert.ok(ambient, 'No autonomous ambient mouse event was generated');
+  const idleSeen = events.filter(event => event.action === 'mouse.ambient' || event.action.startsWith('idle.')).slice(0, 5).map(event => ({ action: event.action, pageId: event.pageId, status: event.status, timestamp: event.timestamp, detail: event.detail }));
+  assert.ok(ambient, `No autonomous ambient mouse event was generated on tab ${homeTab.id} within 45 s. Ambient state: ${JSON.stringify(await (await fetch(`${BASE}/api/status`)).json().then((status: any) => status.ambientMouse))}; latest idle entries: ${JSON.stringify(idleSeen)}`);
+  console.log(`ambient: ${ambient.action} on the home tab ${Date.parse(ambient.timestamp) - closedAt} ms after the tabs closed (status ${ambient.status}${ambient.detail?.cutOff ? `, ${ambient.detail.cutOff} cut off: ${ambient.detail.error}` : ''})`);
   assert.equal(ambient.detail.clicked, false);
   console.log('ELECTRON E2E PASS: home tab + cockpit guards + pause lease + native app tab + MCP + virtual clipboard + click + snapshot trace + tab opened by an action + autonomous ambient mouse');
 } finally {

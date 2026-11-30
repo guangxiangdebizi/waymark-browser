@@ -7,11 +7,12 @@ import { AuditLog, redactUrl } from '../audit/AuditLog.js';
 import type { PointerActor, PointerInput } from './InputActor.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { ClipboardCapability, ClipboardPasteInput } from '../capabilities/ClipboardProvider.js';
-import { IdleController, type IdlePlanner } from './IdleController.js';
+import { IdleController, type IdleNotice, type IdlePlanner } from './IdleController.js';
+import { DownloadStore, type DownloadRecord } from './Downloads.js';
 import { AdaptivePlanner } from './IdlePlanners.js';
 import { HumanPacing, clampDelay, looksLikeCommit, type PacingContext, type PacingModel } from './Pacing.js';
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../capabilities/slots.js';
-import { HumanKeyboard, type KeyboardActor } from './HumanKeyboard.js';
+import { FastKeyboard, HumanKeyboard, type KeyboardActor } from './HumanKeyboard.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { currentActor, type Actor } from '../audit/Actor.js';
 
@@ -32,7 +33,14 @@ export interface ActInput {
   amount?: number;
 }
 
-export interface RuntimeDriver { context: BrowserContext; close(): Promise<void> }
+/**
+ * A browser the runtime attaches to instead of launching (the Electron app). `reconnect` connects again to the same
+ * browser after its DevTools connection dropped (sleep/wake): tabs keep their ids and refs, matched by target id.
+ */
+export interface RuntimeDriver { context: BrowserContext; close(): Promise<void>; reconnect?(): Promise<BrowserContext> }
+
+/** Error for a step that was running when the DevTools connection dropped; it is never repeated automatically. */
+export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
 
 export class BrowserRuntime {
   private context?: BrowserContext;
@@ -53,6 +61,8 @@ export class BrowserRuntime {
   private busyPages = new Set<number>();
   private ambient: IdleController;
   private keyboard: KeyboardActor;
+  private fastKeyboard?: KeyboardActor;
+  private downloadStore?: DownloadStore;
   private pacing: PacingModel;
   private idle: IdlePlanner;
   /** When the agent last received each page's state, how many lines it was shown, and which refs were new. */
@@ -114,6 +124,15 @@ export class BrowserRuntime {
   /** Tabs already reported as opened by a step, so two overlapping steps do not both claim one. */
   private reportedTabs = new Set<number>();
   private creatingTabs = 0;
+  private idleNotices = new Map<number, IdleNotice>();
+  private targetIds = new WeakMap<Page, Promise<string | undefined>>();
+  private pageTargets = new Map<number, string>();
+  private reconnecting?: Promise<void>;
+  private lostAt?: number;
+  private connectionFailed?: string;
+  private closing = false;
+  private lastCall = Date.now();
+  private disconnects = 0;
   private tabOpenedHook?: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>;
   setTabOpenedHook(hook: (pageId: number, actor: Actor | undefined, page: Page) => void | Promise<void>): void { this.tabOpenedHook = hook; }
   openerOf(pageId: number): Actor | undefined { return this.openers.get(pageId); }
@@ -131,7 +150,17 @@ export class BrowserRuntime {
   private async typeText(page: Page, text: string): Promise<void> {
     const meter = meters.getStore();
     if (meter) meter.keystrokes += [...text].length;
-    await this.keyboard.type(page, text);
+    await this.keyboardFor(page).type(page, text);
+  }
+
+  /**
+   * The keyboard for this page: the selected one (human by default), or the fast keyboard on sites listed in
+   * browser.fastInputSites. Text is still typed key by key; only the human timing is skipped there.
+   */
+  private keyboardFor(page: Page): KeyboardActor {
+    if (!matchesSite(page.url(), this.config.browser.fastInputSites) || this.keyboard.manifest.id === 'action.keyboard.fast') return this.keyboard;
+    this.fastKeyboard ??= (this.capabilities.list().some(item => item.id === 'action.keyboard.fast') ? this.capabilities.get('action.keyboard.fast') : new FastKeyboard()) as unknown as KeyboardActor;
+    return this.fastKeyboard;
   }
 
   /**
@@ -152,27 +181,162 @@ export class BrowserRuntime {
     this.capturing.set(page, done);
   }
 
-  /** Save a PNG (or JPEG) of a tab on request; inline returns the bytes as base64 for callers on other machines. */
-  async screenshot(pageId: number, options: { fullPage?: boolean; format?: 'png' | 'jpeg'; inline?: boolean } = {}): Promise<unknown> {
+  /**
+   * Save a PNG (or JPEG) of a tab on request; inline returns the bytes as base64 for callers on other machines.
+   * maxWidth captures at a smaller scale (no image library: the browser renders it smaller), so a 2560 px HiDPI view
+   * comes back at most maxWidth pixels wide; width and height are always reported.
+   */
+  async screenshot(pageId: number, options: { fullPage?: boolean; format?: 'png' | 'jpeg'; inline?: boolean; maxWidth?: number } = {}): Promise<unknown> {
+    if (options.maxWidth !== undefined && !(Number.isInteger(options.maxWidth) && options.maxWidth >= 100 && options.maxWidth <= 10000)) throw new Error('maxWidth must be a whole number of pixels between 100 and 10000');
     await this.launch();
     this.assertAllowed(pageId);
     const page = this.page(pageId);
     await this.claim(pageId);
     try {
       const type = options.format === 'jpeg' ? 'jpeg' : 'png';
-      const bytes = await page.screenshot({ type, fullPage: Boolean(options.fullPage), timeout: 15000, ...(type === 'jpeg' ? { quality: 80 } : {}) });
+      let bytes = await page.screenshot({ type, fullPage: Boolean(options.fullPage), timeout: 15000, ...(type === 'jpeg' ? { quality: 80 } : {}) });
+      let size = imageSize(bytes);
+      let scaled: boolean | undefined;
+      if (options.maxWidth && size && size.width > options.maxWidth) {
+        const smaller = await this.scaledScreenshot(page, type, Boolean(options.fullPage), options.maxWidth).catch(() => undefined);
+        scaled = Boolean(smaller);
+        if (smaller) { bytes = smaller; size = imageSize(bytes); }
+      }
       const state = await this.pageState(page);
-      const event = this.audit.record({ pageId, action: 'screenshot', before: state, after: state, status: 'success', detail: { bytes: bytes.length, fullPage: Boolean(options.fullPage), format: type } });
+      const event = this.audit.record({ pageId, action: 'screenshot', before: state, after: state, status: 'success', detail: { bytes: bytes.length, fullPage: Boolean(options.fullPage), format: type, ...(size ? { width: size.width, height: size.height } : {}), ...(options.maxWidth ? { maxWidth: options.maxWidth, scaled } : {}) } });
       const file = this.audit.saveScreenshot(event.id, bytes, type === 'jpeg' ? 'jpg' : 'png');
       if (file) this.audit.attachScreenshot(event, file);
-      return { pageId, ...state, traceId: event.id, file, path: file ? this.audit.screenshotPath(file) : undefined, bytes: bytes.length, ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
+      return { pageId, ...state, traceId: event.id, file, path: file ? this.audit.screenshotPath(file) : undefined, bytes: bytes.length, format: type, ...(size ?? {}), ...(scaled === false ? { note: 'This browser could not capture at a smaller scale; the image is full size.' } : {}), ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
     } finally { this.release(pageId); }
+  }
+
+  /** Capture through DevTools with a clip scale, adjusted once so the result is at most maxWidth wide. */
+  private async scaledScreenshot(page: Page, type: 'png' | 'jpeg', fullPage: boolean, maxWidth: number): Promise<Buffer | undefined> {
+    const view = await page.evaluate(`({ x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight,
+      fullWidth: Math.max(document.documentElement.scrollWidth, window.innerWidth), fullHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, window.innerHeight) })`) as { x: number; y: number; width: number; height: number; fullWidth: number; fullHeight: number };
+    const clip = fullPage ? { x: 0, y: 0, width: view.fullWidth, height: view.fullHeight } : { x: view.x, y: view.y, width: view.width, height: view.height };
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const shoot = async (scale: number) => Buffer.from((await cdp.send('Page.captureScreenshot', { format: type, ...(type === 'jpeg' ? { quality: 80 } : {}), clip: { ...clip, scale }, captureBeyondViewport: fullPage })).data, 'base64');
+      // First guess: one image pixel per CSS pixel at scale 1. HiDPI screens give more, so measure and correct once.
+      let scale = Math.min(1, maxWidth / Math.max(1, clip.width));
+      let bytes = await shoot(scale);
+      const first = imageSize(bytes);
+      if (first && first.width > maxWidth) { scale *= maxWidth / first.width; bytes = await shoot(scale); }
+      const final = imageSize(bytes);
+      return final && final.width <= maxWidth ? bytes : undefined;
+    } finally { await cdp.detach().catch(() => undefined); }
+  }
+
+  /** Downloads are kept in their own folder (downloads.directory), apart from the profile and the ledger. */
+  get downloads(): DownloadStore {
+    this.downloadStore ??= new DownloadStore(this.config.downloads ?? {}, fromRoot(this.config.downloads?.directory ?? './data/downloads'));
+    return this.downloadStore;
+  }
+
+  /**
+   * Download one file: an explicit http(s) address, or the address of a link the agent has a ref for. Waymark fetches
+   * it itself with the tab's cookies and user agent (the page does not run anything), within the size and time limits,
+   * into the downloads folder; it never opens the file. The ledger records the address (masked), name, size, hash and
+   * scan result, never the content. `inline` also returns files up to 4 MB as base64; larger ones are read in parts.
+   */
+  async download(pageId: number, input: { url?: string; ref?: string; maxBytes?: number; timeoutMs?: number; inline?: boolean }): Promise<DownloadRecord & { base64?: string; pageUrl: string }> {
+    if (Boolean(input.url) === Boolean(input.ref)) throw new Error('download needs either url (an http or https address) or ref (a link from the snapshot), not both');
+    if (input.ref) checkRefs({ kind: 'click', ref: input.ref });
+    if (input.maxBytes !== undefined && !(Number.isInteger(input.maxBytes) && input.maxBytes > 0)) throw new Error('maxBytes must be a positive whole number');
+    await this.launch();
+    this.assertAllowed(pageId);
+    const page = this.page(pageId);
+    await this.claim(pageId);
+    const start = Date.now();
+    let address = input.url;
+    try {
+      if (input.ref) {
+        address = await this.locator(pageId, input.ref).evaluate(el => {
+          const link = el.closest('a[href],area[href]') as HTMLAnchorElement | HTMLAreaElement | null;
+          return link ? link.href : '';
+        }, undefined, { timeout: this.timeout() });
+        if (!address) throw new Error(`Ref ${input.ref} is not a link with an address. Download by ref works for links (a[href]); for a button that makes the file in the page, find the file's address (read --html) and download that url.`);
+      }
+      const resolved = new URL(address!, page.url()).href;
+      const context = this.context!;
+      const userAgent = await page.evaluate('navigator.userAgent').catch(() => undefined) as string | undefined;
+      const record = await this.downloads.fetch({
+        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(),
+        refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
+        cookies: async url => (await context.cookies([url])).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+      });
+      const state = await this.pageState(page);
+      this.audit.record({ pageId, action: 'download', target: { url: resolved, ...(input.ref ? { ref: input.ref } : {}) }, before: state, after: state, durationMs: Date.now() - start, status: record.status === 'saved' ? 'success' : 'warning',
+        detail: { id: record.id, name: record.name, bytes: record.bytes, sha256: record.sha256, contentType: record.contentType, scan: record.scan, executable: record.executable, status: record.status } });
+      const inline = input.inline && record.status === 'saved' && record.bytes <= 4 * 1024 * 1024 ? { base64: (await this.downloads.read(record.id, 0, record.bytes || 1)).base64 } : {};
+      return { ...record, pageUrl: state.url, ...inline };
+    } catch (error) {
+      this.audit.record({ pageId, action: 'download', target: { url: address ? safeAddress(address, page.url()) : undefined, ...(input.ref ? { ref: input.ref } : {}) }, durationMs: Date.now() - start, status: 'failure', error: message(error) });
+      throw error;
+    } finally { this.release(pageId); }
+  }
+
+  /** Saved downloads: list, read in parts, delete. Refused while the user has paused automation, like page reads. */
+  listDownloads(): DownloadRecord[] { this.assertNotPaused(); return this.downloads.list(); }
+  async readDownload(id: string, offset?: number, length?: number) { this.assertNotPaused(); return await this.downloads.read(id, offset, length); }
+  deleteDownload(id: string): { deleted: string } {
+    this.assertNotPaused();
+    const result = this.downloads.remove(id);
+    this.audit.record({ action: 'download.delete', status: 'success', detail: { id } });
+    return result;
+  }
+  private assertNotPaused(): void { if (this.paused) throw new Error('The user has paused automation in Waymark; wait for the user to resume before retrying.'); }
+
+  /**
+   * Run JavaScript in a page and return its JSON-serializable result. Off unless the owner sets
+   * browser.allowPageScripts: a page script can read and change anything the page can, so it is the owner's choice.
+   * The script is not stored in the ledger (only its length and hash), nor is the result.
+   */
+  async evaluate(pageId: number, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
+    if (!this.config.browser.allowPageScripts) throw new Error('Page scripts are off: a script can read and change anything the page can, so Waymark runs them only when the owner allows it. To allow them, set "browser": { "allowPageScripts": true } in the settings file and restart Waymark (docs/page-scripts.md). Without scripts, use read (text or --html) and snapshot.');
+    if (!expression.trim()) throw new Error('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()');
+    const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
+    await this.launch();
+    this.assertAllowed(pageId);
+    const page = this.page(pageId);
+    await this.claim(pageId);
+    const start = Date.now();
+    const script = { scriptLength: expression.length, scriptHash: contentHash(expression) };
+    let shownLines: number | undefined;
+    try {
+      let timer: NodeJS.Timeout | undefined;
+      const value = await Promise.race([
+        page.evaluate(expression),
+        new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`The page script did not finish within ${timeout} ms; it may still be running in the page.`)), timeout); })
+      ]).finally(() => clearTimeout(timer));
+      const json = JSON.stringify(value === undefined ? null : value) ?? 'null';
+      const limit = this.config.browser.readLimit;
+      const truncated = json.length > limit;
+      const state = await this.pageState(page);
+      this.audit.record({ pageId, action: 'evaluate', before: state, after: state, durationMs: Date.now() - start, status: 'success', detail: { ...script, resultLength: json.length, truncated } });
+      shownLines = Math.ceil(Math.min(json.length, limit) / 120);
+      return { pageId, ...state, ...(truncated ? { resultJson: json.slice(0, limit), truncated: true, resultLength: json.length } : { result: value === undefined ? null : value }), ...this.idleNotice(pageId) };
+    } catch (error) {
+      this.audit.record({ pageId, action: 'evaluate', durationMs: Date.now() - start, status: 'failure', error: message(error), detail: script });
+      throw error;
+    } finally { this.release(pageId, shownLines); }
   }
 
   /** Start of every agent call on a page: idle behaviour stops and undoes itself before the agent touches anything. */
   private async claim(pageId: number): Promise<void> {
     await this.ambient.yield();
     this.busyPages.add(pageId);
+    const notice = this.ambient.takeNotice(pageId);
+    if (notice) this.idleNotices.set(pageId, notice);
+  }
+
+  /** Told once, with the agent's next snapshot, read or act: idle behaviour could not leave the page as the agent saw it. */
+  private idleNotice(pageId: number): { idle?: IdleNotice } {
+    const notice = this.idleNotices.get(pageId);
+    if (!notice) return {};
+    this.idleNotices.delete(pageId);
+    return { idle: notice };
   }
 
   /** End of an agent call: the agent now holds this page's state, and thinks from here. */
@@ -217,6 +381,10 @@ export class BrowserRuntime {
   setSettledHook(hook: (pageId: number) => Promise<unknown>): void { this.settledHook = hook; }
 
   async launch(): Promise<void> {
+    if (this.reconnecting) await this.reconnecting;
+    if (this.context && this.connectionFailed) throw new Error(`${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.context && this.driver?.reconnect && Date.now() - this.lastCall > (this.config.browser.connectionProbeAfterMs ?? 60000)) await this.probeConnection();
+    this.lastCall = Date.now();
     if (this.context) return;
     const executablePath = this.driver ? undefined : this.resolveExecutable();
     this.context = this.driver ? this.driver.context : await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), {
@@ -229,13 +397,93 @@ export class BrowserRuntime {
       if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport);
       this.register(page);
     }
-    this.context.on('page', page => this.register(page));
+    this.watch(this.context);
     if (!this.pages.size) await this.newPage('about:blank');
     if (this.config.browser.ambientMouse.enabled) this.ambient.start();
     this.audit.record({ action: 'browser.launch', status: 'info', detail: { executablePath, driver: this.driver ? 'electron' : 'chromium', headless: this.config.browser.headless } });
   }
 
+  private watch(context: BrowserContext): void {
+    context.on('page', page => this.register(page));
+    if (this.driver?.reconnect) context.browser()?.once('disconnected', () => this.connectionLost(context));
+  }
+
+  /** The tab's DevTools target id, which survives a reconnect (unlike the Page object). */
+  async targetIdOf(page: Page): Promise<string | undefined> {
+    let known = this.targetIds.get(page);
+    if (!known) {
+      known = (async () => {
+        const cdp = await page.context().newCDPSession(page);
+        try { return (await cdp.send('Target.getTargetInfo')).targetInfo.targetId as string; }
+        finally { await cdp.detach().catch(() => undefined); }
+      })().catch(() => undefined);
+      this.targetIds.set(page, known);
+    }
+    return await known;
+  }
+
+  /**
+   * The DevTools connection dropped. Steps that were running fail (they are not repeated: they may have taken effect);
+   * calls arriving now wait for the reconnect, then find their tabs under the same ids.
+   */
+  private connectionLost(context: BrowserContext): void {
+    if (this.closing || this.context !== context || this.reconnecting || !this.driver?.reconnect) return;
+    this.lostAt = Date.now();
+    this.disconnects++;
+    this.ambient.stop();
+    this.audit.record({ action: 'browser.disconnected', status: 'warning', detail: { tabs: this.pages.size } });
+    const reconnect = this.driver.reconnect.bind(this.driver);
+    this.reconnecting = (async () => {
+      let lastError = '';
+      for (const wait of [0, 500, 1000, 2000, 4000, 8000, 15000]) {
+        if (this.closing) return;
+        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+        try { await this.reattach(await reconnect()); return; }
+        catch (error) { lastError = error instanceof Error ? error.message : String(error); }
+      }
+      this.connectionFailed = `The browser connection was lost and could not be restored (${lastError.split('\n')[0]})`;
+      this.audit.record({ action: 'browser.reconnect', status: 'failure', error: this.connectionFailed });
+    })().finally(() => { this.reconnecting = undefined; });
+  }
+
+  /** Long quiet (sleep?): check the connection answers before using it; a dead one is replaced like a dropped one. */
+  private async probeConnection(): Promise<void> {
+    const context = this.context!;
+    const browser = context.browser();
+    if (!browser) return;
+    const answered = await Promise.race([
+      browser.newBrowserCDPSession().then(async cdp => { try { await cdp.send('Browser.getVersion'); return true; } finally { await cdp.detach().catch(() => undefined); } }).catch(() => false),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 3000).unref?.())
+    ]);
+    if (answered) return;
+    this.audit.record({ action: 'browser.unresponsive', status: 'warning', detail: { quietMs: Date.now() - this.lastCall } });
+    this.connectionLost(context);
+    if (this.reconnecting) await this.reconnecting;
+    if (this.connectionFailed) throw new Error(`${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+  }
+
+  /** Take the new connection's pages; a tab that existed before keeps its id, refs and opener. */
+  private async reattach(context: BrowserContext): Promise<void> {
+    const byTarget = new Map<string, number>();
+    for (const [id, target] of this.pageTargets) byTarget.set(target, id);
+    const previous = new Set(this.pages.keys());
+    this.context = context;
+    const kept: number[] = [];
+    for (const page of context.pages()) {
+      const target = await this.targetIdOf(page);
+      const id = target ? byTarget.get(target) : undefined;
+      if (id !== undefined) { this.register(page, id); kept.push(id); }
+      else this.register(page);
+    }
+    for (const id of previous) if (!kept.includes(id)) this.unregister(id);
+    this.watch(context);
+    this.lostAt = undefined;
+    if (this.config.browser.ambientMouse.enabled) this.ambient.start();
+    this.audit.record({ action: 'browser.reconnect', status: 'success', detail: { kept: kept.length, closed: previous.size - kept.length } });
+  }
+
   async close(): Promise<void> {
+    this.closing = true;
     this.ambient.stop();
     if (this.driver) await this.driver.close();
     else if (this.context) await this.context.close();
@@ -307,6 +555,7 @@ export class BrowserRuntime {
     await this.claim(pageId);
     const started = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, status: 'started' });
     const start = Date.now();
+    const epoch = this.disconnects;
     let shownLines: number | undefined;
     try {
       if (action === 'url') { if (!url) throw new Error('url is required'); await this.goto(page, url); }
@@ -322,9 +571,10 @@ export class BrowserRuntime {
       const event = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, after, durationMs: Date.now() - start, status: 'success' });
       await this.capturePage(page, event);
       return { pageId, ...after, traceId: event.id, challenge: await this.settledHook(pageId) };
-    } catch (error) {
+    } catch (raw) {
+      const error = this.unlessDisconnected(raw, epoch, pageId);
       const failed = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error) });
-      await this.capturePage(page, failed);
+      if (raw === error) await this.capturePage(page, failed);
       throw error;
     } finally { this.release(pageId, shownLines); }
   }
@@ -342,7 +592,7 @@ export class BrowserRuntime {
       this.fresh.delete(pageId);
       // contentHash covers the ledger copy, so it cannot be used to confirm a guessed field value.
       this.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: shownLines, contentHash: contentHash(storedText) } });
-      return saved;
+      return { ...saved, ...this.idleNotice(pageId) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -557,7 +807,14 @@ export class BrowserRuntime {
     return { snapshotId: saved.id, added, removed, changed };
   }
 
-  async read(pageId: number, limit?: number, format: 'text' | 'markdown' | 'html' = 'text'): Promise<{ pageId: number; url: string; title: string; text: string; sourceLength: number; truncated: boolean }> {
+  /**
+   * Page text (or rendered HTML). `offset` starts that many characters in, so a long page can be read in parts:
+   * `nextOffset` is where the next part starts. `grep` keeps only matching lines, as "LINE: text" (line numbers count
+   * from 1 in the full text), and offset/limit then apply to those lines.
+   */
+  async read(pageId: number, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; url: string; title: string; text: string; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice }> {
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const match = options.grep ? grepMatcher(options.grep) : undefined;
     await this.launch();
     this.assertAllowed(pageId);
     const page = this.page(pageId);
@@ -567,10 +824,19 @@ export class BrowserRuntime {
       const expression = format === 'html' ? 'document.documentElement?.outerHTML ?? ""' : 'document.body?.innerText ?? ""';
       const text = await page.evaluate(expression) as string;
       const title = await page.title();
-      const clipped = text.slice(0, limit ?? this.config.browser.readLimit);
-      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format, textLength: clipped.length, sourceLength: text.length, truncated: clipped.length < text.length } });
+      let source = text;
+      let matches: number | undefined;
+      if (match) {
+        const lines = text.split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => line.trim() && match(line));
+        matches = lines.length;
+        source = lines.map(({ line, number }) => `${number}: ${line.length > 500 ? line.slice(0, 500) + '…' : line}`).join('\n');
+      }
+      const end = offset + (limit ?? this.config.browser.readLimit);
+      const clipped = source.slice(offset, end);
+      const truncated = end < source.length;
+      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format, textLength: clipped.length, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
       shownLines = Math.ceil(clipped.length / 120);
-      return { pageId, url: page.url(), title, text: clipped, sourceLength: text.length, truncated: clipped.length < text.length };
+      return { pageId, url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...this.idleNotice(pageId) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -581,11 +847,13 @@ export class BrowserRuntime {
   private meter(): InputMeter | undefined { const meter = meters.getStore(); return meter ? { ...meter } : undefined; }
 
   private async actMetered(input: ActInput): Promise<unknown> {
+    checkRefs(input);
     await this.launch();
     this.assertAllowed(input.page);
     this.agentPage = input.page;
     const page = this.page(input.page);
     await this.claim(input.page);
+    const epoch = this.disconnects;
     let shownLines: number | undefined;
     try {
       const before = await this.pageState(page);
@@ -661,16 +929,23 @@ export class BrowserRuntime {
           opened,
           note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}; changes describe page ${input.page}. To continue in the new tab, use page ${opened[0].id}.`
         } : {};
-        return { ok: true, traceId: event.id, before, after, changes, ...report, challenge: await this.settledHook(input.page) };
-      } catch (error) {
+        return { ok: true, traceId: event.id, before, after, changes, ...report, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
+      } catch (raw) {
+        const error = this.unlessDisconnected(raw, epoch, input.page);
         const failed = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: { pacedMs, input: this.meter() } });
-        await this.capturePage(page, failed);
+        if (raw === error) await this.capturePage(page, failed);
         throw error;
       }
     } finally { this.release(input.page, shownLines); }
   }
 
   private timeout(): number { return this.config.browser.actionTimeoutMs ?? 5000; }
+
+  /** A step that failed because the connection dropped under it: say so, and that it was not repeated. */
+  private unlessDisconnected(error: unknown, epoch: number, pageId: number): unknown {
+    if (this.disconnects === epoch) return error;
+    return new Error(`${CONNECTION_LOST}. Waymark reconnected but did not repeat the step, which may or may not have taken effect: take a snapshot of page ${pageId} before doing it again.`);
+  }
 
   /**
    * Tabs that appeared while a step ran: each is reported with its id, address and title, attributed to the acting
@@ -897,15 +1172,21 @@ export class BrowserRuntime {
     return { id, url: page.url(), title: await page.title(), active: true };
   }
 
-  private register(page: Page): number {
+  private register(page: Page, keep?: number): number {
     if (!this.pageFilter(page)) return 0;
     const existing = this.ids.get(page);
     if (existing) return existing;
-    const id = this.nextPageId++;
+    const id = keep ?? this.nextPageId++;
     this.ids.set(page, id);
     this.pages.set(id, page);
     if (!this.activePage) this.activePage = id;
-    page.on('close', () => this.unregister(id));
+    // With a driver that reconnects, pages also "close" when the connection drops (Playwright closes them before it
+    // reports the drop); those tabs still exist and come back on reconnect, so decide once the drop is known.
+    page.on('close', () => {
+      const gone = () => { if (this.pages.get(id) === page && !this.lostAt && !this.reconnecting) this.unregister(id); };
+      if (this.driver?.reconnect) setImmediate(gone); else gone();
+    });
+    if (this.driver?.reconnect) void this.targetIdOf(page).then(target => { if (target && this.pages.get(id) === page) this.pageTargets.set(id, target); });
     // A window registered before its first load (blank URL) is checked again once it has one.
     if (!page.url() || page.url() === 'about:blank') page.once('framenavigated', () => { if (!this.pageFilter(page)) this.unregister(id); });
     return id;
@@ -923,6 +1204,7 @@ export class BrowserRuntime {
     this.pinnedPages.delete(id);
     this.openers.delete(id);
     this.reportedTabs.delete(id);
+    this.pageTargets.delete(id);
     if (this.activePage === id) this.activePage = order[index + 1] ?? order[index - 1] ?? 0;
   }
 
@@ -958,7 +1240,7 @@ export class BrowserRuntime {
 
   private actionCapabilities(input: ActInput): Array<{ id: string; version: string }> {
     if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select') return [this.actor.manifest];
-    if (input.kind === 'fill' || input.kind === 'type') return [this.actor.manifest, this.keyboard.manifest];
+    if (input.kind === 'fill' || input.kind === 'type') return [this.actor.manifest, this.keyboardFor(this.page(input.page)).manifest];
     if (input.kind === 'paste' || input.kind === 'copy') return [this.clipboard.manifest];
     return [];
   }
@@ -990,6 +1272,23 @@ export class BrowserRuntime {
   }
 }
 
+function safeAddress(address: string, base: string): string { try { return new URL(address, base).href; } catch { return address.slice(0, 200); } }
+
+/** Pixel size of a PNG or JPEG, read from its header. */
+export function imageSize(bytes: Buffer): { width: number; height: number } | undefined {
+  if (bytes.length > 24 && bytes.readUInt32BE(0) === 0x89504e47) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    for (let at = 2; at + 9 < bytes.length;) {
+      if (bytes[at] !== 0xff) { at++; continue; }
+      const marker = bytes[at + 1];
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+      at += 2 + bytes.readUInt16BE(at + 2);
+    }
+  }
+  return undefined;
+}
+
 /** How a link named only by its address is shown: path on this site, host and path elsewhere; secrets in the query masked. */
 function linkLabel(href: string, pageUrl: string): string {
   const masked = redactUrl(href);
@@ -1000,6 +1299,45 @@ function linkLabel(href: string, pageUrl: string): string {
     const path = target.pathname + target.search;
     return (target.origin === origin ? path : target.host + (path === '/' ? '' : path)).slice(0, 120);
   } catch { return masked.slice(0, 120); }
+}
+
+/**
+ * Refs are the e12-style ids a snapshot hands out. Anything else is a malformed call: say so at once, before the step
+ * waits on idle behaviour or pacing, instead of reporting a stale ref seconds later (issue #6: `fill 14 e1=Tom`).
+ */
+export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): void {
+  const valid = /^e[0-9]+$/;
+  const bad = (ref: string) => {
+    const pair = /^(e[0-9]+)=/.exec(ref);
+    return new Error(pair
+      ? `Invalid ref "${ref}": it looks like REF=VALUE. Pass fields as [{"ref": "${pair[1]}", "value": "..."}] (CLI: waymark fill PAGE ${pair[1]}=VALUE).`
+      : `Invalid ref "${ref}": refs look like e12 and come from the page's snapshot.`);
+  };
+  if (input.ref !== undefined && !valid.test(input.ref)) throw bad(input.ref);
+  if (input.kind === 'fill') {
+    if (!input.fields?.length) throw new Error('fill needs fields: [{"ref": "e12", "value": "..."}] (CLI: waymark fill PAGE e12=VALUE ...).');
+    for (const field of input.fields) if (!valid.test(field.ref)) throw bad(field.ref);
+  }
+}
+
+/** Patterns as in browser.ambientMouse.protectedSites: a substring of the URL, or /regex/. */
+export function matchesSite(url: string, patterns: string[] | undefined): boolean {
+  return (patterns ?? []).some(pattern => {
+    if (pattern.length > 2 && pattern.startsWith('/') && pattern.endsWith('/')) { try { return new RegExp(pattern.slice(1, -1), 'i').test(url); } catch { return false; } }
+    return pattern !== '' && url.toLowerCase().includes(pattern.toLowerCase());
+  });
+}
+
+/** read's grep: a case-insensitive substring, or /regex/flags. Throws on an invalid regex before the page is touched. */
+export function grepMatcher(pattern: string): (line: string) => boolean {
+  const literal = /^\/(.+)\/([a-z]*)$/.exec(pattern);
+  if (literal) {
+    let regex: RegExp;
+    try { regex = new RegExp(literal[1], literal[2].replace(/[gy]/g, '')); } catch (error) { throw new Error(`Invalid grep pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
+    return line => regex.test(line);
+  }
+  const needle = pattern.toLowerCase();
+  return line => line.toLowerCase().includes(needle);
 }
 
 function required(value: string | undefined, name: string): string { if (!value) throw new Error(`${name} is required`); return value; }

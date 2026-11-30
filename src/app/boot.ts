@@ -26,24 +26,27 @@ export interface ShellBridge {
  * Wire the runtime, the challenge broker and the local server to the desktop shell. Used both when Playwright drives
  * Electron from a separate Node process (tests) and when the runtime lives inside Electron's own main process.
  */
-export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>) {
+export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>, reconnect?: () => Promise<BrowserContext>) {
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
   applyRetention(audit, config);
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp });
-  const pageToWebContents = new Map<Page, number>();
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}) });
+  // Native tab id by DevTools target id: Page objects are replaced when the connection is restored, target ids are not.
+  const targetToWebContents = new Map<string, number>();
+  const webContentsOf = async (page: Page) => { const target = await runtime.targetIdOf(page); return target ? targetToWebContents.get(target) : undefined; };
   runtime.setPageHooks({
     filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') && !page.url().startsWith('devtools://'),
     factory: async () => {
       const token = randomUUID();
       const id = await bridge.createTab(token);
       const page = await runtime.findPageByUrl(token);
-      pageToWebContents.set(page, id);
+      const target = await runtime.targetIdOf(page);
+      if (target) targetToWebContents.set(target, id);
       return page;
     },
     navigate: async (page, url) => {
       if (!externalTarget(url)) return false;
-      let tab: number | string | undefined = pageToWebContents.get(page);
+      let tab: number | string | undefined = await webContentsOf(page);
       if (tab === undefined) {
         // Tabs opened in the address bar were not created by the runtime factory.
         const cdp = await context.newCDPSession(page);
@@ -53,11 +56,11 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
       await bridge.openDirectExternal(tab, url);
       return true;
     },
-    activate: async page => { const id = pageToWebContents.get(page); if (id) await bridge.activate(id); },
-    close: async page => { const id = pageToWebContents.get(page); if (id) await bridge.close(id); }
+    activate: async page => { const id = await webContentsOf(page); if (id) await bridge.activate(id); },
+    close: async page => { const id = await webContentsOf(page); if (id) await bridge.close(id); }
   });
   runtime.setTabOpenedHook(async (_pageId, actor, page) => {
-    const id = pageToWebContents.get(page);
+    const id = await webContentsOf(page);
     if (id && actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
   });
   const challenges = new ChallengeBroker(runtime, config, capabilities);
@@ -70,7 +73,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   const startup = await runtime.tabs('list') as Array<{ id: number; url: string }>;
   const blank = startup.length === 1 && startup[0].url.startsWith('about:blank') ? startup[0] : undefined;
   const home = blank ? (await runtime.navigateAction(blank.id, 'url', homeUrl), blank) : await runtime.tabs('new', undefined, homeUrl) as { id: number };
-  const homeWebContents = pageToWebContents.get(await runtime.getPage(home.id));
+  const homeWebContents = await webContentsOf(await runtime.getPage(home.id));
   if (homeWebContents) await bridge.setOwner(homeWebContents, 'user');
   console.log('Waymark is running with native WebContentsView tabs.');
   // Warm the OCR model once the window is up and idle, so the first CAPTCHA is not a cold start.

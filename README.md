@@ -138,10 +138,13 @@ For stdio on Windows, use the module entry point if the launcher is blocked. Rep
 waymark open https://example.com     # Opened tab 2
 waymark snapshot 2                   # [ref=e1] a "Learn more"
 waymark click 2 e1
-waymark read 2 --limit 2000
+waymark fill 2 e4=Tom e5=tom@example.com
+waymark read 2 --limit 2000          # a long page: --offset N for the next part, --grep WORD for matching lines
 waymark audit                        # the ledger, newest last
 waymark pause                        # agents are refused until `waymark resume`
-waymark --agent codex screenshot 2 -o page.png
+waymark --agent codex screenshot 2 --out page.png --max-width 1200   # also works when the app runs elsewhere
+waymark tabs --mine                  # only the tabs you opened
+waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
 waymark sessions --of codex          # what each agent did, session by session
 waymark stats                        # automation counts, tokens, suggestions
 ```
@@ -158,15 +161,17 @@ UI language does not change website content, user input, raw audit records or MC
 |---|---|
 | `name_session` | Label the agent session (and optionally declare `agent` and `window`); the name is attached to every ledger entry |
 | `whoami` | How Waymark identifies this caller |
-| `screenshot` | Save a tab's screenshot to the trace folder (or return it inline) |
+| `screenshot` | Save a tab's screenshot to the trace folder (or return it inline); `maxWidth` captures it smaller |
 | `stats` | Per-agent work, automation counts, token estimates and suggestions |
 | `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
-| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy` |
+| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's |
 | `navigate` | url / back / forward / reload; returns any detected challenge |
 | `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"` |
-| `read` | Visible text, or the rendered DOM with `format: "html"`; reports truncation |
+| `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`) |
 | `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
+| `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
+| `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |
 | `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |
@@ -189,12 +194,20 @@ The Electron shell owns the window, tabs and side panel. The runtime drives tabs
 |---|---|
 | Port, profile and audit directory, OCR budget, plugins | `config/electron.json` |
 | Clipboard mode, pointer and keyboard models, ambient pointer, plugins, start-page shortcuts | `data/electron-settings.json`, also written by the side panel |
+| Fast typing on chosen sites (`browser.fastInputSites`), page scripts (`browser.allowPageScripts`) | `data/electron-settings.json` (edit the file) |
 | `WAYMARK_PORT`, `WAYMARK_PYTHON`, `WAYMARK_CONFIG`, `WAYMARK_ELECTRON_ARGS` | Environment |
 
 Example start-page shortcuts in `data/electron-settings.json`:
 
 ```json
 { "home": { "quickLinks": [ { "name": "Docs", "url": "https://docs.example.com", "color": "#0c8484" } ] } }
+```
+
+Typing is human-paced everywhere by default. For your own sites without bot checks, list them (URL substring or
+`/regex/`) to type with the fast keyboard there; text is still typed key by key:
+
+```json
+{ "browser": { "fastInputSites": ["intranet.example.com", "/^http:\\/\\/localhost:3000\\//"] } }
 ```
 
 ## Responsible use

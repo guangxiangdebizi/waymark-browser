@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - name: Use the runner's preinstalled Google Chrome for the feedback e2e
+      - name: Use the runner's preinstalled Google Chrome for the Chrome e2e tests
         shell: pwsh
         run: |
           $chrome = if ($IsWindows) { Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe' } else { (Get-Command google-chrome, google-chrome-stable -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
@@ -35,6 +35,14 @@ jobs:
           "WAYMARK_CHROME=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: What agents are told after acting (opened tabs, type focus, field values, icon names) in Chrome
         run: npm run test:feedback
+      - name: Agent tools (read offset/grep, screenshot maxWidth, fast input sites, page scripts) in Chrome
+        run: npm run test:tools
+      - name: Reconnect after a dropped or silent DevTools connection, in Chrome
+        run: npm run test:reconnect
+      - name: Idle clicks stay off SPA cards, in Chrome
+        run: npm run test:idle-rules
+      - name: Downloads by URL and link ref with the session cookie, in Chrome
+        run: npm run test:downloads
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts
@@ -51,6 +59,11 @@ jobs:
         env:
           WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
         run: xvfb-run -a npx tsx tests/inprocess_e2e.ts
+      - name: Downloads in the production layout (HttpOnly cookie, CLI copy by SHA-256)
+        if: runner.os == 'Linux'
+        env:
+          WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
+        run: xvfb-run -a npx tsx tests/electron_download_e2e.ts
       - name: Agent provenance end-to-end (three agents, ddddocr, manager and insights windows)
         if: runner.os == 'Linux'
         env:
