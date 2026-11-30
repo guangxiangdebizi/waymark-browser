@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.6.1 — agents see what their steps did; idle behaviour under agent control; downloads; safer external links, sturdier setup and stdio
+
+What agents are told after acting (#6):
+
+- **Tabs opened by a step are reported.** When `act` (a click, `press`, a form submit, ...) opens a tab, the result has `opened: [{ id, url, title }]` and a `note` saying where to continue; `changes` still describe the page acted on. The acting agent is recorded as the tab's opener (`openedBy` in `tabs`, a `tabs.new` ledger entry with the page and action it came from). Steps that open nothing return no `opened` or `note`.
+- **`type` without a ref fails when nothing editable has focus.** It used to report `ok` while the keystrokes went to a button or nowhere. Text fields, textareas, contenteditable, `role=textbox`, design-mode documents and iframes still take text at the caret; `type` with a ref is unchanged.
+- **Field values in snapshots and changes.** Text fields show `filled value="..."` (cut at 60 characters, with the full length), so an agent can check what it entered, including input-method text and autocomplete, without submitting. Password, payment-card (`cc-*`), one-time-code, `*-password`, file and similarly named fields still show only `filled`. The ledger's copy of a snapshot keeps only filled/empty, as before: values are still never recorded.
+- **Names for icon buttons and image links.** An element with no text now takes its name from its content (image `alt`, `aria-label` of a part, SVG `<title>`); with none of those, Waymark infers one and marks it in parentheses: `"(tooltip: ...)"` from `data-tooltip`/`data-title`, `"(icon: search)"` from an icon class or `<use href="#icon-search">`, `"(link: /path)"` from the address (secrets masked), `"(image: file)"` from the image file. Inferred refs carry `nameInferred: true`. Existing ARIA names, labels and titles are kept as they are.
+- **CLI.** `waymark tabs` shows which agent opened a tab.
 
 Idle behaviour (#8):
 
@@ -21,13 +29,8 @@ Agent tools (#6, second section):
 - **Downloads.** A new `download` tool and `waymark download PAGE URL|REF [--out FILE|DIR|-]` fetch one file by explicit address or link ref with the tab's cookies, into an isolated `data/downloads/<id>/` folder, with a cleaned file name, a size limit (50 MB) and a time limit (60 s); the page runs nothing and the file is never opened. A scanner the owner configures (`downloads.scanCommand`) checks each file, and a flagged or unscannable file is quarantined and never handed out; without one, files are reported as not scanned. The CLI brings the bytes to its own machine in parts and checks the SHA-256; `waymark downloads` lists, gets and deletes saved files (docs/downloads.md).
 - **Local calls skip proxies.** CLI calls to a Waymark on 127.0.0.1 or localhost no longer go through a system or `HTTP_PROXY` proxy (on Windows, proxy bypass rules did not cover 127.0.0.1).
 
-## v0.6.1 — agents see what their steps did; safer external links, sturdier setup and stdio
+Fixes since 0.6.0 (#4, #5):
 
-- **Tabs opened by a step are reported.** When `act` (a click, `press`, a form submit, ...) opens a tab, the result has `opened: [{ id, url, title }]` and a `note` saying where to continue; `changes` still describe the page acted on. The acting agent is recorded as the tab's opener (`openedBy` in `tabs`, a `tabs.new` ledger entry with the page and action it came from). Steps that open nothing return no `opened` or `note`.
-- **`type` without a ref fails when nothing editable has focus.** It used to report `ok` while the keystrokes went to a button or nowhere. Text fields, textareas, contenteditable, `role=textbox`, design-mode documents and iframes still take text at the caret; `type` with a ref is unchanged.
-- **Field values in snapshots and changes.** Text fields show `filled value="..."` (cut at 60 characters, with the full length), so an agent can check what it entered, including input-method text and autocomplete, without submitting. Password, payment-card (`cc-*`), one-time-code, `*-password`, file and similarly named fields still show only `filled`. The ledger's copy of a snapshot keeps only filled/empty, as before: values are still never recorded.
-- **Names for icon buttons and image links.** An element with no text now takes its name from its content (image `alt`, `aria-label` of a part, SVG `<title>`); with none of those, Waymark infers one and marks it in parentheses: `"(tooltip: ...)"` from `data-tooltip`/`data-title`, `"(icon: search)"` from an icon class or `<use href="#icon-search">`, `"(link: /path)"` from the address (secrets masked), `"(image: file)"` from the image file. Inferred refs carry `nameInferred: true`. Existing ARIA names, labels and titles are kept as they are.
-- **CLI.** `waymark tabs` shows which agent opened a tab.
 - **External app links need a person or a direct navigation (#4).** Links to other apps (`mailto:` and any other non-web scheme) are handed to the operating system only for the tab's own direct navigation (the address bar, `waymark goto`, `navigate`) or within 5 seconds of a click or key press in that tab. Without that, a page cannot launch an app through script or a redirect, and a popup to another app is always refused.
 - **`waymark setup` checks Electron before it says Done (#5).** If `node_modules/electron` has no executable (a blocked or interrupted download), setup runs Electron's installer once more and otherwise stops with the exact command to run and the `ELECTRON_MIRROR` hint, instead of reporting success and failing at `waymark start`.
 - **`waymark mcp --autostart` keeps stdout clean (#5).** Starting the app (and any build it runs) now happens in a child process whose output goes to stderr, so stdio MCP clients no longer receive non-JSON lines on the protocol stream. The README shows the `python -m waymark_browser mcp --autostart` form for Windows when the `waymark.exe` launcher is blocked.
