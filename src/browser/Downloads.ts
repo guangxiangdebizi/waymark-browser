@@ -12,7 +12,7 @@ import { redactUrl } from '../audit/AuditLog.js';
  * never handed out. Without a scanner a file is reported as "not scanned": Waymark makes no claim that it is safe.
  */
 export interface DownloadOptions {
-  /** Folder for downloads (default ./data/downloads), one subfolder per download. */
+  /** Folder for downloads (default ./data/downloads): <id>/download.json, <id>/file/<name>, <id>/quarantine/. */
   directory?: string;
   /** Largest file accepted, bytes (default 50 MB). */
   maxBytes?: number;
@@ -102,7 +102,8 @@ export class DownloadStore {
   async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[] }): Promise<DownloadRecord> {
     const limits = this.limits();
     const maxBytes = Math.min(input.maxBytes ?? limits.maxBytes, limits.maxBytes);
-    const timeoutMs = Math.min(input.timeoutMs ?? limits.timeoutMs, 300000);
+    // A caller may ask for less than the owner's limits, never for more.
+    const timeoutMs = Math.min(input.timeoutMs ?? limits.timeoutMs, limits.timeoutMs);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new Error(`The download did not finish within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`)), timeoutMs);
     timer.unref?.();
@@ -130,8 +131,10 @@ export class DownloadStore {
       const declared = Number(response.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > maxBytes) { await response.body?.cancel().catch(() => undefined); throw new Error(`The file is ${declared} bytes, more than the ${maxBytes}-byte limit`); }
       const name = sanitizeFileName(fileNameFor(response.headers.get('content-disposition'), url));
-      mkdirSync(folder, { recursive: true });
-      target = join(folder, name);
+      // The file lives in its own subfolder, apart from download.json and quarantine/, so no server-chosen name
+      // (download.json, quarantine) can overwrite Waymark's record of it.
+      mkdirSync(join(folder, 'file'), { recursive: true });
+      target = join(folder, 'file', name);
       const hash = createHash('sha256');
       let bytes = 0;
       // Owner read/write only: no execute bit, and not readable by other accounts on the machine.

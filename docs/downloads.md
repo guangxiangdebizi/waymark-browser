@@ -29,12 +29,12 @@ a saved file in 4 MB parts as base64 (so a CLI on another machine gets the bytes
 - **Not through the browser's proxy.** The request goes from Waymark directly, not through proxy settings the browser
   may use. A site the browser reaches only through a proxy cannot be downloaded this way.
 - **Limits.** At most 50 MB and 60 s unless the owner sets otherwise; a call can ask for less (`maxBytes`, `timeoutMs`,
-  at most 300 s) but never more. A declared size over the limit is refused before anything is written; a file that
+  at most 300 s) but never more (neither size nor time). A declared size over the limit is refused before anything is written; a file that
   grows past it, a timeout, or an error status removes what was received. At most 5 redirects.
 
 ## Where files go
 
-Each download gets its own folder, `data/downloads/<id>/`, outside the profile and the ledger. The file name comes from
+Each download gets its own folder, `data/downloads/<id>/`, outside the profile and the ledger: the file in `file/`, Waymark's record in `download.json`, a quarantined file in `quarantine/`, so no name a server chooses can overwrite the record. The file name comes from
 the server (`Content-Disposition`, including RFC 5987 `filename*`) or the address, and is cleaned: no folders (`../`),
 no characters Windows refuses, no reserved names (`CON`, `NUL`, `COM1`...), no direction-override characters that
 disguise an extension, no leading or trailing dots and spaces, at most 150 bytes. On macOS and Linux the file is

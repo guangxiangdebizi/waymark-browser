@@ -59,6 +59,11 @@ jobs:
         env:
           WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
         run: xvfb-run -a npx tsx tests/inprocess_e2e.ts
+      - name: Downloads in the production layout (HttpOnly cookie, CLI copy by SHA-256)
+        if: runner.os == 'Linux'
+        env:
+          WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
+        run: xvfb-run -a npx tsx tests/electron_download_e2e.ts
       - name: Agent provenance end-to-end (three agents, ddddocr, manager and insights windows)
         if: runner.os == 'Linux'
         env:
