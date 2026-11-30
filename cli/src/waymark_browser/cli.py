@@ -54,6 +54,59 @@ def read_script(args: argparse.Namespace) -> str:
     return args.expression
 
 
+def save_download(client: Client, record: dict, output: str, force: bool) -> str:
+    """Bring a saved download to this machine in parts, check its SHA-256, then write it (never run it)."""
+    import base64
+    import hashlib
+    import os
+    parts, offset, digest = [], 0, hashlib.sha256()
+    while True:
+        chunk = client.call("download", {"action": "get", "id": record["id"], "offset": offset})
+        data = base64.b64decode(chunk["base64"])
+        parts.append(data)
+        digest.update(data)
+        offset += len(data)
+        if chunk.get("done") or not data:
+            break
+    if offset != record["bytes"] or digest.hexdigest() != record["sha256"]:
+        raise WaymarkError(f"Download {record['id']} arrived incomplete or changed (got {offset} of {record['bytes']} bytes); nothing was written")
+    if output == "-":
+        sys.stdout.flush()
+        for data in parts:
+            sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        return "stdout"
+    target = os.path.join(output, os.path.basename(record["name"])) if os.path.isdir(output) or output.endswith(("/", "\\")) else output
+    if os.path.exists(target) and not force:
+        raise WaymarkError(f"{target} already exists; pass --force to overwrite it")
+    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+    with open(target, "wb") as handle:
+        for data in parts:
+            handle.write(data)
+    return target
+
+
+def describe_download(record: dict, saved: str | None) -> str:
+    lines = [f"Downloaded {record['name']} ({record['bytes']} bytes, sha256 {record['sha256'][:16]}..., scan: {record['scan']})  id {record['id']}"]
+    if record.get("status") != "saved":
+        lines.append(f"QUARANTINED: {record.get('note')}")
+        return "\n".join(lines)
+    lines.append(f"  on the app's machine: {record.get('path')}")
+    if saved:
+        lines.append(f"  written here: {saved}")
+    if record.get("executable"):
+        lines.append("  warning: this is a program, script or installer type. Waymark did not open it; do not run it unless you trust where it came from.")
+    if record.get("scan") == "not-scanned":
+        lines.append("  note: not scanned for malware (no scanner configured; see docs/downloads.md).")
+    return "\n".join(lines)
+
+
+def show_downloads(records: list) -> str:
+    if not records:
+        return "No downloads."
+    return "\n".join(f"{item['id']}  {item['bytes']:>10}  {item['scan']:<11} {'QUARANTINED ' if item.get('status') != 'saved' else ''}{'[program] ' if item.get('executable') else ''}{item['name']}" for item in records)
+
+
 def describe_shot(shot: dict) -> str:
     size = f"{shot['width']}x{shot['height']}, " if shot.get("width") else ""
     where = shot.get("savedTo") or shot.get("path") or "stdout"
@@ -373,6 +426,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-width", type=int, help="at most this many pixels wide (captured smaller, e.g. 1200)")
     p.add_argument("--full", action="store_true", help="the whole page, not just the viewport")
     p.add_argument("--jpeg", action="store_true", help="JPEG instead of PNG (much smaller)")
+    p = sub.add_parser("download", help="download a file (an http(s) URL or a link REF) into Waymark's downloads folder; --out also writes it here", epilog=examples(
+        "waymark download 3 https://example.com/report.pdf --out .      # into this folder, under the server's file name",
+        "waymark download 3 e12 --out report.pdf                        # the address of link e12, with the tab's cookies",
+        "waymark download 3 /files/data.csv --out - > data.csv          # relative to the tab's page; raw bytes on stdout",
+        "Limits: 50 MB and 60 s unless set lower (--max-bytes, --timeout) or changed by the owner (downloads in the settings file).",
+        "Waymark never opens downloaded files. Unless the owner configured a scanner, files are not scanned for malware."))
+    p.add_argument("page", type=int)
+    p.add_argument("target", metavar="URL|REF")
+    p.add_argument("-o", "--out", dest="output", help="also write the file here: a file name, a folder, or - for stdout")
+    p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
+    p.add_argument("--max-bytes", type=int, help="refuse files larger than this")
+    p.add_argument("--timeout", type=float, help="seconds (max 300)")
+    p = sub.add_parser("downloads", help="downloads Waymark saved: list, get ID --out FILE, delete ID", epilog=examples(
+        "waymark downloads                        # newest first, with size, scan result and id",
+        "waymark downloads get 20261130T020304-1a2b3c4d --out .",
+        "waymark downloads delete 20261130T020304-1a2b3c4d"))
+    p.add_argument("action", nargs="?", default="list", choices=["list", "get", "delete"])
+    p.add_argument("id", nargs="?")
+    p.add_argument("-o", "--out", dest="output", help="get: write the file here (a file name, a folder, or -)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
     p = sub.add_parser("eval", help="run a JavaScript expression in a page (only if the owner allowed page scripts)", epilog=examples(
         "waymark eval 3 'document.title'",
         "waymark eval 3 '(() => [...document.links].map(a => a.href))()'",
@@ -445,6 +518,10 @@ def run(args: argparse.Namespace) -> int:
     if command == "tabs" and args.action != "list" and args.page is None:
         raise SystemExit(f"tabs {args.action} needs a PAGE, e.g. waymark tabs {args.action} 5")
     script = read_script(args) if command == "eval" else None
+    if command == "download" and not REF.match(args.target) and not re.match(r"^(https?://|/)", args.target, re.I):
+        raise SystemExit(f"download: {args.target!r} is neither an http(s) URL, a path on the tab's site (/...), nor a ref like e12")
+    if command == "downloads" and args.action != "list" and not args.id:
+        raise SystemExit(f"downloads {args.action} needs an ID from `waymark downloads`")
     if command == "screenshot" and args.base64 and args.output:
         raise SystemExit("screenshot: use either --out or --base64")
 
@@ -554,6 +631,36 @@ def run(args: argparse.Namespace) -> int:
                 handle.write(base64.b64decode(shot.pop("base64")))
             shot["savedTo"] = args.output
         emit(shot if as_json else describe_shot(shot), as_json)
+    elif command == "download":
+        arguments = {"action": "fetch", "page": args.page, ("ref" if REF.match(args.target) else "url"): args.target}
+        if args.max_bytes:
+            arguments["maxBytes"] = args.max_bytes
+        if args.timeout:
+            arguments["timeoutMs"] = int(args.timeout * 1000)
+        record = client.call("download", arguments)
+        saved = save_download(client, record, args.output, args.force) if args.output and record.get("status") == "saved" else None
+        if saved == "stdout":
+            print(describe_download(record, saved), file=sys.stderr)  # stdout carries the file itself
+        else:
+            emit(record if as_json else describe_download(record, saved), as_json)
+        return 0 if record.get("status") == "saved" else 1
+    elif command == "downloads":
+        if args.action == "list":
+            records = client.call("download", {"action": "list"})
+            emit(records if as_json else show_downloads(records), as_json)
+        elif args.action == "delete":
+            emit(client.call("download", {"action": "delete", "id": args.id}), True)
+        else:
+            record = next((item for item in client.call("download", {"action": "list"}) if item["id"] == args.id), None)
+            if record is None:
+                raise WaymarkError(f"Unknown download {args.id}")
+            if record.get("status") != "saved":
+                raise WaymarkError(f"Download {args.id} is quarantined: {record.get('note')}")
+            saved = save_download(client, record, args.output or ".", args.force)
+            if saved == "stdout":
+                print(describe_download(record, saved), file=sys.stderr)
+            else:
+                emit({**record, "savedTo": saved} if as_json else describe_download(record, saved), as_json)
     elif command == "eval":
         emit(client.call("evaluate", {"page": args.page, "expression": script, "timeoutMs": args.timeout}), True)
     elif command == "whoami":

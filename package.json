@@ -42,6 +42,7 @@
     "test:tools": "tsx tests/agent_tools_e2e.ts",
     "test:reconnect": "tsx tests/reconnect_e2e.ts",
     "test:idle-rules": "tsx tests/idle_rules_e2e.ts",
+    "test:downloads": "tsx tests/downloads_e2e.ts",
     "bench:memory": "node benchmarks/memory/bench.mjs"
   },
   "engines": {

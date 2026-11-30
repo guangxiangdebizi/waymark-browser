@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hashlib
 import os
 import io
 import json
@@ -18,6 +19,32 @@ def envelope(value, error=False):
     if error:
         result["isError"] = True
     return result
+
+
+DOWNLOAD = bytes(range(256)) * 40000  # 10 MB: three 4 MB parts
+DOWNLOADS = {
+    "20261130T020304-1a2b3c4d": {"id": "20261130T020304-1a2b3c4d", "name": "Q3 report.pdf", "bytes": len(DOWNLOAD), "sha256": hashlib.sha256(DOWNLOAD).hexdigest(),
+                                 "scan": "not-scanned", "executable": False, "status": "saved", "path": "/app/data/downloads/x/Q3 report.pdf", "createdAt": "2026-11-30T02:03:04Z", "url": "https://x.test/q3"},
+    "20261130T020305-5e6f7a8b": {"id": "20261130T020305-5e6f7a8b", "name": "setup.exe", "bytes": 10, "sha256": "0" * 64, "scan": "flagged", "executable": True,
+                                 "status": "quarantined", "note": "The scanner reported a problem (exit 2); the file is quarantined and not handed out.", "createdAt": "2026-11-30T02:03:05Z", "url": "https://x.test/s"},
+}
+TAMPERED = {"value": False}
+
+
+def fake_download(args):
+    action = args.get("action", "fetch")
+    if action == "list":
+        return list(DOWNLOADS.values())
+    if action == "delete":
+        return {"deleted": args["id"]}
+    if action == "get":
+        start = args.get("offset", 0)
+        part = DOWNLOAD[start:start + 4 * 1024 * 1024]
+        if TAMPERED["value"] and start == 0:
+            part = b"x" + part[1:]
+        return {"id": args["id"], "offset": start, "bytes": len(part), "total": len(DOWNLOAD), "done": start + len(part) >= len(DOWNLOAD), "base64": base64.b64encode(part).decode()}
+    target = args.get("url") or args.get("ref")
+    return DOWNLOADS["20261130T020305-5e6f7a8b" if "setup" in target else "20261130T020304-1a2b3c4d"]
 
 
 class FakeWaymark(BaseHTTPRequestHandler):
@@ -75,6 +102,8 @@ class FakeWaymark(BaseHTTPRequestHandler):
             if args.get("inline"):
                 shot["base64"] = base64.b64encode(b"\x89PNG-bytes").decode()
             result = envelope(shot)
+        elif body["params"]["name"] == "download":
+            result = envelope(fake_download(body["params"]["arguments"]))
         elif body["params"]["name"] == "read":
             args = body["params"]["arguments"]
             result = envelope({"pageId": args["page"], "text": "12: refund in 30 days", "sourceLength": 50000, "truncated": True, "nextOffset": 40, "matches": 3})
@@ -284,3 +313,63 @@ class CliIssue6Tests(unittest.TestCase):
         # A proxy that is switched off: before, loopback calls went to it and failed with "connection refused".
         with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9", "NO_PROXY": "", "no_proxy": ""}):
             self.assertTrue(Client(self.url).health())
+
+    def test_download_brings_the_bytes_here_checked_by_sha256(self):
+        import tempfile
+        FakeWaymark.arguments.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            code, out = self.run_cli("download", "3", "e12", "--out", folder, "--max-bytes", "20000000", "--timeout", "30")
+            self.assertEqual(code, 0)
+            with open(os.path.join(folder, "Q3 report.pdf"), "rb") as handle:
+                self.assertEqual(handle.read(), DOWNLOAD)
+            self.assertEqual(FakeWaymark.arguments[0], {"action": "fetch", "page": 3, "ref": "e12", "maxBytes": 20000000, "timeoutMs": 30000})
+            self.assertEqual([a["offset"] for a in FakeWaymark.arguments[1:]], [0, 4194304, 8388608], "read in 4 MB parts")
+            self.assertIn("not scanned for malware", out)
+            # An existing file is not overwritten without --force.
+            with self.assertRaises(WaymarkError):
+                self.run_cli("download", "3", "https://x.test/q3", "--out", os.path.join(folder, "Q3 report.pdf"))
+            self.run_cli("download", "3", "https://x.test/q3", "--out", os.path.join(folder, "Q3 report.pdf"), "--force")
+            # Bytes that do not match the SHA-256 are not written at all.
+            TAMPERED["value"] = True
+            try:
+                with self.assertRaises(WaymarkError) as caught:
+                    self.run_cli("download", "3", "/files/q3", "--out", os.path.join(folder, "tampered.pdf"))
+                self.assertIn("incomplete or changed", str(caught.exception))
+                self.assertFalse(os.path.exists(os.path.join(folder, "tampered.pdf")))
+            finally:
+                TAMPERED["value"] = False
+
+    def test_quarantined_download_is_never_written_and_fails(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            code, out = self.run_cli("download", "3", "https://x.test/setup.exe", "--out", folder)
+            self.assertEqual(code, 1)
+            self.assertIn("QUARANTINED", out)
+            self.assertEqual(os.listdir(folder), [])
+            with self.assertRaises(WaymarkError):
+                self.run_cli("downloads", "get", "20261130T020305-5e6f7a8b", "--out", folder)
+
+    def test_downloads_list_get_delete_and_stdout(self):
+        import tempfile
+        code, out = self.run_cli("downloads")
+        self.assertIn("20261130T020304-1a2b3c4d", out)
+        self.assertIn("QUARANTINED [program] setup.exe", out)
+        with tempfile.TemporaryDirectory() as folder:
+            self.run_cli("downloads", "get", "20261130T020304-1a2b3c4d", "--out", folder)
+            self.assertTrue(os.path.exists(os.path.join(folder, "Q3 report.pdf")))
+        raw = io.BytesIO()
+        wrapper = io.TextIOWrapper(raw, encoding="utf-8")
+        with patch.object(cli.sys, "stdout", wrapper), contextlib.redirect_stderr(io.StringIO()):
+            cli.run(cli.build_parser().parse_args(["--url", self.url, "downloads", "get", "20261130T020304-1a2b3c4d", "--out", "-"]))
+        wrapper.flush()
+        self.assertEqual(raw.getvalue(), DOWNLOAD, "stdout carries only the file")
+        FakeWaymark.arguments.clear()
+        self.run_cli("downloads", "delete", "20261130T020304-1a2b3c4d")
+        self.assertEqual(FakeWaymark.arguments, [{"action": "delete", "id": "20261130T020304-1a2b3c4d"}])
+
+    def test_download_input_is_checked_before_connecting(self):
+        dead = "http://127.0.0.1:9"
+        for argv, expected in ((["download", "3", "report.pdf"], "neither an http(s) URL"), (["download", "3", "ftp://x/y"], "neither an http(s) URL"), (["downloads", "get"], "needs an ID")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                cli.run(cli.build_parser().parse_args(["--url", dead, *argv]))
+            self.assertIn(expected, str(caught.exception))

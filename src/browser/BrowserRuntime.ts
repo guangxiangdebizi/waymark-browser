@@ -8,6 +8,7 @@ import type { PointerActor, PointerInput } from './InputActor.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { ClipboardCapability, ClipboardPasteInput } from '../capabilities/ClipboardProvider.js';
 import { IdleController, type IdleNotice, type IdlePlanner } from './IdleController.js';
+import { DownloadStore, type DownloadRecord } from './Downloads.js';
 import { AdaptivePlanner } from './IdlePlanners.js';
 import { HumanPacing, clampDelay, looksLikeCommit, type PacingContext, type PacingModel } from './Pacing.js';
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../capabilities/slots.js';
@@ -61,6 +62,7 @@ export class BrowserRuntime {
   private ambient: IdleController;
   private keyboard: KeyboardActor;
   private fastKeyboard?: KeyboardActor;
+  private downloadStore?: DownloadStore;
   private pacing: PacingModel;
   private idle: IdlePlanner;
   /** When the agent last received each page's state, how many lines it was shown, and which refs were new. */
@@ -225,6 +227,66 @@ export class BrowserRuntime {
       return final && final.width <= maxWidth ? bytes : undefined;
     } finally { await cdp.detach().catch(() => undefined); }
   }
+
+  /** Downloads are kept in their own folder (downloads.directory), apart from the profile and the ledger. */
+  get downloads(): DownloadStore {
+    this.downloadStore ??= new DownloadStore(this.config.downloads ?? {}, fromRoot(this.config.downloads?.directory ?? './data/downloads'));
+    return this.downloadStore;
+  }
+
+  /**
+   * Download one file: an explicit http(s) address, or the address of a link the agent has a ref for. Waymark fetches
+   * it itself with the tab's cookies and user agent (the page does not run anything), within the size and time limits,
+   * into the downloads folder; it never opens the file. The ledger records the address (masked), name, size, hash and
+   * scan result, never the content. `inline` also returns files up to 4 MB as base64; larger ones are read in parts.
+   */
+  async download(pageId: number, input: { url?: string; ref?: string; maxBytes?: number; timeoutMs?: number; inline?: boolean }): Promise<DownloadRecord & { base64?: string; pageUrl: string }> {
+    if (Boolean(input.url) === Boolean(input.ref)) throw new Error('download needs either url (an http or https address) or ref (a link from the snapshot), not both');
+    if (input.ref) checkRefs({ kind: 'click', ref: input.ref });
+    if (input.maxBytes !== undefined && !(Number.isInteger(input.maxBytes) && input.maxBytes > 0)) throw new Error('maxBytes must be a positive whole number');
+    await this.launch();
+    this.assertAllowed(pageId);
+    const page = this.page(pageId);
+    await this.claim(pageId);
+    const start = Date.now();
+    let address = input.url;
+    try {
+      if (input.ref) {
+        address = await this.locator(pageId, input.ref).evaluate(el => {
+          const link = el.closest('a[href],area[href]') as HTMLAnchorElement | HTMLAreaElement | null;
+          return link ? link.href : '';
+        }, undefined, { timeout: this.timeout() });
+        if (!address) throw new Error(`Ref ${input.ref} is not a link with an address. Download by ref works for links (a[href]); for a button that makes the file in the page, find the file's address (read --html) and download that url.`);
+      }
+      const resolved = new URL(address!, page.url()).href;
+      const context = this.context!;
+      const userAgent = await page.evaluate('navigator.userAgent').catch(() => undefined) as string | undefined;
+      const record = await this.downloads.fetch({
+        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(),
+        refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
+        cookies: async url => (await context.cookies([url])).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+      });
+      const state = await this.pageState(page);
+      this.audit.record({ pageId, action: 'download', target: { url: resolved, ...(input.ref ? { ref: input.ref } : {}) }, before: state, after: state, durationMs: Date.now() - start, status: record.status === 'saved' ? 'success' : 'warning',
+        detail: { id: record.id, name: record.name, bytes: record.bytes, sha256: record.sha256, contentType: record.contentType, scan: record.scan, executable: record.executable, status: record.status } });
+      const inline = input.inline && record.status === 'saved' && record.bytes <= 4 * 1024 * 1024 ? { base64: (await this.downloads.read(record.id, 0, record.bytes || 1)).base64 } : {};
+      return { ...record, pageUrl: state.url, ...inline };
+    } catch (error) {
+      this.audit.record({ pageId, action: 'download', target: { url: address ? safeAddress(address, page.url()) : undefined, ...(input.ref ? { ref: input.ref } : {}) }, durationMs: Date.now() - start, status: 'failure', error: message(error) });
+      throw error;
+    } finally { this.release(pageId); }
+  }
+
+  /** Saved downloads: list, read in parts, delete. Refused while the user has paused automation, like page reads. */
+  listDownloads(): DownloadRecord[] { this.assertNotPaused(); return this.downloads.list(); }
+  async readDownload(id: string, offset?: number, length?: number) { this.assertNotPaused(); return await this.downloads.read(id, offset, length); }
+  deleteDownload(id: string): { deleted: string } {
+    this.assertNotPaused();
+    const result = this.downloads.remove(id);
+    this.audit.record({ action: 'download.delete', status: 'success', detail: { id } });
+    return result;
+  }
+  private assertNotPaused(): void { if (this.paused) throw new Error('The user has paused automation in Waymark; wait for the user to resume before retrying.'); }
 
   /**
    * Run JavaScript in a page and return its JSON-serializable result. Off unless the owner sets
@@ -1209,6 +1271,8 @@ export class BrowserRuntime {
     return found;
   }
 }
+
+function safeAddress(address: string, base: string): string { try { return new URL(address, base).href; } catch { return address.slice(0, 200); } }
 
 /** Pixel size of a PNG or JPEG, read from its header. */
 export function imageSize(bytes: Buffer): { width: number; height: number } | undefined {

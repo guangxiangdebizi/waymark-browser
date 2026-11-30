@@ -130,6 +130,7 @@ waymark audit
 waymark pause / waymark resume
 waymark --agent codex screenshot 2 --out page.png --max-width 1200   # 应用在别的机器上运行时也能取回
 waymark tabs --mine             # 只看自己打开的标签页
+waymark download 2 e9 --out .   # 下载链接指向的文件，取回到本机（docs/downloads.md）
 waymark sessions --of codex     # 每个 agent 按会话看它做了什么
 waymark stats                   # 自动化统计、token 估算、改进建议
 ```

@@ -35,6 +35,8 @@ export interface AppConfig {
     /** Let agents run JavaScript in pages (the evaluate tool). Off by default; see docs/page-scripts.md. */
     allowPageScripts?: boolean;
   };
+  /** Files Waymark fetches on request (the download tool); see docs/downloads.md. */
+  downloads?: import('./browser/Downloads.js').DownloadOptions;
   capabilities: { pointer: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr: string; clipboard: string; plugins?: PluginEntry[] };
   audit: {
     directory: string;

@@ -41,6 +41,8 @@ jobs:
         run: npm run test:reconnect
       - name: Idle clicks stay off SPA cards, in Chrome
         run: npm run test:idle-rules
+      - name: Downloads by URL and link ref with the session cookie, in Chrome
+        run: npm run test:downloads
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts

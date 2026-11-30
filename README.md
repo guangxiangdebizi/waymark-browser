@@ -144,6 +144,7 @@ waymark audit                        # the ledger, newest last
 waymark pause                        # agents are refused until `waymark resume`
 waymark --agent codex screenshot 2 --out page.png --max-width 1200   # also works when the app runs elsewhere
 waymark tabs --mine                  # only the tabs you opened
+waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
 waymark sessions --of codex          # what each agent did, session by session
 waymark stats                        # automation counts, tokens, suggestions
 ```
@@ -170,6 +171,7 @@ UI language does not change website content, user input, raw audit records or MC
 | `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
+| `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |
 | `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |

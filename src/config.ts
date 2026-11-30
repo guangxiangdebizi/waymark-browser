@@ -12,7 +12,7 @@ export function loadConfig(): AppConfig {
   const path = env('CONFIG') ?? './config/development.json';
   const config = JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, '')) as AppConfig;
   if (existsSync(resolve(config.settingsFile))) {
-    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; home?: AppConfig['home'] };
+    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; home?: AppConfig['home'] };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
@@ -26,6 +26,15 @@ export function loadConfig(): AppConfig {
     if (typeof local.browser?.ambientMouse?.enabled === 'boolean') config.browser.ambientMouse.enabled = local.browser.ambientMouse.enabled;
     if (Array.isArray(local.browser?.ambientMouse?.protectedSites)) config.browser.ambientMouse.protectedSites = [...(config.browser.ambientMouse.protectedSites ?? []), ...local.browser.ambientMouse.protectedSites];
     if (Array.isArray(local.browser?.fastInputSites)) config.browser.fastInputSites = [...(config.browser.fastInputSites ?? []), ...local.browser.fastInputSites.filter(item => typeof item === 'string')];
+    // Download limits and the malware scanner are the owner's to set (docs/downloads.md); only well-formed values count.
+    const downloads = local.downloads;
+    if (downloads && typeof downloads === 'object') {
+      const next = { ...config.downloads };
+      if (typeof downloads.directory === 'string' && downloads.directory) next.directory = downloads.directory;
+      for (const key of ['maxBytes', 'timeoutMs', 'scanTimeoutMs'] as const) if (typeof downloads[key] === 'number' && Number.isFinite(downloads[key]) && (downloads[key] as number) > 0) next[key] = downloads[key] as number;
+      if (Array.isArray(downloads.scanCommand) && downloads.scanCommand.length && downloads.scanCommand.every(part => typeof part === 'string')) next.scanCommand = downloads.scanCommand as string[];
+      config.downloads = next;
+    }
     if (typeof local.browser?.allowPageScripts === 'boolean') config.browser.allowPageScripts = local.browser.allowPageScripts;
     if (Array.isArray(local.home?.quickLinks)) config.home = { ...config.home, quickLinks: local.home.quickLinks };
   }
