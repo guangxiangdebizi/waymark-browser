@@ -64,7 +64,7 @@ Waymark 的所有会话都成功提交了表单。0.5.0 没有一个会话的按
 ## 其他能力
 
 - **能直接用的浏览器窗口。** 标签、地址栏、前进后退、右键菜单、快捷键都正常；AI 打开的标签带 `AI` 角标。
-- **给任意 agent 用的 MCP 接口。** 提供 `tabs`、`navigate`、`snapshot`、`read`、`act`、`wait`、`challenge`、`audit`、`capabilities`，Claude Code、Codex、Cursor 等都能接。
+- **给任意 agent 用的 MCP 接口。** 提供 `tabs`、`navigate`、`snapshot`、`read`、`act`、`wait`、`screenshot`、`challenge`、`audit`、`capabilities`（以及默认关闭、需所有者开启的 `evaluate`），Claude Code、Codex、Cursor 等都能接。
 - **多个 agent 同时用，每一步都知道是谁做的。** Claude Code、Codex、WorkBuddy、脚本和你可以同时使用 Waymark。每一步都记录是哪个 agent（以及怎么知道的：自报、MCP clientInfo、agent 自己的环境变量、终端）、它的哪个会话和窗口、在哪个标签页里。**管理中心**窗口（Ctrl+Shift+M，`/agents`）按 agent → 会话 → 标签页 → 每一步浏览，带操作后截图和当时依据的快照；agent 打开的标签页直接显示它的名字。详见 [docs/provenance.md](docs/provenance.md)。
 - **能指导改进的数据面板。** **数据面板**（Ctrl+Shift+D，`/insights`，`waymark stats`）统计 Waymark 替 agent 做了什么（ddddocr 识别、拟人鼠标轨迹与键入、空闲游走、遇到的验证），对比各 agent 的效率，估算浏览器往返 token 和 Waymark 帮省下的 token（估算值都会标明并给出公式），并给出改进建议：重复快照、可以做成脚本的重复网址和步骤序列、失败集中的站点、慢站点等。
 - **不止一张静态图的验证码。** 很多验证码一张截图里看不全答案：滑块缺口要按住把手才出现，点选提示把要点的字一个个轮播，文字验证码像 GIF 一样逐字闪现。Waymark 会为这些验证连续取帧：像人手一样按住滑块，对比按下前后的画面找出拼图块和缺口；按播放顺序拆出提示，并以最长的停顿作为一轮的开头；把逐字闪现的帧合成一张。然后按 ddddocr 各模型要的输入喂进去：`classification` 认字，`detection` 找出要点的字，检测漏掉的再用图形搜索补上。拖动先快后慢，冲过缺口几像素再回拉。账本只记录取了几帧、走的哪种方法，不记录答案。
@@ -124,10 +124,12 @@ Windows 启动器被拦截时，使用下面的 stdio 配置。如果客户端�
 waymark open https://example.com
 waymark snapshot 2
 waymark click 2 e1
-waymark read 2 --limit 2000
+waymark fill 2 e4=Tom e5=tom@example.com
+waymark read 2 --limit 2000     # 长页面：--offset N 读下一段，--grep 词 只看匹配行
 waymark audit
 waymark pause / waymark resume
-waymark --agent codex screenshot 2 -o page.png
+waymark --agent codex screenshot 2 --out page.png --max-width 1200   # 应用在别的机器上运行时也能取回
+waymark tabs --mine             # 只看自己打开的标签页
 waymark sessions --of codex     # 每个 agent 按会话看它做了什么
 waymark stats                   # 自动化统计、token 估算、改进建议
 ```

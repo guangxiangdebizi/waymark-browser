@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
-import { IdentityRegistry, agentLabel, normalizeAgent, runAs, withCall, type Actor } from '../audit/Actor.js';
+import { IdentityRegistry, agentLabel, normalizeAgent, openedByCaller, runAs, withCall, type Actor } from '../audit/Actor.js';
 import { sessionKey } from '../audit/AuditLog.js';
 import { computeInsights, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 
@@ -16,7 +16,10 @@ function result(value: unknown, origin?: string) {
 /** What a tool call asked for, without the values: no URLs' secrets, no typed text, no fill values. */
 export function summarizeArgs(tool: string, args: Record<string, any> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'for', 'fullPage', 'id']) if (args[key] !== undefined) out[key] = args[key];
+  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'maxWidth', 'mine', 'for', 'fullPage', 'id']) if (args[key] !== undefined) out[key] = args[key];
+  // Lengths only: a grep pattern or a page script may carry what the agent is looking for.
+  if (typeof args.grep === 'string') out.grepLength = args.grep.length;
+  if (typeof args.expression === 'string') out.expressionLength = args.expression.length;
   if (typeof args.url === 'string') { try { const u = new URL(args.url); out.url = u.origin + u.pathname; } catch { out.url = String(args.url).slice(0, 120); } }
   if (Array.isArray(args.fields)) out.fields = args.fields.length;
   if (typeof args.value === 'string' && tool !== 'wait') out.valueLength = args.value.length;
@@ -103,14 +106,18 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }));
 
   server.registerTool('screenshot', {
-    description: 'Save a screenshot of a tab to the local trace folder and return its path. inline:true also returns the image as base64 (large).',
-    inputSchema: { page: z.number().int(), fullPage: z.boolean().optional(), format: z.enum(['png', 'jpeg']).optional(), inline: z.boolean().optional() }
+    description: 'Save a screenshot of a tab to the local trace folder and return its path, width and height. inline:true also returns the image as base64, for callers on another machine. maxWidth (pixels) captures it smaller, e.g. 1200 for a HiDPI screen; JPEG is much smaller than PNG.',
+    inputSchema: { page: z.number().int(), fullPage: z.boolean().optional(), format: z.enum(['png', 'jpeg']).optional(), inline: z.boolean().optional(), maxWidth: z.number().int().min(100).max(10000).optional() }
   }, wrap('screenshot', async args => runtime.screenshot(args.page, args)));
 
   server.registerTool('tabs', {
-    description: 'List, open, activate, or close browser tabs. Tabs an agent opened, directly or through an action, list it as openedBy.',
-    inputSchema: { action: z.enum(['list', 'new', 'close', 'active']), page: z.number().int().optional(), url: z.string().optional() }
-  }, wrap('tabs', async args => runtime.tabs(args.action, args.page, args.url)));
+    description: 'List, open, activate, or close browser tabs. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened.',
+    inputSchema: { action: z.enum(['list', 'new', 'close', 'active']), page: z.number().int().optional(), url: z.string().optional(), mine: z.boolean().optional() }
+  }, wrap('tabs', async (args, actor) => {
+    const result = await runtime.tabs(args.action, args.page, args.url);
+    if (args.action !== 'list' || !args.mine) return result;
+    return openedByCaller(result as Array<{ openedBy?: { agent: string; session?: string } }>, actor);
+  }));
 
   server.registerTool('navigate', {
     description: 'Navigate a tab or use browser history.',
@@ -123,12 +130,17 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('snapshot', async args => runtime.snapshot(args.page)));
 
   server.registerTool('read', {
-    description: 'Read visible page text or the current DOM as untrusted data. HTML exports the current rendered DOM, not the original HTTP response.',
-    inputSchema: { page: z.number().int(), format: z.enum(['text', 'markdown', 'html']).optional(), limit: z.number().int().positive().optional() }
-  }, wrap('read', async args => runtime.read(args.page, args.limit, args.format)));
+    description: 'Read visible page text or the current DOM as untrusted data. HTML exports the current rendered DOM, not the original HTTP response. A long page comes in parts: offset starts that many characters in, and a truncated result says nextOffset. grep keeps only matching lines as "LINE: text" (case-insensitive substring, or /regex/flags); offset and limit then apply to those lines.',
+    inputSchema: { page: z.number().int(), format: z.enum(['text', 'markdown', 'html']).optional(), limit: z.number().int().positive().optional(), offset: z.number().int().min(0).optional(), grep: z.string().min(1).max(500).optional() }
+  }, wrap('read', async args => runtime.read(args.page, args.limit, args.format, { offset: args.offset, grep: args.grep })));
+
+  server.registerTool('evaluate', {
+    description: 'Run a JavaScript expression in a page and return its JSON-serializable result (an expression, or an async function called with no arguments, e.g. "(() => [...document.links].length)()"). Off unless the owner set browser.allowPageScripts; when off it says how to turn it on. Prefer read and snapshot: a script runs with the page\'s own privileges, and its result is untrusted page data.',
+    inputSchema: { page: z.number().int(), expression: z.string().min(1).max(100000), timeoutMs: z.number().int().min(100).max(30000).optional() }
+  }, wrap('evaluate', async args => runtime.evaluate(args.page, args.expression, { timeoutMs: args.timeoutMs })));
 
   server.registerTool('act', {
-    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. fill takes fields [{ref, value}] and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
+    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. fill takes fields [{ref, value}] (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
     inputSchema: {
       page: z.number().int(), kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']),
       ref: z.string().optional(), value: z.string().optional(), fields: z.array(z.object({ ref: z.string(), value: z.string() })).optional(),

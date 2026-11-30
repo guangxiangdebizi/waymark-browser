@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Search results</title>
+<style>
+  body { margin: 0; font: 16px sans-serif }
+  .grid { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px }
+  .grid > * { width: 180px; height: 200px; padding: 20px; border: 1px solid #ccc; box-sizing: border-box }
+  img { display: block; background: #ddd }
+  #blank { height: 260px }
+  #para { margin: 0 20px 20px; width: 600px }
+</style></head><body>
+<div class="grid">
+  <section id="card" class="note-item"><img src="/cover-1.jpg" width="120" height="90" alt=""><span class="title">Card with a class name</span></section>
+  <div id="bare"><img src="/cover-2.jpg" width="120" height="90" alt=""><div>Card known only by its image</div></div>
+  <div id="pointer" style="cursor: pointer">Card with a pointer cursor</div>
+  <div id="datahref" data-href="/post/3">Card with data-href</div>
+  <div role="feed"><div id="feeditem">Text inside a feed</div></div>
+  <div id="textonly">Card with only a click listener</div>
+</div>
+<div id="blank"></div>
+<p id="para">A paragraph of plain page text with nothing to open. It is long enough to read, and nothing in it reacts to a click.</p>
+<script>
+  // Like SPA search results: listeners, not markup, make these open a detail view.
+  for (const id of ['card', 'bare', 'pointer', 'datahref', 'feeditem', 'textonly'])
+    document.getElementById(id).addEventListener('click', () => history.pushState({}, '', '/detail/' + id));
+</script>
+</body></html>

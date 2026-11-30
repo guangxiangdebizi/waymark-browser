@@ -9,19 +9,29 @@ import { bootRuntime, type ShellBridge } from './boot.js';
  * DevTools endpoint (loopback only, random port), so Waymark is one application process instead of a Node process
  * plus Electron. Started by electron-main.ts when WAYMARK_INPROCESS=1.
  */
-export async function startInProcess(config: AppConfig, userData: string, shell: Record<string, (...args: any[]) => any>, quit: () => void) {
+/** The app's own DevTools endpoint (loopback, random port), from the DevToolsActivePort file Chromium writes. */
+async function devToolsEndpoint(userData: string, attempts = 300): Promise<string> {
   const portFile = join(userData, 'DevToolsActivePort');
-  let endpoint = '';
-  for (let i = 0; i < 300 && !endpoint; i++) {
+  for (let i = 0; i < attempts; i++) {
     if (existsSync(portFile)) {
       const [port] = readFileSync(portFile, 'utf8').split(/\r?\n/);
-      if (/^\d+$/.test(port)) endpoint = `http://127.0.0.1:${port}`;
+      if (/^\d+$/.test(port)) return `http://127.0.0.1:${port}`;
     }
-    if (!endpoint) await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 50));
   }
-  if (!endpoint) throw new Error('DevTools endpoint did not come up');
-  const browser = await chromium.connectOverCDP(endpoint);
+  throw new Error('DevTools endpoint did not come up');
+}
+
+export async function startInProcess(config: AppConfig, userData: string, shell: Record<string, (...args: any[]) => any>, quit: () => void) {
+  const browser = await chromium.connectOverCDP(await devToolsEndpoint(userData));
   const context = browser.contexts()[0];
+  // Same process, same endpoint: after the connection drops (sleep/wake), connect again to the same tabs.
+  const reconnect = async () => {
+    const again = await chromium.connectOverCDP(await devToolsEndpoint(userData, 40), { timeout: 10000 });
+    const restored = again.contexts()[0];
+    if (!restored) throw new Error('the browser has no default context');
+    return restored;
+  };
   const call = async <T>(name: string, ...args: unknown[]) => await shell[name](...args) as T;
   const bridge: ShellBridge = {
     createTab: token => call('createTab', token, 'about:blank'),
@@ -32,7 +42,7 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     setAgent: (id, label) => call('setAgent', id, label),
     openWindow: (kind, query) => call('openWindow', kind, query)
   };
-  const booted = await bootRuntime(config, context, bridge, async () => { quit(); });
+  const booted = await bootRuntime(config, context, bridge, async () => { quit(); }, reconnect);
   return {
     ...booted,
     async shutdown() {

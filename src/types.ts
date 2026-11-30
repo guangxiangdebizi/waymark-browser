@@ -25,6 +25,15 @@ export interface AppConfig {
     memory?: { networkServiceInProcess?: boolean };
     /** Per-step timeout for locating and acting on an element (default 5000 ms). */
     actionTimeoutMs?: number;
+    /**
+     * Sites (URL substring or /regex/) where type and fill use the fast keyboard instead of human timing, for sites
+     * without bot checks. Empty by default: everywhere else input stays human-paced.
+     */
+    fastInputSites?: string[];
+    /** With the Electron app: after this long without calls (sleep?), check the DevTools connection answers first (default 60000). */
+    connectionProbeAfterMs?: number;
+    /** Let agents run JavaScript in pages (the evaluate tool). Off by default; see docs/page-scripts.md. */
+    allowPageScripts?: boolean;
   };
   capabilities: { pointer: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr: string; clipboard: string; plugins?: PluginEntry[] };
   audit: {

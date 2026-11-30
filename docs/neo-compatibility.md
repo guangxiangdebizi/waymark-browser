@@ -15,8 +15,8 @@
 | `challenge` | 新增 | OCR -> AI -> 人工异步恢复 |
 | `audit` | 新增 | 动作账本与快照依据 |
 | `run` | 未实现 | 需要隔离 JS 运行时和 browser/page SDK |
-| `evaluate` | 未实现 | 默认不开放任意页面脚本 |
-| `screenshot` / `pdf` | 未实现 | 列入 P1 |
+| `evaluate` | 可选开启 | 默认关闭；所有者在设置文件中设 `browser.allowPageScripts: true` 后可用，账本只记脚本长度和哈希（见 docs/page-scripts.md） |
+| `screenshot` / `pdf` | 部分兼容 | 截图（视口/整页，PNG/JPEG，`maxWidth` 缩小，可 inline 返回）；pdf 未实现 |
 | `upload` / `download` | 未实现 | 需要文件策略与检测链 |
 | `request_human_help` / `await_human_help` | 由 `challenge` 替代 | 后续增加同名兼容包装 |
 | 标签组、窗口、历史 | 未实现 | 列入迁移阶段 |

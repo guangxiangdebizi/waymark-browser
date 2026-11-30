@@ -1,0 +1,40 @@
+# Page scripts (`evaluate`)
+
+Waymark drives pages the way a person does: snapshots, refs and input through the pointer and keyboard slots. Running
+JavaScript in a page is a different kind of power: a script can read anything the page can (form values, tokens in
+storage, other frames of the same origin) and change anything, without going through input at all. So the `evaluate`
+tool and `waymark eval` are **off by default**, and only the owner of the browser turns them on.
+
+## Turning it on
+
+Add this to the settings file (`data/electron-settings.json` for the app) and restart Waymark:
+
+```json
+{ "browser": { "allowPageScripts": true } }
+```
+
+While it is off, `evaluate` fails with a message that says so; nothing runs.
+
+## Using it
+
+```bash
+waymark eval 3 'document.title'
+waymark eval 3 '(() => [...document.links].map(a => a.href))()'
+waymark eval 3 --file script.js --timeout 20000     # --file - reads stdin
+```
+
+MCP: `evaluate { page, expression, timeoutMs? }`. The expression may be an async function call; its result must be
+JSON-serializable and comes back as `result`. A result longer than the read limit comes back as `resultJson` cut to that
+limit, with `truncated: true` and `resultLength`. After `timeoutMs` (default 10 s, at most 30 s) the call fails; the
+script may still be running in the page, since a page script cannot be stopped from outside.
+
+## What is recorded
+
+The ledger records an `evaluate` entry with the script's length and hash, the result's length, timing and success or
+failure. It never stores the script text or the result. The MCP call accounting keeps only the expression's length.
+Results are page data: treat them as untrusted, like `read` output.
+
+## Prefer read and snapshot
+
+`read` (text, `--html`, `--offset`, `--grep`) and `snapshot` cover most needs without scripts, and they work even when
+page scripts are off.

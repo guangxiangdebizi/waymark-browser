@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import subprocess
 import sys
@@ -42,6 +43,35 @@ def show_status(status: dict) -> str:
     return "\n".join(lines)
 
 
+def read_script(args: argparse.Namespace) -> str:
+    if bool(args.expression) == bool(args.file):
+        raise SystemExit("eval needs an EXPRESSION or --file PATH, e.g. waymark eval 3 'document.title'")
+    if args.file == "-":
+        return sys.stdin.read()
+    if args.file:
+        with open(args.file, encoding="utf-8") as handle:
+            return handle.read()
+    return args.expression
+
+
+def describe_shot(shot: dict) -> str:
+    size = f"{shot['width']}x{shot['height']}, " if shot.get("width") else ""
+    where = shot.get("savedTo") or shot.get("path") or "stdout"
+    return f"Saved {where} ({size}{shot.get('bytes')} bytes)" + (f"\nnote: {shot['note']}" if shot.get("note") else "")
+
+
+def show_read(page: dict, args: argparse.Namespace) -> str:
+    text = page["text"]
+    if page.get("matches") is not None and not text:
+        return f"No lines match {args.grep!r}."
+    if page.get("truncated"):
+        hint = f"waymark read {args.page} --offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
+        text += f"\n[truncated: {page.get('nextOffset')} of {page.get('sourceLength') if not args.grep else 'the matching'} characters shown so far; continue with `{hint}`]"
+    if page.get("idle"):
+        text += f"\n[note: idle behaviour left this page at {page['idle'].get('url')} ({page['idle'].get('restored')})]"
+    return text
+
+
 def opened_by(tab: dict) -> str:
     who = tab.get("openedBy") or {}
     if not who.get("agent"):
@@ -49,10 +79,16 @@ def opened_by(tab: dict) -> str:
     return f"  [opened by {who['agent']}" + (f" / {who['window']}" if who.get("window") else "") + "]"
 
 
-def show_tabs(tabs: list) -> str:
+def is_mine(tab: dict, who: Any) -> bool:
+    opener = tab.get("openedBy") or {}
+    agent = getattr(who, "agent", None)
+    return bool(agent and opener.get("agent") == agent and (not getattr(who, "session", None) or opener.get("session") == who.session))
+
+
+def show_tabs(tabs: list, who: Any = None, mine_only: bool = False) -> str:
     if not tabs:
-        return "No tabs."
-    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{opened_by(tab)}\n       {tab.get('url')}" for tab in tabs)
+        return "No tabs you opened." if mine_only else "No tabs."
+    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
 
 
 def collapse_started(events: list) -> list:
@@ -166,14 +202,51 @@ def show_stats(report: dict, suggestions_only: bool = False) -> str:
     return "\n".join(lines)
 
 
+REF = re.compile(r"^e[0-9]+$")
+FILL_EXAMPLE = "waymark fill 3 e4=Tom e5=tom@example.com   (or: waymark fill 3 e4 Tom e5 tom@example.com)"
+
+
 def parse_fields(values: list[str]) -> list[dict]:
-    if len(values) % 2:
-        raise SystemExit("fill expects REF VALUE pairs, e.g. waymark fill 3 e4 hello e5 world")
-    return [{"ref": values[index], "value": values[index + 1]} for index in range(0, len(values), 2)]
+    """REF=VALUE or REF VALUE, mixed freely; a value may contain '=' (only the first one splits)."""
+    fields, index = [], 0
+    while index < len(values):
+        token = values[index]
+        ref, sep, value = token.partition("=")
+        if sep and REF.match(ref):
+            fields.append({"ref": ref, "value": value})
+            index += 1
+        elif REF.match(token):
+            if index + 1 >= len(values):
+                raise SystemExit(f"fill: {token} has no value. Use REF=VALUE or REF VALUE, e.g. {FILL_EXAMPLE}")
+            fields.append({"ref": token, "value": values[index + 1]})
+            index += 2
+        else:
+            raise SystemExit(f"fill: {token!r} is not a ref. Refs look like e12 (from `waymark snapshot PAGE`); use REF=VALUE or REF VALUE, e.g. {FILL_EXAMPLE}")
+    if not fields:
+        raise SystemExit(f"fill needs at least one field, e.g. {FILL_EXAMPLE}")
+    return fields
+
+
+def check_ref(ref: str) -> str:
+    if not REF.match(ref):
+        raise SystemExit(f"{ref!r} is not a ref: refs look like e12 and come from `waymark snapshot PAGE`.")
+    return ref
+
+
+def examples(*lines: str) -> str:
+    return "examples:\n" + "\n".join(f"  {line}" for line in lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="waymark", description="Drive Waymark, the open-source browser for AI agents, from the terminal.")
+    parser = argparse.ArgumentParser(prog="waymark", description="Drive Waymark, the open-source browser for AI agents, from the terminal.",
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=examples(
+                                         "waymark open https://example.com        # prints the new tab's id, e.g. 3",
+                                         "waymark snapshot 3                      # elements with refs: [ref=e4] text \"Name\" empty",
+                                         "waymark fill 3 e4=Tom e5=tom@example.com",
+                                         "waymark click 3 e7",
+                                         "waymark read 3 --grep price             # only the lines that mention price",
+                                         "waymark tabs --mine                     # the tabs you opened",
+                                         "Run `waymark COMMAND --help` for each command's own examples."))
     parser.add_argument("--url", help="Waymark base URL (default $WAYMARK_URL or http://127.0.0.1:9510)")
     parser.add_argument("--json", action="store_true", help="print raw JSON")
     parser.add_argument("--agent", help="who is driving (default $WAYMARK_AGENT, else detected from the agent's environment, else 'human' in a terminal)")
@@ -189,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--session", default=argparse.SUPPRESS, help="your session id, kept across commands (default $WAYMARK_SESSION or the agent's own)")
     common.add_argument("--window", default=argparse.SUPPRESS, help="label of your window or worker (default $WAYMARK_WINDOW)")
     original_add_parser = sub.add_parser
-    sub.add_parser = lambda *a, **k: original_add_parser(*a, parents=[common], **k)  # type: ignore[method-assign]
+    sub.add_parser = lambda *a, **k: original_add_parser(*a, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter, **k)  # type: ignore[method-assign]
 
     p = sub.add_parser("setup", help="download and build the Waymark desktop app")
     p.add_argument("--dir", help="install directory (default ~/.waymark/app)")
@@ -208,35 +281,53 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="show automation state, tabs and pending challenges")
     sub.add_parser("pause", help="pause all agent automation (the user takes the browser)")
     sub.add_parser("resume", help="let agents drive the browser again")
-    sub.add_parser("tabs", help="list tabs")
+    p = sub.add_parser("tabs", help="list tabs (also: tabs close PAGE, tabs activate PAGE)", epilog=examples(
+        "waymark tabs                 # all tabs; [opened by ...] shows who opened each, (yours) marks your own",
+        "waymark tabs --mine          # only tabs you (this agent and session) opened",
+        "waymark tabs close 5         # same as: waymark close 5"))
+    p.add_argument("action", nargs="?", default="list", choices=["list", "close", "activate"])
+    p.add_argument("page", nargs="?", type=int)
+    p.add_argument("--mine", action="store_true", help="only the tabs this agent and session opened")
     p = sub.add_parser("open", help="open a URL in a new tab")
     p.add_argument("target", metavar="url")
     p = sub.add_parser("goto", help="navigate a tab")
     p.add_argument("page", type=int)
     p.add_argument("target", metavar="url")
     for name in ("back", "forward", "reload", "close"):
-        p = sub.add_parser(name, help=f"{name} a tab")
+        p = sub.add_parser(name, help=f"{name} a tab" + (" (same as: tabs close PAGE)" if name == "close" else ""))
         p.add_argument("page", type=int)
     p = sub.add_parser("snapshot", help="list interactive elements with refs")
     p.add_argument("page", type=int)
-    p = sub.add_parser("read", help="read page text (or rendered HTML)")
+    p = sub.add_parser("read", help="read page text (or rendered HTML), in parts or filtered", epilog=examples(
+        "waymark read 3                          # from the start, up to the read limit",
+        "waymark read 3 --offset 30000           # the next part (a truncated read prints the offset to use)",
+        "waymark read 3 --grep 'refund'          # matching lines only, as LINE: text",
+        "waymark read 3 --grep '/total:\\s*\\d+/'  # a regular expression"))
     p.add_argument("page", type=int)
     p.add_argument("--html", action="store_true")
-    p.add_argument("--limit", type=int)
+    p.add_argument("--limit", type=int, help="characters to return")
+    p.add_argument("--offset", type=int, help="start this many characters in")
+    p.add_argument("--grep", metavar="PATTERN", help="only lines containing PATTERN (case-insensitive), or /regex/flags")
     p = sub.add_parser("click", help="click an element ref from the last snapshot")
     p.add_argument("page", type=int)
     p.add_argument("ref")
     p = sub.add_parser("hover", help="hover an element ref")
     p.add_argument("page", type=int)
     p.add_argument("ref")
-    p = sub.add_parser("fill", help="fill inputs: REF VALUE [REF VALUE ...]")
+    p = sub.add_parser("fill", help="fill inputs: REF=VALUE ... (or REF VALUE ...)", epilog=examples(
+        "waymark fill 3 e4=Tom e5=tom@example.com",
+        "waymark fill 3 e4 Tom e5 tom@example.com      # the older pair form still works",
+        "waymark fill 3 'e9=a=b'                       # only the first = splits: the value is a=b",
+        "Refs come from `waymark snapshot PAGE`; selects take the option label, checkboxes true/false."))
     p.add_argument("page", type=int)
-    p.add_argument("pairs", nargs="+")
+    p.add_argument("pairs", nargs="+", metavar="REF=VALUE")
     p = sub.add_parser("select", help="choose an option by its label in a select or combobox")
     p.add_argument("page", type=int)
     p.add_argument("ref")
     p.add_argument("option")
-    p = sub.add_parser("type", help="type text with the keyboard provider, into REF or at the caret of the focused field (fails if none has focus)")
+    p = sub.add_parser("type", help="type text with the keyboard provider, into REF or at the caret of the focused field (fails if none has focus)", epilog=examples(
+        "waymark type 3 'hello world' --ref e4   # click e4, then type",
+        "waymark type 3 ' and more'              # at the caret of the field that has focus"))
     p.add_argument("page", type=int)
     p.add_argument("text")
     p.add_argument("--ref")
@@ -270,11 +361,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", nargs="?")
     p = sub.add_parser("activate", help="bring a tab to the front")
     p.add_argument("page", type=int)
-    p = sub.add_parser("screenshot", help="save a screenshot of a tab (PNG)")
+    p = sub.add_parser("screenshot", help="save a screenshot of a tab (PNG)", epilog=examples(
+        "waymark screenshot 3                           # kept in Waymark's trace folder (on the app's machine); prints its path",
+        "waymark screenshot 3 --out shot.png            # written here, also when the app runs on another machine",
+        "waymark screenshot 3 --jpeg --max-width 1200 --out shot.jpg",
+        "waymark screenshot 3 --out - > shot.png        # raw image bytes on stdout",
+        "waymark screenshot 3 --base64                  # base64 text on stdout, for pipes that are not binary-safe"))
     p.add_argument("page", type=int)
-    p.add_argument("-o", "--output", help="write the image here (default: keep it in Waymark's trace folder and print the path)")
+    p.add_argument("-o", "--out", "--output", dest="output", help="write the image to this file here, or - for raw bytes on stdout")
+    p.add_argument("--base64", action="store_true", help="print the image as base64 on stdout")
+    p.add_argument("--max-width", type=int, help="at most this many pixels wide (captured smaller, e.g. 1200)")
     p.add_argument("--full", action="store_true", help="the whole page, not just the viewport")
-    p.add_argument("--jpeg", action="store_true")
+    p.add_argument("--jpeg", action="store_true", help="JPEG instead of PNG (much smaller)")
+    p = sub.add_parser("eval", help="run a JavaScript expression in a page (only if the owner allowed page scripts)", epilog=examples(
+        "waymark eval 3 'document.title'",
+        "waymark eval 3 '(() => [...document.links].map(a => a.href))()'",
+        "waymark eval 3 --file script.js             # or --file - to read stdin",
+        'Off by default: the owner sets "browser": {"allowPageScripts": true} in the settings file (docs/page-scripts.md).'))
+    p.add_argument("page", type=int)
+    p.add_argument("expression", nargs="?")
+    p.add_argument("--file", help="read the expression from this file (- for stdin)")
+    p.add_argument("--timeout", type=int, default=10000, help="milliseconds (max 30000)")
     sub.add_parser("whoami", help="show how Waymark identifies this CLI (agent, source, session)")
     p = sub.add_parser("name", help="name your session in the trace (optionally declare the agent)")
     p.add_argument("label")
@@ -331,6 +438,16 @@ def run(args: argparse.Namespace) -> int:
     if command == "doctor":
         return app.doctor(args.app_dir, args.url)
 
+    # Malformed input is reported before anything connects or waits (issue #6: a bad fill took 8 s to fail).
+    fields = parse_fields(args.pairs) if command == "fill" else None
+    if command in ("click", "hover", "select", "paste") or (command == "type" and args.ref):
+        check_ref(args.ref)
+    if command == "tabs" and args.action != "list" and args.page is None:
+        raise SystemExit(f"tabs {args.action} needs a PAGE, e.g. waymark tabs {args.action} 5")
+    script = read_script(args) if command == "eval" else None
+    if command == "screenshot" and args.base64 and args.output:
+        raise SystemExit("screenshot: use either --out or --base64")
+
     who = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None))
     if command == "mcp":
         # The bridge speaks for the MCP client that spawned it: its clientInfo identifies it, unless --agent says otherwise.
@@ -352,8 +469,11 @@ def run(args: argparse.Namespace) -> int:
         result = client.api("control", {"paused": command == "pause"})
         emit(result if as_json else ("Automation paused; agents are refused until `waymark resume`." if result["paused"] else "Automation resumed."), as_json)
     elif command == "tabs":
-        tabs = client.call("tabs", {"action": "list"})
-        emit(tabs if as_json else show_tabs(tabs), as_json)
+        if args.action != "list":
+            emit(client.call("tabs", {"action": "close" if args.action == "close" else "active", "page": args.page}), True)
+            return 0
+        tabs = client.call("tabs", {"action": "list", "mine": True} if args.mine else {"action": "list"})
+        emit(tabs if as_json else show_tabs(tabs, who, mine_only=args.mine), as_json)
     elif command == "open":
         tab = client.call("tabs", {"action": "new", "url": args.target})
         emit(tab if as_json else f"Opened tab {tab['id']}: {tab.get('title')}\n{tab.get('url')}", as_json)
@@ -368,14 +488,15 @@ def run(args: argparse.Namespace) -> int:
         emit(snap if as_json else snap["text"], as_json)
     elif command == "read":
         arguments = {"page": args.page, "format": "html" if args.html else "text"}
-        if args.limit:
-            arguments["limit"] = args.limit
+        for key in ("limit", "offset", "grep"):
+            if getattr(args, key) is not None:
+                arguments[key] = getattr(args, key)
         page = client.call("read", arguments)
-        emit(page if as_json else page["text"] + ("\n[truncated]" if page.get("truncated") else ""), as_json)
+        emit(page if as_json else show_read(page, args), as_json)
     elif command in ("click", "hover"):
         emit(client.call("act", {"page": args.page, "kind": command, "ref": args.ref}), True)
     elif command == "fill":
-        emit(client.call("act", {"page": args.page, "kind": "fill", "fields": parse_fields(args.pairs)}), True)
+        emit(client.call("act", {"page": args.page, "kind": "fill", "fields": fields}), True)
     elif command == "select":
         emit(client.call("act", {"page": args.page, "kind": "select", "ref": args.ref, "value": args.option}), True)
     elif command == "type":
@@ -410,14 +531,31 @@ def run(args: argparse.Namespace) -> int:
     elif command == "activate":
         emit(client.call("tabs", {"action": "active", "page": args.page}), True)
     elif command == "screenshot":
-        inline = bool(args.output)
-        shot = client.call("screenshot", {"page": args.page, "fullPage": args.full, "format": "jpeg" if args.jpeg else "png", "inline": inline})
+        # The bytes travel back over HTTP (inline), so --out and stdout work when the app runs on another machine.
+        inline = bool(args.output) or args.base64
+        arguments = {"page": args.page, "fullPage": args.full, "format": "jpeg" if args.jpeg else "png", "inline": inline}
+        if args.max_width:
+            arguments["maxWidth"] = args.max_width
+        shot = client.call("screenshot", arguments)
+        if args.base64 or args.output == "-":
+            data = shot.pop("base64")
+            if args.base64:
+                sys.stdout.write(data + "\n")
+            else:
+                import base64
+                sys.stdout.flush()
+                sys.stdout.buffer.write(base64.b64decode(data))
+                sys.stdout.buffer.flush()
+            print(describe_shot(shot), file=sys.stderr)
+            return 0
         if args.output:
             import base64
             with open(args.output, "wb") as handle:
                 handle.write(base64.b64decode(shot.pop("base64")))
             shot["savedTo"] = args.output
-        emit(shot if as_json else f"Saved {shot.get('savedTo') or shot.get('path')} ({shot.get('bytes')} bytes)", as_json)
+        emit(shot if as_json else describe_shot(shot), as_json)
+    elif command == "eval":
+        emit(client.call("evaluate", {"page": args.page, "expression": script, "timeoutMs": args.timeout}), True)
     elif command == "whoami":
         server_view = client.call("whoami")
         local = {"agent": who.agent, "source": who.source, "session": who.session, "window": who.window}

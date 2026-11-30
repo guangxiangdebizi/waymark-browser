@@ -57,9 +57,13 @@ Windows stdio alternative (replace `python` with the full interpreter path if ne
 ```bash
 waymark open https://example.com     # -> Opened tab 2
 waymark snapshot 2                   # interactive elements with refs e1, e2, ...
-waymark fill 2 e4 "noise cancelling headphones"
+waymark fill 2 e4="noise cancelling headphones"   # REF=VALUE; the older REF VALUE pairs work too
 waymark press 2 Enter
 waymark read 2 --limit 2000          # visible text (or --html for the rendered DOM)
+waymark read 2 --offset 2000         # the next part of a long page
+waymark read 2 --grep price          # only the lines that mention price, with line numbers
+waymark tabs --mine                  # only the tabs you opened; `tabs` marks yours with (yours)
+waymark screenshot 2 --out shot.jpg --jpeg --max-width 1200   # bytes come back over HTTP, so this works remotely
 waymark audit --limit 20             # what happened, when, on which page
 waymark pause / waymark resume       # take the browser back from agents
 ```
@@ -81,19 +85,20 @@ waymark session s:refund-batch-7     # every step, with errors
 waymark stats --days 7               # ddddocr runs, pointer paths, tokens, suggestions
 ```
 
-All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly.
+All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. Every command has examples in `waymark COMMAND --help`. Calls to a Waymark on this machine (127.0.0.1, localhost) never go through a system or `HTTP_PROXY` proxy. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly.
 
 | Command | What it does |
 |---|---|
 | `setup [--dir] [--ref]` | Download the app source for this CLI's version and build it |
 | `start [--port] [--foreground]` / `stop` | Run the desktop app in the background or attached |
 | `status`, `doctor` | Automation state, pending challenges; environment checks |
-| `tabs`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
-| `snapshot`, `read`, `click`, `hover`, `fill`, `paste`, `press`, `scroll`, `wait` | Page actions by snapshot ref |
+| `tabs [--mine]`, `tabs close PAGE`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
+| `snapshot`, `read [--offset N] [--grep P]`, `click`, `hover`, `fill REF=VALUE ...`, `paste`, `press`, `scroll`, `wait` | Page actions by snapshot ref |
+| `eval PAGE EXPRESSION` / `--file F` | Run JavaScript in a page, if the owner allowed page scripts |
 | `audit`, `trace ID` | Action ledger and the snapshot behind one action |
 | `challenge [action] [id]` | Inspect or advance CAPTCHA jobs |
 | `pause`, `resume` | User control lease: agents are refused while paused |
-| `activate PAGE`, `screenshot PAGE [-o FILE] [--full]` | Bring a tab to the front; save a screenshot |
+| `activate PAGE`, `screenshot PAGE [--out FILE\|-] [--base64] [--max-width N] [--jpeg] [--full]` | Bring a tab to the front; save a screenshot (here, on stdout, or in the app's trace folder) |
 | `whoami`, `name LABEL` | How Waymark identifies you; name your session in the trace |
 | `agents`, `sessions [--of AGENT] [-q TEXT]`, `session KEY` | Which agents used Waymark, their sessions, and every step of one session |
 | `stats [--days N] [--of AGENT]`, `insights` | Statistics and improvement suggestions |

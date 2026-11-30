@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+Idle behaviour (#8):
+
+- **An idle tick never runs beside an agent call any more.** A tick that ran past its 20 s limit used to be dropped from tracking while it kept running, so the agent's next call did not wait for it and its undo (back, then a reload of the old address) could overwrite the agent's own navigation. Now the 20 s watchdog only tells the tick to stop; the tick undoes itself before the next tick is scheduled; every page operation in a tick is cut off after 8 s (and a navigation that times out is stopped, so it cannot commit later); and an agent call always aborts idle behaviour and waits until the undo has really finished.
+- **The undo never overrides someone else's navigation.** If the page is no longer where the idle visit left it (the user or the page navigated), or an agent call or the user holds the page, Waymark leaves it there, records `restored: "skipped"` and stops visiting from that origin. The agent's next `snapshot`, `read` or `act` result carries `idle: { restored, url, agentUrl, reason }` whenever an idle visit could not leave the page exactly as the agent saw it.
+- **Idle clicks stay off SPA cards.** Clicks "on page background" are refused on any layer that is interactive, an ARIA widget, has a pointer cursor or navigation attributes (`data-href`, `data-url`...), or sits inside a card: a box smaller than half the view that holds a link, button or image, or whose class names it a card, item, cover, feed and the like.
+
+Agent tools (#6, second section):
+
+- **`fill` takes `REF=VALUE`.** `waymark fill 14 e1=Tom e3=a@b.com` works alongside the older `REF VALUE` pairs (only the first `=` splits). Malformed input fails at once with an example, in the CLI before it connects and in `act` before the step waits on pacing, instead of "Stale or unknown ref e1=Tom" seconds later.
+- **Examples in `--help`** for `waymark` and for `fill`, `type`, `read`, `screenshot`, `tabs` and `eval`.
+- **Tab ownership.** `tabs` marks your tabs `(yours)`; `tabs --mine` (MCP: `tabs { action: "list", mine: true }`) lists only the tabs this agent and session opened; `tabs close PAGE` and `tabs activate PAGE` sit beside the top-level `close`.
+- **`read` in parts.** `offset` starts that many characters in and a truncated result gives `nextOffset` (the CLI prints the command for the next part); `grep` keeps only matching lines as `LINE: text` (case-insensitive substring, or `/regex/flags`).
+- **Screenshots back to a remote CLI.** `screenshot --out FILE` writes the image on the CLI's machine (`-o -` writes raw bytes to stdout, `--base64` prints base64); `--max-width N` (MCP `maxWidth`) captures it at most N pixels wide, e.g. a 2560 px HiDPI view at 1200. Results report width and height.
+- **Fast typing on chosen sites.** `browser.fastInputSites` (URL substrings or `/regex/`) uses the fast keyboard for `type` and `fill` on those sites; everywhere else typing stays human-paced.
+- **Page scripts, off by default.** A new `evaluate` tool and `waymark eval` run JavaScript in a page only when the owner sets `browser.allowPageScripts`; the ledger records the script's length and hash, never the script or its result (docs/page-scripts.md).
+- **Reconnects after sleep/wake.** When the app's DevTools connection drops, or stops answering after a quiet spell, Waymark connects again: tabs keep their ids, refs and openers, and calls wait for the reconnect instead of failing with "Electron page target not found". A step that was running when the connection dropped fails with a message saying it may or may not have taken effect; it is never repeated.
+- **Local calls skip proxies.** CLI calls to a Waymark on 127.0.0.1 or localhost no longer go through a system or `HTTP_PROXY` proxy (on Windows, proxy bypass rules did not cover 127.0.0.1).
+
 ## v0.6.1 — agents see what their steps did; safer external links, sturdier setup and stdio
 
 - **Tabs opened by a step are reported.** When `act` (a click, `press`, a form submit, ...) opens a tab, the result has `opened: [{ id, url, title }]` and a `note` saying where to continue; `changes` still describe the page acted on. The acting agent is recorded as the tab's opener (`openedBy` in `tabs`, a `tabs.new` ledger entry with the page and action it came from). Steps that open nothing return no `opened` or `note`.

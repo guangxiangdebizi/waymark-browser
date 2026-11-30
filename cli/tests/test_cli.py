@@ -1,4 +1,6 @@
+import base64
 import contextlib
+import os
 import io
 import json
 import threading
@@ -21,6 +23,7 @@ def envelope(value, error=False):
 class FakeWaymark(BaseHTTPRequestHandler):
     """Speaks just enough stateless Streamable HTTP MCP (SSE replies) and cockpit API."""
     calls = []
+    arguments = []
     paused = False
 
     def log_message(self, *args):
@@ -56,6 +59,8 @@ class FakeWaymark(BaseHTTPRequestHandler):
             return self.reply(202, "")
         method = body["method"]
         FakeWaymark.calls.append(method if method != "tools/call" else body["params"]["name"])
+        if method == "tools/call":
+            FakeWaymark.arguments.append(body["params"]["arguments"])
         if method == "initialize":
             result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "waymark", "version": "0"}}
         elif method == "tools/list":
@@ -64,6 +69,15 @@ class FakeWaymark(BaseHTTPRequestHandler):
             result = envelope([{"id": 1, "title": "首页", "url": "http://127.0.0.1:9510/home", "active": True}])
         elif body["params"]["name"] == "snapshot":
             result = envelope({"error": "The user has paused automation"}, error=True)
+        elif body["params"]["name"] == "screenshot":
+            args = body["params"]["arguments"]
+            shot = {"pageId": args["page"], "bytes": 8, "width": 1200, "height": 657, "path": "/app/data/audit/screens/x.png"}
+            if args.get("inline"):
+                shot["base64"] = base64.b64encode(b"\x89PNG-bytes").decode()
+            result = envelope(shot)
+        elif body["params"]["name"] == "read":
+            args = body["params"]["arguments"]
+            result = envelope({"pageId": args["page"], "text": "12: refund in 30 days", "sourceLength": 50000, "truncated": True, "nextOffset": 40, "matches": 3})
         else:
             result = envelope({"ok": True, "args": body["params"]["arguments"]})
         event = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": result})
@@ -175,3 +189,98 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CliIssue6Tests(unittest.TestCase):
+    """Issue #6, second section: argument formats, help examples, tab ownership, read in parts, screenshots back."""
+    setUpClass = classmethod(CliTests.setUpClass.__func__)
+    tearDownClass = classmethod(CliTests.tearDownClass.__func__)
+    run_cli = CliTests.run_cli
+
+    def test_fill_accepts_ref_equals_value_and_pairs(self):
+        self.assertEqual(cli.parse_fields(["e1=Tom", "e3=a@b.com"]), [{"ref": "e1", "value": "Tom"}, {"ref": "e3", "value": "a@b.com"}])
+        self.assertEqual(cli.parse_fields(["e1", "Tom", "e3=a=b", "e4", "x=y"]),
+                         [{"ref": "e1", "value": "Tom"}, {"ref": "e3", "value": "a=b"}, {"ref": "e4", "value": "x=y"}])
+        self.assertEqual(cli.parse_fields(["e7="]), [{"ref": "e7", "value": ""}])
+        code, out = self.run_cli("fill", "14", "e1=Tom", "e3=a@b.com")
+        self.assertEqual(json.loads(out)["args"]["fields"], [{"ref": "e1", "value": "Tom"}, {"ref": "e3", "value": "a@b.com"}])
+
+    def test_malformed_input_fails_before_any_connection(self):
+        dead = "http://127.0.0.1:9"  # nothing listens here: a connection attempt would be NotRunningError, not SystemExit
+        for argv, expected in ((["fill", "3", "Tom"], "is not a ref"), (["fill", "3", "e1"], "has no value"), (["fill", "3", "name=Tom"], "is not a ref"),
+                               (["click", "3", "e1=Tom"], "is not a ref"), (["tabs", "close"], "needs a PAGE"), (["eval", "3"], "needs an EXPRESSION")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                cli.run(cli.build_parser().parse_args(["--url", dead, *argv]))
+            self.assertIn(expected, str(caught.exception))
+            self.assertIn("e", str(caught.exception))
+
+    def test_help_has_examples(self):
+        for command in ("fill", "read", "screenshot", "tabs", "type", "eval"):
+            with self.subTest(command=command):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                    cli.build_parser().parse_args([command, "--help"])
+                self.assertIn("examples:", out.getvalue())
+                self.assertIn(f"waymark {command}", out.getvalue())
+        self.assertIn("e4=Tom", cli.build_parser().format_help())
+
+    def test_tabs_mine_close_and_yours_marker(self):
+        FakeWaymark.arguments.clear()
+        self.run_cli("tabs", "--mine")
+        self.run_cli("tabs", "close", "5")
+        self.run_cli("tabs", "activate", "4")
+        self.assertEqual(FakeWaymark.arguments, [{"action": "list", "mine": True}, {"action": "close", "page": 5}, {"action": "active", "page": 4}])
+        who = type("Who", (), {"agent": "codex", "session": "s9"})()
+        out = cli.show_tabs([{"id": 2, "title": "Mine", "url": "u", "openedBy": {"agent": "codex", "session": "s9"}},
+                             {"id": 3, "title": "Theirs", "url": "v", "openedBy": {"agent": "claude-code", "session": "s1"}}], who)
+        self.assertIn("Mine  [opened by codex] (yours)", out)
+        self.assertNotIn("Theirs  [opened by claude-code] (yours)", out)
+        self.assertEqual(cli.show_tabs([], who, mine_only=True), "No tabs you opened.")
+
+    def test_read_offset_and_grep_reach_the_tool_and_say_how_to_continue(self):
+        FakeWaymark.arguments.clear()
+        code, out = self.run_cli("read", "3", "--offset", "30000", "--grep", "refund", "--limit", "40")
+        self.assertEqual(FakeWaymark.arguments[-1], {"page": 3, "format": "text", "limit": 40, "offset": 30000, "grep": "refund"})
+        self.assertIn("12: refund in 30 days", out)
+        self.assertIn("waymark read 3 --offset 40 --grep 'refund'", out)
+
+    def test_screenshot_out_max_width_stdout_and_base64(self):
+        FakeWaymark.arguments.clear()
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "shot.png")
+            code, out = self.run_cli("screenshot", "3", "--out", target, "--max-width", "1200")
+            with open(target, "rb") as handle:
+                self.assertEqual(handle.read(), b"\x89PNG-bytes")
+        self.assertEqual(FakeWaymark.arguments[-1], {"page": 3, "fullPage": False, "format": "png", "inline": True, "maxWidth": 1200})
+        self.assertIn("1200x657", out)
+        code, out = self.run_cli("screenshot", "3", "--base64")
+        self.assertEqual(base64.b64decode(out.strip()), b"\x89PNG-bytes")
+        raw = io.BytesIO()
+        wrapper = io.TextIOWrapper(raw, encoding="utf-8")
+        with patch.object(cli.sys, "stdout", wrapper), contextlib.redirect_stderr(io.StringIO()):
+            cli.run(cli.build_parser().parse_args(["--url", self.url, "screenshot", "3", "-o", "-"]))
+        wrapper.flush()
+        self.assertEqual(raw.getvalue(), b"\x89PNG-bytes")
+
+    def test_eval_sends_the_expression_or_file(self):
+        FakeWaymark.arguments.clear()
+        self.run_cli("eval", "3", "document.title", "--timeout", "2000")
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as handle:
+            handle.write("(() => 1 + 1)()")
+        try:
+            self.run_cli("eval", "3", "--file", handle.name)
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(FakeWaymark.arguments, [{"page": 3, "expression": "document.title", "timeoutMs": 2000}, {"page": 3, "expression": "(() => 1 + 1)()", "timeoutMs": 10000}])
+
+    def test_loopback_calls_ignore_a_system_proxy(self):
+        from waymark_browser import client as client_module
+        self.assertTrue(client_module.is_loopback("http://127.0.0.1:9510"))
+        self.assertTrue(client_module.is_loopback("http://localhost:9510"))
+        self.assertTrue(client_module.is_loopback("http://[::1]:9510"))
+        self.assertFalse(client_module.is_loopback("http://192.168.1.20:9510"))
+        # A proxy that is switched off: before, loopback calls went to it and failed with "connection refused".
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9", "NO_PROXY": "", "no_proxy": ""}):
+            self.assertTrue(Client(self.url).health())
