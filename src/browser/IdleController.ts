@@ -184,6 +184,9 @@ export class IdleController {
     let visibility = 'unknown';
     let skipped: string | undefined;
     let left: 'click' | 'visit' | undefined;
+    // The step running when the tick was cut off (a step timeout or an error): it already acted on the page.
+    let inFlight: IdleStep['type'] | undefined;
+    let failure: string | undefined;
     // Where idle behaviour itself left the page: any other address at undo time means someone else navigated.
     const settle = async () => { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })).catch(() => undefined); visited = page.url(); };
     this.moving = true;
@@ -194,6 +197,7 @@ export class IdleController {
       const steps = validate(await step(Promise.resolve(planner.plan(scene.scene))), scene.scene);
       for (const next of steps) {
         if (signal.aborted || page.isClosed() || this.host.busy(id)) break;
+        inFlight = next.type;
         if (next.type === 'move') await step(actor.move({ page, x: next.x, y: next.y, signal }, 'ambient'));
         else if (next.type === 'pause') await sleep(next.ms, signal);
         else if (next.type === 'scroll') {
@@ -235,8 +239,13 @@ export class IdleController {
           }
         }
         done.push(next.type);
+        inFlight = undefined;
       }
-    } catch { status = 'warning'; /* A navigation, a closed tab or a step that did not answer ends the behaviour; the undo below still runs. */ }
+    } catch (error) {
+      // A navigation, a closed tab or a step that did not answer ends the behaviour; the undo below still runs.
+      status = 'warning';
+      failure = error instanceof Error ? error.message : String(error);
+    }
     finally {
       try {
         // Returning restores the scroll position too; otherwise undo what an interrupted scroll left behind.
@@ -248,15 +257,18 @@ export class IdleController {
         this.notices.set(id, { restored, url: page.isClosed() ? undefined : page.url(), agentUrl: before.url, ...(skipped ? { reason: skipped } : {}) });
       }
       this.moving = false;
-      if ((done.length || visit) && !page.isClosed()) {
+      // A step cut off part-way already acted on the page (pointer moved, wheel turned): the ledger records it as such.
+      const cutOff = failure && inFlight && inFlight !== 'pause' && inFlight !== left ? inFlight : undefined;
+      if ((done.length || visit || cutOff) && !page.isClosed()) {
         // A step cut off after it left the page (timeout, abort) is still recorded as what it was.
         if (left && !done.includes(left)) done.push(left);
-        const changed = done.some(type => type === 'click' || type === 'scroll' || type === 'visit');
+        const touched = cutOff ? [...done, cutOff] : done;
+        const changed = touched.some(type => type === 'click' || type === 'scroll' || type === 'visit');
         this.audit.record({
-          pageId: id, action: changed ? `idle.${done.includes('visit') ? 'visit' : done.includes('click') ? 'click' : 'scroll'}` : 'mouse.ambient',
+          pageId: id, action: changed ? `idle.${touched.includes('visit') ? 'visit' : touched.includes('click') ? 'click' : 'scroll'}` : 'mouse.ambient',
           before, after: { url: page.url(), title: await within(page.title(), STEP_LIMIT_MS).catch(() => '') },
           capabilities: [planner.manifest, actor.manifest], status,
-          detail: { autonomous: true, clicked: done.includes('click') || done.includes('visit'), steps: done, interrupted: signal.aborted, visited, restored, ...(skipped ? { restoreSkipped: skipped } : {}), visibility }
+          detail: { autonomous: true, clicked: touched.includes('click') || touched.includes('visit'), steps: done, interrupted: signal.aborted, visited, restored, ...(skipped ? { restoreSkipped: skipped } : {}), ...(cutOff ? { cutOff, error: failure } : {}), visibility }
         });
       }
     }

@@ -208,6 +208,20 @@ test('a step whose renderer never answers is cut off, and the visit is still und
   t.idle.stop();
 });
 
+test('a pointer move cut off by its step limit is still in the ledger', async () => {
+  const t = setup([{ type: 'move', x: 500, y: 400 }]);
+  t.actor.moveMs = Infinity;                   // e.g. a native view that does not acknowledge input
+  t.idle.start();
+  await advance(1000 + 9000);
+  const record = t.events.find(event => event.action === 'mouse.ambient');
+  assert.ok(record, `no ledger entry for an idle tick that moved the pointer: ${JSON.stringify(t.events)}`);
+  assert.equal(record.status, 'warning');
+  assert.equal(record.detail.cutOff, 'move');
+  assert.match(record.detail.error, /did not finish within 8000 ms/);
+  assert.equal(record.detail.clicked, false);
+  t.idle.stop();
+});
+
 test('an ordinary visit is undone when it ends', async () => {
   const t = setup([{ type: 'visit', link: 0, dwellMs: 2000 }]);
   t.idle.start();
