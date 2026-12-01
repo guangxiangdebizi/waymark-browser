@@ -451,7 +451,8 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
 
 // Requests Waymark makes outside the tabs (auth_status, downloads) go through the tabs' own session: same proxy, cookies, TLS.
-const netFetch = sessionFetch(session.defaultSession);
+// (session.defaultSession only exists once the app is ready, so it is looked up per request.)
+const netFetch = ((input: string | URL | Request, init?: RequestInit) => sessionFetch(session.defaultSession)(input, init)) as typeof fetch;
 (globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch };
 
 let runtimeHandle: { shutdown(): Promise<void> } | undefined;
