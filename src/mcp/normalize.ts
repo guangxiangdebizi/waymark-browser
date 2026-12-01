@@ -77,6 +77,13 @@ export function scalarText(value: unknown): string | undefined {
   return typeof value === 'string' ? value : String(value);
 }
 
+/** act arguments for fill: one field may also come as {kind: "fill", ref, value}, the way click and type take a ref. */
+export function normalizeFill<T extends { kind?: string; ref?: string; value?: unknown; fields?: unknown }>(args: T): { ref?: string; fields?: Array<{ ref: string; value: string }> } {
+  const fields = normalizeFields(args.fields);
+  if (fields || args.kind !== 'fill' || args.ref === undefined || args.value === undefined || args.value === null) return { ref: args.ref, fields };
+  return { ref: undefined, fields: [{ ref: args.ref, value: scalarText(args.value) ?? '' }] };
+}
+
 /** fill fields as [{ref, value}] (as before) or as an object {"e4": "Tom", "e5": "tom@example.com"}. */
 export function normalizeFields(fields: unknown): Array<{ ref: string; value: string }> | undefined {
   if (fields === undefined || fields === null) return undefined;

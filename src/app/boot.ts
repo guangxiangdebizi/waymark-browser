@@ -22,6 +22,10 @@ export interface ShellBridge {
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
   /** fetch() over the browser's network stack (src/app/netFetch.ts); without it Waymark's own requests use Node's fetch. */
   fetch?: typeof fetch;
+  /** Whether the window shows its pages, and their size (src/app/electron-main.ts windowState). */
+  windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
+  /** Page.captureScreenshot through the tab's own DevTools client; base64 data (electron-main.ts capture). */
+  capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
 }
 
 /**
@@ -32,7 +36,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
   applyRetention(audit, config);
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}) });
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}) });
   // Native tab id by DevTools target id: Page objects are replaced when the connection is restored, target ids are not.
   const targetToWebContents = new Map<string, number>();
   const webContentsOf = async (page: Page) => { const target = await runtime.targetIdOf(page); return target ? targetToWebContents.get(target) : undefined; };

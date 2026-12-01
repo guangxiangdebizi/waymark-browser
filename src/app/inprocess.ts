@@ -41,7 +41,9 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     setOwner: (id, owner) => call('setOwner', id, owner),
     setAgent: (id, label) => call('setAgent', id, label),
     openWindow: (kind, query) => call('openWindow', kind, query),
-    ...(shell.netFetch ? { fetch: shell.netFetch as typeof fetch } : {})
+    ...(shell.netFetch ? { fetch: shell.netFetch as typeof fetch } : {}),
+    ...(shell.windowState ? { windowState: () => call('windowState') } : {}),
+    ...(shell.capture ? { capture: (targetId: string, params: Record<string, unknown>) => call('capture', targetId, params) } : {})
   };
   const booted = await bootRuntime(config, context, bridge, async () => { quit(); }, reconnect);
   return {
