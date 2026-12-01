@@ -43,7 +43,11 @@ export interface ActInput {
  * A browser the runtime attaches to instead of launching (the Electron app). `reconnect` connects again to the same
  * browser after its DevTools connection dropped (sleep/wake): tabs keep their ids and refs, matched by target id.
  */
-export interface RuntimeDriver { context: BrowserContext; close(): Promise<void>; reconnect?(): Promise<BrowserContext> }
+export interface RuntimeDriver {
+  context: BrowserContext; close(): Promise<void>; reconnect?(): Promise<BrowserContext>;
+  /** fetch() over the browser's network stack (proxy, cookies and TLS of the tabs), for auth_status and downloads. */
+  fetch?: typeof fetch;
+}
 
 /** An act input whose tab has been resolved to an id. */
 type ActOn = ActInput & { page: number };
@@ -296,7 +300,7 @@ export class BrowserRuntime {
       const context = this.context!;
       const userAgent = await page.evaluate('navigator.userAgent').catch(() => undefined) as string | undefined;
       const record = await this.downloads.fetch({
-        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(),
+        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(), fetch: this.driver?.fetch,
         refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
         cookies: async url => (await context.cookies([url])).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
       });
@@ -896,7 +900,8 @@ export class BrowserRuntime {
       persistSessionCookies: this.driver ? this.config.browser.persistSessionCookies !== false : false,
       refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
       userAgent: () => this.browserUserAgent(),
-      takeover: () => this.takenOverOrigins()
+      takeover: () => this.takenOverOrigins(),
+      ...(this.driver?.fetch ? { browserFetch: this.driver.fetch } : {})
     });
     const started = Date.now();
     const result = await this.authProbe.check(input);

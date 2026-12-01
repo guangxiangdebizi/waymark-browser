@@ -99,7 +99,7 @@ export class DownloadStore {
    * included), so a cookie only goes to the site it belongs to. The file is written as it arrives and removed again if
    * it grows past maxBytes, the time runs out, or the server answers with an error.
    */
-  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[] }): Promise<DownloadRecord> {
+  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[]; fetch?: typeof fetch }): Promise<DownloadRecord> {
     const limits = this.limits();
     const maxBytes = Math.min(input.maxBytes ?? limits.maxBytes, limits.maxBytes);
     // A caller may ask for less than the owner's limits, never for more.
@@ -115,7 +115,7 @@ export class DownloadStore {
       let response: Response | undefined;
       for (let hop = 0; ; hop++) {
         const cookie = await input.cookies(url);
-        response = await fetch(url, {
+        response = await (input.fetch ?? fetch)(url, {
           redirect: 'manual', signal: abort.signal,
           headers: { accept: '*/*', ...(input.userAgent ? { 'user-agent': input.userAgent } : {}), ...(input.referer && /^https?:/.test(input.referer) ? { referer: input.referer } : {}), ...(cookie ? { cookie } : {}) }
         });

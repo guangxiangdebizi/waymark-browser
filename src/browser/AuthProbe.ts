@@ -90,6 +90,12 @@ export interface AuthProbeOptions {
   persistSessionCookies?: boolean;
   restoreInfo?: () => CookieRestoreInfo | undefined;
   fetch?: typeof fetch;
+  /**
+   * fetch() over the browser's network stack (the desktop app, src/app/netFetch.ts). Signed probes then pass
+   * credentials: "include" and the session sends its own cookies and stores the ones the answer sets, redirects
+   * included, as a tab would; Node's fetch would also miss the proxy the browser uses.
+   */
+  browserFetch?: typeof fetch;
   timeoutMs?: number;
   maxBodyBytes?: number;
   concurrency?: number;
@@ -314,7 +320,8 @@ export class AuthProbe {
    * written back on the signed request. The body is read only when needed and never past maxBodyBytes.
    */
   private async request(start: string, options: { cookies: boolean; follow: number; body: boolean; signal: AbortSignal }): Promise<Run> {
-    const fetcher = this.options.fetch ?? fetch;
+    const browser = this.options.browserFetch;
+    const fetcher = browser ?? this.options.fetch ?? fetch;
     const hops: Hop[] = [];
     let url = start;
     let response: Response | undefined;
@@ -322,15 +329,15 @@ export class AuthProbe {
     try {
       for (let hop = 0; ; hop++) {
         const jar = this.options.jar();
-        const cookie = options.cookies ? (await jar.cookies([url])).map(item => `${item.name}=${item.value}`).join('; ') : '';
+        const cookie = options.cookies && !browser ? (await jar.cookies([url])).map(item => `${item.name}=${item.value}`).join('; ') : '';
         response = await fetcher(url, {
-          method: 'GET', redirect: 'manual', signal: options.signal,
+          method: 'GET', redirect: 'manual', signal: options.signal, ...(browser ? { credentials: options.cookies ? 'include' as const : 'omit' as const } : {}),
           // Like the download tool: the browser's user agent and the cookies it would send; no Referer, as for an address
           // typed into the address bar. (Node's fetch sets its own sec-fetch-* headers; imitating a navigation there would
           // only make them disagree.)
           headers: { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', ...(userAgent ? { 'user-agent': userAgent } : {}), ...(cookie ? { cookie } : {}) }
         });
-        if (options.cookies) await this.writeBack(response.headers, url);
+        if (options.cookies && !browser) await this.writeBack(response.headers, url);
         const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') ?? undefined : undefined;
         const resolved = location ? safeResolve(location, url) : undefined;
         hops.push({ url, status: response.status, location: resolved });

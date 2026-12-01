@@ -185,6 +185,28 @@ test('the GitHub trap: only a long-lived logged_in=yes left, the site says signe
   assert.deepEqual(none.map(s => [s.state, s.confidence, s.evidence]), [['logged_out', 'high', 'no cookies for this site'], ['logged_out', 'medium', 'no cookies for this site']]);
 });
 
+test('browserFetch (the desktop app): the session sends and stores cookies, the probe sets no cookie header', async () => {
+  const jar = new FakeJar();
+  jar.set('sid', [...sids][0]);
+  const calls: Array<{ credentials?: RequestCredentials; cookie: string | null }> = [];
+  // Stands in for Electron's net: with credentials "include" the session adds its own cookies.
+  const browserFetch = (async (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    calls.push({ credentials: init.credentials, cookie: headers.get('cookie') });
+    if (init.credentials === 'include') headers.set('cookie', (await jar.cookies([url])).map(c => `${c.name}=${c.value}`).join('; '));
+    return await fetch(url, { ...init, headers });
+  }) as typeof fetch;
+  const before = jar.value('sid');
+  const entry = (await probe(jar, { browserFetch }).check({ sites: ['127.0.0.1'] })).sites[0];
+  assert.deepEqual([entry.state, entry.method], ['logged_in', 'probe:recipe']);
+  assert.deepEqual(calls, [{ credentials: 'include', cookie: null }]);
+  assert.equal(jar.value('sid'), before, 'Set-Cookie is left to the session, not written by the probe');
+  calls.length = 0;
+  await probe(jar, { browserFetch, recipes: [] }).check({ sites: [`${site}/same`] });
+  assert.deepEqual(calls.map(c => c.credentials).sort(), ['include', 'omit']);
+  assert.ok(calls.every(c => c.cookie === null));
+});
+
 test('answers are reused for 60 s; refresh asks again; account only when asked and from cache too', async () => {
   const jar = new FakeJar();
   const sid = 'sid-cache-77aa';

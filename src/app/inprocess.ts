@@ -40,7 +40,8 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     close: id => call('close', id),
     setOwner: (id, owner) => call('setOwner', id, owner),
     setAgent: (id, label) => call('setAgent', id, label),
-    openWindow: (kind, query) => call('openWindow', kind, query)
+    openWindow: (kind, query) => call('openWindow', kind, query),
+    ...(shell.netFetch ? { fetch: shell.netFetch as typeof fetch } : {})
   };
   const booted = await bootRuntime(config, context, bridge, async () => { quit(); }, reconnect);
   return {

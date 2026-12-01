@@ -20,6 +20,8 @@ export interface ShellBridge {
   setOwner(id: number, owner: 'agent' | 'user'): Promise<void>;
   setAgent(id: number, label: string): Promise<void>;
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
+  /** fetch() over the browser's network stack (src/app/netFetch.ts); without it Waymark's own requests use Node's fetch. */
+  fetch?: typeof fetch;
 }
 
 /**
@@ -30,7 +32,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
   applyRetention(audit, config);
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}) });
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}) });
   // Native tab id by DevTools target id: Page objects are replaced when the connection is restored, target ids are not.
   const targetToWebContents = new Map<string, number>();
   const webContentsOf = async (page: Page) => { const target = await runtime.targetIdOf(page); return target ? targetToWebContents.get(target) : undefined; };

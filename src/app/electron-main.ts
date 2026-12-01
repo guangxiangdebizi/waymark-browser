@@ -9,6 +9,7 @@ import { createTranslator } from '../i18n.js';
 import { ExternalNavigation, externalTarget } from './external-protocol.js';
 import { cookieUrl, noteCookieRestore, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
+import { sessionFetch } from './netFetch.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -449,7 +450,9 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
 
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow };
+// Requests Waymark makes outside the tabs (auth_status, downloads) go through the tabs' own session: same proxy, cookies, TLS.
+const netFetch = sessionFetch(session.defaultSession);
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch };
 
 let runtimeHandle: { shutdown(): Promise<void> } | undefined;
 async function startRuntime(): Promise<void> {
