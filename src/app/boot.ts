@@ -45,7 +45,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     factory: async () => {
       const token = randomUUID();
       const id = await bridge.createTab(token);
-      const page = await runtime.findPageByUrl(token);
+      const page = await runtime.findPageByUrl(token, id);
       const target = await runtime.targetIdOf(page);
       if (target) targetToWebContents.set(target, id);
       return page;

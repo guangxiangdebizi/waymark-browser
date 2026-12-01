@@ -1650,13 +1650,30 @@ export class BrowserRuntime {
   getClipboardProviderId(): string { return this.config.capabilities.clipboard; }
   setClipboardProvider(id: string): void { this.setSlot('clipboard', id); }
 
-  async findPageByUrl(fragment: string): Promise<Page> {
+  /**
+   * The page of a tab the shell just made: by the token in its address, or, given the shell's tab id, by its DevTools
+   * target. The address alone is not enough: the tab loads about:blank#token, and that in-document navigation of the
+   * initial blank page does not always reach Playwright, so the page stayed about:blank and the tab was not found.
+   */
+  async findPageByUrl(fragment: string, shellId?: number): Promise<Page> {
     await this.launch();
+    const known = new Set(this.pages.values());
+    const checked = new Set<Page>();
     // A new tab needs a new renderer process; on a busy machine (little free memory) that alone can take over 10 s.
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const page = this.context!.pages().find(item => item.url().includes(fragment));
+      const pages = this.context!.pages();
+      const page = pages.find(item => item.url().includes(fragment));
       if (page) return page;
+      if (shellId !== undefined && hasShellTargets()) {
+        for (const candidate of pages) {
+          if (known.has(candidate) || checked.has(candidate) || candidate.isClosed()) continue;
+          const target = await this.targetIdOf(candidate);
+          if (!target) continue;
+          checked.add(candidate);
+          if (shellIdForTarget(target) === shellId) return candidate;
+        }
+      }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error(`Electron page target not found: ${fragment}`);
