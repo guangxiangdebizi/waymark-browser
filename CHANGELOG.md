@@ -7,6 +7,7 @@ Found by running DeepSeek V4.1 Flash on real tasks against Waymark on a locked m
 - **Pages that load while the window is minimized or the screen is locked get a real viewport.** Chromium gave such a page a 0x0 viewport, so it laid out with no room (snapshots came back empty, clicks and fills found nothing) and screenshots failed with "Cannot take screenshot with 0 width". When a call reaches such a page, Waymark now sizes it by emulation to the window's last real page area; the size holds across the page's navigations and is dropped once the window is on screen again.
 - **Screenshots while the window is out of sight** are tried for 8 s and otherwise fail saying the window must be on screen and that `snapshot` and `read` work without it, instead of hanging for 15 s or reporting a 0 width. (Chromium draws no frames for a minimized window.)
 - **A new tab waits up to 30 s for its page** (was 10 s): on a busy machine with little free memory a new renderer can take longer, which surfaced as "Electron page target not found".
+- **`wait` with both forms at once** (`{"for": "selector", "selector": "#list"}`, with or without the same `value`) is one condition, not a USAGE error.
 - **`fill` takes one field as `ref` and `value`**, like `click` and `type` (`{"kind": "fill", "ref": "e4", "value": "Tom"}`), besides `fields`.
 
 ## v0.7.0 — fewer round trips: tabs by default, lenient arguments, every refusal says what to do next; sign-in status per site

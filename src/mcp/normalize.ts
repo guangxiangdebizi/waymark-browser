@@ -23,8 +23,13 @@ export function normalizeWait(args: Record<string, unknown> = {}): WaitSpec {
     const legacy = String(args.for ?? '');
     const kind = (['time', 'text', 'noText', 'selector', 'url'] as const).find(item => item === legacy);
     if (!kind) throw usage(`wait got value without a known "for" (${JSON.stringify(args.for ?? null)}). Use {"ms": 6000}, {"text": "Results"}, {"selector": "#list"}, {"noText": "Loading"} or {"url": "/done"}.`, WAIT_EXAMPLE);
-    if (args.value === undefined || args.value === null) throw usage(`wait for ${kind} needs value, e.g. ${kind === 'time' ? '{"ms": 6000}' : `{"${kind}": "..."}`}.`, WAIT_EXAMPLE);
-    given.push([kind, args.value, 'for/value']);
+    // {"for": "selector", "selector": "#list"} (both forms at once) names one condition: the key carries it.
+    const same = given.find(([item]) => item === kind);
+    const value = args.value === undefined || args.value === null ? undefined : args.value;
+    if (!same || (value !== undefined && String(value) !== String(same[1]))) {
+      if (value === undefined) throw usage(`wait for ${kind} needs value, e.g. ${kind === 'time' ? '{"ms": 6000}' : `{"${kind}": "..."}`}.`, WAIT_EXAMPLE);
+      given.push([kind, value, 'for/value']);
+    }
   }
   if (!given.length) throw usage('wait needs one of ms, text, noText, selector or url, e.g. {"ms": 6000} or {"text": "Results", "timeout": 10000}.', WAIT_EXAMPLE);
   if (given.length > 1) throw usage(`wait takes one condition, got ${given.map(([, , key]) => key).join(' and ')}. Wait for one, then call wait again if needed.`, WAIT_EXAMPLE);

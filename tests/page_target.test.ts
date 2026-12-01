@@ -28,7 +28,11 @@ test('wait: one of ms/text/noText/selector/url; the {for, value} form still work
   assert.deepEqual(normalizeWait({ for: 'time', value: '250' }), { kind: 'time', value: 250 });
   assert.deepEqual(normalizeWait({ for: 'text', value: 2026, timeout: 3000 }), { kind: 'text', value: '2026', timeout: 3000 });
   assert.deepEqual(normalizeWait({ for: 'selector', value: 'main' }), { kind: 'selector', value: 'main' });
-  for (const args of [{}, { ms: 1, text: 'x' }, { for: 'time' }, { value: 3 }, { ms: -1 }, { ms: 'soon' }, { text: '  ' }, { for: 'pixels', value: 1 }]) {
+  // Both forms at once, as DeepSeek V4.1 Flash sent them: one condition.
+  assert.deepEqual(normalizeWait({ for: 'selector', selector: '#content_left', timeout: 15000 }), { kind: 'selector', value: '#content_left', timeout: 15000 });
+  assert.deepEqual(normalizeWait({ for: 'selector', selector: '#content_left', value: '#content_left' }), { kind: 'selector', value: '#content_left' });
+  assert.deepEqual(normalizeWait({ for: 'time', ms: 500 }), { kind: 'time', value: 500 });
+  for (const args of [{}, { ms: 1, text: 'x' }, { for: 'time' }, { value: 3 }, { ms: -1 }, { ms: 'soon' }, { text: '  ' }, { for: 'pixels', value: 1 }, { for: 'selector', selector: '#a', value: '#b' }]) {
     try { normalizeWait(args); assert.fail(`accepted ${JSON.stringify(args)}`); }
     catch (error) {
       assert.ok(error instanceof WaymarkError, JSON.stringify(args));
