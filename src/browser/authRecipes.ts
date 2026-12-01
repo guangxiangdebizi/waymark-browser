@@ -1,6 +1,6 @@
 // Site recipes for auth_status (docs/auth-status.md): which address tells a signed-in visitor from a signed-out one,
 // and how to read the answer. A recipe only describes a GET; Waymark sends it with the site's own cookies and never runs
-// the page. Built-in recipes are marked verified: false until they have been checked against real accounts.
+// the page. The built-in recipes were checked against signed-in and signed-out profiles on 2026-12-01.
 
 /**
  * One way a probe response can look. Every field given must match; a list of matchers (loggedIn / loggedOut) matches
@@ -58,33 +58,28 @@ export const BUILTIN_RECIPES: AuthRecipe[] = [
     // logged_in=yes outlives the session; only user_session says the session is there.
     sessionCookies: ['user_session', '__Host-user_session_same_site'],
     account: { meta: 'user-login' },
-    verified: false
+    verified: true
   },
   {
     site: 'google.com',
-    // The address Chrome itself uses to list the signed-in Google accounts: a JSON array, empty when signed out.
-    probe: {
-      url: 'https://accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard',
-      loggedIn: { status: 200, bodyMatches: '"gaia\\.l\\.a",' },
-      loggedOut: [{ status: 200, bodyMatches: '^\\s*\\[\\s*"gaia\\.l\\.a\\.r"\\s*,\\s*\\[\\s*\\]' }, { redirectTo: 'https://accounts.google.com/' }]
-    },
+    // accounts.google.com/ListAccounts answers 400 to a plain GET, signed in or not.
+    probe: { url: 'https://myaccount.google.com/', loggedIn: { status: 200 }, loggedOut: [{ redirectTo: '/intro' }, { redirectTo: 'https://accounts.google.com/' }] },
     sessionCookies: ['SID', '__Secure-1PSID', '__Secure-3PSID'],
-    account: { regex: '"gaia\\.l\\.a",\\s*\\d+,\\s*"([^"]*)"' },
-    verified: false,
-    note: 'If ListAccounts stops answering, https://myaccount.google.com/ (200 signed in, 302 to accounts.google.com signed out) is the fallback.'
+    verified: true
   },
   {
     site: 'x.com',
     aliases: ['twitter.com'],
-    probe: { url: 'https://x.com/home', loggedIn: { status: 200 }, loggedOut: [{ redirectTo: '/i/flow/login' }, { redirectTo: '/login' }] },
+    // Signed out, /home answers 307 to the front page.
+    probe: { url: 'https://x.com/home', loggedIn: { status: 200 }, loggedOut: [{ redirectTo: '/i/flow/login' }, { redirectTo: '/login' }, { status: [302, 307], redirectTo: 'https://x.com/' }] },
     sessionCookies: ['auth_token'],
-    verified: false
+    verified: true
   },
   {
     site: 'claude.ai',
     probe: { url: 'https://claude.ai/api/organizations', loggedIn: { status: 200 }, loggedOut: { status: [401, 403] } },
     sessionCookies: ['sessionKey'],
-    verified: false
+    verified: true
   }
 ];
 

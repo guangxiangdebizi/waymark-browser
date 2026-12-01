@@ -112,9 +112,9 @@ test('Set-Cookie lines are stored the way a browser stores them', () => {
   assert.equal(far?.kind === 'set' && far.cookie.expires, now / 1000 + 400 * 86400, 'capped at 400 days like Chrome');
 });
 
-test('recipes: built-ins are unverified, the owner\'s are checked and replace them', () => {
+test('recipes: built-ins are checked and valid, the owner\'s replace them', () => {
   assert.deepEqual(BUILTIN_RECIPES.map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai']);
-  assert.ok(BUILTIN_RECIPES.every(r => r.verified === false && validateRecipe(r).length === 0));
+  assert.ok(BUILTIN_RECIPES.every(r => r.verified === true && validateRecipe(r).length === 0));
   const { recipes, errors } = loadRecipes([
     { site: 'github.com', probe: { url: 'https://github.com/settings', loggedIn: { status: 200 }, loggedOut: { redirectTo: '/login' } } },
     { site: 'bad.example', probe: { url: 'https://elsewhere.example/', loggedIn: { status: 200 }, loggedOut: { nope: 1 } } },
@@ -349,6 +349,4 @@ test('helpers: spans, sign-in addresses, account names', () => {
   assert.equal(extractAccount(github, '<meta name="user-login" content="octo&amp;cat">'), 'octo&cat');
   assert.equal(extractAccount(github, '<meta content=\'mona\' name=\'user-login\'>'), 'mona');
   assert.equal(extractAccount(github, '<meta name="user-login" content="">'), undefined);
-  const google = BUILTIN_RECIPES[1];
-  assert.equal(extractAccount(google, '["gaia.l.a.r",[["gaia.l.a",1,"Ada Lovelace","ada@example.com"]]]'), 'Ada Lovelace');
 });

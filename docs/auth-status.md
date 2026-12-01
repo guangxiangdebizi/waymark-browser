@@ -75,8 +75,8 @@ Left out, it checks the sites with a recipe that have cookies in the browser, an
 
 ## Recipes
 
-Built in: `github.com`, `google.com` (accounts.google.com), `x.com` (and twitter.com), `claude.ai`. All four are marked
-`verified: false` until they have been checked against real accounts (below); until then they report confidence
+Built in: `github.com`, `google.com` (myaccount.google.com), `x.com` (and twitter.com), `claude.ai`, all checked
+against signed-in and signed-out profiles on 2026-12-01. A recipe marked `verified: false` reports confidence
 `medium`. Add or replace recipes in the settings file (`data/electron-settings.json`); a recipe there for a built-in
 site replaces it, and counts as verified unless it says `"verified": false`. Invalid recipes are left out and listed
 in `warnings`.
@@ -122,10 +122,9 @@ What to look for per site:
 
 - **github.com**: `GET /settings/profile` is 200 signed in, 302 to `/login` signed out; `<meta name="user-login">` has
   the login.
-- **google.com**: `GET accounts.google.com/ListAccounts?gpsia=1&source=ChromiumBrowser&json=standard` (the list
-  Chrome uses) is a JSON array that is empty when signed out: `["gaia.l.a.r",[]]`. If it stops answering, use
-  `https://myaccount.google.com/` (200 signed in, 302 to accounts.google.com signed out).
-- **x.com**: `GET /home`, 200 signed in; signed out it should redirect to `/i/flow/login` (or `/login`). If x.com
-  answers 200 to both, a body marker is needed (`loggedOut: { "status": 200, "bodyIncludes": "..." }`).
+- **google.com**: `GET https://myaccount.google.com/` is 200 signed in, 302 to `/intro` signed out.
+  (`accounts.google.com/ListAccounts` answers 400 to a plain GET, signed in or not.)
+- **x.com**: `GET /home`, 200 signed in; signed out it answers 307 to the front page (older answers: `/i/flow/login`,
+  `/login`).
 - **claude.ai**: `GET /api/organizations`, 200 signed in, 401 or 403 signed out. A Cloudflare challenge is detected and
   reported as `unknown (bot check)`, never as signed out.
