@@ -58,13 +58,54 @@ const tabs = new Map<number, TabState>();
 // whether the user, the page or a crash ended a tab (browser/TabEvents.ts).
 setShellTargetResolver(targetId => webContents.fromDevToolsTargetId(targetId)?.id);
 
+// The page area of the last real window size; until the window has had one (it may start minimized, or stay minimized
+// on a locked machine), the size the window opens with.
+let contentSize = { width: 1440, height: 920 };
+
+function windowShown(): boolean {
+  return !!shell && !shell.isDestroyed() && shell.isVisible() && !shell.isMinimized();
+}
+
+function pageSize(): { width: number; height: number } {
+  return { width: Math.max(320, contentSize.width - (panelOpen ? PANEL_WIDTH : 0)), height: contentSize.height - TOP };
+}
+
 function layout(): void {
-  if (!shell || shell.isDestroyed() || shell.isMinimized()) return;
-  const [width, height] = shell.getContentSize();
-  // A minimized or transiently collapsed window must not shrink pages to zero; automation keeps the last real size.
-  if (width < 200 || height < TOP + 100) return;
-  const pageWidth = Math.max(320, width - (panelOpen ? PANEL_WIDTH : 0));
-  for (const { view } of tabs.values()) view.setBounds({ x: 0, y: TOP, width: pageWidth, height: height - TOP });
+  if (windowShown()) {
+    const [width, height] = shell.getContentSize();
+    // A minimized or transiently collapsed window must not shrink pages to zero; automation keeps the last real size.
+    if (width >= 200 && height >= TOP + 100) contentSize = { width, height };
+  }
+  const { width, height } = pageSize();
+  for (const { view } of tabs.values()) view.setBounds({ x: 0, y: TOP, width, height });
+}
+
+/**
+ * A screenshot of a tab while the window is out of sight, over a WebSocket of its own to the tab's DevTools endpoint.
+ * Chromium draws no frames for a minimized window, and a capture made from inside this process waits for one (made from
+ * another process it is answered); when none comes the agent is told to use snapshot or read, which need no frames.
+ */
+async function capture(targetId: string, params: Record<string, unknown>): Promise<string> {
+  const [port] = readFileSync(join(app.getPath('userData'), 'DevToolsActivePort'), 'utf8').split(/\r?\n/);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${targetId}`);
+  try {
+    await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error('The tab\'s DevTools endpoint did not answer')); });
+    return await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Screenshots need the Waymark window on screen; it is minimized or the screen is locked. snapshot and read work without it.')), 8000);
+      socket.onmessage = event => {
+        const message = JSON.parse(String(event.data)) as { id?: number; result?: { data: string }; error?: { message: string } };
+        if (message.id !== 1) return;
+        clearTimeout(timer);
+        if (message.result) resolve(message.result.data); else reject(new Error(message.error?.message ?? 'The screenshot failed'));
+      };
+      socket.send(JSON.stringify({ id: 1, method: 'Page.captureScreenshot', params }));
+    });
+  } finally { socket.close(); }
+}
+
+/** Whether pages are on screen, and their size when they are (the runtime sizes pages that load while they are not). */
+function windowState(): { shown: boolean; width: number; height: number } {
+  return { shown: windowShown(), ...pageSize() };
 }
 
 function summary(id: number, state: TabState) {
@@ -377,6 +418,7 @@ app.whenReady().then(async () => {
   });
   shell.on('resize', layout);
   shell.on('restore', layout);
+  shell.on('show', layout);
   shell.on('maximize', layout);
   shell.on('unmaximize', layout);
   shell.once('ready-to-show', () => { if (shell.isMinimized()) shell.restore(); shell.show(); shell.focus(); layout(); });
@@ -453,7 +495,7 @@ ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'ins
 // Requests Waymark makes outside the tabs (auth_status, downloads) go through the tabs' own session: same proxy, cookies, TLS.
 // (session.defaultSession only exists once the app is ready, so it is looked up per request.)
 const netFetch = ((input: string | URL | Request, init?: RequestInit) => sessionFetch(session.defaultSession)(input, init)) as typeof fetch;
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch };
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, windowState, capture };
 
 let runtimeHandle: { shutdown(): Promise<void> } | undefined;
 async function startRuntime(): Promise<void> {

@@ -7,7 +7,7 @@ import { IdentityRegistry, agentLabel, normalizeAgent, openedByCaller, runAs, wi
 import { sessionKey } from '../audit/AuditLog.js';
 import { computeInsights, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 import { errorPayload } from '../errors.js';
-import { normalizeFields, normalizeNavigate, normalizeTabsAction, normalizeWait, scalarText, siteList } from './normalize.js';
+import { normalizeFill, normalizeNavigate, normalizeTabsAction, normalizeWait, scalarText, siteList } from './normalize.js';
 import type { PageRef } from '../browser/PageRef.js';
 
 function result(value: unknown, origin?: string) {
@@ -191,14 +191,14 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('evaluate', async args => runtime.evaluate(args.page as PageRef | undefined, args.expression, { timeoutMs: args.timeoutMs })));
 
   server.registerTool('act', {
-    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"} (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
+    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"}, or for one field ref and value (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, Control+A). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
     inputSchema: {
       page: pageArg, kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']),
       ref: z.string().optional(), value: scalar.optional(),
       fields: z.union([z.array(z.object({ ref: z.string(), value: scalar })), z.record(z.string(), scalar)]).optional(),
       key: z.string().optional(), direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional()
     }
-  }, wrap('act', async args => runtime.act({ ...args, page: args.page as PageRef | undefined, value: scalarText(args.value), fields: normalizeFields(args.fields) })));
+  }, wrap('act', async args => runtime.act({ ...args, page: args.page as PageRef | undefined, value: scalarText(args.value), ...normalizeFill(args) })));
 
   server.registerTool('wait', {
     description: 'Wait for one thing: {ms} (a duration, at most 30000), {text} (visible text), {noText} (text gone), {selector} (CSS) or {url} (the address contains it, or /regex/), each with an optional timeout (default 10000). page is optional (the tab this session used last). The older {for, value} form still works. The result has matched, waitedMs and the page\'s url and title.',

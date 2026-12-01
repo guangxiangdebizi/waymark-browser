@@ -1,4 +1,4 @@
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
 import { existsSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AppConfig, PageSummary, RefInfo, SnapshotResult } from '../types.js';
@@ -47,6 +47,10 @@ export interface RuntimeDriver {
   context: BrowserContext; close(): Promise<void>; reconnect?(): Promise<BrowserContext>;
   /** fetch() over the browser's network stack (proxy, cookies and TLS of the tabs), for auth_status and downloads. */
   fetch?: typeof fetch;
+  /** Whether the desktop window shows its pages, and their size; pages that load while it does not are sized here. */
+  windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
+  /** Page.captureScreenshot through the tab's own DevTools client (base64), for tabs captured while the window is out of sight. */
+  capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
 }
 
 /** An act input whose tab has been resolved to an id. */
@@ -85,6 +89,8 @@ export class BrowserRuntime {
   private fastKeyboard?: KeyboardActor;
   private downloadStore?: DownloadStore;
   private authProbe?: AuthProbe;
+  /** Pages sized by emulation while the window was out of sight (fitViewport), with the session that holds it. */
+  private fittedPages = new Map<Page, { session: CDPSession; width: number; height: number }>();
   private pacing: PacingModel;
   private idle: IdlePlanner;
   /** When the agent last received each page's state, how many lines it was shown, and which refs were new. */
@@ -232,10 +238,16 @@ export class BrowserRuntime {
     await this.claim(pageId);
     try {
       const type = options.format === 'jpeg' ? 'jpeg' : 'png';
-      let bytes = await page.screenshot({ type, fullPage: Boolean(options.fullPage), timeout: 15000, ...(type === 'jpeg' ? { quality: 80 } : {}) });
+      // A page sized while the window is out of sight (fitViewport) gets no frames to capture; rendering it beyond the
+      // viewport works without them. That path also scales to maxWidth.
+      const offscreen = this.fittedPages.has(page);
+      let bytes = offscreen
+        ? await this.scaledScreenshot(page, type, Boolean(options.fullPage), options.maxWidth)
+        : await page.screenshot({ type, fullPage: Boolean(options.fullPage), timeout: 15000, ...(type === 'jpeg' ? { quality: 80 } : {}) });
+      if (!bytes) throw new Error('Screenshots need the Waymark window on screen; it is minimized or the screen is locked. snapshot and read work without it.');
       let size = imageSize(bytes);
-      let scaled: boolean | undefined;
-      if (options.maxWidth && size && size.width > options.maxWidth) {
+      let scaled: boolean | undefined = offscreen && options.maxWidth ? true : undefined;
+      if (!offscreen && options.maxWidth && size && size.width > options.maxWidth) {
         const smaller = await this.scaledScreenshot(page, type, Boolean(options.fullPage), options.maxWidth).catch(() => undefined);
         scaled = Boolean(smaller);
         if (smaller) { bytes = smaller; size = imageSize(bytes); }
@@ -248,15 +260,25 @@ export class BrowserRuntime {
     } finally { this.release(pageId); }
   }
 
-  /** Capture through DevTools with a clip scale, adjusted once so the result is at most maxWidth wide. */
-  private async scaledScreenshot(page: Page, type: 'png' | 'jpeg', fullPage: boolean, maxWidth: number): Promise<Buffer | undefined> {
+  /**
+   * Capture through DevTools with a clip scale, adjusted once so the result is at most maxWidth wide (without maxWidth,
+   * at scale 1). Pages sized while the window is out of sight are rendered beyond the viewport, which needs no frames.
+   */
+  private async scaledScreenshot(page: Page, type: 'png' | 'jpeg', fullPage: boolean, maxWidth?: number): Promise<Buffer | undefined> {
     const view = await page.evaluate(`({ x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight,
       fullWidth: Math.max(document.documentElement.scrollWidth, window.innerWidth), fullHeight: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, window.innerHeight) })`) as { x: number; y: number; width: number; height: number; fullWidth: number; fullHeight: number };
     const clip = fullPage ? { x: 0, y: 0, width: view.fullWidth, height: view.fullHeight } : { x: view.x, y: view.y, width: view.width, height: view.height };
+    // A page sized while the window is out of sight is captured beyond its viewport (no frame of the window needed) through
+    // driver.capture, which gives up with an explanation when the capture still waits for a frame.
+    const offscreen = this.fittedPages.has(page) && this.driver?.capture ? await this.targetIdOf(page) : undefined;
     const cdp = await page.context().newCDPSession(page);
     try {
-      const shoot = async (scale: number) => Buffer.from((await cdp.send('Page.captureScreenshot', { format: type, ...(type === 'jpeg' ? { quality: 80 } : {}), clip: { ...clip, scale }, captureBeyondViewport: fullPage })).data, 'base64');
+      const shoot = async (scale: number) => {
+        const params = { format: type, ...(type === 'jpeg' ? { quality: 80 } : {}), clip: { ...clip, scale }, captureBeyondViewport: fullPage || Boolean(offscreen) };
+        return Buffer.from(offscreen ? await this.driver!.capture!(offscreen, params) : (await cdp.send('Page.captureScreenshot', params)).data, 'base64');
+      };
       // First guess: one image pixel per CSS pixel at scale 1. HiDPI screens give more, so measure and correct once.
+      if (!maxWidth) return await shoot(1);
       let scale = Math.min(1, maxWidth / Math.max(1, clip.width));
       let bytes = await shoot(scale);
       const first = imageSize(bytes);
@@ -441,7 +463,35 @@ export class BrowserRuntime {
     this.assertNotPaused();
     const target = await this.resolvePage(pageRef, intent, options);
     this.assertAllowed(target.id);
+    await this.fitViewport(this.page(target.id));
     return target;
+  }
+
+  /**
+   * A page that gets its renderer while the desktop window is minimized or hidden (a locked machine, an app left
+   * minimized) has a 0x0 viewport: screenshots fail ("Cannot take screenshot with 0 width"), and the page lays out with no
+   * room, so there is nothing to act on. Such a page is given the window's page size by DevTools emulation, which holds
+   * across its navigations, for as long as the window stays out of sight; once it is shown again the emulation is
+   * dropped (detaching the session clears it) and pages take their real size.
+   */
+  private async fitViewport(page: Page): Promise<void> {
+    const state = await this.driver?.windowState?.().catch(() => undefined);
+    if (!state) return;
+    if (state.shown) {
+      if (!this.fittedPages.size) return;
+      const sessions = [...this.fittedPages.values()].map(fit => fit.session);
+      this.fittedPages.clear();
+      await Promise.all(sessions.map(session => session.detach().catch(() => undefined)));
+      return;
+    }
+    if (this.fittedPages.has(page) || page.isClosed()) return;
+    const session = await this.context!.newCDPSession(page).catch(() => undefined);
+    if (!session) return;
+    const metrics = await session.send('Page.getLayoutMetrics').catch(() => undefined);
+    if (!metrics || metrics.cssLayoutViewport.clientWidth > 0) { await session.detach().catch(() => undefined); return; }
+    await session.send('Emulation.setDeviceMetricsOverride', { width: state.width, height: state.height, deviceScaleFactor: 0, mobile: false });
+    this.fittedPages.set(page, { session, width: state.width, height: state.height });
+    page.once('close', () => this.fittedPages.delete(page));
   }
 
   /**
@@ -1602,7 +1652,8 @@ export class BrowserRuntime {
 
   async findPageByUrl(fragment: string): Promise<Page> {
     await this.launch();
-    const deadline = Date.now() + 10000;
+    // A new tab needs a new renderer process; on a busy machine (little free memory) that alone can take over 10 s.
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const page = this.context!.pages().find(item => item.url().includes(fragment));
       if (page) return page;
