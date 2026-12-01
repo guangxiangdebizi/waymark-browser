@@ -25,6 +25,7 @@ export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: 
 const meters = new AsyncLocalStorage<InputMeter>();
 const newMeter = (): InputMeter => ({ pointerPaths: 0, clicks: 0, keystrokes: 0, pastes: 0, pacedMs: 0 });
 import { domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from './Cookies.js';
+import { AuthProbe, type AuthCheckInput, type AuthStatusResult } from './AuthProbe.js';
 
 export interface ActInput {
   /** A tab id or a PageRef word; left out, the caller's current tab (see resolvePage). */
@@ -79,6 +80,7 @@ export class BrowserRuntime {
   private keyboard: KeyboardActor;
   private fastKeyboard?: KeyboardActor;
   private downloadStore?: DownloadStore;
+  private authProbe?: AuthProbe;
   private pacing: PacingModel;
   private idle: IdlePlanner;
   /** When the agent last received each page's state, how many lines it was shown, and which refs were new. */
@@ -875,6 +877,63 @@ export class BrowserRuntime {
     const domains = [...new Set(list.map(c => c.domain))];
     this.audit.record({ action: 'cookies.import', status: 'success', detail: { count: list.length, domains, from: options.fromCdp ? 'cdp' : 'json' } });
     return { imported: list.length, domains };
+  }
+
+  /**
+   * Sign-in status per site (auth_status; docs/auth-status.md). A site with a recipe is asked once (one GET with its own
+   * cookies, outside every tab); mode "cookies" only reads cookie metadata. Refused while paused, like every agent call.
+   * The ledger gets site, state and method per site and the time taken: no cookie names or values, no account names.
+   */
+  async authStatus(input: AuthCheckInput = {}): Promise<AuthStatusResult> {
+    this.assertNotPaused();
+    await this.launch();
+    this.assertNotPaused();
+    this.authProbe ??= new AuthProbe({
+      jar: () => this.context!,
+      recipes: this.config.auth?.recipes,
+      sites: this.config.auth?.sites,
+      // Only the desktop app keeps session cookies across restarts (electron-main.ts); a launched Chrome profile does not.
+      persistSessionCookies: this.driver ? this.config.browser.persistSessionCookies !== false : false,
+      refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
+      userAgent: () => this.browserUserAgent(),
+      takeover: () => this.takenOverOrigins()
+    });
+    const started = Date.now();
+    const result = await this.authProbe.check(input);
+    this.audit.record({ action: 'auth.check', status: 'info', durationMs: Date.now() - started, detail: { mode: input.mode ?? 'probe', sites: result.sites.map(({ site, state, method }) => ({ site, state, ...(method ? { method } : {}) })) } });
+    return result;
+  }
+
+  /** Origins of tabs a person holds (the automation guard refuses them, e.g. a CAPTCHA handed over): auth_status skips them. */
+  private takenOverOrigins(): Set<string> {
+    const origins = new Set<string>();
+    for (const [id, page] of this.pages) {
+      if (page.isClosed()) continue;
+      try { this.guard(id); } catch { try { origins.add(new URL(page.url()).origin); } catch { /* no address */ } }
+    }
+    return origins;
+  }
+
+  /**
+   * The user agent the tabs send, for auth probes (the download tool sends the same): read from a tab nobody has taken
+   * over, which changes nothing in it; else from DevTools. Read once per run.
+   */
+  private async browserUserAgent(): Promise<string | undefined> {
+    const page = [...this.pages].find(([id, item]) => { if (item.isClosed()) return false; try { this.guard(id); return true; } catch { return false; } })?.[1];
+    if (page) {
+      let timer: NodeJS.Timeout | undefined;
+      const value = await Promise.race([
+        page.evaluate('navigator.userAgent').then(agent => typeof agent === 'string' ? agent : undefined, () => undefined),
+        new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 2000); })
+      ]).finally(() => clearTimeout(timer));
+      if (value) return value;
+    }
+    const browser = this.context?.browser();
+    if (!browser) return undefined;
+    try {
+      const cdp = await browser.newBrowserCDPSession();
+      try { return (await cdp.send('Browser.getVersion')).userAgent; } finally { await cdp.detach().catch(() => undefined); }
+    } catch { return undefined; }
   }
 
   async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string): Promise<unknown> {

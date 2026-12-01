@@ -12,7 +12,7 @@ export function loadConfig(): AppConfig {
   const path = env('CONFIG') ?? './config/development.json';
   const config = JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, '')) as AppConfig;
   if (existsSync(resolve(config.settingsFile))) {
-    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; home?: AppConfig['home'] };
+    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home'] };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
@@ -36,6 +36,14 @@ export function loadConfig(): AppConfig {
       config.downloads = next;
     }
     if (typeof local.browser?.allowPageScripts === 'boolean') config.browser.allowPageScripts = local.browser.allowPageScripts;
+    // Sign-in checks (docs/auth-status.md): sites are added to the defaults; recipes are checked when they are loaded
+    // (authRecipes.loadRecipes), and an invalid one is reported by auth_status instead of stopping the app.
+    if (local.auth && typeof local.auth === 'object') {
+      const auth = { ...config.auth };
+      if (Array.isArray(local.auth.sites)) auth.sites = [...(auth.sites ?? []), ...local.auth.sites.filter((item): item is string => typeof item === 'string' && item.trim() !== '')];
+      if (Array.isArray(local.auth.recipes)) auth.recipes = [...(auth.recipes ?? []), ...local.auth.recipes];
+      config.auth = auth;
+    }
     if (Array.isArray(local.home?.quickLinks)) config.home = { ...config.home, quickLinks: local.home.quickLinks };
   }
   if (env('PORT')) config.server.port = Number(env('PORT'));

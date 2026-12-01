@@ -37,6 +37,11 @@ export interface AppConfig {
   };
   /** Files Waymark fetches on request (the download tool); see docs/downloads.md. */
   downloads?: import('./browser/Downloads.js').DownloadOptions;
+  /**
+   * Sign-in checks (auth_status; docs/auth-status.md). sites: checked when a call names none, besides the recipe sites
+   * that have cookies. recipes: how to probe a site; one for a built-in site replaces it.
+   */
+  auth?: { sites?: string[]; recipes?: import('./browser/authRecipes.js').AuthRecipe[] };
   capabilities: { pointer: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr: string; clipboard: string; plugins?: PluginEntry[] };
   audit: {
     directory: string;

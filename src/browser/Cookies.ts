@@ -93,6 +93,25 @@ export function restorable(file: SessionCookieFile | undefined, now = Date.now()
   return file.cookies.filter(cookie => cookie && cookie.name && cookie.domain);
 }
 
+/**
+ * What the desktop app did with the session-cookie snapshot at startup (electron-main.ts notes it, auth_status reports
+ * it once). Same process, same module: the runtime runs inside Electron's main process in production.
+ */
+export interface CookieRestoreInfo {
+  /** When the restore ran (ms since the epoch). */
+  restoredAt: number;
+  /** When the snapshot it used was written. */
+  savedAt?: number;
+  /** Session cookies put back. */
+  restored: number;
+  /** restored: a snapshot was used; none: there was no snapshot; stale: too old to use; disabled: persistSessionCookies is off. */
+  snapshot: 'restored' | 'none' | 'stale' | 'disabled';
+}
+
+let restoreInfo: CookieRestoreInfo | undefined;
+export function noteCookieRestore(info: Omit<CookieRestoreInfo, 'restoredAt'>, now = Date.now()): void { restoreInfo = { ...info, restoredAt: now }; }
+export function cookieRestoreInfo(): CookieRestoreInfo | undefined { return restoreInfo; }
+
 /** URL Electron's cookies.set needs to scope a cookie. */
 export function cookieUrl(cookie: CookieRecord): string {
   return `${cookie.secure ? 'https' : 'http'}://${cookie.domain.replace(/^\./, '')}${cookie.path || '/'}`;

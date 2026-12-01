@@ -132,6 +132,7 @@ waymark --agent codex screenshot 2 --out page.png --max-width 1200   # 应用在
 waymark tabs --mine             # 只看自己打开的标签页
 waymark read --grep price       # 省略 PAGE：使用本会话上次操作的标签页
 waymark download 2 e9 --out .   # 下载链接指向的文件，取回到本机（docs/downloads.md）
+waymark auth github.com x.com   # 是否仍处于登录状态：直接问站点，而不是看 cookie 名（docs/auth-status.md）
 waymark sessions --of codex     # 每个 agent 按会话看它做了什么
 waymark stats                   # 自动化统计、token 估算、改进建议
 ```

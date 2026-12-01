@@ -462,6 +462,73 @@ def show_stats(report: dict, suggestions_only: bool = False) -> str:
     return "\n".join(lines)
 
 
+AUTH_STATES = {"logged_in": "logged in", "logged_out": "logged out", "unknown": "unknown", "skipped": "skipped"}
+
+
+def auth_expires(item: dict) -> str:
+    """EXPIRES: when the session cookie runs out (the site may end the session sooner), "session" for a cookie that
+    lasts as long as the browser keeps it, "-" when signed out or unknown."""
+    if item.get("state") in ("logged_out", "skipped"):
+        return "-"
+    session = item.get("session") or {}
+    if session.get("expiresIn"):
+        return "expired" if session["expiresIn"] == "expired" else f"in {session['expiresIn']}"
+    if session.get("kind") in ("browser-session", "mixed"):
+        return "session"
+    return "-"
+
+
+def auth_how(item: dict) -> str:
+    if item.get("state") == "skipped":
+        reasons = {"human_takeover": "skipped: a person is solving a challenge on this site", "waymark": "skipped: Waymark's own server"}
+        return reasons.get(item.get("reason"), f"skipped: {item.get('reason')}")
+    if (item.get("hint") or "").startswith("No recipe"):
+        return "no recipe (add one or pass a URL)"
+    how = item.get("evidence") or item.get("error") or ""
+    notes = []
+    if item.get("confidence") and item["confidence"] != "high":
+        notes.append(f"{item['confidence']} confidence")
+    if item.get("recipe") == "unverified":
+        notes.append("recipe not yet verified")
+    if item.get("cached"):
+        notes.append("from the last 60 s")
+    return how + (f"  [{', '.join(notes)}]" if notes else "")
+
+
+def describe_restore(restore: dict) -> str:
+    snapshot = restore.get("snapshot")
+    if snapshot == "none":
+        return "No session-cookie snapshot was found when Waymark started: sites that keep you signed in with browser-session cookies need signing in again."
+    if snapshot == "stale":
+        return f"The session-cookie snapshot was too old ({restore.get('snapshotAge', 'over 30 days')}) and was not restored."
+    if snapshot == "disabled":
+        return "Session cookies are not kept across restarts (browser.persistSessionCookies is off)."
+    age = f" from a snapshot {restore['snapshotAge']} old" if restore.get("snapshotAge") else ""
+    return f"Session cookies restored at {fmt_time(restore.get('restoredAt', ''))}{age} ({restore.get('restored', 0)} cookies)."
+
+
+def show_auth(result: dict) -> str:
+    """One row per site: SITE, STATE, EXPIRES, HOW (what was asked and answered). Never cookie values."""
+    lines = []
+    if result.get("cookieRestore"):
+        lines.append(describe_restore(result["cookieRestore"]))
+    sites = result.get("sites") or []
+    if not sites:
+        lines.append("No sites to check: no site with a recipe has cookies, and auth.sites is empty. Name some: waymark auth github.com")
+    else:
+        rows = [(item.get("site", "?"), AUTH_STATES.get(item.get("state"), str(item.get("state"))), auth_expires(item), item.get("account") or "", auth_how(item)) for item in sites]
+        width = max(20, max(len(row[0]) for row in rows) + 2)
+        account_width = max((len(row[3]) for row in rows), default=0)
+        account_width = max(9, account_width + 2) if account_width else 0
+        account_head = f"{'ACCOUNT':<{account_width}}" if account_width else ""
+        lines.append(f"{'SITE':<{width}}{'STATE':<12}{'EXPIRES':<10}{account_head}HOW")
+        for site, state, expires, account, how in rows:
+            lines.append(f"{site:<{width}}{state:<12}{expires:<10}{f'{account:<{account_width}}' if account_width else ''}{how}".rstrip())
+    for warning in result.get("warnings") or []:
+        lines.append(f"warning: {warning}")
+    return "\n".join(lines)
+
+
 REF = re.compile(r"^e[0-9]+$")
 FILL_EXAMPLE = "waymark fill 3 e4=Tom e5=tom@example.com   (or: waymark fill 3 e4 Tom e5 tom@example.com)"
 
@@ -706,6 +773,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file", nargs="?", help="export: write JSON here (default stdout); import: read a JSON cookie array from here")
     p.add_argument("--from-cdp", metavar="URL", help="import straight from another Chromium's DevTools endpoint, e.g. http://127.0.0.1:9222")
     p.add_argument("--domain", action="append", help="only cookies for this domain and its subdomains (repeatable)")
+    p = sub.add_parser("auth", help="sign-in status per site, as each site sees it (never shows cookie values)", epilog=examples(
+        "waymark auth                                   # sites with a recipe that have cookies, plus auth.sites from the settings file",
+        "waymark auth github.com x.com",
+        "waymark auth https://intranet.example.com/me   # no recipe: that page is fetched with and without cookies and compared",
+        "waymark auth --offline --json                  # cookie metadata only; nothing is sent to any site",
+        "waymark auth github.com --refresh              # ask again instead of reusing an answer from the last 60 s",
+        "Recipes (how to probe a site) and verification: docs/auth-status.md."))
+    p.add_argument("sites", nargs="*", metavar="SITE", help="a host (github.com) or an address (https://intranet.example.com/me)")
+    p.add_argument("--offline", action="store_true", help="look at cookies only: no request to any site")
+    p.add_argument("--refresh", action="store_true", help="ask the sites again instead of reusing answers from the last 60 s")
+    p.add_argument("--account", action="store_true", help="also show the account name, where the site's recipe can read it")
     sub.add_parser("tools", help="list MCP tools exposed by the app")
     p = sub.add_parser("call", help="call any MCP tool: JSON, @FILE, - (stdin) or key=value arguments", epilog=examples(
         "waymark call wait page=2 ms=6000                  # key=value, typed by the tool's schema (page and ms are numbers)",
@@ -981,6 +1059,18 @@ def run(args: argparse.Namespace) -> int:
                 raise SystemExit("cookies import needs a JSON file or --from-cdp URL")
             result = client.call("cookies", arguments)
             emit(result if as_json else f"Imported {result['imported']} cookies for {', '.join(result['domains']) or 'no domains'}", as_json)
+    elif command == "auth":
+        arguments = {}
+        if args.sites:
+            arguments["sites"] = args.sites
+        if args.offline:
+            arguments["mode"] = "cookies"
+        if args.refresh:
+            arguments["refresh"] = True
+        if args.account:
+            arguments["account"] = True
+        result = client.call("auth_status", arguments)
+        emit(result if as_json else show_auth(result), as_json)
     elif command == "tools":
         tools = client.tools()
         emit(tools if as_json else "\n".join(f"{tool['name']:<14} {tool.get('description', '')}" for tool in tools), as_json)

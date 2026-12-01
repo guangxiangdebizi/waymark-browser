@@ -146,8 +146,17 @@ waymark --agent codex screenshot 2 --out page.png --max-width 1200   # also work
 waymark tabs --mine                  # only the tabs you opened
 waymark read --grep price            # PAGE left out: the tab this session used last
 waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
+waymark auth github.com x.com        # signed in? asks each site, not the cookie names (docs/auth-status.md)
 waymark sessions --of codex          # what each agent did, session by session
 waymark stats                        # automation counts, tokens, suggestions
+```
+
+After a restart, `waymark auth` (or the `auth_status` tool with no arguments) is the one call to make first: it says, per site, whether the session is still there as the site sees it, and whether Waymark restored its session cookies. Cookie names can mislead: GitHub keeps `logged_in=yes` for a year while the real session cookie ends much sooner.
+
+```text
+SITE                  STATE       EXPIRES   HOW
+github.com            logged in   in 13d    GET /settings/profile → 200
+x.com                 logged out  -         GET /home → 302 /i/flow/login
 ```
 
 Every command accepts `--json`, and records who ran it (`--agent`, or detected from the agent's environment; `human` in a terminal). PAGE can be left out: the command then uses the tab this agent session used last, and `goto` opens a new tab when there is none.
@@ -189,6 +198,7 @@ UI language does not change website content, user input, raw audit records or MC
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
 | `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
+| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude and your own), or cookie metadata only; never cookie values ([docs](docs/auth-status.md)) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |
 | `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |

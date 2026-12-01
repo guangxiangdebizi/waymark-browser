@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, fromRoot } from '../config.js';
 import { createTranslator } from '../i18n.js';
 import { ExternalNavigation, externalTarget } from './external-protocol.js';
-import { cookieUrl, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
+import { cookieUrl, noteCookieRestore, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -315,17 +315,22 @@ const SESSION_COOKIE_FILE = () => join(app.getPath('userData'), 'waymark-session
 
 async function restoreSessionCookies(): Promise<void> {
   let file: SessionCookieFile | undefined;
-  try { file = JSON.parse(readFileSync(SESSION_COOKIE_FILE(), 'utf8')) as SessionCookieFile; } catch { return; }
+  // auth_status reports what happened here once (cookieRestore), so an agent knows whether sessions came back.
+  try { file = JSON.parse(readFileSync(SESSION_COOKIE_FILE(), 'utf8')) as SessionCookieFile; } catch { noteCookieRestore({ restored: 0, snapshot: 'none' }); return; }
   const store = session.defaultSession.cookies;
   const existing = new Set((await store.get({})).map(c => `${c.domain}|${c.path}|${c.name}`));
-  for (const cookie of restorable(file)) {
+  const usable = restorable(file);
+  let restored = 0;
+  for (const cookie of usable) {
     if (existing.has(`${cookie.domain}|${cookie.path ?? '/'}|${cookie.name}`)) continue;
     await store.set({
       url: cookieUrl(cookie), name: cookie.name, value: cookie.value, path: cookie.path ?? '/',
       domain: cookie.hostOnly ? undefined : cookie.domain, secure: cookie.secure, httpOnly: cookie.httpOnly,
       sameSite: (cookie.sameSite as 'unspecified' | 'no_restriction' | 'lax' | 'strict' | undefined) ?? 'lax'
-    }).catch(() => undefined);
+    }).then(() => { restored++; }, () => undefined);
   }
+  const stale = !usable.length && Array.isArray(file?.cookies) && file.cookies.length > 0;
+  noteCookieRestore({ savedAt: typeof file?.savedAt === 'number' ? file.savedAt : undefined, restored, snapshot: stale ? 'stale' : 'restored' });
 }
 
 function keepCookies(): void {
@@ -355,7 +360,7 @@ app.whenReady().then(async () => {
   if (config.browser.persistSessionCookies !== false) {
     await restoreSessionCookies().catch(() => undefined);
     keepCookies();
-  }
+  } else noteCookieRestore({ restored: 0, snapshot: 'disabled' });
   Menu.setApplicationMenu(null);
   const dark = nativeTheme.shouldUseDarkColors;
   shell = new BrowserWindow({

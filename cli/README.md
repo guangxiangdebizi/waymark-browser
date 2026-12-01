@@ -95,6 +95,7 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 | `tabs [--mine]`, `tabs close PAGE`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
 | `snapshot`, `read [--offset N] [--grep P]`, `click`, `hover`, `fill REF=VALUE ...`, `paste`, `press`, `scroll`, `wait` | Page actions by snapshot ref |
 | `eval PAGE EXPRESSION` / `--file F` | Run JavaScript in a page, if the owner allowed page scripts |
+| `auth [SITE...] [--offline] [--refresh] [--account]` | Signed in or not, per site, as the site answers (one GET with its cookies, outside every tab); `--offline` reads cookie metadata only. Never shows cookie values (docs/auth-status.md) |
 | `download PAGE URL\|REF [--out FILE\|DIR\|-]`, `downloads [get\|delete ID]` | Download a file into Waymark's downloads folder and, with `--out`, to here (checked by SHA-256); list, fetch or delete saved downloads |
 | `audit`, `trace ID` | Action ledger and the snapshot behind one action |
 | `challenge [action] [id]` | Inspect or advance CAPTCHA jobs |

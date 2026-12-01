@@ -7,7 +7,7 @@ import { IdentityRegistry, agentLabel, normalizeAgent, openedByCaller, runAs, wi
 import { sessionKey } from '../audit/AuditLog.js';
 import { computeInsights, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 import { errorPayload } from '../errors.js';
-import { normalizeFields, normalizeNavigate, normalizeTabsAction, normalizeWait, scalarText } from './normalize.js';
+import { normalizeFields, normalizeNavigate, normalizeTabsAction, normalizeWait, scalarText, siteList } from './normalize.js';
 import type { PageRef } from '../browser/PageRef.js';
 
 function result(value: unknown, origin?: string) {
@@ -24,6 +24,8 @@ export function summarizeArgs(tool: string, args: Record<string, any> = {}): Rec
   if (typeof args.grep === 'string') out.grepLength = args.grep.length;
   if (typeof args.expression === 'string') out.expressionLength = args.expression.length;
   if (typeof args.url === 'string') { try { const u = new URL(args.url); out.url = u.origin + u.pathname; } catch { out.url = String(args.url).slice(0, 120); } }
+  // auth_status: how many sites, never which (an address may name a private host or path).
+  if (args.sites !== undefined) out.sites = siteList(args.sites)?.length ?? 0;
   if (Array.isArray(args.fields)) out.fields = args.fields.length;
   else if (args.fields && typeof args.fields === 'object') out.fields = Object.keys(args.fields).length;
   if ((typeof args.value === 'string' || typeof args.value === 'number') && tool !== 'wait') out.valueLength = String(args.value).length;
@@ -214,6 +216,14 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
       fromCdp: z.string().url().optional()
     }
   }, wrap('cookies', async args => runtime.cookies(args.action, { domains: args.domains, cookies: args.cookies, fromCdp: args.fromCdp })));
+
+  server.registerTool('auth_status', {
+    description: 'Is this browser signed in to these sites? Each site is judged by the site itself, in one call: with a recipe (built in: github.com, google.com, x.com, claude.ai; more in the owner\'s auth.recipes) one GET with the site\'s cookies, outside every tab and without running page scripts (method "probe:recipe"); another site given as an address is fetched with and without cookies and compared ("probe:compare"); mode "cookies" only reads cookie metadata and sends nothing. sites: hosts or addresses; left out, the recipe sites that have cookies plus the owner\'s auth.sites. Each site: state (logged_in, logged_out, unknown, skipped), confidence, method, evidence, and when signed in session (cookie expiry; the server may end a session sooner). Answers are reused for 60 s (refresh:true asks again). account:true adds the account name where the recipe can read it. Cookie values are never returned. The first call after Waymark starts also has cookieRestore: whether session cookies came back after the restart.',
+    inputSchema: {
+      sites: z.union([z.array(z.string().min(1).max(2000)), z.string().max(4000)]).optional(), mode: z.enum(['probe', 'cookies']).optional(),
+      refresh: z.boolean().optional(), account: z.boolean().optional()
+    }
+  }, wrap('auth_status', async args => runtime.authStatus({ sites: siteList(args.sites), mode: args.mode, refresh: args.refresh, account: args.account })));
 
   server.registerTool('capabilities', {
     description: 'List registered local model and action providers with version and data-egress metadata.',

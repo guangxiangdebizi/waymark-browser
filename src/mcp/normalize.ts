@@ -84,3 +84,10 @@ export function normalizeFields(fields: unknown): Array<{ ref: string; value: st
   if (typeof fields === 'object') return Object.entries(fields as Record<string, unknown>).map(([ref, value]) => ({ ref, value: scalarText(value) ?? '' }));
   throw usage('fields must be [{"ref": "e4", "value": "Tom"}] or {"e4": "Tom"}.', { kind: 'fill', fields: { e4: 'Tom' } });
 }
+
+/** auth_status sites: a list, or one string naming several, separated by commas or spaces (agents send both). */
+export function siteList(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const items = Array.isArray(value) ? value.map(String) : String(value).split(/[\s,]+/);
+  return items.map(item => item.trim()).filter(Boolean);
+}
