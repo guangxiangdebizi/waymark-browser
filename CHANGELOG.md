@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — fewer round trips: tabs by default, lenient arguments, every refusal says what to do next
+## v0.7.0 — fewer round trips: tabs by default, lenient arguments, every refusal says what to do next; sign-in status per site
 
 Which tab a call is about (A):
 
