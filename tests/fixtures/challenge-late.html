@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>打印机吧</title></head><body>
+<h1>打印机吧</h1><p id="status">正在加载帖子列表</p><button id="more" onclick="document.querySelector('#status').textContent='clicked'">加载更多</button>
+<script>
+// The verification arrives by script 1.5 s after the page settled, on the same address (like Baidu's 安全验证 page):
+// the title changes and the widget's text is inserted. There is no handle to drag, so it counts as interactive.
+setTimeout(() => {
+  document.title = '百度安全验证';
+  const box = document.createElement('div');
+  box.id = 'verify';
+  box.innerHTML = '<p>请完成下方验证后继续操作</p><p>请向右滑动完成拼图</p><div style="width:300px;height:150px;background:#ccd"></div>';
+  document.body.prepend(box);
+}, Number(new URLSearchParams(location.search).get('delay') || 1500));
+</script>
+</body></html>

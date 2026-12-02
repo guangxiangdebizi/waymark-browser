@@ -192,8 +192,8 @@ UI language does not change website content, user input, raw audit records or MC
 | `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
 | `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's |
 | `navigate` | url / back / forward / reload; returns any detected challenge |
-| `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"` |
-| `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`) |
+| `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
+| `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`). A document without text is read through its frames; on a verification page, `challenge` with the next step |
 | `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |

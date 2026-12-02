@@ -82,8 +82,11 @@ export interface AppConfig {
 }
 
 export interface PageSummary { id: number; url: string; title: string; active: boolean; openedBy?: { agent: string; session?: string; window?: string } }
-/** nameInferred: the element has no accessible name; `name` is a hint Waymark found (icon class, tooltip, link address, image file), shown in parentheses. */
-export interface RefInfo { ref: string; role: string; name: string; nameInferred?: boolean; snapshotId: string; line?: string }
+/**
+ * nameInferred: the element has no accessible name; `name` is a hint Waymark found (icon class, tooltip, link address, image file), shown in parentheses.
+ * frame: the element is inside that frame of the page (the snapshot's "Frame N: address" line).
+ */
+export interface RefInfo { ref: string; role: string; name: string; nameInferred?: boolean; snapshotId: string; line?: string; frame?: number }
 export interface SnapshotResult {
   id: string;
   pageId: number;
@@ -113,3 +116,13 @@ export interface ChallengeJob {
   detail: string;
 }
 
+/** A challenge job as an agent sees it with a read or snapshot of its page: what it is and what to do next. */
+export interface ChallengeSummary {
+  id: string;
+  kind: ChallengeJob['kind'];
+  status: ChallengeStatus;
+  origin: string;
+  detail: string;
+  updatedAt: string;
+  next: string;
+}

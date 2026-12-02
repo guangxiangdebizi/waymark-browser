@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><title>安全验证</title></head><body>
+<p>请完成安全验证后继续访问</p>
+<script>
+// Detected while the challenge text is in the page; 400 ms later the document is emptied (title and body) and the
+// verification moves into a frame of another origin (?frame=URL). The frame posts "passed" when its button is clicked,
+// and the page then shows its results.
+const frameSrc = new URLSearchParams(location.search).get('frame');
+setTimeout(() => {
+  document.title = '';
+  document.body.innerHTML = '';
+  const frame = document.createElement('iframe');
+  frame.src = frameSrc;
+  frame.style.cssText = 'width:360px;height:220px;border:0';
+  document.body.appendChild(frame);
+}, 400);
+window.addEventListener('message', event => {
+  if (event.data !== 'passed') return;
+  document.title = '搜索结果 - 打印机';
+  document.body.innerHTML = '<h1>搜索结果</h1><p>打印机 共 120 条结果</p><a href="#item1">惠普 打印机</a>';
+});
+</script>
+</body></html>

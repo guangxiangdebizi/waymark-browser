@@ -1,7 +1,7 @@
-import { chromium, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
+import { chromium, type BrowserContext, type CDPSession, type Frame, type Page } from 'playwright-core';
 import { existsSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
-import type { AppConfig, PageSummary, RefInfo, SnapshotResult } from '../types.js';
+import type { AppConfig, ChallengeSummary, PageSummary, RefInfo, SnapshotResult } from '../types.js';
 import { fromRoot } from '../config.js';
 import { AuditLog, redactUrl, sessionKey } from '../audit/AuditLog.js';
 import type { PointerActor, PointerInput } from './InputActor.js';
@@ -106,6 +106,12 @@ export class BrowserRuntime {
   private guard: (pageId: number) => void = () => undefined;
   private paused = false;
   private settledHook: (pageId: number) => Promise<unknown> = async () => null;
+  /** Light challenge check before reads, snapshots and actions, and whether a challenge job is open on a page. */
+  private recheckHook: (pageId: number) => Promise<ChallengeSummary | undefined> = async () => undefined;
+  private challengeOpen: (pageId: number) => boolean = () => false;
+  /** Refs handed out inside frames (the frame they live in), and the highest such ref number since the page loaded. */
+  private refFrames = new Map<number, Map<string, Frame>>();
+  private frameSeq = new Map<number, number>();
 
   constructor(private config: AppConfig, public audit: AuditLog, public capabilities: CapabilityRegistry, driver?: RuntimeDriver) {
     this.driver = driver;
@@ -143,7 +149,7 @@ export class BrowserRuntime {
         return this.pinnedPages.get(pageId) ?? this.unrestorable.get(origin) ?? (origin === `http://${config.server.host}:${config.server.port}` ? 'Waymark page' : undefined);
       },
       unrestorable: (_pageId, origin, reason) => { this.unrestorable.set(origin, reason); },
-      refs: pageId => [...this.refs.get(pageId)?.keys() ?? []]
+      refs: pageId => [...this.refs.get(pageId)?.keys() ?? []].filter(ref => !this.refFrames.get(pageId)?.has(ref))
     }, audit);
     this.stopShellEvents = onShellTabEnd(event => this.shellTabEnded(event));
   }
@@ -801,6 +807,7 @@ export class BrowserRuntime {
 
   setAutomationGuard(guard: (pageId: number) => void): void { this.guard = guard; }
   setSettledHook(hook: (pageId: number) => Promise<unknown>): void { this.settledHook = hook; }
+  setRecheckHook(recheck: (pageId: number) => Promise<ChallengeSummary | undefined>, open: (pageId: number) => boolean): void { this.recheckHook = recheck; this.challengeOpen = open; }
 
   async launch(): Promise<void> {
     if (this.reconnecting) await this.reconnecting;
@@ -1063,6 +1070,8 @@ export class BrowserRuntime {
       await page.waitForTimeout(this.config.browser.settleMs);
       this.markNavigated(pageId, page.url());
       this.refs.delete(pageId);
+      this.refFrames.delete(pageId);
+      this.frameSeq.delete(pageId);
       this.fresh.delete(pageId);
       this.pinnedPages.delete(pageId);
       shownLines = 2;
@@ -1078,7 +1087,7 @@ export class BrowserRuntime {
     } finally { this.release(pageId, shownLines); }
   }
 
-  async snapshot(pageRef: PageRef | undefined, options: { mode?: 'full' | 'interactive'; depth?: number } = {}): Promise<SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string }> {
+  async snapshot(pageRef: PageRef | undefined, options: { mode?: 'full' | 'interactive'; depth?: number } = {}): Promise<SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string; challenge?: ChallengeSummary }> {
     const target = await this.enter(pageRef, 'read');
     const pageId = target.id;
     this.agentPage = pageId;
@@ -1086,7 +1095,8 @@ export class BrowserRuntime {
     await this.claim(pageId);
     let shownLines: number | undefined;
     try {
-      const { saved, refs, storedText } = await this.capture(pageId, page);
+      const challenge = await this.recheckHook(pageId);
+      const { saved, refs, storedText, frames } = await this.capture(pageId, page);
       shownLines = saved.text.split('\n').length;
       this.fresh.delete(pageId);
       // contentHash covers the ledger copy, so it cannot be used to confirm a guessed field value.
@@ -1094,8 +1104,8 @@ export class BrowserRuntime {
       // mode and depth were accepted and silently ignored before: say so instead (the snapshot is always every visible control).
       const ignored = [...(options.mode === 'full' ? ['mode "full"'] : []), ...(options.depth !== undefined ? ['depth'] : [])];
       const echo = this.echo(target);
-      const note = [echo.note, ignored.length ? `${ignored.join(' and ')} ${ignored.length > 1 ? 'are' : 'is'} not supported: a snapshot always lists every visible interactive element and the h1-h3 headings. Use read for page text.` : undefined].filter(Boolean).join(' ');
-      return { ...saved, ...echo, ...(note ? { note } : {}), ...this.idleNotice(pageId) };
+      const note = [echo.note, ignored.length ? `${ignored.join(' and ')} ${ignored.length > 1 ? 'are' : 'is'} not supported: a snapshot always lists every visible interactive element and the h1-h3 headings. Use read for page text.` : undefined, snapshotNote(refs, page.frames().length - 1)].filter(Boolean).join(' ');
+      return { ...saved, ...echo, ...(note ? { note } : {}), ...(frames.length ? { frames } : {}), ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1103,8 +1113,9 @@ export class BrowserRuntime {
    * Collect visible interactive elements. Refs are stamped on the element and kept while it exists, so a ref from an
    * earlier snapshot stays valid and a later capture can report exactly which elements appeared or disappeared.
    */
-  private async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; storedText: string }> {
-    const data = await page.evaluate(`(() => {
+  private async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; storedText: string; frames: FrameInfo[] }> {
+    // seed: refs handed out in frames are numbered on from the page's, so a ref names one element across all frames.
+    const script = (seed: number) => `(() => {
       // Visible to a person: has size, no transparent/hidden ancestor, not clipped away by an overflow:hidden|clip ancestor.
       // Scroll containers (overflow:auto|scroll) do not count as clipping: their content is reachable by scrolling.
       const visible = (el) => {
@@ -1225,7 +1236,7 @@ export class BrowserRuntime {
         return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
       };
       const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[contenteditable="true"]';
-      window.__agentRefSeq = window.__agentRefSeq || 0;
+      window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
       const items = [];
       for (const el of Array.from(document.querySelectorAll(selector))) {
         if (el.type === 'hidden') continue;
@@ -1248,7 +1259,26 @@ export class BrowserRuntime {
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
       return { items, headings };
-    })()`) as { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[] };
+    })()`;
+    type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[] };
+    const data = await page.evaluate(script(this.frameSeq.get(pageId) ?? 0)) as Captured;
+    // Frames too when the document itself has nothing to act on, or a challenge is open on the page: a verification
+    // widget is often drawn in a frame. Frames of other origins are evaluated in their own context.
+    const inFrames: Array<Captured & { frame: Frame; info: FrameInfo }> = [];
+    const frameOf = new Map<string, Frame>();
+    if (!data.items.length || this.challengeOpen(pageId)) {
+      let seq = Math.max(this.frameSeq.get(pageId) ?? 0, ...data.items.map(item => refNumber(item.ref)));
+      const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 10);
+      for (const [index, frame] of frames.entries()) {
+        const got = await bounded(frame.evaluate(script(seq)) as Promise<Captured>, 3000).catch(() => undefined);
+        if (!got) continue;
+        seq = Math.max(seq, ...got.items.map(item => refNumber(item.ref)));
+        for (const item of got.items) frameOf.set(item.ref, frame);
+        inFrames.push({ ...got, frame, info: { frame: index + 1, url: redactUrl(frame.url()), name: frame.name(), refs: got.items.length } });
+      }
+      this.frameSeq.set(pageId, seq);
+    }
+    this.refFrames.set(pageId, frameOf);
     const id = randomUUID();
     const url = page.url();
     const title = await page.title();
@@ -1258,17 +1288,26 @@ export class BrowserRuntime {
     const header = [`Page: ${title}`, `URL: ${url}`, `Snapshot: ${id}`, '', ...data.headings, ''];
     const lines = [...header];
     const kept = [...header];
-    for (const item of data.items) {
-      // A link known only by where it goes is named after its address, with credential-like parameters masked.
-      const name = item.link ? `(link: ${linkLabel(item.link, url)})` : item.name;
-      const start = `[ref=${item.ref}] ${item.role} ${JSON.stringify(name)}`;
-      const line = start + item.state;
-      // An element the agent is not told about again keeps the snapshot it was last observed in (trace basis).
-      const seen = unchangedFrom?.get(item.ref);
-      refs.set(item.ref, { ref: item.ref, role: item.role, name, ...(item.inferred || item.link ? { nameInferred: true } : {}), snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
-      storedLines.set(item.ref, start + item.stored);
-      lines.push(line);
-      kept.push(start + item.stored);
+    // The page's own elements first, then each frame's under a "Frame N: address" line.
+    const groups: Array<{ items: Captured['items']; frame?: FrameInfo; base: string; heading: string[] }> = [
+      { items: data.items, base: url, heading: [] },
+      ...inFrames.map(got => ({ items: got.items, frame: got.info, base: got.frame.url(), heading: ['', `Frame ${got.info.frame}: ${got.info.url}${got.info.name ? ` (name ${JSON.stringify(got.info.name)})` : ''}`, ...got.headings] }))
+    ];
+    for (const group of groups) {
+      lines.push(...group.heading);
+      kept.push(...group.heading);
+      for (const item of group.items) {
+        // A link known only by where it goes is named after its address, with credential-like parameters masked.
+        const name = item.link ? `(link: ${linkLabel(item.link, group.base)})` : item.name;
+        const start = `[ref=${item.ref}] ${item.role} ${JSON.stringify(name)}`;
+        const line = start + item.state;
+        // An element the agent is not told about again keeps the snapshot it was last observed in (trace basis).
+        const seen = unchangedFrom?.get(item.ref);
+        refs.set(item.ref, { ref: item.ref, role: item.role, name, ...(item.inferred || item.link ? { nameInferred: true } : {}), ...(group.frame ? { frame: group.frame.frame } : {}), snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
+        storedLines.set(item.ref, start + item.stored);
+        lines.push(line);
+        kept.push(start + item.stored);
+      }
     }
     this.refs.set(pageId, refs);
     this.noteRefs(pageId, url, refs.keys());
@@ -1278,7 +1317,7 @@ export class BrowserRuntime {
     // Only snapshots that a live ref still points at are needed as a trace basis; drop the rest (no growth over time).
     const live = new Set([...this.refs.values()].flatMap(map => [...map.values()].map(info => info.snapshotId)));
     for (const key of this.snapshotHashes.keys()) if (!live.has(key)) this.snapshotHashes.delete(key);
-    return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text };
+    return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
   }
 
   /** Wait until the DOM stops changing (quietMs without mutations) and finite CSS animations/transitions end, bounded by maxMs. */
@@ -1312,12 +1351,21 @@ export class BrowserRuntime {
     return { snapshotId: saved.id, added, removed, changed };
   }
 
+  /** Text of the page's frames (at most 10, 2 s each), each read in its own context, so frames of other origins too. */
+  private async frameTexts(page: Page): Promise<Array<{ frame: number; url: string; name: string; text: string }>> {
+    const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 10);
+    return await Promise.all(frames.map(async (frame, index) => ({
+      frame: index + 1, url: redactUrl(frame.url()), name: frame.name(),
+      text: await bounded(frame.evaluate('document.body?.innerText ?? ""') as Promise<string>, 2000).catch(() => '')
+    })));
+  }
+
   /**
    * Page text (or rendered HTML). `offset` starts that many characters in, so a long page can be read in parts:
    * `nextOffset` is where the next part starts. `grep` keeps only matching lines, as "LINE: text" (line numbers count
    * from 1 in the full text), and offset/limit then apply to those lines.
    */
-  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice }> {
+  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const match = options.grep ? grepMatcher(options.grep) : undefined;
     const target = await this.enter(pageRef, 'read');
@@ -1326,10 +1374,14 @@ export class BrowserRuntime {
     await this.claim(pageId);
     let shownLines: number | undefined;
     try {
+      const challenge = await this.recheckHook(pageId);
       const expression = format === 'html' ? 'document.documentElement?.outerHTML ?? ""' : 'document.body?.innerText ?? ""';
-      const text = await page.evaluate(expression) as string;
+      let text = await page.evaluate(expression) as string;
       const title = await page.title();
       this.titles.set(pageId, title);
+      // A document without text (a verification page that moved into a frame, a frameset): read its frames instead.
+      const frames = format !== 'html' && !text.trim() ? await this.frameTexts(page) : undefined;
+      if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
       let source = text;
       let matches: number | undefined;
       if (match) {
@@ -1344,8 +1396,10 @@ export class BrowserRuntime {
       shownLines = Math.ceil(clipped.length / 120);
       // Markdown is not implemented: say that the text is plain text instead of passing it off as markdown.
       const echo = this.echo(target);
-      const markdown = format === 'markdown' ? { format: 'text' as const, note: [echo.note, 'markdown is not implemented yet; this is the plain visible text.'].filter(Boolean).join(' ') } : {};
-      return { pageId, ...echo, ...markdown, url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...this.idleNotice(pageId) };
+      const markdown = format === 'markdown' ? { format: 'text' as const } : {};
+      const note = [echo.note, format === 'markdown' ? 'markdown is not implemented yet; this is the plain visible text.' : undefined, frames ? readNote(frames) : undefined].filter(Boolean).join(' ');
+      const frameList = frames?.length ? { frames: frames.map(({ text: inner, ...frame }) => ({ ...frame, textLength: inner.length })) } : {};
+      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1365,6 +1419,9 @@ export class BrowserRuntime {
     const epoch = this.disconnects;
     let shownLines: number | undefined;
     try {
+      // A challenge drawn since the agent last looked is found before the step, and a page that now needs a person is refused.
+      await this.recheckHook(input.page);
+      this.assertAllowed(input.page);
       const before = await this.pageState(page);
       const previous = this.refs.get(input.page);
       const basis = this.basisFor(input);
@@ -1738,6 +1795,8 @@ export class BrowserRuntime {
     const index = order.indexOf(id);
     this.pages.delete(id);
     this.refs.delete(id);
+    this.refFrames.delete(id);
+    this.frameSeq.delete(id);
     this.busyPages.delete(id);
     this.observedAt.delete(id);
     this.shown.delete(id);
@@ -1777,7 +1836,10 @@ export class BrowserRuntime {
   private locator(pageId: number, ref: string) {
     const info = this.refs.get(pageId)?.get(ref);
     if (!info) throw this.staleRef(pageId, ref);
-    return this.page(pageId).locator(`[data-agent-ref="${ref}"]`);
+    // A ref from a frame is found in that frame; a frame that went away took the element with it.
+    const frame = this.refFrames.get(pageId)?.get(ref);
+    if (frame?.isDetached()) throw this.staleRef(pageId, ref, true);
+    return (frame ?? this.page(pageId)).locator(`[data-agent-ref="${ref}"]`);
   }
 
   private basisFor(input: ActOn): { snapshotId: string; hash?: string } | undefined {
@@ -1863,6 +1925,36 @@ function linkLabel(href: string, pageUrl: string): string {
  * Refs are the e12-style ids a snapshot hands out. Anything else is a malformed call: say so at once, before the step
  * waits on idle behaviour or pacing, instead of reporting a stale ref seconds later (issue #6: `fill 14 e1=Tom`).
  */
+/** A frame whose elements a snapshot lists: its number in the snapshot, address (masked), name and how many refs. */
+export interface FrameInfo { frame: number; url: string; name: string; refs: number }
+
+const refNumber = (ref: string) => Number(ref.slice(1)) || 0;
+
+function bounded<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    timer.unref?.();
+    work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+  });
+}
+
+/** Said with a snapshot whose page has nothing of its own to act on: where the elements came from, or what to do. */
+export function snapshotNote(refs: Map<string, RefInfo>, frameCount: number): string | undefined {
+  const own = [...refs.values()].filter(info => info.frame === undefined).length;
+  if (own) return undefined;
+  if (refs.size) return 'The page\'s own document has no interactive elements; the ones listed are inside its frames (under the "Frame N: address" lines), and their refs work like any other.';
+  if (frameCount > 0) return `The page's own document and its ${frameCount} frame${frameCount > 1 ? 's' : ''} have no interactive elements Waymark can reach. read shows their text; take a screenshot to see the page.`;
+  return 'The page has no interactive elements and no frames. If read shows no text either, it may still be loading or be between redirects: wait {"ms": 1000} and snapshot again, or navigate {"action": "reload"}.';
+}
+
+/** Said with a read of a document that has no text of its own. */
+export function readNote(frames: Array<{ frame: number; url: string; text: string }>): string {
+  const filled = frames.filter(frame => frame.text.trim());
+  if (filled.length) return `The page's own document has no text; this is the text of ${filled.length === 1 ? 'its frame' : `${filled.length} of its frames`}, each after a "[frame N: address]" line. snapshot lists the frames' interactive elements too.`;
+  if (frames.length) return `The page's own document and its ${frames.length} frame${frames.length > 1 ? 's' : ''} have no text: the content may be drawn (canvas, images) or not loaded yet. Take a snapshot or a screenshot, or wait {"ms": 1000} and read again.`;
+  return 'The page\'s document is empty (no text) and has no frames: it may still be loading or be between redirects. wait {"ms": 1000} and read again, or navigate {"action": "reload"}.';
+}
+
 export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): void {
   const valid = /^e[0-9]+$/;
   const bad = (ref: string) => {

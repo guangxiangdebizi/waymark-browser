@@ -93,6 +93,54 @@ detected
 - 人工接管状态阻止自动读取与动作；origin 变化使检查点失效。
 - 完整版本还需挑战实例 ID、页面 generation、账号绑定、幂等键和权威业务结果验证。
 
+### 4.1 什么时候检测（#11）
+
+验证页不一定在 settle 时就已成形：有的站点先返回普通页面，再由脚本把标题改成"百度安全验证"、插入滑块组件，地址不变。因此检测分两档：
+
+| 时机 | 做什么 |
+|---|---|
+| `navigate` 完成、`act` 完成（settle 之后） | 完整检测（`ChallengeBroker.onSettled`），与以前相同；另外对已有的未结束 job 重新评估（见 4.2） |
+| `read`、`snapshot` 开始前，`act` 执行动作之前 | 轻量重检（`recheck`）：一次小的 evaluate 取标题、正文长度、信号词、验证码输入框、挑战组件、iframe 数。与上次看到的不同（`probeKey`：地址、标题、各信号、iframe 数、正文长度按 64 字分档），**且**有挑战迹象或页面上有未结束 job 时，才跑完整检测。页面没变只花这一次小 evaluate |
+
+- 标题也算信号：标题本身就是挑战名（去掉信号词后只剩站点名，如"百度安全验证""安全验证 - 豆瓣""Security check"）。
+- 防误报：能本地处理的组件（文字图片、滑块、点选）照旧由页面脚本识别；其余情况要求页面"就是"挑战页而不只是提到它（`challengePage`）：短页面（正文不超过 1000 字）出现信号词，或有可见的挑战组件（captcha、geetest、yidun、nc_、vcode、slide-verify 等容器），或标题是挑战名且正文不超过 5000 字，或有已知挑战 iframe（reCAPTCHA、hCaptcha、Turnstile）。谈论"验证码"的长文章、帮助页不再登记为挑战。
+- 主文档几乎没有正文（不超过 200 字）时，iframe 也会被逐个读取（同源、跨源都在 frame 自己的上下文里 evaluate，最多 8 个、各 1.5 s）。
+- 本机驾驶舱页面（`server.host:port`）始终跳过。
+- 检测到 job 后，`read` / `snapshot` 的结果带 `challenge: {id, kind, status, origin, detail, updatedAt, next}`；页面上 job 未结束时每次都带，本次检查刚结束的 job 带一次。`next` 告诉调用方下一步做什么，调用方不应把这一页当业务数据。
+- 先只登记为 `interactive` 的页面（例如只有标题、组件还没画出来），之后重检时认出滑块/点选/文字图片，会改记类型（`challenge.reclassified`）并在本地预算内试一次。
+
+### 4.2 未结束的 job 跟着页面走（#12）
+
+页面上已有未结束的 job（`detected`、`ai_recovery_required`；`human_required` 也按同样规则处理，但这期间自动调用本就被拒）时，再次 `navigate`、`act` settle，或轻量重检发现页面变了，都会用当前页面重新评估这个 job：
+
+- 挑战信号已消失 → `resolved_unverified`，detail 为"The challenge signals are no longer on the page …"（页面上验证信号已消失），业务结果仍需验证；
+- 信号仍在 → 保留原 job，更新 `updatedAt` 与 `checkpointUrl`，审计 `challenge.still_present`；
+- 标签页已离开 job 的 origin → 旧 job 置 `resolved_unverified`（detail 说明离开到了哪个 origin），随后对新页面照常检测，旧 job 不会挡住新站点；
+- 页面一时无法读取（文档切换中）→ 不改动 job。
+
+`human_takeover`（有人正在处理）和 `ocr_running`（本地尝试进行中）期间不重新评估。
+
+### 4.3 interactive 恢复循环与空文档
+
+`interactive` 及本地尝试失败的挑战交给调用方 AI。预期循环：
+
+```text
+navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_required）
+  └─ 观察：snapshot（必要时 read、screenshot）
+       └─ act：点击、拖动、输入，作用在挑战组件上（iframe 内的 ref 一样可用）
+            ├─ act 结束后 job 自动重评：信号消失 -> resolved_unverified，结束
+            ├─ 仍在：再观察、再 act；确认已解决 -> challenge {action: "ai_resolved", id}
+            └─ 解决不了 -> challenge {action: "ai_failed", id}
+                 ├─ 预算内 -> ai_recovery_required（再试）
+                 └─ 预算用完 -> human_required（自动读取与动作被拒，等人处理）
+```
+
+检测后主文档被清空、验证放进 iframe（`title=""`、正文为空）时：
+
+- `read`：主文档没有正文就读各个 iframe 的正文，每段前面是 `[frame N: 地址]`，结果附 `frames`（编号、地址、名称、正文长度）和 `note`；iframe 也没有正文、或根本没有 iframe 时，`note` 说明页面为空并建议 `wait {"ms": 1000}` 后再读或 `reload`。
+- `snapshot`：主文档没有可交互元素，或页面上有未结束的挑战 job 时，同时列出各 iframe 的可交互元素，放在 `Frame N: 地址` 行下；这些 ref 与主文档的 ref 统一编号（不会重名），`refs[ref].frame` 标明所在 iframe，`act` 直接可用。iframe 被移除后，其 ref 按 `STALE_REF`（removed）处理。
+- 两者都附 `challenge` 摘要。挑战既不在主文档也不在任何 iframe（例如由 canvas 绘制）时，用 `screenshot` 观察，或 `challenge {action: "ai_failed"}` 交给人工。
+
 ## 5. 溯源模型
 
 每个动作包含：事件 ID、单调序号、时间、会话、页面、动作、脱敏目标、快照 ID/SHA-256、前后 URL/标题、能力清单、耗时、状态和错误。快照与事件分开存储，避免重复正文。

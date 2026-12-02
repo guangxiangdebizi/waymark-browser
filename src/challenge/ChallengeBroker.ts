@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { Page } from 'playwright-core';
-import type { AppConfig, ChallengeJob } from '../types.js';
+import type { Frame, Page } from 'playwright-core';
+import type { AppConfig, ChallengeJob, ChallengeStatus, ChallengeSummary } from '../types.js';
 import { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import { redactUrl } from '../audit/AuditLog.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { PointerActor } from '../browser/InputActor.js';
 import { dragTo, nudge, release } from '../browser/HumanDrag.js';
@@ -25,24 +26,120 @@ const b64 = (buffer: Buffer) => buffer.toString('base64');
 const pngWidth = (png: Buffer) => png.readUInt32BE(16);
 const sleep = (page: Page, min: number, max: number) => page.waitForTimeout(min + Math.random() * (max - min));
 
+/** Words of a verification page (captcha, 人机验证, 安全验证, 验证码, 完成验证, ...): the cheap look and the full detect share them. */
+const SIGNAL = 'captcha|\\u4eba\\u673a\\u9a8c\\u8bc1|\\u5b89\\u5168\\u9a8c\\u8bc1|\\u9a8c\\u8bc1\\u7801|\\u5b8c\\u6210\\u9a8c\\u8bc1|verify you are human|security check';
+const KNOWN_FRAME = 'iframe[src*="captcha"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"]';
+/** Containers that only challenge widgets use (captcha, GeeTest, NetEase Yidun, Aliyun nc_, vcode, slide-verify ...). */
+const WIDGET = '[class*="captcha" i],[id*="captcha" i],[class*="geetest" i],[id*="geetest" i],[class*="yidun" i],[class*="nc_wrapper" i],[id^="nc_" i],[class*="vcode" i],[id*="vcode" i],[class*="slide-verify" i],[class*="slider-verify" i],[class*="verify-slider" i],[class*="verify-box" i]';
+/** Text of a page that is the challenge and little else (Baidu's 安全验证 page, a "Just a moment" interstitial). */
+const SHORT_PAGE = 1000;
+/** A page whose title is the challenge's name may carry some more text (help, footer) and still be the challenge. */
+const TITLED_PAGE = 5000;
+/** A document with this little text may have moved its content (and the challenge) into a frame. */
+const NEARLY_EMPTY = 200;
+const OPEN: ChallengeStatus[] = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
+
+/** What one cheap evaluate tells about a document: title, text length, challenge words, fields, widgets and frames. */
+export interface PageFacts { title: string; length: number; textSignal: boolean; field: boolean; widget: boolean; knownFrame: boolean; frames: number }
+
+const FACTS = `(() => {
+  const signal = /${SIGNAL}/i;
+  const text = document.body ? document.body.innerText || '' : '';
+  const shown = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 20 && r.height > 10 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+  return {
+    title: (document.title || '').slice(0, 200), length: text.length, textSignal: signal.test(text.slice(0, 50000)),
+    field: !!document.querySelector('input[name*="captcha" i],input[id*="captcha" i],input[placeholder*="captcha" i],input[placeholder*="\\u9a8c\\u8bc1\\u7801"]'),
+    widget: Array.from(document.querySelectorAll(${JSON.stringify(WIDGET)})).slice(0, 20).some(shown),
+    knownFrame: !!document.querySelector(${JSON.stringify(KNOWN_FRAME)}),
+    frames: document.querySelectorAll('iframe,frame').length
+  };
+})()`;
+
+/** The title is the challenge's name ("百度安全验证", "安全验证 - 豆瓣", "Security check"), not an article about one. */
+export function titleNamesChallenge(title: string): boolean {
+  const hit = new RegExp(SIGNAL, 'i').exec(title);
+  return !!hit && title.replace(hit[0], '').replace(/[\s\p{P}\p{S}]/gu, '').length <= 8;
+}
+
+/**
+ * Is a page with challenge words a verification page, or an ordinary page that mentions them (an article about 验证码,
+ * a help page)? The words alone count on a short page only; a longer one needs a visible challenge widget, or a title
+ * that is the challenge's name and a modest length. A known challenge frame (reCAPTCHA, hCaptcha, Turnstile) counts.
+ */
+export function challengePage(facts: PageFacts): boolean {
+  if (facts.knownFrame) return true;
+  const titled = titleNamesChallenge(facts.title);
+  if (!facts.textSignal && !titled) return false;
+  if (facts.widget || facts.length <= SHORT_PAGE) return true;
+  return titled && facts.length <= TITLED_PAGE;
+}
+
+/** Worth the full detect: some sign of a challenge, or an empty document with frames (the challenge may be inside). */
+export function worthChecking(facts: PageFacts): boolean {
+  return facts.textSignal || new RegExp(SIGNAL, 'i').test(facts.title) || facts.field || facts.widget || facts.knownFrame || (facts.length <= NEARLY_EMPTY && facts.frames > 0);
+}
+
+/** What has to change before a read or snapshot looks again: address, title, signs, frames, text length in steps of 64. */
+export function probeKey(url: string, facts: PageFacts): string {
+  return [url, facts.title, facts.textSignal, facts.field, facts.widget, facts.knownFrame, facts.frames, Math.floor(facts.length / 64)].join('\n');
+}
+
+/** A job as an agent is told about it with its read or snapshot: what it is and what to do next. */
+export function challengeSummary(job: ChallengeJob): ChallengeSummary {
+  const id = JSON.stringify(job.id);
+  const next = job.status === 'detected' || job.status === 'ocr_running'
+    ? 'Waymark is solving this challenge locally; wait a moment, then read or snapshot again. Do not treat this page as business data.'
+    : job.status === 'ai_recovery_required'
+      ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act, then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}.`
+      : job.status === 'human_required' || job.status === 'human_takeover'
+        ? `A person has to solve this challenge in the Waymark window; automated reads and actions on this tab are refused until then. Check challenge {"action": "status", "id": ${id}} later.`
+        : job.status === 'resolved_unverified'
+          ? 'The challenge is over but nothing verified the result: check that the page shows what you expected before going on.'
+          : 'This challenge job is closed; if the page still shows a challenge, navigate again.';
+  return { id: job.id, kind: job.kind, status: job.status, origin: job.origin, detail: job.detail, updatedAt: job.updatedAt, next };
+}
+
+const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
+const bounded = <T>(work: Promise<T>, ms: number) => new Promise<T>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+  timer.unref?.();
+  work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+});
+
 export class ChallengeBroker {
   private jobs = new Map<string, ChallengeJob>();
   private byPage = new Map<number, string>();
+  /** Per page, what the page looked like at the last check (probeKey): an unchanged page is not checked again. */
+  private probes = new Map<number, string>();
 
 
   constructor(private runtime: BrowserRuntime, private config: AppConfig, private capabilities: CapabilityRegistry) {
     runtime.setAutomationGuard(pageId => this.assertAutomationAllowed(pageId));
     runtime.setSettledHook(pageId => this.onSettled(pageId));
+    runtime.setRecheckHook(pageId => this.recheck(pageId), pageId => this.isOpen(this.activeForPage(pageId)));
   }
 
-  async onSettled(pageId: number): Promise<ChallengeJob | null> {
+  /**
+   * After a navigation or an action settles (and from recheck). A job still open on the page is checked against it
+   * again instead of standing in the way for good; without one, the page is looked at for a new challenge.
+   */
+  async onSettled(pageId: number, known?: PageFacts): Promise<ChallengeJob | null> {
     const existing = this.activeForPage(pageId);
-    if (existing && !['resolved_unverified', 'failed', 'cancelled'].includes(existing.status)) return existing;
+    // Someone is on it already: a person holds the page, or a local attempt runs in another call.
+    if (existing && (existing.status === 'human_takeover' || existing.status === 'ocr_running')) return existing;
     const page = await this.runtime.getPage(pageId);
+    const facts = known ?? await this.facts(page.mainFrame()).catch(() => undefined);
+    if (facts) this.probes.set(pageId, probeKey(page.url(), facts));
+    let closed: ChallengeJob | undefined;
+    if (existing && this.isOpen(existing)) {
+      const outcome = await this.reevaluate(existing, page, facts);
+      if (outcome !== 'left') return existing;
+      closed = existing;
+    }
     // The local cockpit pages talk about CAPTCHAs themselves; never treat them as a challenge.
-    if (page.url().startsWith(`http://${this.config.server.host}:${this.config.server.port}/`)) return null;
-    const detection = await this.detectSafely(page);
-    if (!detection) return null;
+    if (this.cockpit(page.url())) return closed ?? null;
+    const detection = await this.detectSafely(page, { facts });
+    if (!detection) return closed ?? null;
     const now = new Date().toISOString();
     const job: ChallengeJob = {
       id: randomUUID(), pageId, origin: new URL(page.url()).origin, kind: detection.kind,
@@ -52,6 +149,11 @@ export class ChallengeBroker {
     this.jobs.set(job.id, job);
     this.byPage.set(pageId, job.id);
     this.runtime.audit.record({ pageId, action: 'challenge.detected', status: 'info', detail: { jobId: job.id, kind: job.kind, origin: job.origin, checkpointActionId: job.checkpointActionId } });
+    return await this.attempt(job, detection);
+  }
+
+  /** Local attempt where one fits and the budget allows, else the job goes to the AI. */
+  private async attempt(job: ChallengeJob, detection: Detection): Promise<ChallengeJob> {
     if (job.ocrAttempts < this.config.challenge.maxOcrAttempts) {
       if (detection.kind === 'text_image') return this.runOcr(job);
       if (detection.kind === 'slider') return this.runLocal(job, () => this.solveSlider(job));
@@ -59,6 +161,67 @@ export class ChallengeBroker {
     }
     return this.requireAi(job, detection.kind === 'interactive' ? 'Challenge type requires AI recovery' : 'Local attempt budget used up');
   }
+
+  /**
+   * An open job meets its page again. The page decides: the challenge signals are gone -> resolved_unverified; they
+   * are still there -> the job stays, with the new time and address (and a widget that has finished rendering since
+   * is tried locally once); the tab has left the challenge's origin -> the job is closed, so it never blocks the next site.
+   */
+  private async reevaluate(job: ChallengeJob, page: Page, facts?: PageFacts): Promise<'kept' | 'gone' | 'left'> {
+    const url = page.url();
+    if (this.cockpit(url) || originOf(url) !== job.origin) {
+      this.transition(job, 'resolved_unverified', `The tab left ${job.origin} (now at ${originOf(url) || 'no address'}) before the challenge was reported solved; verify the business result`);
+      return 'left';
+    }
+    const detection = await this.detectSafely(page, { facts, frames: true });
+    // The page could not be looked at (between documents): change nothing.
+    if (detection === undefined) return 'kept';
+    if (!detection) {
+      this.transition(job, 'resolved_unverified', 'The challenge signals are no longer on the page (checked again after it changed); verify the business result');
+      return 'gone';
+    }
+    job.updatedAt = new Date().toISOString();
+    job.checkpointUrl = url;
+    this.runtime.audit.record({ pageId: job.pageId, action: 'challenge.still_present', status: 'info', detail: { jobId: job.id, kind: job.kind, seen: detection.kind, state: job.status } });
+    if (job.kind === 'interactive' && detection.kind !== 'interactive' && job.status !== 'human_required' && job.ocrAttempts < this.config.challenge.maxOcrAttempts) {
+      this.runtime.audit.record({ pageId: job.pageId, action: 'challenge.reclassified', status: 'info', detail: { jobId: job.id, from: job.kind, to: detection.kind } });
+      job.kind = detection.kind;
+      await this.attempt(job, detection);
+    }
+    return 'kept';
+  }
+
+  /**
+   * Before a read, a snapshot or an action: one cheap evaluate (title, text length, challenge words, fields, frames).
+   * Only when that changed since the last look, and shows a sign of a challenge (or a job is open on the page), does
+   * the full check of onSettled run. So a verification that a script draws after the page settled (a slider inserted
+   * later, the title turned into 安全验证 on the same address) is found at the agent's next call, and an unchanged
+   * page costs one small evaluate. Returns what the agent is told: the page's job while it is open, or one this check
+   * just closed. A check never fails the agent's call.
+   */
+  async recheck(pageId: number): Promise<ChallengeSummary | undefined> {
+    const before = this.activeForPage(pageId);
+    const was = before ? `${before.status}|${before.updatedAt}` : '';
+    try {
+      const page = await this.runtime.getPage(pageId);
+      const open = this.isOpen(before);
+      if (open || !this.cockpit(page.url())) {
+        const facts = await this.facts(page.mainFrame());
+        const key = probeKey(page.url(), facts);
+        if (key !== this.probes.get(pageId)) {
+          this.probes.set(pageId, key);
+          if (open || worthChecking(facts)) await this.onSettled(pageId, facts);
+        }
+      }
+    } catch { /* between documents, or the tab went away: the call goes on and the next one looks again */ }
+    const job = this.activeForPage(pageId);
+    if (!job) return undefined;
+    return this.isOpen(job) || job !== before || `${job.status}|${job.updatedAt}` !== was ? challengeSummary(job) : undefined;
+  }
+
+  private isOpen(job: ChallengeJob | undefined): boolean { return !!job && OPEN.includes(job.status); }
+  private cockpit(url: string): boolean { return url.startsWith(`http://${this.config.server.host}:${this.config.server.port}/`); }
+  private async facts(frame: Frame): Promise<PageFacts> { return await frame.evaluate(FACTS) as PageFacts; }
 
   /** Get the local OCR model ready ahead of need (background, never blocks the caller). */
   prepare(reason: 'agent' | 'startup' = 'agent'): void {
@@ -366,32 +529,54 @@ export class ChallengeBroker {
     }
   }
 
-  private async detectSafely(page: Page): Promise<Detection | null> {
-    try { return await this.detect(page); }
+  /** null: no challenge; undefined: the page could not be looked at (closed, or still between documents). */
+  private async detectSafely(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null | undefined> {
+    try { return await this.detect(page, options); }
     catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       if (!/Execution context was destroyed|Target closed|navigation/i.test(detail)) throw error;
-      if (page.isClosed()) return null;
+      if (page.isClosed()) return undefined;
       await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
-      try { return await this.detect(page); }
+      try { return await this.detect(page, { frames: options.frames }); }
       catch (retryError) {
         this.runtime.audit.record({ action: 'challenge.detection_deferred', status: 'info', detail: { reason: retryError instanceof Error ? retryError.message.slice(0, 200) : String(retryError).slice(0, 200) } });
-        return null;
+        return undefined;
       }
     }
   }
 
-  private async detect(page: Page): Promise<Detection | null> {
+  /**
+   * Widgets Waymark can work locally (text image, slider, ordered clicks) are found by the page script below; anything
+   * else counts as a challenge when the page is one (challengePage), not merely when it mentions one. When the
+   * document is (nearly) empty, or a job is being checked again, the frames are looked into as well.
+   */
+  private async detect(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null> {
+    const found = await this.detectWidget(page);
+    if (found) return found;
+    const facts = options.facts ?? await this.facts(page.mainFrame());
+    if (challengePage(facts)) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, detail: 'Interactive or unrecognized challenge signal detected' };
+    return options.frames || facts.length <= NEARLY_EMPTY ? await this.frameChallenge(page) : null;
+  }
+
+  /** A challenge drawn in a frame, same-origin or not: each frame is read in its own context (at most 8, 1.5 s each). */
+  private async frameChallenge(page: Page): Promise<Detection | null> {
+    const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 8);
+    const seen = await Promise.all(frames.map(async frame => ({ frame, facts: await bounded(this.facts(frame), 1500).catch(() => undefined) })));
+    const hit = seen.find(({ frame, facts }) => /captcha|recaptcha|hcaptcha|turnstile|geetest/i.test(frame.url()) || (facts && challengePage(facts)));
+    if (!hit) return null;
+    return { kind: 'interactive', hasImage: false, hasInput: !!hit.facts?.field, hasSubmit: false, detail: `Challenge inside a frame (${redactUrl(hit.frame.url()).slice(0, 200)})` };
+  }
+
+  private async detectWidget(page: Page): Promise<Detection | null> {
     return (await page.evaluate(`(() => {
       const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
       const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
       const marks = ${JSON.stringify(MARKS.map(m => 'data-agent-challenge-' + m))};
       document.querySelectorAll(marks.map(m => '[' + m + ']').join(',')).forEach(el => marks.forEach(m => el.removeAttribute(m)));
       const text = (document.body?.innerText || '').slice(0, 50000);
-      const signal = /captcha|\\u4eba\\u673a\\u9a8c\\u8bc1|\\u5b89\\u5168\\u9a8c\\u8bc1|\\u9a8c\\u8bc1\\u7801|\\u5b8c\\u6210\\u9a8c\\u8bc1|verify you are human|security check/i.test(text);
+      const signal = /${SIGNAL}/i.test(text);
       // Dragging and clicking are only done inside something that is plainly a challenge widget.
       const widget = el => { for (let n = el, i = 0; n && i < 10; n = n.parentElement, i++) if (/captcha|verif|geetest|yidun|tcaptcha|nc[-_]|puzzle|\\u9a8c\\u8bc1/i.test((n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '') + ' ' + (n.getAttribute('aria-label') || ''))) return true; return false; };
-      const knownFrame = document.querySelector('iframe[src*="captcha"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"]');
       const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]),textarea')).filter(el => {
         const formText = el.closest('form')?.textContent || '';
         return /captcha|\\u9a8c\\u8bc1\\u7801/i.test([el.getAttribute('name'), el.getAttribute('id'), el.getAttribute('placeholder'), formText].join(' '));
@@ -448,7 +633,7 @@ export class ChallengeBroker {
           return { kind: 'click_sequence', hasImage: true, hasInput: false, hasSubmit: !!confirm, detail: 'Ordered-click challenge detected', tokens };
         }
       }
-      if (signal || knownFrame) return { kind: 'interactive', hasImage: !!images.length, hasInput: !!inputs.length, hasSubmit: !!submit, detail: 'Interactive or unrecognized challenge signal detected' };
+      // Anything else is judged from the page as a whole (challengePage): mentioning a CAPTCHA is not being one.
       return null;
     })()`)) as Detection | null;
   }

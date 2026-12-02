@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — challenges found when they appear, and open jobs follow the page (#11, #12)
+
+Challenge detection (#11):
+
+- **Verification pages drawn after the page settled are found.** Detection ran only once a navigation or action settled, so a page that turned into Baidu's 安全验证 by script on the same address (tieba) was never registered. Now `read`, `snapshot` and `act` (before its step) take a cheap look at the page first (one small evaluate: title, text length, challenge words, CAPTCHA fields and widgets, frames); when that changed since the last look and shows a sign of a challenge, or a job is open on the page, the full check runs. An unchanged page costs only that one evaluate. Waymark's own pages are still skipped.
+- **The title counts.** A title that is the challenge's name ("百度安全验证", "安全验证 - 豆瓣", "Security check") is a signal, also before the widget's text exists.
+- **Fewer false positives.** Text, slider and ordered-click widgets are detected as before. Anything else counts as a challenge only when the page is one: challenge words on a short page, a visible challenge widget, a title naming the challenge on a page of modest length, or a reCAPTCHA/hCaptcha/Turnstile frame. An article or help page that mentions 验证码 (which 0.7.1 registered as `interactive`) no longer is one.
+- **Agents are told.** `read` and `snapshot` results carry `challenge: {id, kind, status, origin, detail, updatedAt, next}` while a job is open on the page (and once when a check has just closed one), with `next` saying what to do, instead of returning the verification page as if it were data.
+- A page first registered as `interactive` (title only, widget not drawn yet) whose slider, ordered-click or text-image widget appears later is reclassified and tried locally once, within the OCR budget (`challenge.reclassified`).
+
+Open jobs and empty documents (#12):
+
+- **An open job is checked against the page again** on every navigation and settled action, and on a read or snapshot after the page changed, instead of blocking re-detection for good: signals gone → `resolved_unverified` ("The challenge signals are no longer on the page …"); still there → the same job with a new `updatedAt` and `checkpointUrl` (`challenge.still_present` in the ledger); the tab left the job's origin → the job is closed and the new page is checked afresh. Jobs a person holds (`human_takeover`) or a local attempt is running on are left alone.
+- **A document emptied into a frame still has a surface.** `read` of a document without text reads its frames (each after `[frame N: address]`, with `frames` and a `note`), or says that the page is empty and what to do. `snapshot` lists the interactive elements inside frames (other origins too) under `Frame N: address` lines when the page has none of its own or a challenge is open; their refs (numbered with the page's, `refs[ref].frame`) work with `act`. The check also looks into the frames of a (nearly) empty document, so a challenge moved into a frame keeps its job open.
+- docs/architecture.md describes when detection runs, how open jobs follow the page, and the interactive recovery loop (observe → act → `ai_resolved` / `ai_failed`), including empty documents.
+- Tests: `tests/challenge_recheck.test.ts`; `npm run test:challenge` (tests/challenge_recheck_e2e.ts) with local fixtures for a verification inserted 1.5 s after settling and a document emptied into a cross-origin frame.
+
 ## v0.7.1 — a minimized or locked window no longer leaves agents with empty pages
 
 Found by running DeepSeek V4.1 Flash on real tasks against Waymark on a locked machine:
