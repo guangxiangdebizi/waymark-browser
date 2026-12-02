@@ -3,6 +3,8 @@
   const { t, th } = I;
   const shell = window.agentShell;
   const $ = selector => document.querySelector(selector);
+  // macOS: room for the traffic lights at the left of the tab strip (shell.css).
+  document.documentElement.classList.toggle('mac', I.platform === 'darwin');
   const store = {
     get: (key, fallback) => { try { const value = localStorage.getItem('ab.' + key); return value === null ? fallback : JSON.parse(value); } catch { return fallback; } },
     set: (key, value) => { try { localStorage.setItem('ab.' + key, JSON.stringify(value)); } catch { /* storage unavailable */ } }

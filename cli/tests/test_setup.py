@@ -1,8 +1,10 @@
 import io
 import json
+import ssl
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,3 +82,20 @@ class SetupTests(unittest.TestCase):
                 sentinel.write_text("keep profile", encoding="utf-8")
                 app.setup(str(target), "v0.2.0", skip_install=True)
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep profile")
+
+    def test_macos_python_without_certificates_is_told_how_to_fix_it(self):
+        failure = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed: unable to get local issuer certificate"))
+        for platform, hinted in (("darwin", True), ("linux", False), ("win32", False)):
+            with self.subTest(platform=platform), patch.object(app.sys, "platform", platform), \
+                    patch.object(app.urllib.request, "urlopen", side_effect=failure):
+                with self.assertRaises(SystemExit) as raised:
+                    app.download("v0.2.0")
+                self.assertIn("certificate verify failed", str(raised.exception))
+                self.assertEqual("Install Certificates.command" in str(raised.exception), hinted)
+
+    def test_unreachable_github_is_not_mistaken_for_a_missing_tag(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.URLError("network is unreachable")) as urlopen:
+            with self.assertRaisesRegex(SystemExit, "network is unreachable"):
+                app.setup(str(Path(temp) / "app"), None, skip_install=True)
+            urlopen.assert_called_once()  # no second attempt on main

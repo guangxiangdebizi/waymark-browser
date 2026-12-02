@@ -110,8 +110,14 @@ try {
       const source = sources.find(source => source.id === window.getMediaSourceId());
       if (!source || source.thumbnail.isEmpty()) throw new Error('Native window capture unavailable');
       return source.thumbnail.toPNG().toString('base64');
+    }).catch(error => {
+      // macOS gives desktopCapturer window pixels only with the Screen Recording permission, which CI runners lack.
+      if (process.platform !== 'darwin') throw error;
+      console.log(`Native window capture unavailable on macOS (${error instanceof Error ? error.message : error}); main.png shows the shell only`);
+      return undefined;
     });
-    writeFileSync(join(output, 'main.png'), Buffer.from(image, 'base64'));
+    if (image) writeFileSync(join(output, 'main.png'), Buffer.from(image, 'base64'));
+    else await shell.screenshot({ path: join(output, 'main.png') });
   }
   await shell.locator('#panel-tabs [data-view=settings]').click();
   await shell.locator('#slots .model').first().waitFor();

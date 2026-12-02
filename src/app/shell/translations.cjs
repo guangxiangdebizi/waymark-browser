@@ -311,6 +311,18 @@
     ['数据面板', 'Insights', 'インサイト', '인사이트', 'Estadísticas', 'Statistiques', 'Statistiken', 'Estatísticas'],
     ['管理中心 (Ctrl+Shift+M)', 'Agent manager (Ctrl+Shift+M)', 'エージェント管理 (Ctrl+Shift+M)', '에이전트 관리 (Ctrl+Shift+M)', 'Gestor de agentes (Ctrl+Shift+M)', 'Gestion des agents (Ctrl+Shift+M)', 'Agenten-Verwaltung (Ctrl+Shift+M)', 'Gestor de agentes (Ctrl+Shift+M)'],
     ['数据面板 (Ctrl+Shift+D)', 'Insights (Ctrl+Shift+D)', 'インサイト (Ctrl+Shift+D)', '인사이트 (Ctrl+Shift+D)', 'Estadísticas (Ctrl+Shift+D)', 'Statistiques (Ctrl+Shift+D)', 'Statistiken (Ctrl+Shift+D)', 'Estatísticas (Ctrl+Shift+D)'],
+    ['关于 Waymark', 'About Waymark', 'Waymark について', 'Waymark에 관하여', 'Acerca de Waymark', 'À propos de Waymark', 'Über Waymark', 'Sobre o Waymark'],
+    ['服务', 'Services', 'サービス', '서비스', 'Servicios', 'Services', 'Dienste', 'Serviços'],
+    ['隐藏 Waymark', 'Hide Waymark', 'Waymark を非表示', 'Waymark 가리기', 'Ocultar Waymark', 'Masquer Waymark', 'Waymark ausblenden', 'Ocultar Waymark'],
+    ['隐藏其他', 'Hide Others', 'ほかを非表示', '기타 가리기', 'Ocultar otros', 'Masquer les autres', 'Andere ausblenden', 'Ocultar Outros'],
+    ['全部显示', 'Show All', 'すべてを表示', '모두 보기', 'Mostrar todo', 'Tout afficher', 'Alle einblenden', 'Mostrar Tudo'],
+    ['退出 Waymark', 'Quit Waymark', 'Waymark を終了', 'Waymark 종료', 'Salir de Waymark', 'Quitter Waymark', 'Waymark beenden', 'Encerrar Waymark'],
+    ['编辑', 'Edit', '編集', '편집', 'Edición', 'Édition', 'Bearbeiten', 'Editar'],
+    ['撤销', 'Undo', '取り消す', '실행 취소', 'Deshacer', 'Annuler', 'Widerrufen', 'Desfazer'],
+    ['重做', 'Redo', 'やり直す', '실행 복귀', 'Rehacer', 'Rétablir', 'Wiederholen', 'Refazer'],
+    ['窗口', 'Window', 'ウインドウ', '윈도우', 'Ventana', 'Fenêtre', 'Fenster', 'Janela'],
+    ['最小化', 'Minimize', 'しまう', '최소화', 'Minimizar', 'Réduire', 'Im Dock ablegen', 'Minimizar'],
+    ['前置全部窗口', 'Bring All to Front', 'すべてを手前に移動', '모두 앞으로 가져오기', 'Traer todo al frente', 'Tout ramener au premier plan', 'Alle nach vorne bringen', 'Trazer Todas para a Frente'],
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = rows;
   else root.WaymarkTranslations = rows;

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,7 @@ jobs:
       - name: Use the runner's preinstalled Google Chrome for the Chrome e2e tests
         shell: pwsh
         run: |
-          $chrome = if ($IsWindows) { Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe' } else { (Get-Command google-chrome, google-chrome-stable -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+          $chrome = if ($IsWindows) { Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe' } elseif ($IsMacOS) { '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' } else { (Get-Command google-chrome, google-chrome-stable -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
           if (-not $chrome -or -not (Test-Path $chrome)) { Write-Error "Google Chrome is not installed on this runner"; exit 1 }
           $version = if ($IsWindows) { (Get-Item $chrome).VersionInfo.ProductVersion } else { & $chrome --version }
           Write-Output "Chrome: $chrome ($version)"
@@ -79,6 +79,37 @@ jobs:
         env:
           WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
         run: xvfb-run -a -s '-screen 0 1600x1200x24' npx tsx tests/localization_e2e.ts
+      # macOS: the runner has a desktop session, so the app runs as a Mac user's would, started and stopped by the CLI.
+      - name: "macOS: install the CLI and check the setup (waymark doctor)"
+        if: runner.os == 'macOS'
+        run: |
+          pip install ./cli
+          waymark doctor
+      - name: "macOS: waymark start, end-to-end against the real Electron app, waymark stop"
+        if: runner.os == 'macOS'
+        run: |
+          waymark start --timeout 120
+          npm run test:electron
+          waymark stop
+          sleep 2
+          if curl -sf http://127.0.0.1:9510/health; then echo "Waymark still answers after waymark stop"; exit 1; fi
+      - name: "macOS: production layout (runtime inside Electron's main process)"
+        if: runner.os == 'macOS'
+        run: npx tsx tests/inprocess_e2e.ts
+      - name: "macOS: downloads in the production layout"
+        if: runner.os == 'macOS'
+        run: npx tsx tests/electron_download_e2e.ts
+      - name: "macOS: agent provenance end-to-end (three agents, ddddocr, manager and insights windows)"
+        if: runner.os == 'macOS'
+        run: |
+          pip install ddddocr pillow > /dev/null
+          python python/generate_ocr_fixture.py
+          WAYMARK_PYTHON=$(which python) npx tsx tests/provenance_e2e.ts
+      - name: "macOS: language switching"
+        if: runner.os == 'macOS'
+        run: npx tsx tests/localization_e2e.ts
+      - if: failure() && runner.os == 'macOS'
+        run: cat ~/.waymark/logs/app.log || true
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux' && always()
         with:
@@ -88,11 +119,16 @@ jobs:
         run: cat app.log || true
 
   cli:
-    name: CLI (Python ${{ matrix.python }})
-    runs-on: ubuntu-24.04
+    name: CLI (Python ${{ matrix.python }}${{ matrix.os == 'macos-latest' && ', macOS' || '' }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
         python: ["3.9", "3.11", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

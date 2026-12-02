@@ -25,6 +25,8 @@ On a Linux server without a display, use `xvfb-run -a waymark start --foreground
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without disabling the policy. If the Electron download is blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 
+**macOS:** Homebrew's Python refuses `pip install` outside a virtual environment; use `pipx install waymark-browser` (or a venv). If `waymark setup` reports `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once. MCP clients started from the Dock do not see your shell's `PATH`, so give them the full path from `which waymark`. Shortcuts in the app use Command (⌘T, ⌘W, ⌘[ / ⌘] for back / forward).
+
 ## Connect an AI agent
 
 Claude Code (HTTP):
