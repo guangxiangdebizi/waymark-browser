@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — challenges found when they appear, and open jobs follow the page (#11, #12)
+## v0.7.2 — challenges found when they appear, and open jobs follow the page (#11, #12)
 
 Challenge detection (#11):
 
