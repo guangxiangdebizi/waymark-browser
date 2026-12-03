@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — tabs close for real, the CLI reads every reply, a failed open names its tab (#14, #15)
+
+Tabs the runtime did not create (#14):
+
+- **`tabs close` and `tabs active` work on every tab of the window.** Only tabs opened through the runtime's own factory were known to the desktop shell; for a tab opened by a `target=_blank` link, `window.open`, or the user's address bar or new-tab button, `close` did nothing yet returned `{"closed": N}` and dropped the tab from `tabs`, leaving it open in the window and invisible to agents; `active` did nothing. Waymark now finds the shell's tab for any page by its DevTools target id (`webContents.fromDevToolsTargetId`, the lookup the shell already offers for close reasons and external links) and remembers it (src/app/shellTabs.ts).
+- **A close that did not happen is not reported.** `tabs close` waits for the page to be gone (up to 5 s) and otherwise fails with `TIMEOUT`, `page` and a hint; the tab stays listed. A tab the shell cannot name is closed through its own DevTools target instead of being forgotten, and `active` on one fails with `PAGE_CLOSED` instead of doing nothing.
+
+From v0.7.2 field reports (#15):
+
+- **The CLI no longer loses replies whose text has Unicode line separators.** Server-sent events were split with `str.splitlines()`, which also breaks at U+2028, U+2029 and U+0085 (and `\v`, `\f`, `\x1c`–`\x1e`). JSON leaves the first three unescaped, so page text with one of them cut a `data:` line in two, its JSON was dropped, and the CLI said `No response to tools/call` although the call had succeeded. Lines now end only at CR, LF and CRLF, only one space after `data:` is removed, as the SSE format specifies, and a control character left raw inside a string no longer drops the message. (The stdio bridge reads lines through Python's text I/O, which splits on CR and LF only, and was not affected.)
+- **A new tab that fails to load names itself.** `tabs new` (CLI `open`) and `navigate` into a new tab kept a tab on the browser's error page when the address could not be loaded (`net::ERR_…`) but did not say which. The error now has code `NAVIGATION_FAILED` (`TIMEOUT` when the load timed out), `page` with the tab id and a hint on closing or reusing it; the tab stays open, since its error page shows a person what went wrong, and belongs to the caller (`openedBy`, its current tab). The ledger's `mcp.call` entry is recorded on that tab. New error code `NAVIGATION_FAILED` (CLI exit code 1).
+- **`auth_status` recipes for bilibili.com, xiaohongshu.com, douyin.com, zhihu.com and taobao.com**, from each site's own "who am I" call or sign-in redirect. Not yet checked against real accounts, so they report `"recipe": "unverified"` and confidence `medium`; docs/auth-status.md says what each one expects and how to add a recipe for another site.
+- **`whoami` tells a CLI caller how to name itself.** An unidentified CLI call (for example over SSH, where the agent's environment markers do not reach the remote shell) is told to pass `--agent NAME` or set `WAYMARK_AGENT`; MCP callers' hint mentions the CLI options too.
+- **`browser.executablePath: "auto"` takes `WAYMARK_CHROME` first**, and the headless-Chrome e2e scripts all use `"auto"`, so they run on machines whose Chrome is not in one of the usual paths.
+- Tests: `tests/tab_close.test.ts`, `tests/whoami_hint.test.ts`, new cases in `tests/auth_probe.test.ts`, `cli/tests/test_sse.py`; `npm run test:tab-close` (tests/tab_close_e2e.ts) checks #14 and the failed open in the desktop app, in-process and with the Playwright driver.
+
 ## v0.7.2 — challenges found when they appear, and open jobs follow the page (#11, #12)
 
 Challenge detection (#11):
