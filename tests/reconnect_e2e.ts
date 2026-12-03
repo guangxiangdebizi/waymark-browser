@@ -141,5 +141,5 @@ try {
   fixture.close();
   chrome.kill();
   await new Promise(r => setTimeout(r, 300));
-  rmSync(directory, { recursive: true, force: true });
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
