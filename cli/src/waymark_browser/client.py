@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import ipaddress
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -75,6 +76,12 @@ def base_url(url: str | None = None) -> str:
     return value[: -len("/mcp")] if value.endswith("/mcp") else value
 
 
+# An event stream ends its lines with CR, LF or CRLF and nothing else. str.splitlines() also breaks at U+2028, U+2029
+# and U+0085, which page text carries and JSON leaves unescaped (and at \v, \f and \x1c-\x1e): a data: line was cut
+# in two, its JSON failed to parse, and the call ended in "No response to tools/call" although the app had answered.
+SSE_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
 def parse_messages(body: str, content_type: str) -> list[dict]:
     """Return JSON-RPC messages from a JSON or text/event-stream response body."""
     if not body.strip():
@@ -83,12 +90,15 @@ def parse_messages(body: str, content_type: str) -> list[dict]:
         data = json.loads(body)
         return data if isinstance(data, list) else [data]
     messages, chunk = [], []
-    for line in body.splitlines() + [""]:
+    for line in SSE_LINE_BREAK.split(body) + [""]:
         if line.startswith("data:"):
-            chunk.append(line[5:].lstrip())
-        elif not line.strip() and chunk:
+            # Only one space after the colon belongs to the syntax; lstrip() would also eat U+2028 and the like.
+            value = line[5:]
+            chunk.append(value[1:] if value.startswith(" ") else value)
+        elif not line and chunk:
             try:
-                messages.append(json.loads("\n".join(chunk)))
+                # strict=False: a control character a server left unescaped inside a string does not drop the message.
+                messages.append(json.loads("\n".join(chunk), strict=False))
             except json.JSONDecodeError:
                 pass
             chunk = []
