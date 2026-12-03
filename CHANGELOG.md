@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — macOS
+## v0.7.3 — runs on macOS; tabs close for real, the CLI reads every reply, a failed open names its tab (#13, #14, #15)
+
+### macOS (#13)
 
 Waymark had only run on Windows and Linux. On macOS:
 
@@ -13,7 +15,7 @@ Waymark had only run on Windows and Linux. On macOS:
 - CI runs on `macos-latest`: unit tests, the Chrome end-to-end tests, the CLI's `doctor` / `start` / `stop` around `npm run test:electron`, and the in-process, downloads, provenance and localization end-to-end tests against the real Electron app; the CLI tests also run on macOS. README, README.zh-CN and cli/README (PyPI): a macOS section.
 - Tests: `tests/platform.test.ts`; `cli/tests/test_setup.py` for the download errors.
 
-## Unreleased — tabs close for real, the CLI reads every reply, a failed open names its tab (#14, #15)
+### Tabs and v0.7.2 field reports (#14, #15)
 
 Tabs the runtime did not create (#14):
 
