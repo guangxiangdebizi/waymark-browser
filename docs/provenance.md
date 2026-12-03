@@ -41,6 +41,10 @@ url = "http://127.0.0.1:9510/mcp?agent=codex"
 
 or declare it once per session: `name_session { name: "Weekly report", agent: "workbuddy", window: "WB-2" }`.
 
+The CLI declares itself with `--agent NAME` or `WAYMARK_AGENT=NAME`. Run over SSH, it is `unknown`: the agent's
+environment markers stay on the agent's machine and an SSH command has no terminal, so pass `--agent` in the remote
+command (`ssh pc "waymark --agent codex tabs"`). `waymark whoami` shows the same advice when it cannot tell.
+
 **Sessions.** Declared and MCP sessions keep their id. Steps of an agent that has no session id are grouped by the name
 it gave with `name_session`, otherwise split where the agent was idle for more than 30 minutes; those sessions are
 marked *inferred*.

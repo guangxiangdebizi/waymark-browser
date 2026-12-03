@@ -102,6 +102,17 @@ const header = (headers: IdentityInput['headers'], name: string): string | undef
   return clean(text, 200);
 };
 
+/**
+ * How an unidentified caller can say who it is (whoami's hint). The CLI comes first for a CLI caller: it is the one run
+ * over SSH, where the agent's own environment markers do not reach the remote shell (issue #15).
+ */
+export function identityHint(actor: Actor): string | undefined {
+  if (actor.agent !== 'unknown') return undefined;
+  const mcp = 'Send X-Waymark-Agent / X-Waymark-Session headers, add ?agent=NAME to the MCP URL, or call name_session with agent.';
+  const cli = 'Pass --agent NAME to the CLI (waymark --agent codex tabs) or set WAYMARK_AGENT=NAME; over SSH the agent\'s environment does not reach the remote shell, so add --agent NAME to the remote command.';
+  return actor.transport === 'cli' ? `${cli} MCP clients: ${mcp}` : `${mcp} From the CLI: --agent NAME or WAYMARK_AGENT=NAME.`;
+}
+
 /** Resolve who made an HTTP request to Waymark. Precedence: declaration, MCP clientInfo, User-Agent, unknown. */
 export function identify(input: IdentityInput): Actor {
   const headers = input.headers ?? {};

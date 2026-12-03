@@ -76,7 +76,9 @@ Left out, it checks the sites with a recipe that have cookies in the browser, an
 ## Recipes
 
 Built in: `github.com`, `google.com` (myaccount.google.com), `x.com` (and twitter.com), `claude.ai`, all checked
-against signed-in and signed-out profiles on 2026-12-01. A recipe marked `verified: false` reports confidence
+against signed-in and signed-out profiles on 2026-12-01; and `bilibili.com`, `xiaohongshu.com`, `douyin.com`,
+`zhihu.com`, `taobao.com`, written from the answers these sites are documented to give and marked `verified: false`
+until they are checked with real accounts (see below). A recipe marked `verified: false` reports confidence
 `medium`. Add or replace recipes in the settings file (`data/electron-settings.json`); a recipe there for a built-in
 site replaces it, and counts as verified unless it says `"verified": false`. Invalid recipes are left out and listed
 in `warnings`.
@@ -105,6 +107,32 @@ in `warnings`.
 | `account` | `meta` (the `name` of a `<meta>` whose `content` is the account name) or `regex` (one capture group). |
 | `verified` | `false` until checked against real accounts. |
 
+### Adding a recipe for another site
+
+Find a page or API call that only a signed-in visitor gets, open it in a Waymark tab signed in and signed out, and
+note what differs: the status, a redirect to a sign-in page, or a field in the JSON. For example, Weibo's mobile site
+answers `https://m.weibo.cn/api/config` with `"login":true` or `"login":false`:
+
+```json
+{
+  "auth": {
+    "recipes": [
+      { "site": "weibo.cn",
+        "probe": { "url": "https://m.weibo.cn/api/config",
+                   "loggedIn": { "status": 200, "bodyMatches": "\"login\"\\s*:\\s*true" },
+                   "loggedOut": { "bodyMatches": "\"login\"\\s*:\\s*false" } },
+        "sessionCookies": ["SUB"],
+        "verified": false }
+    ]
+  }
+}
+```
+
+Then run `waymark auth weibo.cn --refresh --json` signed in and signed out (step 1 and 2 below). `bodyMatches` is a
+regular expression inside a JSON string, so `\s` is written `\\s` and a quote `\"`. A recipe that matches neither
+answer reports `unknown` with the request it made (`GET /api/config → 200 (matches neither ...)`), which shows what to
+change. Leave `verified` out (or set it to `true`) once both checks pass.
+
 Both matchers matching, or neither, gives `unknown` with a note to check the recipe.
 
 ### Verifying a recipe
@@ -128,3 +156,23 @@ What to look for per site:
   `/login`).
 - **claude.ai**: `GET /api/organizations`, 200 signed in, 401 or 403 signed out. A Cloudflare challenge is detected and
   reported as `unknown (bot check)`, never as signed out.
+
+Not yet checked (`verified: false`); what each recipe expects, so a check knows what to compare:
+
+- **bilibili.com**: `GET https://api.bilibili.com/x/web-interface/nav`, the call the site's navigation bar makes. Signed
+  in: `"isLogin":true` with the name in `uname`. Signed out: `{"code":-101,"message":"账号未登录","data":{"isLogin":false,...}}`.
+  Session cookie `SESSDATA`. A 412 (rate limit) is `unknown`.
+- **xiaohongshu.com**: `GET https://edith.xiaohongshu.com/api/sns/web/v2/user/me`. It answers visitors too, so the
+  recipe reads `data.guest`: `false` signed in (name in `nickname`), `true` signed out, or `code: -101`. `web_session`
+  is handed to visitors as well, so no session cookie is listed and `--offline` says `unknown`. Accounts that sign in
+  on rednote.com (outside mainland China) have their cookies there, not on xiaohongshu.com; add a recipe for
+  `rednote.com` if that is yours.
+- **douyin.com**: `GET https://creator.douyin.com/web/api/media/user/info/`. Signed in: a `user` object with
+  `nickname`. Signed out: no `user` (or `"user":null`) and a non-zero `status_code`, or 401. Session cookies
+  `sessionid`, `sessionid_ss`. Check that a never-used creator centre still answers with `user` when signed in.
+- **zhihu.com**: `GET https://www.zhihu.com/api/v4/me`. Signed in: 200 with `url_token` and `name`. Signed out: 401.
+  Session cookie `z_c0`. A 403 (Zhihu's request signing or risk control) is `unknown`, never signed out.
+- **taobao.com**: `GET https://i.taobao.com/my_taobao.htm` (我的淘宝). Signed in: 200. Signed out: a redirect to
+  `https://login.taobao.com/` (`member/login.jhtml` or `havanaone/login/...`). Session cookie `unb`; `cna`, `_m_h5_tk`
+  and similar are set for every visitor. A redirect anywhere else (a newer 我的淘宝 address, a security check) is
+  `unknown` and shows where it went.

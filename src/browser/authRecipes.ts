@@ -1,6 +1,6 @@
 // Site recipes for auth_status (docs/auth-status.md): which address tells a signed-in visitor from a signed-out one,
 // and how to read the answer. A recipe only describes a GET; Waymark sends it with the site's own cookies and never runs
-// the page. The built-in recipes were checked against signed-in and signed-out profiles on 2026-12-01.
+// the page. The built-in recipes marked verified were checked against signed-in and signed-out profiles on 2026-12-01.
 
 /**
  * One way a probe response can look. Every field given must match; a list of matchers (loggedIn / loggedOut) matches
@@ -80,6 +80,51 @@ export const BUILTIN_RECIPES: AuthRecipe[] = [
     probe: { url: 'https://claude.ai/api/organizations', loggedIn: { status: 200 }, loggedOut: { status: [401, 403] } },
     sessionCookies: ['sessionKey'],
     verified: true
+  },
+  // Sites much used in China (issue #15). Not yet checked against real accounts: each says what its answer is based on,
+  // and docs/auth-status.md lists what to look for when checking them.
+  {
+    site: 'bilibili.com',
+    // The navigation bar's own call. Signed out: {"code":-101,"message":"账号未登录","data":{"isLogin":false,...}};
+    // signed in: code 0 with data.isLogin true and data.uname.
+    probe: { url: 'https://api.bilibili.com/x/web-interface/nav', loggedIn: { status: 200, bodyMatches: '"isLogin"\\s*:\\s*true' }, loggedOut: [{ bodyMatches: '"isLogin"\\s*:\\s*false' }, { bodyMatches: '"code"\\s*:\\s*-101\\b' }] },
+    sessionCookies: ['SESSDATA'],
+    account: { regex: '"uname"\\s*:\\s*"([^"]+)"' },
+    verified: false
+  },
+  {
+    site: 'xiaohongshu.com',
+    // The web app's own "who am I" call answers visitors too: data.guest says which. Signed out it is guest: true (or
+    // code -101 未登录); signed in, guest: false with the user's nickname. web_session is set for visitors as well, so
+    // no cookie name tells a signed-in visitor apart and none is listed.
+    probe: { url: 'https://edith.xiaohongshu.com/api/sns/web/v2/user/me', loggedIn: { status: 200, bodyMatches: '"guest"\\s*:\\s*false' }, loggedOut: [{ bodyMatches: '"guest"\\s*:\\s*true' }, { bodyMatches: '"code"\\s*:\\s*-101\\b' }] },
+    account: { regex: '"nickname"\\s*:\\s*"([^"]+)"' },
+    verified: false
+  },
+  {
+    site: 'douyin.com',
+    // The creator centre's account call returns a "user" object (nickname, sec_uid) only to a signed-in visitor; signed
+    // out there is no user and status_code is an error code. sessionid/sessionid_ss are the cookies the sign-in sets.
+    probe: { url: 'https://creator.douyin.com/web/api/media/user/info/', loggedIn: { status: 200, bodyMatches: '"user"\\s*:\\s*\\{' }, loggedOut: [{ bodyMatches: '"status_code"\\s*:\\s*[1-9]' }, { bodyMatches: '"user"\\s*:\\s*null' }, { status: 401 }] },
+    sessionCookies: ['sessionid', 'sessionid_ss'],
+    account: { regex: '"nickname"\\s*:\\s*"([^"]+)"' },
+    verified: false
+  },
+  {
+    site: 'zhihu.com',
+    // The signed-in user's own profile: 200 with url_token and name; signed out the API refuses with 401.
+    probe: { url: 'https://www.zhihu.com/api/v4/me', loggedIn: { status: 200, bodyIncludes: '"url_token"' }, loggedOut: { status: 401 } },
+    sessionCookies: ['z_c0'],
+    account: { regex: '"name"\\s*:\\s*"([^"]+)"' },
+    verified: false
+  },
+  {
+    site: 'taobao.com',
+    // 我的淘宝 is for signed-in visitors; signed out it redirects to login.taobao.com (member/login.jhtml or
+    // havanaone/login). unb is the account cookie; cna, _m_h5_tk and the like are given to every visitor.
+    probe: { url: 'https://i.taobao.com/my_taobao.htm', loggedIn: { status: 200 }, loggedOut: { redirectTo: 'https://login.taobao.com/' } },
+    sessionCookies: ['unb'],
+    verified: false
   }
 ];
 

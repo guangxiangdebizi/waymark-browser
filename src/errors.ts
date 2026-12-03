@@ -6,7 +6,7 @@
  */
 export const ERROR_CODES = [
   'USAGE', 'PAGE_REQUIRED', 'PAGE_CLOSED', 'PAGE_UNKNOWN', 'AMBIGUOUS_PAGE', 'STALE_REF',
-  'PAUSED', 'HUMAN_TAKEOVER', 'CONNECTION_LOST', 'PAGE_SCRIPTS_OFF', 'TIMEOUT'
+  'PAUSED', 'HUMAN_TAKEOVER', 'CONNECTION_LOST', 'PAGE_SCRIPTS_OFF', 'TIMEOUT', 'NAVIGATION_FAILED'
 ] as const;
 export type ErrorCode = typeof ERROR_CODES[number];
 
@@ -17,7 +17,7 @@ export const EXIT_CODES: Record<ErrorCode, number> = {
   PAGE_CLOSED: 5, PAGE_UNKNOWN: 5,
   STALE_REF: 6,
   CONNECTION_LOST: 7,
-  TIMEOUT: 1
+  TIMEOUT: 1, NAVIGATION_FAILED: 1
 };
 
 export class WaymarkError extends Error {
