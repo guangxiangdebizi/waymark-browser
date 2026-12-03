@@ -1909,6 +1909,12 @@ export class BrowserRuntime {
 
   private resolveExecutable(): string | undefined {
     if (this.config.browser.executablePath !== 'auto') return fromRoot(this.config.browser.executablePath);
+    // A Chrome named in WAYMARK_CHROME comes first (CI and machines without one of the paths below, issue #15).
+    const named = process.env.WAYMARK_CHROME?.trim();
+    if (named) {
+      if (!existsSync(fromRoot(named))) throw new Error(`WAYMARK_CHROME names ${named}, which does not exist`);
+      return fromRoot(named);
+    }
     const local = process.env.LOCALAPPDATA ?? '';
     const candidates = process.platform === 'win32' ? [
       `${local}\\Google\\Chrome\\Application\\chrome.exe`,
@@ -1920,7 +1926,7 @@ export class BrowserRuntime {
       '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
     ] : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/snap/bin/chromium'];
     const found = candidates.find(existsSync);
-    if (!found) throw new Error('No Chromium executable found; set browser.executablePath');
+    if (!found) throw new Error('No Chromium executable found; set browser.executablePath or WAYMARK_CHROME');
     return found;
   }
 }

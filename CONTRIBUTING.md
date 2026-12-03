@@ -15,6 +15,10 @@ cd cli && python -m unittest discover -s tests
 
 On Linux without a display, run the app with `xvfb-run -a`. Set `WAYMARK_ELECTRON_ARGS="--no-sandbox"` if Electron's sandbox is unavailable.
 
+The headless-Chrome tests use `browser.executablePath: "auto"`, which takes the Chrome named in `WAYMARK_CHROME` and
+otherwise looks in the usual install paths (Chrome, Chromium, Edge). Set `WAYMARK_CHROME=/path/to/chrome` where Chrome
+lives elsewhere.
+
 ## Guidelines
 
 - Keep low-level work in the browser and out of the model. New features should make agents emit less, not more.

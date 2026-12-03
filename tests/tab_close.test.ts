@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -14,7 +14,8 @@ import { setShellTargetResolver } from '../src/browser/TabEvents.js';
 import type { WaymarkError } from '../src/errors.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
 
-// Issues #14 and #15: tabs the runtime factory did not make, closes that did not happen, and new tabs that fail to load.
+// Issues #14 and #15: tabs the runtime factory did not make, closes that did not happen, new tabs that fail to load,
+// and the Chrome the runtime launches.
 
 class FakePage extends EventEmitter {
   closed = false;
@@ -161,4 +162,29 @@ test('a new tab whose page fails to load stays open, belongs to its caller, and 
     assert.equal(slow.code, 'TIMEOUT');
     assert.equal(slow.data.page, 3);
   } finally { await done(); }
+});
+
+test('executablePath "auto" takes the Chrome named in WAYMARK_CHROME first (#15)', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'waymark-chrome-'));
+  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  config.browser.ambientMouse.enabled = false;
+  config.browser.executablePath = 'auto';
+  const runtime = new BrowserRuntime(config, new AuditLog(directory), createLocalCapabilities(config));
+  const resolve = () => (runtime as unknown as { resolveExecutable(): string }).resolveExecutable();
+  const before = process.env.WAYMARK_CHROME;
+  const chrome = join(directory, 'my-chrome');
+  writeFileSync(chrome, '');
+  try {
+    process.env.WAYMARK_CHROME = chrome;
+    assert.equal(resolve(), chrome);
+    process.env.WAYMARK_CHROME = join(directory, 'missing-chrome');
+    assert.throws(resolve, /WAYMARK_CHROME names .*missing-chrome, which does not exist/);
+    // A path in the config still wins over the variable.
+    config.browser.executablePath = chrome;
+    assert.equal(resolve(), chrome);
+  } finally {
+    if (before === undefined) delete process.env.WAYMARK_CHROME; else process.env.WAYMARK_CHROME = before;
+    await runtime.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

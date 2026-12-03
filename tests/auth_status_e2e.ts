@@ -47,7 +47,7 @@ const directory = mkdtempSync(join(tmpdir(), 'waymark-auth-e2e-'));
 const config: AppConfig = {
   settingsFile: join(directory, 'settings.json'),
   server: { host: '127.0.0.1', port },
-  browser: { executablePath: process.env.WAYMARK_CHROME ?? 'auto', userDataDir: join(directory, 'profile'), headless: true, settleMs: 20, readLimit: 10000, systemPasteSettleMs: 20,
+  browser: { executablePath: 'auto', userDataDir: join(directory, 'profile'), headless: true, settleMs: 20, readLimit: 10000, systemPasteSettleMs: 20,
     ambientMouse: { enabled: false, minPauseMs: 1000, maxPauseMs: 2000, marginPx: 40 }, mouse: { minSteps: 1, maxSteps: 2, minDelayMs: 1, maxDelayMs: 2 } },
   auth: { recipes: [{ site: '127.0.0.1', probe: { url: `${site}/account`, loggedIn: { status: 200 }, loggedOut: { redirectTo: '/login' } }, sessionCookies: ['sid'], account: { meta: 'user-login' } }] },
   capabilities: { pointer: 'action.pointer.bezier', keyboard: 'action.keyboard.fast', pacing: 'action.pacing.off', challengeOcr: 'challenge.ocr.ddddocr', clipboard: 'action.clipboard.virtual' },
