@@ -671,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("ref")
     p.add_argument("text", nargs="?")
     p.add_argument("--text-file", metavar="PATH", help="read the text from this file (- for stdin)")
-    p = sub.add_parser("press", help="press a key, e.g. Enter or Control+A")
+    p = sub.add_parser("press", help="press a key, e.g. Enter or ControlOrMeta+A (Command on macOS)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("key")
     p = sub.add_parser("scroll", help="scroll the page")

@@ -10,6 +10,7 @@ import { ExternalNavigation, externalTarget } from './external-protocol.js';
 import { cookieUrl, noteCookieRestore, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 import { sessionFetch } from './netFetch.js';
+import { applicationMenu, historyShortcut, occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -20,7 +21,7 @@ app.setPath('userData', fromRoot(config.browser.userDataDir));
 // An occluded, covered or locked window must not demote its pages to hidden: a hidden page reports
 // visibilityState=hidden, pauses requestAnimationFrame and withholds rAF-aligned mousemove events while clicks and keys
 // still arrive. Agents keep working while the user is in other windows, so pages stay rendered as visible.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', occlusionFeatures(process.platform));
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 // Once a DevTools client drives the pages Chromium reports navigator.webdriver=true, which sites read as a bot:
@@ -265,8 +266,8 @@ function shortcut(input: Input): boolean {
   if (ctrl && key === 'w') { if (activeId) closeByUser(activeId); return true; }
   if (ctrl && key === 'l' || input.key === 'F6') { shellCommand('focus-address'); return true; }
   if (ctrl && key === 'r' || input.key === 'F5') { history(activeId, 'reload'); return true; }
-  if (input.alt && input.key === 'ArrowLeft') { history(activeId, 'back'); return true; }
-  if (input.alt && input.key === 'ArrowRight') { history(activeId, 'forward'); return true; }
+  const step = historyShortcut(input, process.platform);
+  if (step) { history(activeId, step); return true; }
   if (ctrl && input.key === 'Tab') {
     const index = order.indexOf(activeId);
     if (order.length) activate(order[(index + (input.shift ? -1 : 1) + order.length) % order.length]);
@@ -340,6 +341,7 @@ async function api(method: 'GET' | 'POST', path: string, body?: unknown): Promis
   const language = (data as { uiLanguage?: string }).uiLanguage;
   if (language && language !== config.uiLanguage) {
     config.uiLanguage = language;
+    setMenu();
     for (const { view } of tabs.values()) {
       const url = view.webContents.getURL();
       if (url === HOME_URL || url === `${API}/audit`) view.webContents.reload();
@@ -393,6 +395,12 @@ function keepCookies(): void {
   app.on('before-quit', () => { if (timer) { clearTimeout(timer); void save().catch(() => undefined); } });
 }
 
+/** macOS's menu bar (Edit and Window menus, Cmd+Q), labelled in the UI language; none on Windows and Linux. */
+function setMenu(): void {
+  const template = applicationMenu(process.platform, key => t(key));
+  Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null);
+}
+
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (permission !== 'openExternal') { callback(true); return; }
@@ -403,26 +411,34 @@ app.whenReady().then(async () => {
     await restoreSessionCookies().catch(() => undefined);
     keepCookies();
   } else noteCookieRestore({ restored: 0, snapshot: 'disabled' });
-  Menu.setApplicationMenu(null);
+  setMenu();
+  if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'Waymark', applicationVersion: app.getVersion() });
   const dark = nativeTheme.shouldUseDarkColors;
   shell = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600,
     title: 'Waymark', backgroundColor: dark ? '#1b1c22' : '#e9ebf2', show: false,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: dark ? '#1b1c22' : '#e9ebf2', symbolColor: dark ? '#e6e7ee' : '#3b3d4a', height: 40 },
+    ...titleBar(process.platform, dark),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   nativeTheme.on('updated', () => {
-    const isDark = nativeTheme.shouldUseDarkColors;
-    shell.setTitleBarOverlay({ color: isDark ? '#1b1c22' : '#e9ebf2', symbolColor: isDark ? '#e6e7ee' : '#3b3d4a', height: 40 });
+    // Windows and Linux only: macOS draws its own traffic lights, and its windows have no setTitleBarOverlay.
+    const overlay = titleBarOverlay(process.platform, nativeTheme.shouldUseDarkColors);
+    if (overlay) shell.setTitleBarOverlay(overlay);
   });
   shell.on('resize', layout);
   shell.on('restore', layout);
   shell.on('show', layout);
   shell.on('maximize', layout);
   shell.on('unmaximize', layout);
-  shell.once('ready-to-show', () => { if (shell.isMinimized()) shell.restore(); shell.show(); shell.focus(); layout(); });
-  void shell.loadFile(join(__dirname, 'shell', 'index.html'), { query: { 'agent-shell': '1', lang: config.uiLanguage || 'en' } });
+  shell.once('ready-to-show', () => {
+    if (shell.isMinimized()) shell.restore();
+    shell.show();
+    // `waymark start` launches the app from a terminal in the background; macOS would leave its window behind the terminal.
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    shell.focus();
+    layout();
+  });
+  void shell.loadFile(join(__dirname, 'shell', 'index.html'), { query: { 'agent-shell': '1', lang: config.uiLanguage || 'en', platform: process.platform } });
   shell.webContents.on('did-finish-load', publish);
   if (inProcess) shell.webContents.once('did-finish-load', () => { void startRuntime(); });
   shell.webContents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });

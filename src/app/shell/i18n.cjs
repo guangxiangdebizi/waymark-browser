@@ -9,16 +9,28 @@
     const base = tag.split('-')[0];
     return Object.hasOwn(languages, base) ? base : 'en';
   }
+  // Shortcut hints are written for Windows and Linux (Ctrl+T); on macOS the same keys are Cmd+T, written ⌘T. Control+Tab
+  // stays Control (Command+Tab is the system's app switcher), and back/forward are Cmd+[ and Cmd+] (macos.ts).
+  const MAC_MODIFIERS = { Ctrl: '⌘', Strg: '⌘', Shift: '⇧', Umschalt: '⇧', Alt: '⌥' };
+  function shortcutText(text, platform) {
+    if (platform !== 'darwin') return text;
+    return String(text)
+      .replace(/\b(?:Ctrl|Strg)\+Tab\b/g, '⌃Tab')
+      .replace(/\bAlt\+←/g, '⌘[').replace(/\bAlt\+→/g, '⌘]')
+      .replace(/\b(?:(?:Ctrl|Strg|Shift|Umschalt|Alt)\+)+/g, combo => combo.split('+').filter(Boolean).map(name => MAC_MODIFIERS[name])
+        .sort((a, b) => '⌃⌥⇧⌘'.indexOf(a) - '⌃⌥⇧⌘'.indexOf(b)).join(''))
+      .replace(/\b(?:Ctrl|Strg)(?= \+ )/g, '⌘');
+  }
   const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-  function create(locale) {
+  function create(locale, platform) {
     locale = normalize(locale);
     function t(key, values = []) {
       const row = messages.get(key) || messages.get(key.trim());
       let text = locale === 'zh-CN' ? key : row?.[codes.filter(code => code !== 'zh-CN').indexOf(locale)] ?? row?.[0] ?? key;
       if (!messages.has(key) && row) text = key.match(/^\s*/)[0] + text + key.match(/\s*$/)[0];
-      return text.replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match);
+      return shortcutText(text, platform).replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match);
     }
-    return { locale, t, th: (key, values) => escapeHtml(t(key, values)) };
+    return { locale, platform, t, th: (key, values) => escapeHtml(t(key, values)) };
   }
   function applyStatic(document, translator) {
     // Run once, before live page data is rendered. Never translate websites, inputs, or audit payloads.
@@ -29,6 +41,8 @@
       if (node.parentElement.closest('script,style,code,pre,[translate="no"]')) continue;
       const key = node.textContent.trim();
       if (messages.has(key)) node.textContent = node.textContent.replace(key, translator.t(key));
+      // Shortcut lists (Ctrl+T / Ctrl+W) are not messages but still name the platform's keys.
+      else if (translator.platform === 'darwin' && key) node.textContent = shortcutText(node.textContent, 'darwin');
     }
     document.querySelectorAll('[title],[placeholder],[aria-label]').forEach(element => {
       if (element.closest('[translate="no"]')) return;
@@ -50,11 +64,13 @@
       select.setAttribute('aria-label', translator.t('语言'));
     });
   }
-  const api = { languages, codes, rows, normalize, create, applyStatic };
+  const api = { languages, codes, rows, normalize, create, applyStatic, shortcutText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
-    const locale = root.location.protocol === 'file:' ? new URLSearchParams(root.location.search).get('lang') : root.document.documentElement.lang;
-    Object.assign(api, create(locale));
+    const query = new URLSearchParams(root.location.search);
+    const locale = root.location.protocol === 'file:' ? query.get('lang') : root.document.documentElement.lang;
+    // Only the desktop shell (a file: page) is told the platform, by electron-main.ts; served pages keep the text as written.
+    Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined));
     root.WaymarkI18n = api;
     applyStatic(root.document, api);
   }

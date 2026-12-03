@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -79,6 +80,19 @@ def run(command: list[str], cwd: Path, env: dict | None = None) -> None:
 
 
 # ---------------------------------------------------------------- setup
+class Unreachable(SystemExit):
+    """GitHub could not be reached at all (network, proxy, TLS), as opposed to a ref that does not exist."""
+
+
+def certificate_hint(error: urllib.error.URLError) -> str:
+    # python.org's macOS installer leaves Python without CA certificates until its "Install Certificates" command runs.
+    if sys.platform == "darwin" and isinstance(error.reason, ssl.SSLCertVerificationError):
+        folder = f"/Applications/Python {sys.version_info[0]}.{sys.version_info[1]}"
+        return (f'\nThis Python cannot verify HTTPS certificates. If it came from python.org, run "{folder}/Install Certificates.command" '
+                "once, or install the CLI with Homebrew's Python (pipx install waymark-browser).")
+    return ""
+
+
 def download(ref: str) -> bytes:
     urls = [f"https://codeload.github.com/{REPO}/tar.gz/{ref}"]
     last = None
@@ -88,6 +102,8 @@ def download(ref: str) -> bytes:
                 return response.read()
         except urllib.error.HTTPError as error:
             last = error
+        except urllib.error.URLError as error:
+            raise Unreachable(f"Could not download {REPO}@{ref}: {error.reason}{certificate_hint(error)}") from error
     raise SystemExit(f"Could not download {REPO}@{ref}: {last}")
 
 
@@ -120,6 +136,8 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False) -> P
     print(f"Downloading {REPO}@{ref} ...", flush=True)
     try:
         archive = download(ref)
+    except Unreachable:
+        raise
     except SystemExit:
         if ref.startswith("v") and ref == f"v{__version__}":
             print(f"Tag {ref} not found; falling back to main.", flush=True)

@@ -1,8 +1,11 @@
 import { chromium, type BrowserContext, type CDPSession, type Frame, type Page } from 'playwright-core';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import type { AppConfig, ChallengeSummary, PageSummary, RefInfo, SnapshotResult } from '../types.js';
 import { fromRoot } from '../config.js';
+import { primaryModifier } from '../platform.js';
 import { AuditLog, redactUrl, sessionKey } from '../audit/AuditLog.js';
 import type { PointerActor, PointerInput } from './InputActor.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
@@ -1467,7 +1470,7 @@ export class BrowserRuntime {
           await this.clipboard.write(text);
         } else if (input.kind === 'press') {
           const key = required(input.key, 'key');
-          if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or Control+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
+          if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or ControlOrMeta+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
           await page.keyboard.press(key);
         } else if (input.kind === 'scroll') {
           const amount = (input.amount ?? 3) * 160;
@@ -1601,7 +1604,7 @@ export class BrowserRuntime {
   private async focusText(pageId: number, page: Page, ref: string, clear: boolean): Promise<void> {
     const point = await this.pointOf(pageId, ref);
     await this.pointerInvoke({ page, x: point.x, y: point.y });
-    if (clear) { await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); }
+    if (clear) { await page.keyboard.press(`${primaryModifier()}+A`); await page.keyboard.press('Backspace'); }
   }
 
   /** fill dispatches by control type: text-like controls are typed, selects chosen, checkboxes/radios toggled, date-like set. */
@@ -1880,6 +1883,8 @@ export class BrowserRuntime {
       'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
     ] : process.platform === 'darwin' ? [
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      // Installed without admin rights, Chrome goes to the user's own Applications folder.
+      join(homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
       '/Applications/Chromium.app/Contents/MacOS/Chromium',
       '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
     ] : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/snap/bin/chromium'];

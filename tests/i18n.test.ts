@@ -14,7 +14,7 @@ const placeholders = (text: string) => [...text.matchAll(/\{\d+\}/g)].map(match 
 
 test('every static label and literal translation call has a catalog entry', () => {
   const keys = new Set((rows as string[][]).map(row => row[0]));
-  for (const path of ['src/app/shell/renderer.js', 'src/app/shell/labels.js', 'src/app/shell/home.js', 'src/app/shell/dashboard.js', 'src/app/electron-main.ts']) {
+  for (const path of ['src/app/shell/renderer.js', 'src/app/shell/labels.js', 'src/app/shell/home.js', 'src/app/shell/dashboard.js', 'src/app/electron-main.ts', 'src/app/macos.ts']) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ['t', 'th'].includes(node.expression.getText(source))) {

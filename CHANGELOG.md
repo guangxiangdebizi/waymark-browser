@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — macOS
+
+Waymark had only run on Windows and Linux. On macOS:
+
+- **`fill` clears the field first.** It cleared with Control+A, which on macOS moves the caret to the start of the line, so the new value was typed in front of the old one. Select-all and the opt-in system clipboard's paste now use Command on macOS (`src/platform.ts`) and Control elsewhere, as before. The `act` description and `waymark press --help` name `ControlOrMeta+A` for agents that want select-all on any system.
+- **A menu bar.** The app set no application menu, and without one macOS routes no Cmd+C/V/X/A/Z to page fields and no Cmd+Q, Cmd+H or Cmd+M. macOS now gets the Waymark, Edit and Window menus (standard roles, labelled in the UI language); Windows and Linux still have none. The Window menu has no Close item: Cmd+W closes the tab.
+- **Traffic lights inside the tab strip.** They are placed in the middle of the 40 px strip, and the strip leaves room for them. Switching between light and dark mode no longer calls `setTitleBarOverlay`, which macOS windows do not have (an error in the main process).
+- **Mac shortcuts.** Back and forward are Cmd+[ and Cmd+]; Option+Left/Right reach the page again, where they move the caret by a word. Tooltips and the shortcut list show ⌘T, ⇧⌘B, ⌃Tab… instead of Ctrl+.
+- **Pages keep rendering when another window covers Waymark's** (Chromium's `MacWebContentsOcclusion` is off, like `CalculateNativeWinOcclusion` on Windows), and `waymark start` brings the window to the front instead of leaving it behind the terminal.
+- `waymark setup` on a python.org Python without CA certificates says to run `Install Certificates.command`; on every system, a GitHub that cannot be reached is reported as such (no traceback, no retry on main). Chrome installed in `~/Applications` is found.
+- CI runs on `macos-latest`: unit tests, the Chrome end-to-end tests, the CLI's `doctor` / `start` / `stop` around `npm run test:electron`, and the in-process, downloads, provenance and localization end-to-end tests against the real Electron app; the CLI tests also run on macOS. README, README.zh-CN and cli/README (PyPI): a macOS section.
+- Tests: `tests/platform.test.ts`; `cli/tests/test_setup.py` for the download errors.
+
 ## v0.7.2 — challenges found when they appear, and open jobs follow the page (#11, #12)
 
 Challenge detection (#11):
