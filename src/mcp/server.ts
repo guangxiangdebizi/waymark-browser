@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
-import { IdentityRegistry, agentLabel, normalizeAgent, openedByCaller, runAs, withCall, type Actor } from '../audit/Actor.js';
+import { IdentityRegistry, agentLabel, identityHint, normalizeAgent, openedByCaller, runAs, withCall, type Actor } from '../audit/Actor.js';
 import { sessionKey } from '../audit/AuditLog.js';
 import { computeInsights, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 import { errorPayload } from '../errors.js';
@@ -118,7 +118,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     description: 'Show how Waymark identifies this caller (agent, identity source, session, window) for the trace.',
     inputSchema: {}
   }, wrap('whoami', async (_args, actor) => ({ agent: actor.agent, label: agentLabel(actor.agent), identifiedBy: actor.source, session: actor.session, sessionLabel: runtime.audit.sessionLabel(sessionKey(actor)), window: actor.window, client: actor.client, transport: actor.transport,
-    hint: actor.agent === 'unknown' ? 'Send X-Waymark-Agent / X-Waymark-Session headers, add ?agent=NAME to the MCP URL, or call name_session with agent.' : undefined })));
+    hint: identityHint(actor) })));
 
   server.registerTool('report_usage', {
     description: 'Report the model tokens (and optionally cost) this session spent, so the Waymark dashboard shows real usage next to its estimates. Report increments, not running totals.',
