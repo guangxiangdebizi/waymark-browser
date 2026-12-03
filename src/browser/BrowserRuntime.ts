@@ -1032,6 +1032,11 @@ export class BrowserRuntime {
       try {
         if (this.pageCloser) await this.pageCloser(closing);
         else await closing.close();
+        // The desktop shell takes its tab down after the call returns. A tab still open is neither reported closed nor
+        // forgotten: forgetting it left a tab in the window that no agent could list again (issue #14).
+        if (!await this.closedWithin(closing, this.tabCloseWaitMs)) {
+          throw new WaymarkError('TIMEOUT', `Tab ${pageId} did not close within ${this.tabCloseWaitMs / 1000} s; it is still open and still listed in tabs.`, { page: pageId, hint: `Try tabs {"action": "close", "page": ${pageId}} again, or close it in the Waymark window.` });
+        }
       } catch (error) { this.pendingClose.delete(pageId); throw error; }
       this.unregister(pageId);
       this.audit.record({ pageId, action: 'tabs.close', before, status: 'success' });
@@ -1738,6 +1743,19 @@ export class BrowserRuntime {
 
   async getPage(pageId: number): Promise<Page> { await this.launch(); return this.page(pageId); }
   lastSuccessfulActionId(): string | undefined { return this.audit.list(20).find(e => e.status === 'success' && e.pageId)?.id; }
+
+  /** How long tabs close waits for the page to be gone (the desktop shell closes its tab asynchronously). */
+  tabCloseWaitMs = 5000;
+
+  private async closedWithin(page: Page, ms: number): Promise<boolean> {
+    if (page.isClosed()) return true;
+    await new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); page.off('close', done); resolve(); };
+      const timer = setTimeout(done, ms);
+      page.once('close', done);
+    });
+    return page.isClosed();
+  }
 
   private async goto(page: Page, url: string): Promise<void> {
     if (!await this.handleNavigation?.(page, url)) await page.goto(url, { waitUntil: 'domcontentloaded' });
