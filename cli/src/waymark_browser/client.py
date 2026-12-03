@@ -57,7 +57,7 @@ EXIT_CODES = {
     "PAGE_CLOSED": 5, "PAGE_UNKNOWN": 5,
     "STALE_REF": 6,
     "CONNECTION_LOST": 7,
-    "TIMEOUT": 1,
+    "TIMEOUT": 1, "NAVIGATION_FAILED": 1,
 }
 
 

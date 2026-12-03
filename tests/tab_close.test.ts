@@ -14,7 +14,7 @@ import { setShellTargetResolver } from '../src/browser/TabEvents.js';
 import type { WaymarkError } from '../src/errors.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
 
-// Issue #14: tabs the runtime factory did not make, and closes that did not happen.
+// Issues #14 and #15: tabs the runtime factory did not make, closes that did not happen, and new tabs that fail to load.
 
 class FakePage extends EventEmitter {
   closed = false;
@@ -23,7 +23,11 @@ class FakePage extends EventEmitter {
   async title() { return this.address; }
   isClosed() { return this.closed; }
   async bringToFront() {}
-  async goto(url: string) { this.address = url; }
+  async goto(url: string) {
+    if (url.includes('bad-record-mac')) throw new Error(`page.goto: net::ERR_SSL_BAD_RECORD_MAC_ALERT at ${url}\nCall log:\n  - navigating to "${url}"`);
+    if (url.includes('slow')) throw Object.assign(new Error(`page.goto: Timeout 30000ms exceeded.\nCall log:\n  - navigating to "${url}"`), { name: 'TimeoutError' });
+    this.address = url;
+  }
   async close() { if (this.closed) return; this.closed = true; this.emit('close'); }
 }
 
@@ -131,5 +135,30 @@ test('tabs close that did not close the tab fails and keeps the tab listed and u
     assert.match(failure.message, /Tab 2 did not close/);
     assert.deepEqual(await listed(), [1, 2], 'the tab is still listed');
     await assert.doesNotReject(() => runAs(codex, () => runtime.resolvePage(2, 'write')));
+  } finally { await done(); }
+});
+
+test('a new tab whose page fails to load stays open, belongs to its caller, and the error names it (#15)', async () => {
+  const { runtime, pages, listed, done } = setup();
+  try {
+    await runtime.launch();
+    const failure = await rejection(() => runAs(codex, () => runtime.tabs('new', undefined, 'https://bad-record-mac.test/')));
+    assert.equal(failure.code, 'NAVIGATION_FAILED');
+    assert.equal(failure.data.page, 2);
+    assert.match(failure.message, /^New tab 2 could not load the address \(page\.goto: net::ERR_SSL_BAD_RECORD_MAC_ALERT at https:\/\/bad-record-mac\.test\/\)/);
+    assert.doesNotMatch(failure.message, /Call log/);
+    assert.match(String(failure.data.hint), /tabs \{"action": "close", "page": 2\}.*waymark close 2/);
+    assert.deepEqual(await listed(), [1, 2], 'the tab with the error page is kept');
+    assert.equal(pages[1].closed, false);
+    const tabs = await runtime.tabs('list') as PageSummary[];
+    assert.equal(tabs.find(tab => tab.id === 2)?.openedBy?.agent, 'codex');
+    // It is the caller's current tab: a page-less step goes there, and it can be closed by its id.
+    assert.deepEqual(await runAs(codex, () => runtime.resolvePage(undefined, 'write')), { id: 2, from: 'session' });
+    await runAs(codex, () => runtime.tabs('close', 2));
+    assert.deepEqual(await listed(), [1]);
+
+    const slow = await rejection(() => runAs(codex, () => runtime.tabs('new', undefined, 'https://slow.test/')));
+    assert.equal(slow.code, 'TIMEOUT');
+    assert.equal(slow.data.page, 3);
   } finally { await done(); }
 });

@@ -84,6 +84,8 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         const payload = errorPayload(failure);
         error = payload.error;
         code = payload.code;
+        // A failure that names a tab the call opened (a new tab that could not load) is recorded on that tab.
+        if (page === undefined && typeof payload.page === 'number') page = payload.page;
         output = { ...result(withNotices(payload)), isError: true };
       }
       try {

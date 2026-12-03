@@ -1,7 +1,8 @@
-// Issue #14 in the desktop app: tabs the runtime factory did not make (a target=_blank link, window.open, the user's
-// new-tab button) are really closed and activated in the window. Run after `npm run build`. Both layouts are run: the
-// runtime inside Electron's main process (as `waymark start` runs it), and Playwright driving Electron from this
-// process (start.ts, the layout of WAYMARK_LEGACY_DRIVER=1).
+// Issues #14 and #15 in the desktop app: tabs the runtime factory did not make (a target=_blank link, window.open, the
+// user's new-tab button) are really closed and activated in the window, and a new tab that cannot load stays open
+// under the id its error names. Run after `npm run build`. Both layouts are run: the runtime inside Electron's main
+// process (as `waymark start` runs it), and Playwright driving Electron from this process (start.ts, the layout of
+// WAYMARK_LEGACY_DRIVER=1).
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -65,12 +66,12 @@ async function scenario(layout: string, base: string, shell: Page): Promise<void
   };
   const tabAt = (path: string) => waitFor(`a tab at ${path}`, async () => (await listed()).find(tab => tab.url === site + path));
   /** close through tabs, then the window must have one tab less (not just the list) and tabs must not list it. */
-  const closes = async (tab: { id: number; url: string }, how: string) => {
+  const closes = async (tab: { id: number; url: string }, how: string, byUrl = true) => {
     const before = await native();
-    assert.ok(before.some(item => item.url === tab.url), `${layout} ${how}: the window shows ${tab.url}`);
+    if (byUrl) assert.ok(before.some(item => item.url === tab.url), `${layout} ${how}: the window shows ${tab.url}`);
     assert.deepEqual(await ok('tabs', { action: 'close', page: tab.id }), { closed: tab.id });
     await waitFor(`${how} to leave the window`, async () => (await native()).length === before.length - 1 ? true : undefined);
-    assert.equal((await native()).filter(item => item.url === tab.url).length, before.filter(item => item.url === tab.url).length - 1);
+    if (byUrl) assert.equal((await native()).filter(item => item.url === tab.url).length, before.filter(item => item.url === tab.url).length - 1);
     assert.equal((await listed()).some(item => item.id === tab.id), false, `${layout} ${how}: no longer listed`);
   };
   const activates = async (tab: { id: number; url: string }, how: string) => {
@@ -97,7 +98,18 @@ async function scenario(layout: string, base: string, shell: Page): Promise<void
   await closes(typed, 'user tab');
   await closes(opener, 'factory tab');
 
-  console.log(`TAB CLOSE E2E (${layout}) PASS: target=_blank, window.open, user and factory tabs activated and closed in the window`);
+  // #15: a new tab that cannot load is kept, and the error names it.
+  const failed = await call('tabs', { action: 'new', url: `http://127.0.0.1:${await freePort()}/` });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.value.code, 'NAVIGATION_FAILED', JSON.stringify(failed.value));
+  const page = failed.value.page as number;
+  assert.ok(Number.isInteger(page), JSON.stringify(failed.value));
+  assert.match(failed.value.error, new RegExp(`^New tab ${page} could not load the address`));
+  assert.match(failed.value.hint, new RegExp(`waymark close ${page}`));
+  const errorTab = await waitFor('the error tab in tabs', async () => (await listed()).find(tab => tab.id === page));
+  // The window may show the error page's own address (chrome-error://) rather than the one asked for: count tabs instead.
+  await closes(errorTab, 'tab with the error page', false);
+  console.log(`TAB CLOSE E2E (${layout}) PASS: target=_blank, window.open, user and factory tabs activated and closed in the window; failed open kept as tab ${page} and closed by its id`);
 }
 
 async function inProcess(): Promise<void> {

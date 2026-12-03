@@ -1003,14 +1003,16 @@ export class BrowserRuntime {
     if (action !== 'list') this.assertNotPaused();
     if (action !== 'list') await this.ambient.yield();
     if (action === 'new') {
-      const created = await this.newPage(url ?? 'about:blank');
       const actor = currentActor();
-      if (actor) this.openers.set(created.id, actor);
-      this.rememberOpened(created.id, actor);
-      const key = this.keyOf(actor);
-      if (key) this.focus.set(key, created.id);
+      // The tab is the caller's from the start: one whose load fails stays open, and the error points at it.
+      const created = await this.newPage(url ?? 'about:blank', async id => {
+        if (actor) this.openers.set(id, actor);
+        this.rememberOpened(id, actor);
+        const key = this.keyOf(actor);
+        if (key) this.focus.set(key, id);
+        try { await this.tabOpenedHook?.(id, actor, this.page(id)); } catch { /* badge only */ }
+      });
       this.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
-      try { await this.tabOpenedHook?.(created.id, actor, this.page(created.id)); } catch { /* badge only */ }
       return { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
     }
     if (action === 'active') {
@@ -1088,7 +1090,8 @@ export class BrowserRuntime {
       const error = this.unlessDisconnected(raw, epoch, pageId);
       const failed = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error) });
       if (raw === error) await this.capturePage(page, failed);
-      throw error;
+      // The caller has not heard of a tab opened for this call yet: name it (issue #15).
+      throw target.from === 'new-tab' && action === 'url' && raw === error ? this.openFailed(pageId, raw) : error;
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1757,11 +1760,24 @@ export class BrowserRuntime {
     return page.isClosed();
   }
 
+  /**
+   * A new tab whose first load failed (an unreachable site, a TLS error). The tab is kept: its error page shows a person
+   * what went wrong. The error names it, so the agent can close or reuse it instead of leaving an unknown tab (issue #15).
+   */
+  private openFailed(pageId: number, error: unknown): WaymarkError {
+    const reason = message(error).split('\n')[0];
+    return new WaymarkError(error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' : 'NAVIGATION_FAILED',
+      `New tab ${pageId} could not load the address (${reason}). The tab stays open on the browser's error page.`, {
+        page: pageId, hint: `Close it with tabs {"action": "close", "page": ${pageId}} (CLI: waymark close ${pageId}), or load another address in it with navigate {"page": ${pageId}, "url": "..."}.`
+      });
+  }
+
   private async goto(page: Page, url: string): Promise<void> {
     if (!await this.handleNavigation?.(page, url)) await page.goto(url, { waitUntil: 'domcontentloaded' });
   }
 
-  private async newPage(url: string): Promise<PageSummary> {
+  /** `claim` runs once the tab exists and before it loads, so a tab whose load fails still belongs to its caller. */
+  private async newPage(url: string, claim?: (id: number) => Promise<void>): Promise<PageSummary> {
     const context = this.context!;
     // A tab made here is opened by tabs new, not by a step another agent is running meanwhile (see openedTabs).
     this.creatingTabs++;
@@ -1773,7 +1789,9 @@ export class BrowserRuntime {
       this.reportedTabs.add(id);
     } finally { this.creatingTabs--; }
     if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport);
-    await this.goto(page, url);
+    await claim?.(id);
+    try { await this.goto(page, url); }
+    catch (error) { this.activePage = id; throw this.openFailed(id, error); }
     this.activePage = id;
     return { id, url: page.url(), title: await page.title(), active: true };
   }
