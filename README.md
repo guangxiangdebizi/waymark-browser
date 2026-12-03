@@ -198,7 +198,7 @@ UI language does not change website content, user input, raw audit records or MC
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
 | `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
-| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude and your own), or cookie metadata only; never cookie values ([docs](docs/auth-status.md)) |
+| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude, and, unverified so far, Bilibili, Xiaohongshu, Douyin, Zhihu and Taobao; add your own), or cookie metadata only; never cookie values ([docs](docs/auth-status.md)) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |
 | `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |

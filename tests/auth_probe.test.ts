@@ -113,8 +113,10 @@ test('Set-Cookie lines are stored the way a browser stores them', () => {
 });
 
 test('recipes: built-ins are checked and valid, the owner\'s replace them', () => {
-  assert.deepEqual(BUILTIN_RECIPES.map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai']);
-  assert.ok(BUILTIN_RECIPES.every(r => r.verified === true && validateRecipe(r).length === 0));
+  assert.deepEqual(BUILTIN_RECIPES.map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai', 'bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com', 'taobao.com']);
+  assert.ok(BUILTIN_RECIPES.every(r => validateRecipe(r).length === 0));
+  assert.deepEqual(BUILTIN_RECIPES.filter(r => r.verified === true).map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai']);
+  assert.ok(BUILTIN_RECIPES.every(r => r.verified === true || r.verified === false), 'every built-in says whether it was checked');
   const { recipes, errors } = loadRecipes([
     { site: 'github.com', probe: { url: 'https://github.com/settings', loggedIn: { status: 200 }, loggedOut: { redirectTo: '/login' } } },
     { site: 'bad.example', probe: { url: 'https://elsewhere.example/', loggedIn: { status: 200 }, loggedOut: { nope: 1 } } },
@@ -349,4 +351,67 @@ test('helpers: spans, sign-in addresses, account names', () => {
   assert.equal(extractAccount(github, '<meta name="user-login" content="octo&amp;cat">'), 'octo&cat');
   assert.equal(extractAccount(github, '<meta content=\'mona\' name=\'user-login\'>'), 'mona');
   assert.equal(extractAccount(github, '<meta name="user-login" content="">'), undefined);
+});
+
+// Issue #15: recipes for sites much used in China, run against the answers each site is documented to give (the shapes
+// docs/auth-status.md describes). They are unverified until checked with real accounts, so they report medium.
+test('built-in recipes for bilibili, xiaohongshu, douyin, zhihu and taobao read signed-in and signed-out answers', async () => {
+  const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  const answers: Record<string, { in: () => Response; out: Array<() => Response> }> = {
+    'https://api.bilibili.com/x/web-interface/nav': {
+      in: () => json(200, { code: 0, message: '0', ttl: 1, data: { isLogin: true, mid: 2, uname: '碧诗', wbi_img: { img_url: 'https://i0.hdslb.com/bfs/wbi/a.png' } } }),
+      out: [() => json(200, { code: -101, message: '账号未登录', ttl: 1, data: { isLogin: false, wbi_img: { img_url: 'https://i0.hdslb.com/bfs/wbi/a.png' } } })]
+    },
+    'https://edith.xiaohongshu.com/api/sns/web/v2/user/me': {
+      in: () => json(200, { code: 0, success: true, msg: '成功', data: { guest: false, user_id: '5f0000000000000001', nickname: '小红薯一号' } }),
+      out: [() => json(200, { code: 0, success: true, msg: '成功', data: { guest: true, user_id: '6a0000000000000002' } }), () => json(200, { code: -101, success: false, msg: '无登录信息，或登录信息为空' })]
+    },
+    'https://creator.douyin.com/web/api/media/user/info/': {
+      in: () => json(200, { status_code: 0, user: { nickname: '抖音用户', sec_uid: 'MS4wLjABAAAA', signature: '' } }),
+      out: [() => json(200, { status_code: 8, status_msg: '用户未登录' }), () => json(200, { status_code: 0, user: null })]
+    },
+    'https://www.zhihu.com/api/v4/me': {
+      in: () => json(200, { id: '0f1e2d', url_token: 'someone', name: '知乎用户', headline: '' }),
+      out: [() => json(401, { error: { code: 100, message: '请求头或参数封装错误', name: 'AuthenticationInvalidRequest' } })]
+    },
+    'https://i.taobao.com/my_taobao.htm': {
+      in: () => new Response('<!doctype html><title>我的淘宝</title>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      out: [
+        () => new Response(null, { status: 302, headers: { location: 'https://login.taobao.com/member/login.jhtml?redirectURL=https%3A%2F%2Fi.taobao.com%2Fmy_taobao.htm' } }),
+        () => new Response(null, { status: 302, headers: { location: 'https://login.taobao.com/havanaone/login/login.htm?bizName=taobao' } })
+      ]
+    }
+  };
+  const sites = ['bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com', 'taobao.com'];
+  const jar = new FakeJar();
+  for (const [site, cookie] of [['bilibili.com', 'SESSDATA'], ['xiaohongshu.com', 'web_session'], ['douyin.com', 'sessionid'], ['zhihu.com', 'z_c0'], ['taobao.com', 'unb']]) {
+    jar.set(cookie, 'v', { domain: `.${site}`, secure: true, expires: Math.floor(Date.now() / 1000) + 86400 });
+  }
+  const run = async (pick: (answer: { in: () => Response; out: Array<() => Response> }) => () => Response) => {
+    const asked: string[] = [];
+    const fetcher = (async (input: string | URL | Request) => { const url = String(input); asked.push(url); return pick(answers[url])(); }) as typeof fetch;
+    const result = await new AuthProbe({ jar: () => jar, userAgent: async () => 'Mozilla/5.0 WaymarkTest', restoreInfo: () => undefined, fetch: fetcher }).check({ sites, refresh: true, account: true });
+    assert.deepEqual(asked.sort(), Object.keys(answers).sort(), 'one GET per site, to the recipe address');
+    return Object.fromEntries(result.sites.map(item => [item.site, item]));
+  };
+
+  const signedIn = await run(answer => answer.in);
+  for (const site of sites) {
+    assert.deepEqual([site, signedIn[site].state, signedIn[site].confidence, signedIn[site].recipe], [site, 'logged_in', 'medium', 'unverified'], JSON.stringify(signedIn[site]));
+  }
+  assert.deepEqual(['bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com'].map(site => signedIn[site].account), ['碧诗', '小红薯一号', '抖音用户', '知乎用户']);
+  assert.equal(signedIn['taobao.com'].evidence, 'GET /my_taobao.htm → 200');
+
+  for (const index of [0, 1]) {
+    const signedOut = await run(answer => answer.out[Math.min(index, answer.out.length - 1)]);
+    for (const site of sites) assert.deepEqual([site, index, signedOut[site].state, signedOut[site].account], [site, index, 'logged_out', undefined], JSON.stringify(signedOut[site]));
+  }
+
+  // An answer the recipe does not describe (bilibili's 412 rate limit, a JSON error) is unknown, never signed out.
+  const odd = await run(() => () => json(412, { code: -412, message: '请求被拦截' }));
+  for (const site of ['bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com']) assert.equal(odd[site].state, 'unknown', site);
+
+  // web_session is given to visitors too: for xiaohongshu cookies alone never say signed in.
+  const offline = await new AuthProbe({ jar: () => jar, restoreInfo: () => undefined }).check({ sites, mode: 'cookies' });
+  assert.deepEqual(offline.sites.map(item => [item.site, item.state]), [['bilibili.com', 'logged_in'], ['xiaohongshu.com', 'unknown'], ['douyin.com', 'logged_in'], ['zhihu.com', 'logged_in'], ['taobao.com', 'logged_in']]);
 });
