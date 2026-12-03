@@ -10,6 +10,7 @@ import type { AppConfig } from '../src/types.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime, CONNECTION_LOST } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
+import type { InputActor } from '../src/browser/InputActor.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
 
 // Issue #6 item 10: "Electron page target not found" until a restart, after sleep/wake. Like the Electron app, the
@@ -21,9 +22,21 @@ const candidates = [process.env.WAYMARK_CHROME, '/usr/bin/google-chrome', '/usr/
 const executable = candidates.find(path => existsSync(path));
 if (!executable) throw new Error('No Chrome found; set WAYMARK_CHROME');
 
-const fixture = createServer((_req, res) => {
+// The page reports, with its own clock, every pointer move it sees (/moved) and every click it counts (/clicked).
+// Beacons reach this server directly, not through the relay, so cut() does not touch them.
+let cutOnMove: (() => void) | undefined;
+const moves: number[] = [];
+const clicks: number[] = [];
+const fixture = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://fixture');
+  if (url.pathname === '/moved' || url.pathname === '/clicked') {
+    (url.pathname === '/moved' ? moves : clicks).push(Number(url.searchParams.get('at')));
+    if (url.pathname === '/moved' && cutOnMove) { const fire = cutOnMove; cutOnMove = undefined; fire(); }
+    res.end();
+    return;
+  }
   res.setHeader('content-type', 'text/html; charset=utf-8');
-  res.end('<!doctype html><title>Counter</title><button id="count" onclick="this.dataset.n = String(Number(this.dataset.n || 0) + 1); document.querySelector(\'#n\').textContent = this.dataset.n" style="margin:200px 0 0 400px">Count</button> <span id="n">0</span>');
+  res.end('<!doctype html><title>Counter</title><script>addEventListener(\'mousemove\', () => navigator.sendBeacon(\'/moved?at=\' + Date.now()), true)</script><button id="count" onclick="this.dataset.n = String(Number(this.dataset.n || 0) + 1); document.querySelector(\'#n\').textContent = this.dataset.n; navigator.sendBeacon(\'/clicked?at=\' + Date.now())" style="margin:200px 0 0 400px">Count</button> <span id="n">0</span>');
 });
 await new Promise<void>(r => fixture.listen(0, '127.0.0.1', r));
 const site = `http://127.0.0.1:${(fixture.address() as { port: number }).port}/`;
@@ -69,7 +82,9 @@ const config: AppConfig = {
   audit: { directory: join(directory, 'audit'), captureScreenshots: false },
   challenge: { pythonCommand: './.missing/python.exe', pythonFallback: '__missing_python__', timeoutMs: 1000, maxImageBytes: 1000000, maxOcrAttempts: 1, maxAiAttempts: 2, autoSubmit: true }
 };
-const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), createLocalCapabilities(config), { context: await connect(), close: async () => undefined, reconnect: connect });
+const capabilities = createLocalCapabilities(config);
+const pointer = capabilities.get('action.pointer.bezier') as unknown as InputActor;
+const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), capabilities, { context: await connect(), close: async () => undefined, reconnect: connect });
 const agent: Actor = { agent: 'codex', source: 'declared', session: 'reconnect', transport: 'mcp-http' };
 const count = async (id: number) => Number(await (await runtime.getPage(id)).textContent('#n'));
 const waitFor = async (what: string, check: () => boolean, ms = 10000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 25)); } };
@@ -99,14 +114,36 @@ try {
   console.log(`dropped connection: reconnected (${connects - 1}x), ${listed.length} tabs kept their ids, refs and openers`);
 
   // 2. A step running when the connection drops fails with a clear message, and is not repeated.
-  config.browser.mouse = { minSteps: 40, maxSteps: 40, minDelayMs: 25, maxDelayMs: 25 };   // ~1 s of pointer travel
+  // The drop has to land inside the click and before the press, on any machine. A fixed 250 ms timer did not do that:
+  // the pointer actor keeps the settings object it was built with, so replacing config.browser.mouse never slowed it
+  // (2-3 quick steps), and the work before the pointer moves (scroll into view, measure the box) waits for rendered
+  // frames: well under 250 ms with a GPU (macOS, where the click landed before the cut), over 250 ms on software-
+  // rendered runners (where the cut came before the pointer moved). So the page triggers the cut: the first pointer
+  // move it sees means the click is reaching Chrome, and ~1 s of travel (set in place) is still left before the press.
+  Object.assign(config.browser.mouse, { minSteps: 40, maxSteps: 40, minDelayMs: 25, maxDelayMs: 25 });
+  pointer.place(await runtime.getPage(tab.id), { x: 10, y: 10 });   // start away from the button, so the page sees moves
+  const movesFrom = moves.length, clicksFrom = clicks.length;
+  let cutAt = 0;
+  cutOnMove = () => { cutAt = Date.now(); cut(); };
+  const stepStart = Date.now();
   const running = runtime.act({ page: tab.id, kind: 'click', ref: button });
-  await new Promise(r => setTimeout(r, 250));
-  cut();
+  const settled = await running.then(() => 'finished without an error', (error: Error) => `failed: ${error.message.split('\n')[0]}`);
+  cutOnMove = undefined;
+  assert.ok(cutAt > 0, `the page reported the pointer moving and the connection was cut during the step (no cut; the step ${settled})`);
   await assert.rejects(running, (error: Error) => error.message.startsWith(CONNECTION_LOST) && /did not repeat the step/.test(error.message) && new RegExp(`snapshot of page ${tab.id}`).test(error.message));
-  assert.equal(await count(tab.id), 2, 'the cut-off click was not repeated');
-  config.browser.mouse = { minSteps: 2, maxSteps: 3, minDelayMs: 1, maxDelayMs: 2 };
-  console.log('step cut off by a drop: reported as possibly done, not repeated');
+  // A replay would press the button after the reconnect: wait for the reconnect, then longer than the whole travel.
+  await runtime.getPage(tab.id);
+  await new Promise(r => setTimeout(r, 1500));
+  const counted = await count(tab.id);
+  const stepClicks = clicks.slice(clicksFrom);
+  const ms = (at: number) => `${at - stepStart} ms`;
+  const timeline = `step started at 0 ms; first pointer move seen by the page at ${moves[movesFrom] ? ms(moves[movesFrom]) : '-'}; connection cut at ${ms(cutAt)}; clicks counted by the page at [${stepClicks.map(ms).join(', ')}]`;
+  const verdict = stepClicks.some(at => at >= cutAt) ? 'a click reached the page after the cut, so the step was repeated after the reconnect'
+    : stepClicks.length ? 'the click reached the page before the cut (test timing; nothing was repeated)' : 'no click reached the page';
+  assert.equal(counted, 2, `the cut-off click was not repeated: ${verdict}; ${timeline}`);
+  assert.equal(stepClicks.length, 0, `no click from the cut-off step reached the page: ${verdict}; ${timeline}`);
+  Object.assign(config.browser.mouse, { minSteps: 2, maxSteps: 3, minDelayMs: 1, maxDelayMs: 2 });
+  console.log(`step cut off by a drop: reported as possibly done, not repeated (cut ${ms(cutAt)} into the step, during pointer travel; no click reached the page)`);
 
   // 3. A tab closed while the connection was down is gone afterwards; the others stay.
   cut();
