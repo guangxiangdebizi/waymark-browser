@@ -1,5 +1,7 @@
+import contextlib
 import io
 import json
+import os
 import ssl
 import tarfile
 import tempfile
@@ -11,7 +13,37 @@ from unittest.mock import patch
 from waymark_browser import app
 
 
+def isolated_home(test):
+    """Point WAYMARK_HOME at a temporary folder so setup never records anything in the real ~/.waymark."""
+    temp = tempfile.TemporaryDirectory()
+    test.addCleanup(temp.cleanup)
+    env = patch.dict(os.environ, {"WAYMARK_HOME": temp.name})
+    env.start()
+    test.addCleanup(env.stop)
+    os.environ.pop("WAYMARK_APP_DIR", None)
+    return Path(temp.name)
+
+
+def make_app(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "package.json").write_text(json.dumps({"name": "waymark-browser"}), encoding="utf-8")
+    return directory
+
+
+def release_archive() -> bytes:
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        data = json.dumps({"name": "waymark-browser"}).encode()
+        member = tarfile.TarInfo("release/package.json")
+        member.size = len(data)
+        tar.addfile(member, io.BytesIO(data))
+    return archive.getvalue()
+
+
 class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.home = isolated_home(self)
+
     def test_electron_repair_and_recheck(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp)
@@ -99,3 +131,79 @@ class SetupTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "network is unreachable"):
                 app.setup(str(Path(temp) / "app"), None, skip_install=True)
             urlopen.assert_called_once()  # no second attempt on main
+
+
+class AppDirTests(unittest.TestCase):
+    def setUp(self):
+        self.home = isolated_home(self)
+        self.elsewhere = tempfile.TemporaryDirectory()  # a working directory that is not an app
+        self.addCleanup(self.elsewhere.cleanup)
+        cwd = patch.object(app.os, "getcwd", return_value=self.elsewhere.name)
+        cwd.start()
+        self.addCleanup(cwd.stop)
+
+    def test_setup_dir_is_remembered_for_start_and_doctor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "custom" / "app"
+            self.assertIsNone(app.find_app_dir())
+            with patch.object(app, "download", return_value=release_archive()), contextlib.redirect_stdout(io.StringIO()):
+                app.setup(str(target), "v0.2.0", skip_install=True)
+            recorded = json.loads(app.install_file().read_text(encoding="utf-8"))
+            self.assertEqual(Path(recorded["app_dir"]), target.resolve())
+            self.assertTrue(str(app.install_file()).startswith(str(self.home)))
+            self.assertEqual(app.find_app_dir(), target.resolve())
+
+    def test_remembered_dir_comes_after_every_existing_candidate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            remembered = make_app(Path(temp) / "remembered")
+            explicit = make_app(Path(temp) / "explicit")
+            from_env = make_app(Path(temp) / "env")
+            app.remember_app_dir(remembered)
+            self.assertEqual(app.find_app_dir(), remembered.resolve())
+            with patch.dict(os.environ, {"WAYMARK_APP_DIR": str(from_env)}):
+                self.assertEqual(app.find_app_dir(), from_env.resolve())
+                self.assertEqual(app.find_app_dir(str(explicit)), explicit.resolve())
+            default = make_app(self.home / "app")
+            self.assertEqual(app.find_app_dir(), default.resolve())
+            with patch.object(app.os, "getcwd", return_value=str(explicit)):
+                (default / "package.json").unlink()
+                self.assertEqual(app.find_app_dir(), explicit.resolve())
+
+    def test_stale_or_broken_record_is_ignored(self):
+        with tempfile.TemporaryDirectory() as temp:
+            app.remember_app_dir(Path(temp) / "gone")
+            self.assertIsNone(app.find_app_dir())
+        for content in ("not json", "[]", json.dumps({"app_dir": 3})):
+            with self.subTest(content=content):
+                app.install_file().write_text(content, encoding="utf-8")
+                self.assertIsNone(app.find_app_dir())
+
+    def test_unreadable_app_dir_names_the_permission_problem(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = make_app(Path(temp) / "app")
+            denied = PermissionError(13, "Permission denied")
+            for windows, hint in ((True, "icacls"), (False, "sudo")):
+                with self.subTest(windows=windows), patch.object(app, "IS_WINDOWS", windows), \
+                        patch.object(Path, "read_text", side_effect=denied):
+                    with self.assertRaises(app.AppDirUnreadable) as raised:
+                        app.find_app_dir(str(target))
+                    message = str(raised.exception)
+                    self.assertIn("No permission to read", message)
+                    self.assertIn(str(target / "package.json"), message)
+                    self.assertIn(hint, message)
+                    self.assertNotIn("not found", message)
+
+    def test_start_reports_permission_instead_of_app_not_found(self):
+        error = app.AppDirUnreadable("No permission to read X/package.json. If Waymark was installed ...")
+        with patch.object(app, "find_app_dir", side_effect=error):
+            with self.assertRaisesRegex(SystemExit, "No permission to read"):
+                app.start(None, None, False, 1, None)
+
+    def test_doctor_shows_the_permission_problem(self):
+        error = app.AppDirUnreadable("No permission to read X/package.json.")
+        out = io.StringIO()
+        with patch.object(app, "find_app_dir", side_effect=error), patch.object(app, "node_version", return_value=(22, 0, 0)), \
+                patch.object(app, "tool", return_value="npm"), patch.object(app, "has_ddddocr", return_value=False), \
+                patch.object(app.Client, "health", return_value=False), contextlib.redirect_stdout(out):
+            self.assertEqual(app.doctor(None, None), 1)
+        self.assertRegex(out.getvalue(), r"!!\s+App directory\s+No permission to read")

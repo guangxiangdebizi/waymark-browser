@@ -36,15 +36,53 @@ def log_file() -> Path:
     return home() / "logs" / "app.log"
 
 
+def install_file() -> Path:
+    """Where `waymark setup` remembers the app directory it installed to."""
+    return home() / "install.json"
+
+
+def permission_hint(directory: Path) -> str:
+    if IS_WINDOWS:
+        return (f'If Waymark was installed from an administrator terminal, run: icacls "{directory}" /reset /T '
+                "(or install it again from a normal terminal).")
+    return f'Check the owner of "{directory}"; if it was installed with sudo, install it again as your own user.'
+
+
+class AppDirUnreadable(SystemExit):
+    """An app directory exists but this user may not read it, e.g. it was installed from an elevated terminal."""
+
+
 def is_app_dir(path: Path) -> bool:
+    package = path / "package.json"
     try:
-        return json.loads((path / "package.json").read_text(encoding="utf-8-sig")).get("name") == "waymark-browser"
+        return json.loads(package.read_text(encoding="utf-8-sig")).get("name") == "waymark-browser"
+    except PermissionError:
+        raise AppDirUnreadable(f"No permission to read {package}. {permission_hint(path)}") from None
     except (OSError, ValueError):
         return False
 
 
+def remembered_app_dir() -> str | None:
+    try:
+        value = json.loads(install_file().read_text(encoding="utf-8")).get("app_dir")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def remember_app_dir(directory: Path) -> None:
+    try:
+        install_file().parent.mkdir(parents=True, exist_ok=True)
+        install_file().write_text(json.dumps({"app_dir": str(directory)}, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"Note: could not record the app directory in {install_file()} ({error.strerror or error}); "
+              f"pass --app-dir {directory} or set WAYMARK_APP_DIR.", flush=True)
+
+
 def find_app_dir(explicit: str | None = None) -> Path | None:
-    candidates = [explicit, os.environ.get("WAYMARK_APP_DIR"), str(home() / "app"), os.getcwd()]
+    # The last candidate is the directory the latest `waymark setup` installed to, so `setup --dir DIR` needs no
+    # --app-dir afterwards. Everything before it keeps its earlier priority.
+    candidates = [explicit, os.environ.get("WAYMARK_APP_DIR"), str(home() / "app"), os.getcwd(), remembered_app_dir()]
     for candidate in candidates:
         if candidate and is_app_dir(Path(candidate).expanduser()):
             return Path(candidate).expanduser().resolve()
@@ -183,8 +221,10 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
     (target / SOURCE_MARKER).write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
     print(f"App source installed to {target}", flush=True)
     if skip_install:
+        remember_app_dir(target)
         return target
     build(target)
+    remember_app_dir(target)
     if not has_ddddocr():
         print('Local CAPTCHA OCR is optional. Enable it with: pip install "waymark-browser[ocr]"', flush=True)
     print("Done. Start the browser with: waymark start", flush=True)
@@ -347,13 +387,17 @@ def stop() -> int:
 
 def doctor(app_dir: str | None, url: str | None) -> int:
     version = node_version()
-    directory = find_app_dir(app_dir)
+    unreadable = None
+    try:
+        directory = find_app_dir(app_dir)
+    except AppDirUnreadable as error:
+        directory, unreadable = None, str(error)
     client = Client(url, timeout=5)
     rows = [
         ("Python", f"{sys.version.split()[0]} ({sys.executable})", True),
         ("Node.js", ".".join(map(str, version)) if version else "missing - install Node.js 22+", bool(version) and version >= (22,)),
         ("npm", tool("npm") or "missing", bool(tool("npm"))),
-        ("App directory", str(directory) if directory else "not installed - run `waymark setup`", bool(directory)),
+        ("App directory", str(directory) if directory else unreadable or "not installed - run `waymark setup`", bool(directory)),
         ("App built", "yes" if directory and (directory / "dist" / "app" / "launcher.js").exists() else "no", bool(directory and (directory / "dist" / "app" / "launcher.js").exists())),
         ("ddddocr (optional)", "installed" if has_ddddocr() else 'not installed - pip install "waymark-browser[ocr]"', True),
         ("Running", f"yes at {client.url}" if client.health() else "no", True),
