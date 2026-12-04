@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.4 — the takeover card shows the controls a page declares; the recovery hint offers human takeover (#18)
+
+- **The takeover card lists the controls the page declares.** While a person holds a challenge (`human_takeover`), its card in the Waymark window shows, for the main document and for its frames (child documents) added up, the control roles the browser itself reports (its accessibility tree: native elements and explicit ARIA roles, e.g. `slider 1 · button 2`), plus rendered canvas and img elements and focusable nodes without a role. Read again with **Read again**. Only counts, by role: no names, values, refs, selectors, coordinates or images. Reading is passive (CDP frame tree, DOM snapshot and accessibility tree in sessions of their own, detached afterwards; no script in the page, nothing focused or clicked, the challenge broker not involved), bounded to 4 s, and served by `GET /api/challenges/:id/controls` only during `human_takeover`; a read that completes after the person handed the job back is discarded. The counts are not part of the job, MCP or the CLI.
+- **Unknown stays unknown.** This is not challenge detection and says nothing about what kind of challenge a page is; the card says so. A frame that cannot be read in time or at all is counted as unreadable (`Frames (1 of 2 read)`), never as empty, and a page that cannot be read shows "The controls cannot be read right now" without touching the takeover buttons. A page that only draws a canvas or an image declares no controls, and is shown that way.
+- **The AI recovery hint names the human handoff.** When a challenge reaches `ai_recovery_required`, `next` still says to snapshot, solve with `act` and report `ai_resolved` / `ai_failed`, and now adds: if the verification needs a person, call `challenge {"action": "human_start", "id": …}` now, have the person complete it in the Waymark window, then verify the business result.
+- Tests: `tests/declared_controls.test.ts`, a new case in `tests/challenge_recheck.test.ts`; `npm run test:controls` (tests/declared_controls_e2e.ts, in CI) reads local forms and frames in Chrome.
+
 ## v0.7.3 — runs on macOS; tabs close for real, the CLI reads every reply, a failed open names its tab (#13, #14, #15)
 
 ### macOS (#13)
