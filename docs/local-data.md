@@ -24,6 +24,7 @@ The desktop app reads its settings from `APP/config/electron.json`. Every `data/
 | Downloads | `data/downloads/<id>/` | Files agents downloaded with the `download` tool (`file/<name>`), a `download.json` record (address, size, SHA-256, scan result), and `quarantine/` for files a configured scanner flagged. Waymark never opens downloaded files. | Until you delete them (`waymark downloads delete ID`). `downloads.directory` in the settings file moves the folder. |
 | App log | `~/.waymark/logs/app.log` | Console output of the app started by `waymark start`: startup messages, warnings and errors. | Appended on every start; never rotated. |
 | Process file | `~/.waymark/app.json` | Process id, app folder and address of the app `waymark start` launched, so `waymark stop` can find it. | Removed by `waymark stop`. |
+| Install record | `~/.waymark/install.json` | The app folder the latest `waymark setup` installed to (from 0.7.6), so `start` and `doctor` find a folder chosen with `setup --dir` without `--app-dir`. | Overwritten by the next `waymark setup`. |
 | Install record | `APP/.waymark-source.json` | Where `waymark setup` took the source from: the GitHub ref or the local archive, and its SHA-256. | Replaced by the next `waymark setup`. |
 
 The **agent manager** (Ctrl+Shift+M; Shift+Command+M on macOS) and the **insights** dashboard (Ctrl+Shift+D) store nothing of their own: they read the ledger each time they open. Insights metrics, session summaries and recommendations are derived from that ledger, not kept in a separate report database. A file you explicitly export or save remains where you saved it until you delete it.
@@ -44,7 +45,15 @@ Stop the app first (`waymark stop`, or close its window), then:
 | Only the session-cookie copy | Delete `data/electron-profile/waymark-session-cookies.json`. |
 | Downloads | `waymark downloads delete ID`, or delete `data/downloads/`. |
 | Settings | Delete `data/electron-settings.json`; defaults return at the next start. |
-| Everything Waymark stored | Delete `~/.waymark` (with `APP` inside it), then `pip uninstall waymark-browser` (or `pipx uninstall waymark-browser`). |
+| Everything Waymark stored | Delete `~/.waymark` and `APP` (inside `~/.waymark` unless you chose another folder with `setup --dir`), then `pip uninstall waymark-browser` (or `pipx uninstall waymark-browser`). |
+
+**Starting a demo from a clean ledger.** The ledger lives in the app folder, `APP/data/electron-audit/` (on Windows `<app folder>\data\electron-audit\`), not in `WAYMARK_HOME`: a fresh `WAYMARK_HOME` leaves it as it is, and so do old steps such as closed tabs in the Activity panel and the Agent manager. To show only the next run, `waymark stop`, move or delete that folder, then `waymark start`; Waymark creates an empty ledger. Keep `data/electron-settings.json` if you want to keep the interface language.
+
+```powershell
+waymark stop
+Move-Item "$env:USERPROFILE\.waymark\app\data\electron-audit" "$env:USERPROFILE\waymark-ledger-backup"
+waymark start
+```
 
 `waymark setup` keeps `data/`, `node_modules/` and `.venv/` when it updates the app and replaces everything else in `APP`, `config/electron.json` included. A changed `audit.retentionDays` or `persistSessionCookies` has to be set again after an update.
 

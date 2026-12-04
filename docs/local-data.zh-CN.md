@@ -24,6 +24,7 @@ Waymark Browser 记录的所有内容都以文件形式存在你自己的机器�
 | 下载文件 | `data/downloads/<id>/` | Agent 用 `download` 工具下载的文件（`file/<名称>`）、记录文件 `download.json`（地址、大小、SHA-256、扫描结果），以及配置了扫描器时被标记文件的 `quarantine/`。Waymark 从不打开下载的文件。 | 直到你删除（`waymark downloads delete ID`）。设置文件里的 `downloads.directory` 可改目录。 |
 | 应用日志 | `~/.waymark/logs/app.log` | `waymark start` 启动的应用的控制台输出：启动信息、警告和错误。 | 每次启动追加，不轮转。 |
 | 进程文件 | `~/.waymark/app.json` | `waymark start` 启动的进程号、应用目录和地址，供 `waymark stop` 使用。 | `waymark stop` 时删除。 |
+| 安装记录 | `~/.waymark/install.json` | 最近一次 `waymark setup` 装到的应用目录（0.7.6 起），让 `start`、`doctor` 不加 `--app-dir` 也能找到 `setup --dir` 选的目录。 | 下次 `waymark setup` 时覆盖。 |
 | 安装来源 | `APP/.waymark-source.json` | `waymark setup` 的代码来源：GitHub ref 或本地源码包，及其 SHA-256。 | 下次 `waymark setup` 时覆盖。 |
 
 **管理中心**（Ctrl+Shift+M，macOS 上是 Shift+Command+M）和**数据面板**（Ctrl+Shift+D）不单独存数据，每次打开都从账本读取。Insights 的指标、会话汇总和建议由账本计算，没有独立的报告数据库。你主动导出或保存的文件留在自己选的目录，直到你删除。
@@ -44,7 +45,15 @@ Waymark Browser 记录的所有内容都以文件形式存在你自己的机器�
 | 只删会话 cookie 副本 | 删除 `data/electron-profile/waymark-session-cookies.json`。 |
 | 下载文件 | `waymark downloads delete ID`，或删除 `data/downloads/`。 |
 | 设置 | 删除 `data/electron-settings.json`，下次启动恢复默认。 |
-| Waymark 存的全部内容 | 删除 `~/.waymark`（`APP` 在其中），再 `pip uninstall waymark-browser`（或 `pipx uninstall waymark-browser`）。 |
+| Waymark 存的全部内容 | 删除 `~/.waymark` 和 `APP`（没用 `setup --dir` 另选目录时 `APP` 就在 `~/.waymark` 里），再 `pip uninstall waymark-browser`（或 `pipx uninstall waymark-browser`）。 |
+
+**从干净的账本开始演示。** 账本在应用目录里，即 `APP/data/electron-audit/`（Windows 上是 `<应用目录>\data\electron-audit\`），不在 `WAYMARK_HOME` 里：换一个新的 `WAYMARK_HOME` 不会清空它，活动面板和管理中心里仍会有旧的「关闭标签页」等步骤。想只显示下一次的步骤：`waymark stop`，把这个目录移走或删掉，再 `waymark start`，Waymark 会新建一个空账本。想保留界面语言，就别动 `data/electron-settings.json`。
+
+```powershell
+waymark stop
+Move-Item "$env:USERPROFILE\.waymark\app\data\electron-audit" "$env:USERPROFILE\waymark-ledger-backup"
+waymark start
+```
 
 `waymark setup` 更新应用时保留 `data/`、`node_modules/` 和 `.venv/`，`APP` 里的其他内容（包括 `config/electron.json`）都会替换。改过的 `audit.retentionDays` 或 `persistSessionCookies` 在更新后需要重新设置。
 

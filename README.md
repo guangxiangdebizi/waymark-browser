@@ -13,7 +13,7 @@ Claude Code or Codex works in a real window. Press <i>Pause AI</i> to take the s
 <a href="README.zh-CN.md">中文</a>
 </p>
 
-<p align="center"><img src="docs/images/handoff-4steps-en.png" width="860" alt="Four steps: an agent fills a mock QA ticket, a person pauses it, edits a field, then finds the agent's fill step and its snapshot in the agent manager"></p>
+<p align="center"><img src="docs/images/handoff-4steps-en.png" width="860" alt="Four steps on Windows: Claude Code fills a mock QA ticket and the tab carries an AI badge, a person pauses it and its next write is refused, the person changes Severity in the same tab, then finds the fill step with its snapshot and SHA-256 in the Agent manager"></p>
 
 <p align="center">
 <a href="docs/quickstart/README.md#run-the-local-demo"><b>▶ Run the local demo</b></a> ·

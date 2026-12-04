@@ -13,7 +13,7 @@ Agent 在真实窗口里操作网页。你按「暂停 AI」接过同一个标�
 <a href="README.md">English</a>
 </p>
 
-<p align="center"><img src="docs/images/handoff-4steps-zh.png" width="860" alt="Agent 填本地模拟工单，人暂停后改一个字段，再在管理中心里找到 Agent 的填写步骤和快照"></p>
+<p align="center"><img src="docs/images/handoff-4steps-zh.png" width="860" alt="Windows 上的四步：Claude Code 填本地模拟工单，标签页带 AI 标记；人暂停 AI，它的下一次写入被拒绝；人在同一个标签页把严重程度改为中；再在管理中心里找到填写步骤、依据快照和 SHA-256"></p>
 
 <p align="center">
 <a href="docs/quickstart/README.zh-CN.md#运行本地-demo"><b>▶ 运行本地 Demo</b></a> ·
