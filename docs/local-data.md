@@ -26,7 +26,7 @@ The desktop app reads its settings from `APP/config/electron.json`. Every `data/
 | Process file | `~/.waymark/app.json` | Process id, app folder and address of the app `waymark start` launched, so `waymark stop` can find it. | Removed by `waymark stop`. |
 | Install record | `APP/.waymark-source.json` | Where `waymark setup` took the source from: the GitHub ref or the local archive, and its SHA-256. | Replaced by the next `waymark setup`. |
 
-The **agent manager** (Ctrl+Shift+M; Shift+Command+M on macOS) and the **insights** dashboard (Ctrl+Shift+D) store nothing of their own: they read the ledger each time they open.
+The **agent manager** (Ctrl+Shift+M; Shift+Command+M on macOS) and the **insights** dashboard (Ctrl+Shift+D) store nothing of their own: they read the ledger each time they open. Insights metrics, session summaries and recommendations are derived from that ledger, not kept in a separate report database. A file you explicitly export or save remains where you saved it until you delete it.
 
 **Local CAPTCHA reading.** When the ddddocr provider reads a challenge, the image goes to a Python process on this machine (`python/ocr_worker.py`) through a pipe. Waymark writes no challenge image to disk; the ledger records that a challenge was found and how it was handled, not the answer.
 

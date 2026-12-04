@@ -26,7 +26,7 @@ Waymark Browser 记录的所有内容都以文件形式存在你自己的机器�
 | 进程文件 | `~/.waymark/app.json` | `waymark start` 启动的进程号、应用目录和地址，供 `waymark stop` 使用。 | `waymark stop` 时删除。 |
 | 安装来源 | `APP/.waymark-source.json` | `waymark setup` 的代码来源：GitHub ref 或本地源码包，及其 SHA-256。 | 下次 `waymark setup` 时覆盖。 |
 
-**管理中心**（Ctrl+Shift+M，macOS 上是 Shift+Command+M）和**数据面板**（Ctrl+Shift+D）不单独存数据，每次打开都从账本读取。
+**管理中心**（Ctrl+Shift+M，macOS 上是 Shift+Command+M）和**数据面板**（Ctrl+Shift+D）不单独存数据，每次打开都从账本读取。Insights 的指标、会话汇总和建议由账本计算，没有独立的报告数据库。你主动导出或保存的文件留在自己选的目录，直到你删除。
 
 **本地验证码识别。** ddddocr 识别验证码时，图片通过管道交给本机的 Python 进程（`python/ocr_worker.py`）。Waymark 不把验证码图片写到磁盘；账本记录发现了验证、怎么处理的，不记答案。
 

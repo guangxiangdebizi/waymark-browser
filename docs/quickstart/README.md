@@ -2,13 +2,13 @@
 
 [中文](README.zh-CN.md)
 
-At the end you have Waymark Browser running on your machine, your coding agent connected to it over MCP, and you will have watched an agent fill a local mock QA ticket, paused it, changed a field yourself in the same tab, and found the agent's fill step and the page snapshot behind it in the Agent manager. No account is needed anywhere.
+At the end you have Waymark Browser running on your machine, your coding agent connected to it over MCP, and you will have watched an agent fill a local mock QA ticket, paused it, changed a field yourself in the same tab, and found the agent's fill step and the page snapshot behind it in the Agent manager. The mock ticket needs no website sign-in. The scripted demo needs no model account; your own coding agent uses its usual authentication.
 
 ## Pick your path
 
 | System | Agent | Guide | How this path was checked |
 |---|---|---|---|
-| Windows 10 / 11 | Codex | [windows-codex.md](windows-codex.md) | Clean Windows run pending |
+| Windows 10 / 11 | Codex | [windows-codex.md](windows-codex.md) | Real Windows machine, 2026-12-04; local 0.7.4 wheel, 225 seconds |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.md](windows-claude-code.md) | Not run yet |
 | macOS (Apple silicon or Intel) | Codex | [macos-codex.md](macos-codex.md) | Not run yet |
 | macOS (Apple silicon or Intel) | Claude Code | [macos-claude-code.md](macos-claude-code.md) | Not run yet |
@@ -61,3 +61,7 @@ Press **Pause AI** before the agent's second write and it reports the `PAUSED` a
 ## What stays on your machine
 
 The ticket is a local page with fake data; nothing is signed in. Waymark itself calls no model; your agent sends what Waymark's tools return to its own model provider. What Waymark stores and how to delete it: [../local-data.md](../local-data.md).
+
+## Next
+
+Got through, or got stuck? Either way, a [trial report](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml) takes a minute and tells us what to fix first. Want to change something you saw? [ROADMAP.md](../../ROADMAP.md) lists what is open, [CONTRIBUTING.md](../../CONTRIBUTING.md) how to take it.

@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-跟着做完，你会得到：一个在本机运行的 Waymark Browser；你的编码 Agent 通过 MCP 连上它；看着一个 Agent 填一张本地模拟 QA 工单，你按暂停，在同一个标签页里自己改一个字段，再在管理中心里找到 Agent 的填写步骤和它依据的页面快照。全程不需要任何账号。
+跟着做完，你会得到：一个在本机运行的 Waymark Browser；你的编码 Agent 通过 MCP 连上它；看着一个 Agent 填一张本地模拟 QA 工单，你按暂停，在同一个标签页里自己改一个字段，再在管理中心里找到 Agent 的填写步骤和它依据的页面快照。本地工单不需要网站登录。脚本 Demo 不需要模型账号；自己的编码 Agent 使用客户端原有鉴权。
 
 ## 选一条路径
 
 | 系统 | Agent | 教程 | 这条路径的验证情况 |
 |---|---|---|---|
-| Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | 待 Windows 干净环境实测 |
+| Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | Windows 真机，2026-12-04，本地 0.7.4 wheel，225 秒 |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.zh-CN.md](windows-claude-code.zh-CN.md) | 未实测 |
 | macOS（Apple 芯片或 Intel） | Codex | [macos-codex.zh-CN.md](macos-codex.zh-CN.md) | 未实测 |
 | macOS（Apple 芯片或 Intel） | Claude Code | [macos-claude-code.zh-CN.md](macos-claude-code.zh-CN.md) | 未实测 |
@@ -61,3 +61,7 @@ Use the waymark MCP server. Open http://127.0.0.1:{port}/ticket.html in a new ta
 ## 哪些留在你的机器上
 
 工单是本地假数据页面，不登录任何账号。Waymark 本身不调用模型；你的 Agent 会把 Waymark 工具返回的内容发给它自己的模型服务。Waymark 在本地存了什么、怎么删：[../local-data.zh-CN.md](../local-data.zh-CN.md)。
+
+## 接下来
+
+跑通了，或者卡住了？都欢迎开一个[试跑回报](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml)，一分钟，告诉我们先修什么。看到想改的地方？[路线图](../../ROADMAP.zh-CN.md)列出了可认领的任务，[参与贡献](../../CONTRIBUTING.zh-CN.md)说明怎么上手。

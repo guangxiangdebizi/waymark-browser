@@ -2,7 +2,7 @@
 
 [中文](windows-codex.zh-CN.md) · [All paths](README.md)
 
-> **How this path was checked: Clean Windows run pending.** A run on a clean Windows machine with Codex is scheduled; its timings and output will replace the expected lines below.
+> **How this path was checked: real Windows machine, 2026-12-04.** Python 3.13.3, Node.js 22.17.0, Codex CLI 0.169.0. A fresh venv and empty npm/Electron caches installed the local 0.7.4 wheel and matching source archive; setup, start and demo --auto finished in 225 seconds. Codex filled all four fields, a person-side pause refused its next write with PAUSED, and the same tab was edited from High to Medium. The isolated test used port 9590; commands below use the default 9510.
 
 ## 1. Check before you start
 

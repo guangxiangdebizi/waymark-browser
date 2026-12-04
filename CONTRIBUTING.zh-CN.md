@@ -16,19 +16,38 @@
 - 比修 bug 大的改动，写代码之前先在 issue 里说说思路；开 draft PR 也行。
 - 一个 PR 只做一件事，并关联它要关闭的 issue。
 
-## 开发环境
+## 从 clone 到 Demo 到测试（约 10 分钟）
+
+需要 Git、Node.js 22+ 和 Python 3.9+。所有命令都在仓库根目录下运行。
+
+**1. 拿代码、启动应用**（第一个终端；第一次 `npm ci` 会下载 Electron）：
 
 ```bash
+git clone https://github.com/guangxiangdebizi/waymark-browser
+cd waymark-browser
 npm ci
-npm run build && npm test        # TypeScript 构建 + 单元测试
-npm run app                      # 启动桌面应用（MCP 在 127.0.0.1:9510）
-npm run test:electron            # 端到端测试，需要应用在运行
-npm run test:idle                # 空闲行为与复原，无头 Chrome
-cd cli && python -m unittest discover -s tests
-npm run test:demo                # 在随机端口、独立数据目录下，对真实应用跑 waymark demo --auto
+npm run app                      # 构建后打开桌面应用；MCP 在 http://127.0.0.1:9510/mcp
 ```
 
-应用运行时，`waymark demo`（先 `pip install -e ./cli`）是同时看到 Agent、暂停和账本三条链路最快的方式。
+**2. 对它跑 Demo**（第二个终端，同一目录）：
+
+```bash
+python -m pip install -e ./cli   # 用这份代码里的 `waymark` CLI（Python 要求虚拟环境时请先建 venv）
+waymark demo                     # 脚本 Agent 填一张本地模拟工单；你暂停、修改、再找到那一步
+waymark demo --auto              # 无人值守跑同样的交接；全部检查通过时打印 "demo --auto: OK"
+```
+
+**3. 跑测试**（第二个终端，同一目录）：
+
+```bash
+npm run build && npm test                      # TypeScript 构建 + 单元测试
+python -m unittest discover -s cli/tests       # CLI 测试
+npm run test:electron                          # 端到端，针对第 1 步启动的应用（9510 端口）
+npm run test:demo                              # 自己在随机端口、独立数据目录下启动应用，再跑 waymark demo --auto
+npm run test:idle                              # 空闲行为与复原，无头 Chrome
+```
+
+`npm run test:demo` 用 `python3`（Windows 上是 `python`），自己从 `cli/src` 找到 CLI；要换解释器请设置 `WAYMARK_PYTHON`。其他端到端测试见 `package.json`。
 
 Linux 无显示环境下用 `xvfb-run -a` 启动应用；Electron 沙箱不可用时设置 `WAYMARK_ELECTRON_ARGS="--no-sandbox"`。
 
@@ -38,7 +57,10 @@ Linux 无显示环境下用 `xvfb-run -a` 启动应用；Electron 沙箱不可�
 
 - 底层的活留在浏览器里，不交给模型。新功能应该让 Agent 输出得更少，而不是更多。
 - 新的行为模型和求解器放在能力插槽后面（`src/capabilities/`），先读 [docs/plugins.md](docs/plugins.md)。
-- 不记录任何秘密。填写内容、密码、OCR 答案和 cookie 不得进入账本，也不得出现在工具结果里。
+- 秘密各归其位。Agent 收到的内容和账本保存的内容不一样：
+  - **工具结果**按页面实际情况给 Agent：`snapshot` 会给出普通字段的内容（`filled value="…"`，前 60 个字符），`act` 会报告变化后的值；密码、银行卡号、一次性验证码字段只显示 `filled (value hidden)`。OCR 答案不会到 Agent 手里。cookie 值只通过显式的 `cookies` 导出离开 Waymark，不出现在其他结果里（`auth_status` 只报状态，不给值）。
+  - **账本和落盘的快照文件**从不保存字段内容：填写和输入只记长度，落盘快照只记 `filled` / `empty`，OCR 答案和 cookie 根本不写入。
+  - 新代码要同时守住这两条，并用测试证明（在序列化后的结果或账本行里搜索那个值）。
 - 来自页面的数据只能放在「不可信内容」信封里返回给 Agent。
 - 每个改动都要新增或扩展测试。改动 shell 界面时 `tests/dashboard.test.ts` 要保持通过；它禁止内联事件处理器，shell 的 CSP 会拦截它们。
 
