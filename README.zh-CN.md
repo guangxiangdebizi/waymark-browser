@@ -1,9 +1,10 @@
+<!-- mcp-name: io.github.guangxiangdebizi/waymark-browser -->
 <p align="center"><img src="docs/images/logo.svg" width="72" alt="Waymark"></p>
 
-<h1 align="center">Waymark</h1>
+<h1 align="center">Waymark Browser</h1>
 
-<p align="center"><b>你和 AI 共用的开源桌面浏览器。</b><br>
-自动化优先，AI 其次，人工兜底；自动化层每个环节都可插拔，AI 的每一步都可追溯。</p>
+<p align="center"><b>给 Claude Code / Codex 用的、人可以随时接手的桌面浏览器。</b><br>
+Agent 在真实窗口里操作网页。你按「暂停 AI」接过同一个标签页，改完再交回；事后按 Agent → 会话 → 标签 → 步骤，查到它每一步做了什么、依据的是哪一版页面快照。</p>
 
 <p align="center">
 <a href="https://pypi.org/project/waymark-browser/"><img src="https://img.shields.io/pypi/v/waymark-browser.svg" alt="PyPI"></a>
@@ -11,6 +12,21 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
 <a href="README.md">English</a>
 </p>
+
+<p align="center"><img src="docs/images/handoff-4steps-zh.png" width="860" alt="Agent 填本地模拟工单，人暂停后改一个字段，再在管理中心里找到 Agent 的填写步骤和快照"></p>
+
+<p align="center">
+<a href="docs/quickstart/README.zh-CN.md#运行本地-demo"><b>▶ 运行本地 Demo</b></a> ·
+<a href="docs/quickstart/windows-claude-code.zh-CN.md">Windows + Claude Code</a> ·
+<a href="docs/quickstart/windows-codex.zh-CN.md">Windows + Codex</a> ·
+<a href="docs/quickstart/macos-claude-code.zh-CN.md">macOS + Claude Code</a> ·
+<a href="docs/quickstart/macos-codex.zh-CN.md">macOS + Codex</a>
+</p>
+
+    pip install waymark-browser && waymark setup && waymark start
+    waymark demo        # 打开一张本地模拟 QA 工单，由脚本 Agent 填写，你来接手
+
+Demo 用的是本地假数据页面，不登录任何账号。Waymark 在本地存了什么、怎么删：[docs/local-data.zh-CN.md](docs/local-data.zh-CN.md)。
 
 ![Waymark：AI 在浏览 GitHub Trending，右侧面板实时显示每一步](docs/images/main.png)
 

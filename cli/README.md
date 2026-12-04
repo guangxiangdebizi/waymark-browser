@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.guangxiangdebizi/waymark-browser -->
 # waymark-browser
 
 Command-line companion for **[Waymark](https://github.com/guangxiangdebizi/waymark-browser)**, an open-source desktop browser that AI agents and people use together. Waymark gives agents an MCP endpoint, keeps their clipboard and pointer isolated from your desktop, routes CAPTCHAs through local OCR → AI → human hand-off, and records every action with the page snapshot it was based on.
@@ -22,6 +23,19 @@ waymark doctor       # check Node.js, the install and the connection
 ```
 
 On a Linux server without a display, use `xvfb-run -a waymark start --foreground`.
+
+### Local demo
+
+With Waymark running, `waymark demo` serves a mock QA ticket (fake data) from 127.0.0.1 and has a scripted agent, an MCP client named `waymark-demo`, fill it in a new tab. You then press **Pause AI** (AI panel → Activity; the AI status pill at the top opens the panel), change a field yourself, and find the agent's fill step and its basis snapshot in the Agent manager (Ctrl+Shift+M, Shift+Command+M on macOS). Press Enter to have the agent try again: while paused, Waymark refuses with `PAUSED`.
+
+```bash
+waymark demo                  # --lang zh|en, --port N for a Waymark on another port
+waymark demo --auto           # unattended: fill, pause, refused write, restore, ledger and snapshot SHA-256 checks; exit 0 when all pass
+```
+
+The demo never starts Waymark and does not run while it is paused. Walkthroughs per system and agent: [docs/quickstart](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/quickstart/README.md). What Waymark stores locally: [docs/local-data.md](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/local-data.md).
+
+`waymark setup --archive FILE` installs the app from a local source `.tar.gz` (for example `git archive --format=tar.gz --prefix=waymark-browser/ HEAD`) instead of downloading a tag, and `waymark setup --ref COMMIT` downloads a given commit; either way `.waymark-source.json` in the app folder records the source and its SHA-256.
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without disabling the policy. If the Electron download is blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 

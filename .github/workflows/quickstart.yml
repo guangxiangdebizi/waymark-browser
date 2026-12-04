@@ -1,0 +1,163 @@
+name: Quickstart
+
+# A new user's install, on a clean runner: the CLI from a wheel built from this checkout (as from PyPI), `waymark setup`
+# from a source archive of this same commit (never a tag or main, so the run tests the code it claims to), Waymark on
+# port 9590 with its own WAYMARK_HOME, npm and Electron caches, then `waymark demo --auto`. Each step's duration goes to
+# the job summary.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, "growth/**"]
+
+jobs:
+  quickstart:
+    name: Quickstart (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Isolated folders, caches and port
+        run: |
+          # Forward slashes on Windows too: a backslash path breaks globs in bash.
+          temp="$RUNNER_TEMP"; if command -v cygpath > /dev/null; then temp="$(cygpath -m "$RUNNER_TEMP")"; fi
+          base="$temp/wm-quickstart"
+          mkdir -p "$base/npm-cache" "$base/electron-cache"
+          {
+            echo "WM_BASE=$base"
+            echo "WM_APP=$base/app"
+            echo "WM_PORT=9590"
+            echo "WAYMARK_HOME=$base/home"
+            echo "npm_config_cache=$base/npm-cache"
+            echo "electron_config_cache=$base/electron-cache"
+          } >> "$GITHUB_ENV"
+          echo "| Step | Seconds | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---:|---|" >> "$GITHUB_STEP_SUMMARY"
+          # A Waymark already answering on 9590 would make this run test something else.
+          if curl -sf "http://127.0.0.1:9590/health"; then echo "Port 9590 is already in use"; exit 1; fi
+
+      - name: Build the CLI wheel from this checkout
+        run: |
+          SECONDS=0
+          python -m pip install --quiet build
+          python -m build --wheel --outdir "$WM_BASE/dist" cli
+          python - "$WM_BASE/dist" <<'PY'
+          import glob, json, sys, zipfile
+          wheel = glob.glob(sys.argv[1] + "/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          assert "waymark_browser/demo_assets/ticket.html" in names, "ticket.html is not in the wheel"
+          assert "waymark_browser/demo.py" in names
+          version = json.load(open("package.json", encoding="utf-8"))["version"]
+          assert f"-{version}-" in wheel, f"{wheel} is not version {version}"
+          print(wheel)
+          PY
+          echo "| build wheel | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Source archive of this commit
+        run: |
+          git archive --format=tar.gz --prefix=waymark-browser/ -o "$WM_BASE/source.tar.gz" HEAD
+          echo "Commit under test: $(git rev-parse HEAD)"
+
+      - name: Install the CLI from the wheel into a new venv
+        run: |
+          SECONDS=0
+          python -m venv "$WM_BASE/venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then bin="$WM_BASE/venv/Scripts"; else bin="$WM_BASE/venv/bin"; fi
+          "$bin/python" -m pip install --quiet "$WM_BASE"/dist/*.whl
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "| pip install wheel | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: waymark --version and waymark doctor before setup
+        run: |
+          waymark --version
+          test "$(waymark --version | tr -d '\r')" = "waymark-browser $(node -p "require('./package.json').version" | tr -d '\r')"
+          waymark doctor --app-dir "$WM_APP" || true   # the app is not installed yet: "!!" lines are expected here
+
+      - name: waymark setup (from the archive of this commit)
+        run: |
+          SECONDS=0
+          waymark setup --dir "$WM_APP" --archive "$WM_BASE/source.tar.gz"
+          echo "| waymark setup | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The installed app is this commit
+        run: |
+          python - "$WM_APP" "$WM_BASE/source.tar.gz" <<'PY'
+          import hashlib, json, os, sys
+          app, archive = sys.argv[1], sys.argv[2]
+          record = json.load(open(os.path.join(app, ".waymark-source.json"), encoding="utf-8"))
+          assert record["sha256"] == hashlib.sha256(open(archive, "rb").read()).hexdigest(), record
+          def files(root):
+              found = {}
+              for folder, _, names in os.walk(root):
+                  for name in names:
+                      path = os.path.join(folder, name)
+                      found[os.path.relpath(path, root)] = open(path, "rb").read().replace(b"\r\n", b"\n")
+              return found
+          for part in ("src", "config", "scripts", "package.json", "package-lock.json"):
+              mine = files(part) if os.path.isdir(part) else {part: open(part, "rb").read().replace(b"\r\n", b"\n")}
+              theirs = files(os.path.join(app, part)) if os.path.isdir(part) else {part: open(os.path.join(app, part), "rb").read().replace(b"\r\n", b"\n")}
+              assert mine == theirs, f"{part} in {app} differs from the checkout"
+          print("App source matches the checkout:", record)
+          PY
+          waymark doctor --app-dir "$WM_APP"
+
+      - name: waymark start (background, port 9590)
+        run: |
+          SECONDS=0
+          waymark start --app-dir "$WM_APP" --port "$WM_PORT" --timeout 180
+          echo "| waymark start | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until MCP lists the tools
+        run: |
+          SECONDS=0
+          for i in $(seq 1 60); do
+            if waymark --url "http://127.0.0.1:$WM_PORT" tools > "$WM_BASE/tools.txt" 2>&1 && grep -q '^act ' "$WM_BASE/tools.txt"; then break; fi
+            sleep 2
+          done
+          cat "$WM_BASE/tools.txt"
+          grep -q '^act ' "$WM_BASE/tools.txt"
+          echo "| MCP ready | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: waymark demo --auto
+        run: |
+          SECONDS=0
+          waymark demo --auto --port "$WM_PORT" --lang en | tee "$WM_BASE/demo.txt"
+          grep -q "demo --auto: OK" "$WM_BASE/demo.txt"
+          echo "| waymark demo --auto | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat "$WM_BASE/demo.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: waymark stop
+        if: always()
+        run: waymark stop || true
+
+      - name: App log
+        if: failure()
+        run: cat "$WAYMARK_HOME/logs/app.log" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quickstart-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/wm-quickstart/home/logs/
+            ${{ runner.temp }}/wm-quickstart/demo.txt
+            ${{ runner.temp }}/wm-quickstart/tools.txt
+          if-no-files-found: ignore

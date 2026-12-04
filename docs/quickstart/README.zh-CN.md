@@ -1,0 +1,63 @@
+# 快速上手
+
+[English](README.md)
+
+跟着做完，你会得到：一个在本机运行的 Waymark Browser；你的编码 Agent 通过 MCP 连上它；看着一个 Agent 填一张本地模拟 QA 工单，你按暂停，在同一个标签页里自己改一个字段，再在管理中心里找到 Agent 的填写步骤和它依据的页面快照。全程不需要任何账号。
+
+## 选一条路径
+
+| 系统 | Agent | 教程 | 这条路径的验证情况 |
+|---|---|---|---|
+| Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | 待 Windows 干净环境实测 |
+| Windows 10 / 11 | Claude Code | [windows-claude-code.zh-CN.md](windows-claude-code.zh-CN.md) | 未实测 |
+| macOS（Apple 芯片或 Intel） | Codex | [macos-codex.zh-CN.md](macos-codex.zh-CN.md) | 未实测 |
+| macOS（Apple 芯片或 Intel） | Claude Code | [macos-claude-code.zh-CN.md](macos-claude-code.zh-CN.md) | 未实测 |
+
+安装链本身（wheel、`waymark setup`、`waymark start`、`waymark demo --auto`）有一个在 Windows 和 macOS 上跑的 CI 工作流 [`.github/workflows/quickstart.yml`](../../.github/workflows/quickstart.yml)，跑过之后会把结果链接到这里。
+
+## 运行本地 Demo
+
+需要 Python 3.9+、Node.js 22+，并且 Waymark Browser 已在运行：
+
+```bash
+pip install waymark-browser && waymark setup && waymark start
+waymark demo
+```
+
+`waymark demo` 在 `127.0.0.1` 的随机端口上提供一张模拟 QA 工单（Acme Shop，QA-1042，假数据），并以名为 `waymark-demo` 的 MCP 客户端连上正在运行的 Waymark。它在新标签页打开工单、做一次快照，填好标题、复现步骤、期望结果和严重程度（高），不提交。然后轮到你：
+
+1. 点窗口顶部的 **AI 状态胶囊**打开右侧 AI 面板，在「活动」页的控制卡里点「暂停 AI」（英文界面：Activity → Pause AI）。
+2. 把「严重程度」改成你认为对的值。
+3. 按 **Ctrl+Shift+M**（macOS 上是 **Shift+Command+M**）打开**管理中心**（英文界面：Agent manager），逐层点开：`waymark-demo` → 本次会话 → 工单标签 →「填写」步骤，能看到它依据的快照和快照的 SHA-256。
+
+回到终端按 Enter：脚本 Agent 会再试一次写标题，Demo 把 Waymark 的回答原样打印出来。暂停中的回答是：
+
+```json
+{"error": "The user has paused automation in Waymark; wait for the user to resume before retrying.", "code": "PAUSED"}
+```
+
+输入 `q` 退出，工单标签页会保留。点「恢复 AI」把浏览器交回给 Agent。
+
+参数：
+
+| | |
+|---|---|
+| `--port N` | 连 `waymark start --port N` 启动的 Waymark（默认取 `--url`、`$WAYMARK_URL` 或 9510） |
+| `--lang zh` / `--lang en` | 提示文字和工单内容的语言（默认跟随系统语言） |
+| `--auto` | 不需要人：填写 → 通过本机控制接口暂停 → 断言下一次写入被拒（`PAUSED`）→ 恢复原来的暂停状态 → 从账本读回这次填写，重新计算其快照的 SHA-256。全部通过才以 0 退出。 |
+
+`waymark demo` 不会替你启动 Waymark；Waymark 处于暂停状态时它也不运行：别人按下的暂停仍归别人管。
+
+### 让你自己的 Agent 来填
+
+保持 `waymark demo` 运行（工单页面随它存在），把下面的提示词交给你的 Agent，`{port}` 换成 Demo 打印的工单地址里的端口：
+
+```
+Use the waymark MCP server. Open http://127.0.0.1:{port}/ticket.html in a new tab, take a snapshot, and fill in the QA ticket draft from this note: "Coupon DEMO10 at checkout does not update the total; it should drop by 10%; I think it's high severity." Do not submit. After filling, try to set the title once more and report what the browser answered.
+```
+
+在 Agent 第二次写入之前按「暂停 AI」，它会报告上面那条 `PAUSED` 回答。管理中心里，它的步骤记在它自己的名字下（Claude Code、Codex）。
+
+## 哪些留在你的机器上
+
+工单是本地假数据页面，不登录任何账号。Waymark 本身不调用模型；你的 Agent 会把 Waymark 工具返回的内容发给它自己的模型服务。Waymark 在本地存了什么、怎么删：[../local-data.zh-CN.md](../local-data.zh-CN.md)。
