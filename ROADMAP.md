@@ -6,7 +6,7 @@ Waymark Browser is built in the open, and every item below is open to contributo
 
 ## Already done
 
-These came out of the same design round and are released. Build on them rather than again.
+These came out of the same design round and are implemented in the current source. Build on them rather than again. The 0.7.4 additions are prepared for release.
 
 | What | Since | Where |
 |---|---|---|
