@@ -48,6 +48,8 @@ test('a job summary says what to do next', () => {
   assert.match(summary.next, /snapshot/);
   assert.match(summary.next, /"action": "ai_resolved", "id": "j1"/);
   assert.match(summary.next, /ai_failed/);
+  assert.match(summary.next, /"action": "human_start", "id": "j1"/);
+  assert.match(summary.next, /person complete it in the Waymark window, then verify the business result/);
   assert.match(challengeSummary({ ...job, status: 'human_required' }).next, /person/);
   assert.match(challengeSummary({ ...job, status: 'ocr_running' }).next, /wait/);
   assert.match(challengeSummary({ ...job, status: 'resolved_unverified' }).next, /check that the page/);

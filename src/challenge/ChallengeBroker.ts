@@ -90,7 +90,7 @@ export function challengeSummary(job: ChallengeJob): ChallengeSummary {
   const next = job.status === 'detected' || job.status === 'ocr_running'
     ? 'Waymark is solving this challenge locally; wait a moment, then read or snapshot again. Do not treat this page as business data.'
     : job.status === 'ai_recovery_required'
-      ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act, then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}.`
+      ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act, then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}. If this verification needs a person, call challenge {"action": "human_start", "id": ${id}} now. Have the person complete it in the Waymark window, then verify the business result.`
       : job.status === 'human_required' || job.status === 'human_takeover'
         ? `A person has to solve this challenge in the Waymark window; automated reads and actions on this tab are refused until then. Check challenge {"action": "status", "id": ${id}} later.`
         : job.status === 'resolved_unverified'
