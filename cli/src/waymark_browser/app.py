@@ -1,6 +1,7 @@
 """Install, start and stop the Waymark desktop app (an Electron + Node project)."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -126,24 +127,45 @@ def safe_extract(archive: bytes, target: Path) -> None:
                 destination.write_bytes(source.read() if source else b"")
 
 
-def setup(app_dir: str | None, ref: str | None, skip_install: bool = False) -> Path:
+SOURCE_MARKER = ".waymark-source.json"
+
+
+def read_archive(path: str) -> bytes:
+    try:
+        with open(Path(path).expanduser(), "rb") as handle:
+            return handle.read()
+    except OSError as error:
+        raise SystemExit(f"Cannot read source archive {path}: {error.strerror or error}") from None
+
+
+def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None) -> Path:
     target = (Path(app_dir).expanduser() if app_dir else home() / "app").resolve()
+    if archive_path and ref:
+        raise SystemExit("setup: use either --ref (download from GitHub) or --archive (a local source .tar.gz), not both")
     if target.exists() and (not target.is_dir() or
                             (any(target.iterdir()) and not is_app_dir(target)) or
                             (target / ".git").exists()):
         raise SystemExit(f"Refusing to replace {target}: choose an empty directory or a Waymark installation without .git.")
-    ref = ref or f"v{__version__}"
-    print(f"Downloading {REPO}@{ref} ...", flush=True)
-    try:
-        archive = download(ref)
-    except Unreachable:
-        raise
-    except SystemExit:
-        if ref.startswith("v") and ref == f"v{__version__}":
-            print(f"Tag {ref} not found; falling back to main.", flush=True)
-            ref, archive = "main", download("main")
-        else:
+    if archive_path:
+        # A local tarball (git archive --format=tar.gz --prefix=waymark-browser/ HEAD): the exact source under test, no
+        # download and no fallback to another ref.
+        print(f"Using local source archive {archive_path} ...", flush=True)
+        archive = read_archive(archive_path)
+        source = {"archive": str(Path(archive_path).expanduser().resolve()), "sha256": hashlib.sha256(archive).hexdigest()}
+    else:
+        ref = ref or f"v{__version__}"
+        print(f"Downloading {REPO}@{ref} ...", flush=True)
+        try:
+            archive = download(ref)
+        except Unreachable:
             raise
+        except SystemExit:
+            if ref.startswith("v") and ref == f"v{__version__}":
+                print(f"Tag {ref} not found; falling back to main.", flush=True)
+                ref, archive = "main", download("main")
+            else:
+                raise
+        source = {"repo": REPO, "ref": ref, "sha256": hashlib.sha256(archive).hexdigest()}
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         staging = Path(temp) / "src"
@@ -157,6 +179,8 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False) -> P
                 shutil.rmtree(item) if item.is_dir() else item.unlink()
         for item in staging.iterdir():
             shutil.move(str(item), str(target / item.name))
+    # Where this install came from, so a test run can confirm it runs the source it meant to.
+    (target / SOURCE_MARKER).write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
     print(f"App source installed to {target}", flush=True)
     if skip_install:
         return target

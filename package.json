@@ -49,6 +49,7 @@
     "test:auth": "tsx --test tests/auth_probe.test.ts && tsx tests/auth_status_e2e.ts",
     "test:tab-close": "tsx tests/tab_close_e2e.ts",
     "test:controls": "tsx tests/declared_controls_e2e.ts",
+    "test:demo": "tsx tests/demo_e2e.ts",
     "bench:memory": "node benchmarks/memory/bench.mjs"
   },
   "engines": {
