@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA-1042 · Acme Shop（演示 Demo）</title>
+<style>
+  :root { color-scheme: light; --ink: #1d2330; --muted: #5d6677; --line: #d9dee8; --accent: #2f6fde; --soft: #f4f6fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--soft); }
+  .banner { background: #fff4d6; border-bottom: 1px solid #f0dca0; padding: 8px 24px; font-size: 13px; color: #6b5512; }
+  main { max-width: 760px; margin: 28px auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 24px 28px 28px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .field { margin-bottom: 16px; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  label small { font-weight: 400; color: var(--muted); }
+  input, textarea, select { width: 100%; font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  textarea { min-height: 96px; resize: vertical; }
+  select { width: auto; min-width: 180px; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  .actions { display: flex; gap: 12px; align-items: center; margin-top: 22px; }
+  .actions span { color: var(--muted); font-size: 13px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); background: #e9edf4; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="banner">本地假数据工单，不提交 · Local mock ticket; no submission</div>
+<main>
+  <header>
+    <h1>新建 QA 工单 · New QA ticket</h1>
+    <div class="meta">项目 Project <b>Acme Shop（演示 Demo）</b> · 工单号 Ticket <b>QA-1042</b></div>
+  </header>
+  <form id="ticket" autocomplete="off">
+    <div class="field">
+      <label for="title">标题 <small>Title</small></label>
+      <input id="title" name="title" type="text" aria-label="标题 Title">
+    </div>
+    <div class="field">
+      <label for="steps">复现步骤 <small>Steps to reproduce</small></label>
+      <textarea id="steps" name="steps" aria-label="复现步骤 Steps to reproduce"></textarea>
+    </div>
+    <div class="field">
+      <label for="expected">期望结果 <small>Expected result</small></label>
+      <textarea id="expected" name="expected" aria-label="期望结果 Expected result"></textarea>
+    </div>
+    <div class="field">
+      <label for="severity">严重程度 <small>Severity</small></label>
+      <select id="severity" name="severity" aria-label="严重程度 Severity">
+        <option value="" selected>请选择 · Choose</option>
+        <option value="low">低 · Low</option>
+        <option value="medium">中 · Medium</option>
+        <option value="high">高 · High</option>
+      </select>
+    </div>
+    <div class="actions">
+      <button type="button" disabled>提交 Submit</button>
+      <span>演示页面不提交 · The demo page does not submit</span>
+    </div>
+  </form>
+</main>
+</body>
+</html>

@@ -1,9 +1,10 @@
+<!-- mcp-name: io.github.guangxiangdebizi/waymark-browser -->
 <p align="center"><img src="docs/images/logo.svg" width="72" alt="Waymark logo"></p>
 
-<h1 align="center">Waymark</h1>
+<h1 align="center">Waymark Browser</h1>
 
-<p align="center"><b>The open-source desktop browser that AI agents and people share.</b><br>
-Automation first, AI second, people last. Every automation step is pluggable, and every action is traced.</p>
+<p align="center"><b>A desktop browser your coding agent drives and you can take over.</b><br>
+Claude Code or Codex works in a real window. Press <i>Pause AI</i> to take the same tab, fix what it got wrong, hand it back, then trace each agent step to the page snapshot it acted on.</p>
 
 <p align="center">
 <a href="https://pypi.org/project/waymark-browser/"><img src="https://img.shields.io/pypi/v/waymark-browser.svg" alt="PyPI"></a>
@@ -11,6 +12,22 @@ Automation first, AI second, people last. Every automation step is pluggable, an
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
 <a href="README.zh-CN.md">中文</a>
 </p>
+
+<p align="center"><img src="docs/images/handoff-4steps-en.png" width="860" alt="Four steps: an agent fills a mock QA ticket, a person pauses it, edits a field, then finds the agent's fill step and its snapshot in the agent manager"></p>
+
+<p align="center">
+<a href="docs/quickstart/README.md#run-the-local-demo"><b>▶ Run the local demo</b></a> ·
+<a href="docs/quickstart/windows-claude-code.md">Windows + Claude Code</a> ·
+<a href="docs/quickstart/windows-codex.md">Windows + Codex</a> ·
+<a href="docs/quickstart/macos-claude-code.md">macOS + Claude Code</a> ·
+<a href="docs/quickstart/macos-codex.md">macOS + Codex</a>
+</p>
+
+    pip install waymark-browser && waymark setup && waymark start
+    waymark demo        # opens a mock QA ticket and lets a scripted agent fill it; you take over
+
+The demo uses a local page with fake data. Nothing is signed in and nothing leaves your machine except what your own agent's model provider receives.
+What Waymark stores locally and how to delete it: [docs/local-data.md](docs/local-data.md).
 
 ![Waymark in English: the start page and activity from the bundled local demo](docs/images/en/main.png)
 
@@ -182,6 +199,16 @@ waymark type --ref e4 --text-file message.txt        # long text, quotes or seve
 See [`cli/README.md`](cli/README.md) for every command.
 
 UI language does not change website content, user input, raw audit records or MCP fields. CLI commands and diagnostics remain in English. See [localization](docs/localization.md) to add or edit translations.
+
+## Build it with us
+
+Waymark Browser is MIT-licensed and built in the open. Three ways in:
+
+1. **Use it:** run `waymark demo` and open a [trial report](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml) wherever it got stuck.
+2. **Write a plugin:** pointer paths, typing cadence, pacing, idle behaviour, CAPTCHA OCR and clipboard are slots for your own model in JavaScript or any language ([docs/plugins.md](docs/plugins.md)).
+3. **Code:** every [ROADMAP](ROADMAP.md) item has a design note; [`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) items are scoped small. Comment to claim one; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.7.
 
 ## MCP tools
 

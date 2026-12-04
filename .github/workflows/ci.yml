@@ -76,6 +76,11 @@ jobs:
           pip install ddddocr pillow > /dev/null
           python python/generate_ocr_fixture.py
           WAYMARK_PYTHON=$(which python) xvfb-run -a -s '-screen 0 1600x1100x24' npx tsx tests/provenance_e2e.ts
+      - name: "waymark demo --auto against the real Electron app (isolated port and data)"
+        if: runner.os == 'Linux'
+        env:
+          WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
+        run: xvfb-run -a npm run test:demo
       - name: Language switching and English screenshots
         if: runner.os == 'Linux'
         env:

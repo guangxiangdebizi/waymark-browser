@@ -1,0 +1,39 @@
+name: 插件提案 / Plugin proposal
+description: 想为某个能力插槽写一个实现 / You want to write a provider for a capability slot
+labels: ["plugin"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        插件协议见 docs/plugins.md，示例在 examples/plugins/。先在这里说说想法，可以少走弯路。
+        The plugin protocol is in docs/plugins.md, examples in examples/plugins/. Sketching the idea here first saves rework.
+  - type: dropdown
+    id: slot
+    attributes:
+      label: 插槽 / Slot
+      options: [鼠标轨迹 / Pointer, 键盘 / Keyboard, 操作节奏 / Pacing, 空闲行为 / Idle, 验证码识别 / CAPTCHA OCR, 剪贴板 / Clipboard, 不确定 / Not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 做什么、怎么做 / What it does and how
+      description: 模型或算法、训练数据从哪来、为什么比内置实现好 / The model or algorithm, where its data comes from, why it improves on the built-in
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行方式 / Runtime
+      options: [JavaScript 模块 / JavaScript module, 外部进程（Python 等）/ External process (Python or other)]
+  - type: textarea
+    id: deps
+    attributes:
+      label: 依赖与数据外发 / Dependencies and data egress
+      description: 需要哪些依赖；是否会把任何数据发到本机以外（应当不会）/ What it needs installed; whether anything leaves the machine (it should not)
+  - type: checkboxes
+    id: claim
+    attributes:
+      label: 认领 / Claim
+      options:
+        - label: 我打算自己实现 / I plan to build it myself

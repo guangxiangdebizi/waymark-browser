@@ -597,7 +597,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("setup", help="download and build the Waymark desktop app")
     p.add_argument("--dir", help="install directory (default ~/.waymark/app)")
-    p.add_argument("--ref", help="git tag or branch (default: the tag matching this CLI)")
+    p.add_argument("--ref", help="git tag, branch or commit (default: the tag matching this CLI)")
+    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD) instead of downloading")
     p.add_argument("--no-build", action="store_true", help="only download the source")
 
     p = sub.add_parser("start", help="start the desktop app")
@@ -608,6 +609,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="stop the app started by `waymark start`")
     p = sub.add_parser("doctor", help="check Node.js, the app install and the connection")
     p.add_argument("--app-dir")
+
+    p = sub.add_parser("demo", help="local demo: a scripted agent fills a mock QA ticket, you pause it and take over", epilog=examples(
+        "waymark demo                 # needs a running Waymark (waymark start); fake data on a local page",
+        "waymark demo --port 9590     # a Waymark started with --port 9590",
+        "waymark demo --lang en       # English text (default: the system language)",
+        "waymark demo --auto          # unattended check for CI: fill, pause, refused write, resume, ledger + snapshot SHA-256"))
+    p.add_argument("--port", type=int, help="port of the running Waymark (default: --url, $WAYMARK_URL or 9510)")
+    p.add_argument("--auto", action="store_true", help="run the hand-over without a person and exit 0 only if every check passes")
+    p.add_argument("--lang", choices=["zh", "en"], help="language of the demo text and ticket content")
 
     sub.add_parser("status", help="show automation state, tabs and pending challenges")
     sub.add_parser("pause", help="pause all agent automation (the user takes the browser)")
@@ -805,7 +815,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run(args: argparse.Namespace) -> int:
     command, as_json = args.command, args.json
     if command == "setup":
-        app.setup(args.dir, args.ref, args.no_build)
+        app.setup(args.dir, args.ref, args.no_build, args.archive)
         return 0
     if command == "start":
         return app.start(args.app_dir, args.port, args.foreground, args.timeout, args.url)
@@ -813,6 +823,9 @@ def run(args: argparse.Namespace) -> int:
         return app.stop()
     if command == "doctor":
         return app.doctor(args.app_dir, args.url)
+    if command == "demo":
+        from . import demo
+        return demo.run(args.url, args.port, args.auto, args.lang)
 
     OUTPUT["ascii"] = wants_ascii(args)
     # Malformed input is reported before anything connects or waits (issue #6: a bad fill took 8 s to fail).

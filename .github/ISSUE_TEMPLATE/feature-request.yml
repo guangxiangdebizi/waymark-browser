@@ -1,0 +1,32 @@
+name: 功能建议 / Feature or roadmap item
+description: 新功能、改进，或认领路线图里的一项 / A new feature, an improvement, or taking a roadmap item
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看看 ROADMAP.md 里有没有；有的话直接在对应 issue 下留言认领即可。
+        Check ROADMAP.md first; if the item is there, comment on its issue to claim it.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决什么 / Problem
+      description: 你或你的 Agent 遇到了什么，现在要多花多少步骤或 token / What you or your agent ran into, and what it costs today in steps or tokens
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的做法 / Proposal
+      description: 工具或参数长什么样、改哪些文件、和现有功能怎么配合 / What the tool or arguments look like, which files change, how it fits what exists
+  - type: textarea
+    id: done
+    attributes:
+      label: 怎样算完成 / Done when
+      description: 可以写成测试断言 / Ideally as test assertions
+  - type: checkboxes
+    id: claim
+    attributes:
+      label: 认领 / Claim
+      options:
+        - label: 我打算自己实现 / I plan to build it myself

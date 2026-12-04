@@ -123,8 +123,11 @@ def unwrap(result: dict) -> Any:
 
 
 class Client:
-    def __init__(self, url: str | None = None, timeout: float = 120.0, headers: dict | None = None, stateless: bool = True):
+    def __init__(self, url: str | None = None, timeout: float = 120.0, headers: dict | None = None, stateless: bool = True,
+                 client_name: str = "waymark-cli"):
         self.url = base_url(url)
+        # clientInfo.name sent in initialize. With a session (stateless=False) the app attributes every call to it.
+        self.client_name = client_name
         self.timeout = timeout
         self._initialized = False
         self._next_id = 1
@@ -184,7 +187,7 @@ class Client:
     def initialize(self) -> dict:
         result = self.rpc("initialize", {
             "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-            "clientInfo": {"name": "waymark-cli", "version": __version__},
+            "clientInfo": {"name": self.client_name, "version": __version__},
         })
         self.post_rpc({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self._initialized = True
@@ -195,6 +198,17 @@ class Client:
         if not self._initialized:
             self.initialize()
         return unwrap(self.rpc("tools/call", {"name": tool, "arguments": arguments or {}}))
+
+    def end_session(self) -> None:
+        """Close the MCP session the app handed out (stateful clients only). Best effort: the app also expires it."""
+        if self.stateless or not self.session_id:
+            return
+        try:
+            self._request("DELETE", "/mcp", headers={"Mcp-Session-Id": self.session_id, "MCP-Protocol-Version": PROTOCOL_VERSION})
+        except WaymarkError:
+            pass
+        self.session_id = None
+        self._initialized = False
 
     def tools(self) -> list[dict]:
         if not self._initialized:

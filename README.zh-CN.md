@@ -1,9 +1,10 @@
+<!-- mcp-name: io.github.guangxiangdebizi/waymark-browser -->
 <p align="center"><img src="docs/images/logo.svg" width="72" alt="Waymark"></p>
 
-<h1 align="center">Waymark</h1>
+<h1 align="center">Waymark Browser</h1>
 
-<p align="center"><b>你和 AI 共用的开源桌面浏览器。</b><br>
-自动化优先，AI 其次，人工兜底；自动化层每个环节都可插拔，AI 的每一步都可追溯。</p>
+<p align="center"><b>给 Claude Code / Codex 用的、人可以随时接手的桌面浏览器。</b><br>
+Agent 在真实窗口里操作网页。你按「暂停 AI」接过同一个标签页，改完再交回；事后按 Agent → 会话 → 标签 → 步骤，查到它每一步做了什么、依据的是哪一版页面快照。</p>
 
 <p align="center">
 <a href="https://pypi.org/project/waymark-browser/"><img src="https://img.shields.io/pypi/v/waymark-browser.svg" alt="PyPI"></a>
@@ -11,6 +12,21 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
 <a href="README.md">English</a>
 </p>
+
+<p align="center"><img src="docs/images/handoff-4steps-zh.png" width="860" alt="Agent 填本地模拟工单，人暂停后改一个字段，再在管理中心里找到 Agent 的填写步骤和快照"></p>
+
+<p align="center">
+<a href="docs/quickstart/README.zh-CN.md#运行本地-demo"><b>▶ 运行本地 Demo</b></a> ·
+<a href="docs/quickstart/windows-claude-code.zh-CN.md">Windows + Claude Code</a> ·
+<a href="docs/quickstart/windows-codex.zh-CN.md">Windows + Codex</a> ·
+<a href="docs/quickstart/macos-claude-code.zh-CN.md">macOS + Claude Code</a> ·
+<a href="docs/quickstart/macos-codex.zh-CN.md">macOS + Codex</a>
+</p>
+
+    pip install waymark-browser && waymark setup && waymark start
+    waymark demo        # 打开一张本地模拟 QA 工单，由脚本 Agent 填写，你来接手
+
+Demo 用的是本地假数据页面，不登录任何账号。Waymark 在本地存了什么、怎么删：[docs/local-data.zh-CN.md](docs/local-data.zh-CN.md)。
 
 ![Waymark：AI 在浏览 GitHub Trending，右侧面板实时显示每一步](docs/images/main.png)
 
@@ -158,6 +174,16 @@ waymark type --ref e4 --text-file message.txt        # 长文本、带引号或�
 - **退出码说明失败原因**：2 参数错误或缺少标签页，4 用户已暂停，5 标签页已关闭或不存在，6 ref 失效，7 连接中断，1 其他。stderr 上的 `hint:` 行会说明下一步怎么做。
 
 全部命令见 [`cli/README.md`](cli/README.md)。
+
+## 一起构建
+
+Waymark Browser 以 MIT 协议开源，公开开发。三种参与方式：
+
+1. **用：** 跑一遍 `waymark demo`，卡住或不顺手的地方开一个[试跑回报](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml)。
+2. **插件：** 鼠标轨迹、打字节奏、操作节奏、空闲行为、验证码识别、剪贴板都是插件槽，用 JS 或任意语言接入你自己的模型（[docs/plugins.md](docs/plugins.md)）。
+3. **代码：** [路线图](ROADMAP.zh-CN.md)里每一项都有设计说明，[`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) 是拆好的小任务，留言认领即可；见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
+
+感谢 @boommelon 和 @kadou111 提的 issue 和修复思路，0.6–0.7 因此成形。
 
 ## 合理使用
 
