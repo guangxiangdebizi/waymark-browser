@@ -16,7 +16,7 @@
   const state = {
     tabs: [], info: null, status: null, online: false, events: [], challenges: [],
     view: store.get('view', 'activity'), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false),
-    open: new Set(), details: new Map(), editing: false, dragId: null
+    open: new Set(), details: new Map(), editing: false, dragId: null, controls: new Map()
   };
   const active = () => state.tabs.find(tab => tab.active);
 
@@ -370,8 +370,45 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
     });
   }
 
+  // For the person who took over: the controls the page declares, as the browser reports them (GET
+  // /api/challenges/:id/controls). Counts of roles only, for the document and its frames; not a kind of challenge, and
+  // nothing to locate. A read that fails only changes this text, never the takeover buttons.
+  function controlsHtml(job) {
+    const got = state.controls.get(job.id);
+    let body;
+    if (!got || got.loading) body = `<div>${th("正在读取控件…")}</div>`;
+    else if (!got.available) body = `<div>${th("暂时无法读取控件信息")}</div>`;
+    else {
+      const roles = counts => Object.entries(counts.controls).map(([role, count]) => `${role} ${count}`).join(' · ') || t("无声明控件");
+      const line = (text, counts, unreadable) => {
+        const rest = [counts.canvas ? `canvas ${counts.canvas}` : '', counts.images ? `img ${counts.images}` : '',
+          counts.focusableWithoutRole ? t("可聚焦但无角色 {0}", [counts.focusableWithoutRole]) : '', unreadable ? t("无法读取 {0}", [unreadable]) : ''].filter(Boolean).join(' · ');
+        return `<div>${text}${rest ? th("；无控件语义：{0}", [rest]) : ''}</div>`;
+      };
+      const sub = got.subdocuments;
+      body = line(th("主文档：{0}", [roles(got.main)]), got.main, 0)
+        + (sub.found || sub.read ? line(th("子文档（已读取 {0}/{1}）：{2}", [sub.read, Math.max(sub.found, sub.read), roles(sub)]), sub, sub.unreadable) : '')
+        + `<div>${th("只列出浏览器提供的控件类别，不判断验证类型。")}</div>`;
+    }
+    return `<div class="meta"><b>${th("页面声明的控件")}</b> <button class="link" data-controls="${esc(job.id)}">${th("重新读取")}</button>${body}</div>`;
+  }
+  async function loadControls(id) {
+    const pending = { loading: true };
+    state.controls.set(id, pending);
+    let got;
+    try { got = await shell.apiGet('/api/challenges/' + encodeURIComponent(id) + '/controls'); }
+    catch { got = { available: false }; }
+    // The takeover ended, or a newer read started, meanwhile: this result is not shown.
+    if (state.controls.get(id) !== pending) return;
+    state.controls.set(id, got);
+    if (state.view === 'challenges') renderChallenges();
+  }
+
   function renderChallenges() {
     const box = $('#challenges');
+    const held = state.challenges.filter(job => job.status === 'human_takeover');
+    for (const id of [...state.controls.keys()]) if (!held.some(job => job.id === id)) state.controls.delete(id);
+    for (const job of held) if (!state.controls.has(job.id)) void loadControls(job.id);
     if (!state.challenges.length) { box.innerHTML = ("<div class=\"empty\"><b>" + th("暂无验证挑战") + "</b>" + th("页面出现验证码时会自动处理，处理不了才会请你帮忙。") + "</div>"); return; }
     box.innerHTML = state.challenges.map(job => {
       const steps = stepState(job);
@@ -387,12 +424,15 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
         <div class="steps"><span class="${steps[0]}">${th("本地 OCR")}</span><span class="${steps[1]}">${th("AI 处理")}</span><span class="${steps[2]}">${th("人工")}</span></div>
         <p>${esc(L.challengeDetail(job.detail))}</p>
         <div class="meta">${esc(KIND_LABEL[job.kind] || job.kind)} · ${th('识别尝试：OCR {0} · AI {1}', [job.ocrAttempts, job.aiAttempts])} · ${esc(when(job.updatedAt))}</div>
+        ${job.status === 'human_takeover' ? controlsHtml(job) : ''}
         <div class="actions">${actions}</div></div>`;
     }).join('');
   }
   $('#challenges').addEventListener('click', async event => {
     const focus = event.target.closest('[data-focus]');
     if (focus) { if (!(await shell.focusOrigin(focus.dataset.focus))) toast(t("没有找到对应的标签页")); return; }
+    const reread = event.target.closest('[data-controls]');
+    if (reread) { void loadControls(reread.dataset.controls); renderChallenges(); return; }
     const button = event.target.closest('[data-cmd]');
     if (!button) return;
     const messages = { human_start: t("AI 已暂停这个页面，请在页面里完成验证"), human_complete: t("已交还 AI 继续任务"), cancel: t("已取消") };
