@@ -51,6 +51,9 @@ class Ledger:
         self.ignore_pause = False
         self.tamper_snapshot = False
         self.refuse_code = "PAUSED"
+        self.skip_field = None  # a ref the page does not take
+        self.mangle = None      # function applied to every typed value
+        self.values = {}
 
     def record(self, **event):
         event = {"id": str(uuid.uuid4()), "sequence": len(self.events) + 1, "timestamp": "2026-12-04T07:00:00Z", **event}
@@ -148,7 +151,20 @@ class FakeWaymark(BaseHTTPRequestHandler):
             labels = re.findall(r'<(input|textarea|select)[^>]*aria-label="([^"]+)"', html)
             roles = {"input": "textbox", "textarea": "textbox", "select": "combobox"}
             refs = {f"e{i + 2}": {"ref": f"e{i + 2}", "role": roles[tag], "name": label} for i, (tag, label) in enumerate(labels)}
-            text = "\n".join(f'[ref={ref}] {info["role"]} {json.dumps(info["name"], ensure_ascii=False)} empty' for ref, info in refs.items())
+            options = dict(re.findall(r'<option value="([^"]*)"[^>]*>([^<]+)</option>', html))
+            filled = state.values.get(args["page"], {})
+
+            def shown(value):  # as the app renders a field for the agent (BrowserRuntime stateOf)
+                chars = list(value)
+                return json.dumps("".join(chars[:60]) + "…", ensure_ascii=False) + f" ({len(chars)} chars)" if len(chars) > 60 else json.dumps(value, ensure_ascii=False)
+
+            def state_of(ref, info):
+                if info["role"] == "combobox":
+                    return " selected=" + json.dumps(options.get(filled.get(ref, ""), ""), ensure_ascii=False)
+                return f" filled value={shown(filled[ref])}" if filled.get(ref) else " empty"
+
+            lines = [f'[ref={ref}] {info["role"]} {json.dumps(info["name"], ensure_ascii=False)}{state_of(ref, info)}' for ref, info in refs.items()]
+            text = "Page: QA-1042\nURL: x\n\n" + "\n".join(lines)
             snap_id = uuid.uuid4().hex[:12]
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             state.snapshots[snap_id] = {"id": snap_id, "pageId": args["page"], "url": state.tabs[args["page"]], "title": "QA-1042", "text": text, "hash": digest}
@@ -157,7 +173,12 @@ class FakeWaymark(BaseHTTPRequestHandler):
             return {"id": snap_id, "page": args["page"], "text": text, "refs": refs, "hash": digest}
         if name == "act":
             state.last_fill = args
-            snap = state.snapshots[state.last_snapshot]
+            page_values = state.values.setdefault(args["page"], {})
+            for field in args["fields"]:
+                if field["ref"] != state.skip_field:
+                    page_values[field["ref"]] = state.mangle(field["value"]) if state.mangle else field["value"]
+            snap = state.snapshots[state.fill_basis] if getattr(state, "fill_basis", None) else state.snapshots[state.last_snapshot]
+            state.fill_basis = snap["id"]
             state.record(action="fill", status="started", actor=actor, pageId=args["page"], basisSnapshotId=snap["id"], basisSnapshotHash=snap["hash"])
             event = state.record(action="fill", status="success", actor=actor, pageId=args["page"], basisSnapshotId=snap["id"], basisSnapshotHash=snap["hash"])
             return {"ok": True, "page": args["page"], "traceId": event["id"]}
@@ -230,7 +251,7 @@ class AutoModeTests(unittest.TestCase):
             code, _, err = run_demo(url, auto=True, lang="zh")
             self.assertEqual(code, 0, err)
             snapshot = state.snapshots[state.last_snapshot]
-            names = {line.split('"')[1] for line in snapshot["text"].splitlines()}
+            names = {line.split('"')[1] for line in snapshot["text"].splitlines() if line.startswith("[ref=")}
             self.assertEqual(names, {"标题 Title", "复现步骤 Steps to reproduce", "期望结果 Expected result", "严重程度 Severity"})
             sent = {field["ref"]: field["value"] for field in state.last_fill["fields"]}
             self.assertEqual(sent["e2"], "结算页优惠码输入后总价未刷新")
@@ -269,6 +290,30 @@ class AutoModeTests(unittest.TestCase):
             code, _, err = run_demo(url, auto=True)
             self.assertEqual(code, demo.EXIT_EXPECTATION)
             self.assertIn("sha256 of snapshot", err)
+
+    def test_page_must_show_every_field_as_filled(self):
+        for name, setup, words in (
+                ("severity left unchosen", lambda state: setattr(state, "skip_field", "e5"), "severity"),
+                ("a text field left empty", lambda state: setattr(state, "skip_field", "e3"), "steps"),
+                ("line breaks lost while typing", lambda state: setattr(state, "mangle", lambda value: value.replace("\n", " ")), "steps")):
+            with self.subTest(name), fake_waymark() as (state, url):
+                setup(state)
+                code, out, err = run_demo(url, auto=True)
+                self.assertEqual(code, demo.EXIT_EXPECTATION, out)
+                self.assertIn(words, err)
+                self.assertFalse(state.paused)
+
+    def test_long_values_are_compared_as_the_app_shows_them(self):
+        refs = {"title": "e2", "steps": "e3", "expected": "e4", "severity": "e5"}
+        values = dict(demo.VALUES["en"])
+        long_steps = values["steps"]
+        self.assertGreater(len(long_steps), demo.VALUE_LIMIT)
+        cut = json.dumps(long_steps[:60] + "…") + f" ({len(long_steps)} chars)"
+        text = (f'[ref=e2] textbox "标题 Title" filled value={json.dumps(values["title"])}\n[ref=e3] textbox "复现步骤 Steps to reproduce" filled value={cut}\n'
+                f'[ref=e4] textbox "期望结果 Expected result" filled value={json.dumps(values["expected"])}\n[ref=e5] combobox "严重程度 Severity" selected="高 · High" options=["a"]')
+        self.assertIn("'高 · High'", demo.check_fields({"text": text}, refs, values))
+        with self.assertRaises(demo.DemoFailure):
+            demo.check_fields({"text": text.replace(f"({len(long_steps)} chars)", "(999 chars)")}, refs, values)
 
     def test_not_running_is_reported_without_starting_anything(self):
         with socket.socket() as probe:

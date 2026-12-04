@@ -202,6 +202,33 @@ def find_refs(snapshot: dict) -> dict:
     return found
 
 
+# Waymark shows an agent at most 60 characters of a field's value: "first 60…" (N chars).
+VALUE_LIMIT = 60
+FILLED = re.compile(r' filled value=("(?:[^"\\]|\\.)*")(?: \((\d+) chars\))?')
+SELECTED = re.compile(r' selected=("(?:[^"\\]|\\.)*")')
+
+
+def shown(value: str) -> tuple:
+    chars = list(value)
+    return ("".join(chars[:VALUE_LIMIT]) + "…", len(chars)) if len(chars) > VALUE_LIMIT else (value, None)
+
+
+def check_fields(snapshot: dict, refs: dict, values: dict) -> str:
+    """Each text field must show exactly the value the agent filled; the severity select must show High."""
+    lines = {match.group(1): line for line in str(snapshot.get("text", "")).splitlines() for match in [re.match(r"^\[ref=(e\d+)\] ", line)] if match}
+    for key in ("title", "steps", "expected"):
+        line = lines.get(refs[key], "")
+        found = FILLED.search(line)
+        check(bool(found), f"{key} ({refs[key]}) is not filled on the page: {line or 'not in the snapshot'}")
+        got = (json.loads(found.group(1)), int(found.group(2)) if found.group(2) else None)
+        check(got == shown(values[key]), f"{key} ({refs[key]}) shows {got[0]!r}, expected {shown(values[key])[0]!r}")
+    line = lines.get(refs["severity"], "")
+    selected = SELECTED.search(line)
+    label = json.loads(selected.group(1)) if selected else ""
+    check(label.endswith("High"), f"severity ({refs['severity']}) shows {label!r}, expected High: {line or 'not in the snapshot'}")
+    return f"title, steps, expected result filled as sent; severity {label!r}"
+
+
 def raw_answer(error: WaymarkError) -> str:
     payload = error.data if isinstance(error.data, dict) and error.data else {"error": str(error), **({"code": error.code} if error.code else {})}
     return json.dumps(payload, ensure_ascii=False)
@@ -290,7 +317,7 @@ class Demo:
         opener = (filled["tab"].get("openedBy") or {}).get("agent")
         check(opener == CLIENT_NAME, f"the ticket tab was attributed to {opener!r}, not {CLIENT_NAME!r}")
         check(bool(self.fill_trace), "the fill step returned no traceId")
-        out(f"[1/4] filled tab {self.page} (trace {self.fill_trace})")
+        out(f"[1/5] filled tab {self.page} (trace {self.fill_trace})")
 
         status = self.cockpit.api("status")
         check(not status.get("paused"), "automation was paused by someone else after the demo started; not touching it")
@@ -300,14 +327,14 @@ class Demo:
             self.cockpit.api("control", {"paused": True})
             paused_by_demo = True
             check(self.cockpit.api("status").get("paused") is True, "POST /api/control {paused: true} did not pause automation")
-            out("[2/4] paused through POST /api/control")
+            out("[2/5] paused through POST /api/control")
             try:
                 self.write_title_again()
             except WaymarkError as error:
                 answer = raw_answer(error)
                 check(error.code == "PAUSED", f"the write while paused failed with {error.code!r}, not PAUSED: {answer}")
                 check(str(error) == PAUSED_MESSAGE, f"unexpected PAUSED message: {str(error)!r}")
-                out(f"[3/4] write refused while paused: {answer}")
+                out(f"[3/5] write refused while paused: {answer}")
             else:
                 raise DemoFailure("the write while paused was accepted")
         finally:
@@ -316,10 +343,12 @@ class Demo:
                 out(f"      pause state restored to paused={str(original).lower()}")
 
         evidence = self.verify_ledger()
-        out(f"[4/4] ledger: {CLIENT_NAME} fill {evidence['event']} on tab {self.page}, basis snapshot {evidence['snapshot']}")
+        out(f"[4/5] ledger: {CLIENT_NAME} fill {evidence['event']} on tab {self.page}, basis snapshot {evidence['snapshot']}")
         out(f"      basisSnapshotHash {evidence['hash']}")
         out(f"      sha256(snapshot text) {evidence['computed']}  match")
         out(f"      refused write recorded: mcp.call act code PAUSED ({evidence['refusal']})")
+        fields = self.verify_page()
+        out(f"[5/5] the ticket now shows: {fields}")
         out("demo --auto: OK")
         return 0
 
@@ -337,6 +366,10 @@ class Demo:
                 last = error
             time.sleep(0.5 * (attempt + 1))
         raise DemoFailure(f"could not restore the pause state to paused={str(original).lower()} ({last}); run `waymark {'pause' if original else 'resume'}`")
+
+    def verify_page(self) -> str:
+        """Snapshot the ticket again and check what the page holds: the three texts as filled, severity High."""
+        return check_fields(self.agent.call("snapshot", {"page": self.page}), self.refs, self.values)
 
     def verify_ledger(self) -> dict:
         """Read this run's fill step back and check its snapshot basis by recomputing the SHA-256 of the snapshot."""

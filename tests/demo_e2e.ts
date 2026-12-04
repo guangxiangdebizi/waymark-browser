@@ -4,7 +4,7 @@
 // would run it; this script then reads the same ledger back over the cockpit API and checks what the demo claimed.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,11 +33,31 @@ child.stderr.on('data', chunk => { log += chunk; });
 const python = process.env.WAYMARK_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
 // No WAYMARK_AGENT and the like: the demo must be identified by its MCP clientInfo alone.
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(WAYMARK_(AGENT|SESSION|WINDOW|URL)|AI_AGENT|CLAUDECODE|CODEX_)/.test(key)));
-function demo(...args: string[]) {
-  const run = spawnSync(python, ['-m', 'waymark_browser', 'demo', '--port', String(port), '--lang', 'en', ...args], {
-    env: { ...cleanEnv, PYTHONPATH: resolve('cli/src'), PYTHONIOENCODING: 'utf-8', WAYMARK_HOME: join(directory, 'home') }, encoding: 'utf8', timeout: 180000
+// Asynchronous on purpose: a real fill takes about a minute, and a blocked event loop lets the server close fetch's
+// kept-alive connections under it (ECONNRESET on the next cockpit call).
+function demo(...args: string[]): Promise<{ code: number | null; out: string }> {
+  return new Promise(done => {
+    const run = spawn(python, ['-m', 'waymark_browser', 'demo', '--port', String(port), '--lang', 'en', ...args], {
+      env: { ...cleanEnv, PYTHONPATH: resolve('cli/src'), PYTHONIOENCODING: 'utf-8', WAYMARK_HOME: join(directory, 'home') }, stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let out = '';
+    run.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    run.stderr.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    const timer = setTimeout(() => { out += '\n[demo_e2e: killed after 240 s]'; run.kill(); }, 240000);
+    run.on('error', error => { clearTimeout(timer); done({ code: null, out: `${out}\n[demo_e2e: could not run ${python}: ${error.message}]` }); });
+    run.on('close', code => { clearTimeout(timer); done({ code, out }); });
   });
-  return { code: run.status, out: `${run.stdout}${run.stderr}` };
+}
+// A separate, declared caller that reads the ticket back after the demo, so the field check does not rest on the demo.
+let rpc = 0;
+async function check(name: string, args: unknown) {
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'demo-e2e-check' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpc, method: 'tools/call', params: { name, arguments: args } }) });
+  const text = await response.text();
+  const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
+  const body: string = reply.result.content[0].text;
+  const value = JSON.parse(body.slice(body.indexOf('\n') + 1, body.lastIndexOf('\n[END_UNTRUSTED')));
+  if (reply.result.isError) throw new Error(value.error);
+  return value;
 }
 const api = async (path: string, body?: unknown) => (await fetch(base + '/api/' + path, body === undefined ? undefined : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
 
@@ -51,7 +71,7 @@ try {
 
   // 1. A pause a person set is never taken over: the demo refuses to start and leaves it.
   await api('control', { paused: true });
-  const refused = demo('--auto');
+  const refused = await demo('--auto');
   assert.equal(refused.code, 4, refused.out);
   assert.match(refused.out, /Resume AI/);
   assert.equal((await api('status')).paused, true, 'the demo left the pause alone');
@@ -59,7 +79,7 @@ try {
   await api('control', { paused: false });
 
   // 2. The whole hand-over without a person.
-  const run = demo('--auto');
+  const run = await demo('--auto');
   console.log(run.out);
   assert.equal(run.code, 0, run.out);
   assert.match(run.out, /demo --auto: OK/);
@@ -81,6 +101,18 @@ try {
   assert.equal(refusals.length, 1, 'the refused write is in the ledger once');
   const pauses = ((await api('audit/events?limit=50&action=settings.control')) as Array<any>).map(event => event.detail.paused).reverse();
   assert.deepEqual(pauses, [true, false, true, false], 'test pause/resume, then the demo\'s pause/restore');
+  // 4. What is on the page now: the four fields as filled, severity High.
+  const page = await check('snapshot', { page: fill.pageId });
+  const line = (words: string) => {
+    const found = String(page.text).split('\n').filter((text: string) => text.startsWith('[ref=') && text.toLowerCase().includes(words));
+    assert.equal(found.length, 1, `one control named like "${words}" in:\n${page.text}`);
+    return found[0];
+  };
+  const value = (words: string) => { const match = line(words).match(/ filled value=("(?:[^"\\]|\\.)*")/); assert.ok(match, `${words} is filled: ${line(words)}`); return JSON.parse(match![1]) as string; };
+  assert.equal(value('title"'), 'Checkout total does not refresh after entering a coupon code');
+  assert.match(value('steps to reproduce'), /^1\. Add any item to the cart\n2\. Go to checkout/);
+  assert.equal(value('expected result'), 'The total drops by 10% immediately');
+  assert.match(line('severity'), / selected="高 · High"/);
   const tree = await api('agents?days=1');
   assert.ok(tree.agents.some((agent: any) => agent.agent === 'waymark-demo'), 'the agent manager lists waymark-demo');
   console.log(`DEMO E2E PASS: port ${port}, fill ${fill.id}, snapshot ${fill.basisSnapshotId} sha256 ${fill.basisSnapshotHash}, ${Date.now() - started} ms`);
