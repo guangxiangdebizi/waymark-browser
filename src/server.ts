@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { AppConfig } from './types.js';
 import { BrowserRuntime } from './browser/BrowserRuntime.js';
 import { ChallengeBroker } from './challenge/ChallengeBroker.js';
+import { controlsForTakeover } from './browser/declaredControls.js';
 import { createMcpServer } from './mcp/server.js';
 import { dashboardHtml } from './web/dashboard.js';
 import { homeHtml } from './web/home.js';
@@ -228,6 +229,15 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
   }));
   app.get('/api/challenges', (_req, res) => res.json(challenges.list()));
+  // For the takeover card only: what the page declares about its controls, as counts (src/browser/declaredControls.ts).
+  app.get('/api/challenges/:id/controls', async (req, res) => {
+    let job;
+    try { job = challenges.get(req.params.id); }
+    catch (error) { res.status(404).json({ error: error instanceof Error ? error.message : String(error) }); return; }
+    const statusNow = () => { try { return challenges.get(req.params.id).status; } catch { return undefined; } };
+    const { status, body } = await controlsForTakeover(job, pageId => runtime.getPage(pageId), statusNow);
+    res.status(status).json(body);
+  });
   for (const action of ['human_start', 'human_complete', 'cancel'] as const) {
     app.post(`/api/challenges/:id/${action}`, async (req, res) => {
       try { res.json(await runAs(LOCAL_UI_ACTOR, () => challenges.command(action, req.params.id, 'Updated from local audit cockpit'))); }
