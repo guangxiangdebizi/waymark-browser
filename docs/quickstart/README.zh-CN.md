@@ -8,7 +8,7 @@
 
 | 系统 | Agent | 教程 | 这条路径的验证情况 |
 |---|---|---|---|
-| Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | Windows 真机，2026-12-04，本地 0.7.4 wheel，225 秒 |
+| Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | Windows 真机，2026-12-04，本地 0.7.5 wheel，225 秒 |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.zh-CN.md](windows-claude-code.zh-CN.md) | 未实测 |
 | macOS（Apple 芯片或 Intel） | Codex | [macos-codex.zh-CN.md](macos-codex.zh-CN.md) | 未实测 |
 | macOS（Apple 芯片或 Intel） | Claude Code | [macos-claude-code.zh-CN.md](macos-claude-code.zh-CN.md) | 未实测 |

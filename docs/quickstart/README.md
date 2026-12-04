@@ -8,7 +8,7 @@ At the end you have Waymark Browser running on your machine, your coding agent c
 
 | System | Agent | Guide | How this path was checked |
 |---|---|---|---|
-| Windows 10 / 11 | Codex | [windows-codex.md](windows-codex.md) | Real Windows machine, 2026-12-04; local 0.7.4 wheel, 225 seconds |
+| Windows 10 / 11 | Codex | [windows-codex.md](windows-codex.md) | Real Windows machine, 2026-12-04; local 0.7.5 wheel, 225 seconds |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.md](windows-claude-code.md) | Not run yet |
 | macOS (Apple silicon or Intel) | Codex | [macos-codex.md](macos-codex.md) | Not run yet |
 | macOS (Apple silicon or Intel) | Claude Code | [macos-claude-code.md](macos-claude-code.md) | Not run yet |

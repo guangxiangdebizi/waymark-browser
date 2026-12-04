@@ -2,7 +2,7 @@
 
 [English](windows-codex.md) · [全部路径](README.zh-CN.md)
 
-> **这条路径的验证情况：Windows 真机实测，2026-12-04。** Python 3.13.3、Node.js 22.17.0、Codex CLI 0.169.0。全新 venv、空 npm/Electron 缓存，从本地 0.7.4 wheel 和同版本源码包安装，setup、start、demo --auto 共 225 秒。Codex 实际填写四项；暂停后下一次写入返回 PAUSED；同一标签页的严重程度由高改为中。隔离测试使用 9590，下面的命令使用默认 9510。
+> **这条路径的验证情况：Windows 真机实测，2026-12-04。** Python 3.13.3、Node.js 22.17.0、Codex CLI 0.169.0。全新 venv、空 npm/Electron 缓存，从本地 0.7.5 wheel 和同版本源码包安装，setup、start、demo --auto 共 225 秒。Codex 实际填写四项；暂停后下一次写入返回 PAUSED；同一标签页的严重程度由高改为中。隔离测试使用 9590，下面的命令使用默认 9510。
 
 ## 1. 前置检查
 
