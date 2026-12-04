@@ -1,0 +1,68 @@
+name: 试跑回报 / Trial report
+description: 跑完或卡住时告诉我们走到了哪一步 / Tell us how far the quickstart got you, whether you finished or got stuck
+title: "[试跑] "
+labels: ["trial-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢试跑！几项选择题，一分钟就够。不要贴账号、cookie、token 或个人路径。
+        Thanks for trying it! A few choices, about a minute. Please leave out accounts, cookies, tokens and personal paths.
+  - type: dropdown
+    id: source
+    attributes:
+      label: 从哪看到 / Where did you hear about it
+      options: [GitHub, V2EX, 知乎, 掘金, 思否, 博客园, CSDN, 开源中国, dev.to, Hashnode, Medium, X, Reddit, Hacker News, MCP 目录 / MCP directory, 朋友推荐 / A friend, 其他 / Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统 / System
+      options: [Windows 11, Windows 10, macOS Apple silicon, macOS Intel, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: 客户端 / Client
+      options: [Claude Code, Codex, 其他 MCP 客户端 / Other MCP client]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Waymark 版本 / Version
+      description: "`waymark --version`"
+      placeholder: waymark-browser 0.7.4
+    validations:
+      required: true
+  - type: dropdown
+    id: reached
+    attributes:
+      label: 走到哪一步 / How far did you get
+      options:
+        - 安装 CLI / Install the CLI
+        - setup
+        - start
+        - 连上客户端 / Connect the client
+        - 跑完 demo 填写 / Demo filled the ticket
+        - 暂停并改字段 / Paused and edited a field
+        - 在管理中心找到填写步骤 / Found the fill step in the Agent manager
+    validations:
+      required: true
+  - type: input
+    id: minutes
+    attributes:
+      label: 大约用了几分钟 / About how many minutes
+      placeholder: "10"
+  - type: textarea
+    id: stuck
+    attributes:
+      label: 卡住的地方或最后几行输出 / Where it got stuck, or the last lines of output
+      render: text
+  - type: dropdown
+    id: followup
+    attributes:
+      label: 7 天后还愿意回来说一句有没有用在第二个任务上吗？ / Would you come back in 7 days and say whether you used it for a second task?
+      options: [是 / Yes, 否 / No]

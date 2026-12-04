@@ -200,6 +200,16 @@ See [`cli/README.md`](cli/README.md) for every command.
 
 UI language does not change website content, user input, raw audit records or MCP fields. CLI commands and diagnostics remain in English. See [localization](docs/localization.md) to add or edit translations.
 
+## Build it with us
+
+Waymark Browser is MIT-licensed and built in the open. Three ways in:
+
+1. **Use it:** run `waymark demo` and open a [trial report](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml) wherever it got stuck.
+2. **Write a plugin:** pointer paths, typing cadence, pacing, idle behaviour, CAPTCHA OCR and clipboard are slots for your own model in JavaScript or any language ([docs/plugins.md](docs/plugins.md)).
+3. **Code:** every [ROADMAP](ROADMAP.md) item has a design note; [`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) items are scoped small. Comment to claim one; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.7.
+
 ## MCP tools
 
 | Tool | Purpose |

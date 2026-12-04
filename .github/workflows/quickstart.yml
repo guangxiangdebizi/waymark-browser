@@ -80,7 +80,33 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bin="$WM_BASE/venv/Scripts"; else bin="$WM_BASE/venv/bin"; fi
           "$bin/python" -m pip install --quiet "$WM_BASE"/dist/*.whl
           echo "$bin" >> "$GITHUB_PATH"
+          echo "WM_VENV_BIN=$bin" >> "$GITHUB_ENV"
           echo "| pip install wheel | $SECONDS | ok |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The CLI on PATH is the wheel from this checkout
+        run: |
+          "$WM_VENV_BIN/python" - "$WM_VENV_BIN" <<'PY'
+          import os, shutil, sys
+          import waymark_browser
+          venv = os.path.normcase(os.path.abspath(os.path.join(sys.argv[1], "..")))
+          installed = os.path.dirname(os.path.abspath(waymark_browser.__file__))
+          found = shutil.which("waymark")
+          assert found and os.path.normcase(os.path.abspath(found)).startswith(venv), f"waymark on PATH is {found}, not the venv's"
+          assert os.path.normcase(installed).startswith(venv), f"waymark_browser imported from {installed}"
+          source = os.path.join("cli", "src", "waymark_browser")
+          def files(root):
+              out = {}
+              for folder, dirs, names in os.walk(root):
+                  dirs[:] = [d for d in dirs if d != "__pycache__"]
+                  for name in names:
+                      if not name.endswith(".pyc"):
+                          path = os.path.join(folder, name)
+                          out[os.path.relpath(path, root)] = open(path, "rb").read().replace(b"\r\n", b"\n")
+              return out
+          assert files(installed) == files(source), "the installed CLI differs from cli/src in this checkout"
+          print("CLI:", found, "->", installed, "matches cli/src")
+          PY
+          echo "Commit under test: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: waymark --version and waymark doctor before setup
         run: |

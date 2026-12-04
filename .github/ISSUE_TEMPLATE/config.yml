@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 快速上手 / Quickstart
+    url: https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/quickstart/README.md
+    about: 安装、连接 Agent、跑本地 Demo / Install, connect your agent, run the local demo
+  - name: 路线图 / Roadmap
+    url: https://github.com/guangxiangdebizi/waymark-browser/blob/main/ROADMAP.md
+    about: 可认领的任务和每项的设计说明 / Items open for contributors, each with a design note
+  - name: 讨论区 / Discussions
+    url: https://github.com/guangxiangdebizi/waymark-browser/discussions
+    about: 提问、分享用法、讨论想法 / Questions, show and tell, ideas

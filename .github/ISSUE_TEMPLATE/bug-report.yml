@@ -1,0 +1,51 @@
+name: 问题报告 / Bug report
+description: 某个功能没有按文档工作 / Something does not work the way the docs say
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先确认是最新版本（`waymark --version`）。不要贴账号、cookie、token、页面里的个人信息或个人路径。
+        Please check you are on the latest version (`waymark --version`). Leave out accounts, cookies, tokens, personal data from pages and personal paths.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 你做了什么、期望什么、实际看到什么 / What you did, what you expected, what you saw
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 能用 `waymark demo` 的本地工单或公开页面复现最好 / Best if it reproduces on the `waymark demo` ticket or a public page
+      placeholder: |
+        1. waymark start
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 输出或错误原文 / Output or error, verbatim
+      description: 工具返回的 JSON（`code` 字段很有用）、CLI 输出，或 `~/.waymark/logs/app.log` 的相关几行 / The tool's JSON reply (its `code` helps), CLI output, or the relevant lines of `~/.waymark/logs/app.log`
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Waymark 版本 / Version
+      placeholder: waymark-browser 0.7.4
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统 / System
+      options: [Windows 11, Windows 10, macOS Apple silicon, macOS Intel, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: 怎么连的 / How you connect
+      options: [Claude Code (HTTP), Codex (HTTP), stdio (`waymark mcp`), CLI, 其他 / Other]

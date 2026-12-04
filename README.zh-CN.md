@@ -175,6 +175,16 @@ waymark type --ref e4 --text-file message.txt        # 长文本、带引号或�
 
 全部命令见 [`cli/README.md`](cli/README.md)。
 
+## 一起构建
+
+Waymark Browser 以 MIT 协议开源，公开开发。三种参与方式：
+
+1. **用：** 跑一遍 `waymark demo`，卡住或不顺手的地方开一个[试跑回报](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml)。
+2. **插件：** 鼠标轨迹、打字节奏、操作节奏、空闲行为、验证码识别、剪贴板都是插件槽，用 JS 或任意语言接入你自己的模型（[docs/plugins.md](docs/plugins.md)）。
+3. **代码：** [路线图](ROADMAP.zh-CN.md)里每一项都有设计说明，[`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) 是拆好的小任务，留言认领即可；见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
+
+感谢 @boommelon 和 @kadou111 提的 issue 和修复思路，0.6–0.7 因此成形。
+
 ## 合理使用
 
 Waymark 的目标是在你有权自动化的网站上，把人从重复、无意义的操作里解放出来。本地 ddddocr 覆盖文字图片、动态、滑块和按顺序点选这几类常见验证码，输入模型用来让自动化行为更一致，两者都不保证能通过某个网站的风控。请遵守各网站的条款。遇到需要人来处理的验证时，Waymark 会停下来请你接手。`resolved_unverified` 只代表验证环节结束，业务结果仍需确认。
