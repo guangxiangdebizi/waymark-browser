@@ -47,6 +47,8 @@ jobs:
         run: npm run test:downloads
       - name: Controls a page declares, for the takeover card (local forms and frames), in Chrome
         run: npm run test:controls
+      - name: Drag (ref to ref, by offset, between points, inside frames) and sliders in captcha frames, in Chrome
+        run: npm run test:drag
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts

@@ -19,13 +19,17 @@ function result(value: unknown, origin?: string) {
 /** What a tool call asked for, without the values: no URLs' secrets, no typed text, no fill values. */
 export function summarizeArgs(tool: string, args: Record<string, any> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout']) if (args[key] !== undefined) out[key] = args[key];
+  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout', 'dx', 'dy']) if (args[key] !== undefined) out[key] = args[key];
   // Lengths only: a grep pattern or a page script may carry what the agent is looking for.
   if (typeof args.grep === 'string') out.grepLength = args.grep.length;
   if (typeof args.expression === 'string') out.expressionLength = args.expression.length;
   if (typeof args.url === 'string') { try { const u = new URL(args.url); out.url = u.origin + u.pathname; } catch { out.url = String(args.url).slice(0, 120); } }
   // auth_status: how many sites, never which (an address may name a private host or path).
   if (args.sites !== undefined) out.sites = siteList(args.sites)?.length ?? 0;
+  // drag ends: a ref or a viewport point, never page content.
+  if (typeof args.to === 'string') out.to = args.to.slice(0, 20);
+  else if (isPoint(args.to)) out.to = { x: args.to.x, y: args.to.y };
+  if (isPoint(args.from)) out.from = { x: args.from.x, y: args.from.y };
   if (Array.isArray(args.fields)) out.fields = args.fields.length;
   else if (args.fields && typeof args.fields === 'object') out.fields = Object.keys(args.fields).length;
   if ((typeof args.value === 'string' || typeof args.value === 'number') && tool !== 'wait') out.valueLength = String(args.value).length;
@@ -34,9 +38,13 @@ export function summarizeArgs(tool: string, args: Record<string, any> = {}): Rec
   return out;
 }
 
+const isPoint = (value: unknown): value is { x: number; y: number } => Boolean(value) && typeof value === 'object' && typeof (value as { x?: unknown }).x === 'number' && typeof (value as { y?: unknown }).y === 'number';
+
 /** Tab id or a word naming a tab relative to the caller (see PageRef); left out, the caller's current tab. */
 const pageArg = z.union([z.number().int(), z.string().min(1).max(300)]).optional()
   .describe('Tab id. Optional: left out, the tab this session used last (or the only tab it opened). Also "current", "opened" (the tab your last step opened), "active" (the tab shown in the window) or "url:<part of its address>".');
+/** A point in the page's viewport (drag), CSS pixels from its top left corner. */
+const point = z.object({ x: z.number(), y: z.number() });
 /** Field values: text, or a number or boolean taken as its text. */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const isPlainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -193,10 +201,14 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('evaluate', async args => runtime.evaluate(args.page as PageRef | undefined, args.expression, { timeoutMs: args.timeoutMs })));
 
   server.registerTool('act', {
-    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"}, or for one field ref and value (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, ControlOrMeta+A; ControlOrMeta is Command on macOS and Control elsewhere). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
+    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"}, or for one field ref and value (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, ControlOrMeta+A; ControlOrMeta is Command on macOS and Control elsewhere). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. drag presses, moves on a human-like path and lets go: it starts at ref (or at from {x, y}) and ends at to (a ref, or {x, y}) or dx/dy pixels from the start; points are CSS pixels in the viewport (as in a screenshot at scale 1), refs inside frames work, and both ends must be on screen (e.g. a slider: {"kind": "drag", "ref": "e7", "dx": 182}). When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
     inputSchema: {
-      page: pageArg, kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']),
+      page: pageArg, kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type', 'drag']),
       ref: z.string().optional(), value: scalar.optional(),
+      to: z.union([z.string(), point]).optional().describe('drag: where to let go, a ref or {x, y} (viewport CSS pixels).'),
+      from: point.optional().describe('drag without ref: where to press, {x, y} (viewport CSS pixels).'),
+      dx: z.number().optional().describe('drag: let go this many CSS pixels right of the start (negative: left).'),
+      dy: z.number().optional().describe('drag: let go this many CSS pixels below the start (negative: above).'),
       fields: z.union([z.array(z.object({ ref: z.string(), value: scalar })), z.record(z.string(), scalar)]).optional(),
       key: z.string().optional(), direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional()
     }

@@ -32,6 +32,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
     "test:challenge": "tsx tests/challenge_recheck_e2e.ts",
+    "test:drag": "tsx tests/drag_e2e.ts",
     "test:idle": "tsx tests/idle_e2e.ts",
     "test:ocr": "node scripts/run-ocr-tests.mjs",
     "app": "npm run build && node dist/app/launcher.js",

@@ -28,19 +28,30 @@ export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: 
 const meters = new AsyncLocalStorage<InputMeter>();
 const newMeter = (): InputMeter => ({ pointerPaths: 0, clicks: 0, keystrokes: 0, pastes: 0, pacedMs: 0 });
 import { domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from './Cookies.js';
+import { dragTo, release } from './HumanDrag.js';
 import { AuthProbe, type AuthCheckInput, type AuthStatusResult } from './AuthProbe.js';
 
 export interface ActInput {
   /** A tab id or a PageRef word; left out, the caller's current tab (see resolvePage). */
   page?: PageRef;
-  kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type';
+  kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type' | 'drag';
   ref?: string;
   fields?: Array<{ ref: string; value: string }>;
   value?: string;
   key?: string;
   direction?: 'up' | 'down' | 'left' | 'right';
   amount?: number;
+  /** drag: where to let go, a ref or a point in the viewport (CSS pixels from its top left corner). */
+  to?: string | ViewportPoint;
+  /** drag: where to press when no ref is given (viewport CSS pixels). */
+  from?: ViewportPoint;
+  /** drag: let go this many CSS pixels from where it pressed, instead of at `to`. */
+  dx?: number;
+  dy?: number;
 }
+
+/** A point in the page's viewport, in CSS pixels from its top left corner (frames included: one coordinate space). */
+export interface ViewportPoint { x: number; y: number }
 
 /**
  * A browser the runtime attaches to instead of launching (the Electron app). `reconnect` connects again to the same
@@ -1246,7 +1257,7 @@ export class BrowserRuntime {
         const inferred = inferredName(el);
         return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
       };
-      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[contenteditable="true"]';
+      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[role="slider"],[contenteditable="true"],[data-agent-challenge-handle]';
       window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
       const items = [];
       for (const el of Array.from(document.querySelectorAll(selector))) {
@@ -1263,9 +1274,12 @@ export class BrowserRuntime {
         }
         let ref = target.getAttribute('data-agent-ref');
         if (!ref) { ref = 'e' + (++window.__agentRefSeq); target.setAttribute('data-agent-ref', ref); }
-        const role = el.getAttribute('role') || (el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
+        // The grip of a slider challenge Waymark found (often a bare div) is listed too, so an agent can drag it (#18).
+        const grip = el.hasAttribute('data-agent-challenge-handle');
+        const role = el.getAttribute('role') || (grip ? 'slider' : el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
         const [state, stored] = stateOf(el);
-        items.push({ ref, role, ...named(el), state, stored });
+        const label = named(el);
+        items.push({ ref, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored });
       }
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
@@ -1484,6 +1498,8 @@ export class BrowserRuntime {
           const amount = (input.amount ?? 3) * 160;
           const delta = input.direction === 'up' || input.direction === 'left' ? -amount : amount;
           await page.mouse.wheel(input.direction === 'left' || input.direction === 'right' ? delta : 0, input.direction === 'left' || input.direction === 'right' ? 0 : delta);
+        } else if (input.kind === 'drag') {
+          await this.drag(input.page, page, input);
         }
         await page.waitForTimeout(this.config.browser.settleMs);
         const readyState = await page.evaluate('document.readyState').catch(() => null);
@@ -1600,6 +1616,45 @@ export class BrowserRuntime {
     const box = await locator.boundingBox({ timeout: this.timeout() });
     if (!box) throw new Error(`Target ${ref} is not visible; take a snapshot to see what is on screen`);
     return { x: box.x + box.width * (0.3 + Math.random() * 0.4), y: box.y + box.height * (0.3 + Math.random() * 0.4) };
+  }
+
+  /**
+   * Press, move and let go the way a hand does (HumanDrag): the pointer travels to where it presses, holds a moment,
+   * drags on an eased path that slows into the target (a little past it and back), and lets go. It starts at a ref or a
+   * point and ends at a ref, a point or an offset from the start. Refs inside frames work like any other: their boxes
+   * are in the page's viewport coordinates. The start is scrolled into view; both ends must then be on screen, since a
+   * drag cannot scroll while it holds.
+   */
+  private async drag(pageId: number, page: Page, input: ActOn): Promise<void> {
+    const start = input.ref ? await this.pointOf(pageId, input.ref) : input.from!;
+    const end = typeof input.to === 'string' ? await this.dropPoint(pageId, input.to)
+      : input.to ?? { x: start.x + (input.dx ?? 0), y: start.y + (input.dy ?? 0) };
+    const view = await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })') as { width: number; height: number };
+    const outside = (point: ViewportPoint) => point.x < 0 || point.y < 0 || point.x > view.width || point.y > view.height;
+    const where = (point: ViewportPoint) => `(${Math.round(point.x)}, ${Math.round(point.y)})`;
+    if (outside(start)) throw usage(`The drag would start at ${where(start)}, outside the visible ${view.width}x${view.height} viewport. Points are CSS pixels from the viewport's top left corner; take a screenshot or a snapshot to find the element.`, { kind: 'drag', ref: 'e12', dx: 180 });
+    if (outside(end)) throw usage(`The drag would end at ${where(end)}, outside the visible ${view.width}x${view.height} viewport${typeof input.to === 'string' ? ` (${input.to} is off screen)` : ''}. A drag cannot scroll while it holds: scroll so both ends are visible, or drag in shorter steps.`, { kind: 'drag', ref: 'e12', dx: 180 });
+    await this.pointerMove({ page, x: start.x, y: start.y }, 'click');
+    const meter = meters.getStore();
+    if (meter) meter.pointerPaths++;
+    await page.mouse.down();
+    try {
+      await page.waitForTimeout(90 + Math.random() * 140);
+      const at = await dragTo(page, start, end);
+      await release(page);
+      // The pointer actor's next path starts where the drag let go, not where it last moved by itself.
+      this.actor.place?.(page, at);
+    } catch (error) {
+      await page.mouse.up().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Where a drag lets go over a ref: near the middle of its box, without scrolling (that would move the start). */
+  private async dropPoint(pageId: number, ref: string): Promise<ViewportPoint> {
+    const box = await (await this.liveLocator(pageId, ref)).boundingBox({ timeout: this.timeout() });
+    if (!box) throw new Error(`Drop target ${ref} is not visible; take a snapshot to see what is on screen`);
+    return { x: box.x + box.width * (0.4 + Math.random() * 0.2), y: box.y + box.height * (0.4 + Math.random() * 0.2) };
   }
 
   private async kindOf(pageId: number, ref: string): Promise<{ tag: string; type: string; role: string; checked: boolean }> {
@@ -1890,7 +1945,7 @@ export class BrowserRuntime {
   }
 
   private actionCapabilities(input: ActOn): Array<{ id: string; version: string }> {
-    if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select') return [this.actor.manifest];
+    if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select' || input.kind === 'drag') return [this.actor.manifest];
     if (input.kind === 'fill' || input.kind === 'type') return [this.actor.manifest, this.keyboardFor(this.page(input.page)).manifest];
     if (input.kind === 'paste' || input.kind === 'copy') return [this.clipboard.manifest];
     return [];
@@ -1900,6 +1955,7 @@ export class BrowserRuntime {
     if (input.kind === 'fill') return { fields: input.fields?.map(f => ({ ref: f.ref, valueLength: f.value.length })) };
     if (input.kind === 'paste' || input.kind === 'type' || input.kind === 'select') return { ref: input.ref, valueLength: input.value?.length };
     if (input.kind === 'copy') return { ref: input.ref };
+    if (input.kind === 'drag') return { ref: input.ref, from: input.from, to: input.to, dx: input.dx, dy: input.dy };
     return { ref: input.ref, key: input.key, direction: input.direction, amount: input.amount };
   }
 
@@ -2002,7 +2058,7 @@ export function readNote(frames: Array<{ frame: number; url: string; text: strin
   return 'The page\'s document is empty (no text) and has no frames: it may still be loading or be between redirects. wait {"ms": 1000} and read again, or navigate {"action": "reload"}.';
 }
 
-export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): void {
+export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields' | 'to' | 'from' | 'dx' | 'dy'>): void {
   const valid = /^e[0-9]+$/;
   const bad = (ref: string) => {
     const pair = /^(e[0-9]+)=/.exec(ref);
@@ -2015,6 +2071,36 @@ export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): voi
     if (!input.fields?.length) throw usage('fill needs fields: [{"ref": "e12", "value": "..."}] or {"e12": "..."} (CLI: waymark fill PAGE e12=VALUE ...).', { kind: 'fill', fields: { e12: '...' } });
     for (const field of input.fields) if (!valid.test(field.ref)) throw bad(field.ref);
   }
+  if (input.kind === 'drag') {
+    if (typeof input.to === 'string' && !valid.test(input.to)) throw bad(input.to);
+    checkDrag(input);
+  }
+}
+
+const DRAG_EXAMPLE = { kind: 'drag', ref: 'e12', to: 'e15' };
+
+/**
+ * A drag names one start (ref, or a point `from`) and one end (`to`, a ref or a point; or `dx`/`dy`, pixels from the
+ * start). Points are CSS pixels in the page's viewport. Checked before the step waits on pacing, like refs.
+ */
+export function checkDrag(input: Pick<ActInput, 'ref' | 'to' | 'from' | 'dx' | 'dy'>): void {
+  const point = (value: unknown, name: string) => {
+    const p = value as Partial<ViewportPoint> | null;
+    if (!p || typeof p !== 'object' || typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x > 100000 || p.y > 100000) {
+      throw usage(`${name} must be a point {"x": ..., "y": ...} in the page's viewport: CSS pixels from its top left corner, as in a screenshot at scale 1.`, { kind: 'drag', from: { x: 120, y: 340 }, to: { x: 300, y: 340 } });
+    }
+  };
+  if (input.ref !== undefined && input.from !== undefined) throw usage('drag starts at ref or at from, not both.', DRAG_EXAMPLE);
+  if (input.ref === undefined && input.from === undefined) throw usage('drag needs where to press: ref (an element from the snapshot) or from {"x": ..., "y": ...}.', DRAG_EXAMPLE);
+  if (input.from !== undefined) point(input.from, 'from');
+  const offset = input.dx !== undefined || input.dy !== undefined;
+  if (offset && input.to !== undefined) throw usage('drag ends at to, or dx/dy from where it pressed, not both.', DRAG_EXAMPLE);
+  if (!offset && input.to === undefined) throw usage('drag needs where to let go: to (a ref, or {"x": ..., "y": ...}) or dx/dy (CSS pixels from where it pressed).', DRAG_EXAMPLE);
+  for (const [name, value] of [['dx', input.dx], ['dy', input.dy]] as const) {
+    if (value !== undefined && !(typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 10000)) throw usage(`${name} must be a number of CSS pixels between -10000 and 10000.`, { kind: 'drag', ref: 'e12', dx: 180 });
+  }
+  if (offset && !input.dx && !input.dy) throw usage('drag with dx/dy needs a distance: dx and dy are both 0.', { kind: 'drag', ref: 'e12', dx: 180 });
+  if (input.to !== undefined && typeof input.to !== 'string') point(input.to, 'to');
 }
 
 /** Patterns as in browser.ambientMouse.protectedSites: a substring of the URL, or /regex/. */

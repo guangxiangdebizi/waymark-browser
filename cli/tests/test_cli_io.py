@@ -180,6 +180,10 @@ class CliIoTests(unittest.TestCase):
             (["wait", "--ms", "100"], ("wait", {"for": "time", "value": 100, "timeout": 10000})),
             (["back"], ("navigate", {"action": "back"})),
             (["download", "e9", "--json"], ("download", {"action": "fetch", "ref": "e9"})),
+            (["drag", "e7", "--to", "e9"], ("act", {"kind": "drag", "ref": "e7", "to": "e9"})),
+            (["drag", "3", "e7", "--dx", "182"], ("act", {"page": 3, "kind": "drag", "ref": "e7", "dx": 182})),
+            (["drag", "e7", "--dx", "-40.5", "--dy", "12"], ("act", {"kind": "drag", "ref": "e7", "dx": -40.5, "dy": 12})),
+            (["drag", "opened", "e7", "--to", "640, 410"], ("act", {"page": "opened", "kind": "drag", "ref": "e7", "to": {"x": 640, "y": 410}})),
         ]
         for argv, (tool, arguments) in cases:
             with self.subTest(argv=argv):
@@ -187,7 +191,9 @@ class CliIoTests(unittest.TestCase):
                 self.run_cli(*argv)
                 self.assertEqual(Fake.calls[0], (tool, arguments))
         for argv, expected in ((["click", "sideways", "e1"], "is not a PAGE"), (["scroll", "sideways"], "direction must be"),
-                               (["scroll", "3", "sideways"], "direction must be"), (["type", "3"], "needs TEXT")):
+                               (["scroll", "3", "sideways"], "direction must be"), (["type", "3"], "needs TEXT"),
+                               (["drag", "3", "e7"], "needs where to let go"), (["drag", "e7", "--to", "e9", "--dx", "4"], "not both"),
+                               (["drag", "e7", "--to", "handle"], "neither a ref"), (["drag", "3", "grip", "--dx", "4"], "is not a ref")):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
                 self.run_cli(*argv)
             self.assertIn(expected, str(caught.exception))
