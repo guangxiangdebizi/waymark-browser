@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AppConfig } from './types.js';
 import { normalizeLanguage } from './i18n.js';
+import { profileSettings } from './profiles.js';
 
 /** WAYMARK_* is the public prefix; AGENT_BROWSER_* is still honoured for setups created before the rename. */
 export function env(name: string): string | undefined {
@@ -12,7 +13,7 @@ export function loadConfig(): AppConfig {
   const path = env('CONFIG') ?? './config/development.json';
   const config = JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, '')) as AppConfig;
   if (existsSync(resolve(config.settingsFile))) {
-    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home'] };
+    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
@@ -45,6 +46,10 @@ export function loadConfig(): AppConfig {
       config.auth = auth;
     }
     if (Array.isArray(local.home?.quickLinks)) config.home = { ...config.home, quickLinks: local.home.quickLinks };
+    // Profiles and proxy routing are the owner's (docs/profiles.md, docs/proxy.md): a profile declared here is added to
+    // (or replaces one of the same name in) the config's; proxy settings given here replace the config's key by key.
+    if (local.profiles !== undefined) config.profiles = { ...config.profiles, ...(local.profiles as AppConfig['profiles']) };
+    if (local.proxy && typeof local.proxy === 'object') config.proxy = { ...config.proxy, ...(local.proxy as AppConfig['proxy']) };
   }
   if (env('PORT')) config.server.port = Number(env('PORT'));
   if (env('EXECUTABLE')) config.browser.executablePath = env('EXECUTABLE')!;
@@ -56,6 +61,8 @@ export function loadConfig(): AppConfig {
   config.capabilities.pacing ??= 'action.pacing.human';
   config.capabilities.idle ??= 'idle.adaptive';
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
+  // A mistake in profiles or proxy stops Waymark here, naming the setting, instead of sending traffic the wrong way.
+  profileSettings(config);
   return config;
 }
 

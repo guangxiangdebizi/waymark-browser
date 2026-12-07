@@ -18,6 +18,7 @@
     ['重新加载 (Ctrl+R)', 'Reload (Ctrl+R)', '再読み込み (Ctrl+R)', '새로고침 (Ctrl+R)', 'Recargar (Ctrl+R)', 'Actualiser (Ctrl+R)', 'Neu laden (Strg+R)', 'Recarregar (Ctrl+R)'],
     ['此标签页由 AI 打开', 'This tab was opened by AI', 'AI が開いたタブ', 'AI가 연 탭', 'Pestaña abierta por IA', 'Onglet ouvert par l’IA', 'Von KI geöffneter Tab', 'Aba aberta pela IA'],
     ['AI 标签页', 'AI tab', 'AI タブ', 'AI 탭', 'Pestaña IA', 'Onglet IA', 'KI-Tab', 'Aba IA'],
+    ['配置“{0}”中的标签页：独立的 Cookie、存储和代理', 'Tab of profile “{0}”: its own cookies, storage and proxy', 'プロファイル「{0}」のタブ：Cookie、ストレージ、プロキシは独立', '프로필 “{0}”의 탭: 쿠키, 저장소, 프록시가 따로', 'Pestaña del perfil «{0}»: cookies, almacenamiento y proxy propios', 'Onglet du profil « {0} » : cookies, stockage et proxy à part', 'Tab des Profils „{0}“: eigene Cookies, Speicher und Proxy', 'Aba do perfil “{0}”: cookies, armazenamento e proxy próprios'],
     ['点击恢复 100%', 'Reset zoom to 100%', '表示倍率を 100% に戻す', '확대/축소를 100%로 재설정', 'Restablecer zoom al 100%', 'Rétablir le zoom à 100 %', 'Zoom auf 100 % zurücksetzen', 'Redefinir zoom para 100%'],
     ['AI 自动化状态，点击打开面板', 'AI status; click to open the panel', 'AI の状態。クリックでパネルを開く', 'AI 상태. 클릭하여 패널 열기', 'Estado de IA; abrir panel', 'État de l’IA ; ouvrir le panneau', 'KI-Status; Panel öffnen', 'Estado da IA; abrir painel'],
     ['AI 面板 (Ctrl+Shift+B)', 'AI panel (Ctrl+Shift+B)', 'AI パネル (Ctrl+Shift+B)', 'AI 패널 (Ctrl+Shift+B)', 'Panel IA (Ctrl+Shift+B)', 'Panneau IA (Ctrl+Shift+B)', 'KI-Panel (Strg+Umschalt+B)', 'Painel IA (Ctrl+Shift+B)'],

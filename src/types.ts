@@ -59,6 +59,10 @@ export interface AppConfig {
   insights?: Partial<import('./insights/Insights.js').EstimateAssumptions>;
   /** Start-page shortcuts; override per machine in the local settings file. */
   home?: { quickLinks?: Array<{ name: string; url: string; color?: string; icon?: string }> };
+  /** Named profiles besides `default`, each with storage of its own (docs/profiles.md). */
+  profiles?: Record<string, import('./profiles.js').ProfileOptions>;
+  /** Which addresses go through which proxy (docs/proxy.md); left out, the system proxy as before. */
+  proxy?: import('./profiles.js').ProxyOptions;
   challenge: {
     pythonCommand: string;
     pythonFallback: string;
@@ -81,7 +85,8 @@ export interface AppConfig {
   };
 }
 
-export interface PageSummary { id: number; url: string; title: string; active: boolean; openedBy?: { agent: string; session?: string; window?: string } }
+/** profile: the tab's profile when it is not default (docs/profiles.md). */
+export interface PageSummary { id: number; url: string; title: string; active: boolean; profile?: string; openedBy?: { agent: string; session?: string; window?: string } }
 /**
  * nameInferred: the element has no accessible name; `name` is a hint Waymark found (icon class, tooltip, link address, image file), shown in parentheses.
  * frame: the element is inside that frame of the page (the snapshot's "Frame N: address" line).

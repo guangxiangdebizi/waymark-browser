@@ -102,6 +102,12 @@ class FakeWaymark(BaseHTTPRequestHandler):
             if args.get("inline"):
                 shot["base64"] = base64.b64encode(b"\x89PNG-bytes").decode()
             result = envelope(shot)
+        elif body["params"]["name"] == "cookies":
+            result = envelope({"count": 0, "cookies": [], "profile": body["params"]["arguments"].get("profile")})
+        elif body["params"]["name"] == "profiles":
+            result = envelope({"profiles": [
+                {"name": "default", "label": "default", "dir": "/app/data/electron-profile", "proxy": "system", "tabs": 1},
+                {"name": "xhs-a", "label": "XHS A", "color": "#e8590c", "dir": "/app/data/electron-profile/profiles/xhs-a", "proxy": "http://user:***@10.0.0.2:3128", "tabs": 2}]})
         elif body["params"]["name"] == "download":
             result = envelope(fake_download(body["params"]["arguments"]))
         elif body["params"]["name"] == "read":
@@ -265,6 +271,24 @@ class CliIssue6Tests(unittest.TestCase):
         self.assertIn("Mine  [opened by codex] (yours)", out)
         self.assertNotIn("Theirs  [opened by claude-code] (yours)", out)
         self.assertEqual(cli.show_tabs([], who, mine_only=True), "No tabs you opened.")
+
+    def test_profile_options_reach_the_tools_and_profiles_are_listed(self):
+        FakeWaymark.arguments.clear()
+        self.run_cli("--json", "open", "https://x.test/", "--profile", "xhs-a")
+        self.run_cli("--json", "goto", "https://x.test/2", "--profile", "xhs-a")
+        self.run_cli("tabs", "--profile", "xhs-a")
+        self.run_cli("--json", "cookies", "export", "--profile", "xhs-a")
+        self.run_cli("--json", "auth", "x.test", "--profile", "xhs-a")
+        self.assertEqual(FakeWaymark.arguments, [
+            {"action": "new", "url": "https://x.test/", "profile": "xhs-a"}, {"action": "url", "url": "https://x.test/2", "profile": "xhs-a"},
+            {"action": "list", "profile": "xhs-a"}, {"action": "export", "profile": "xhs-a"}, {"sites": ["x.test"], "profile": "xhs-a"}])
+        code, out = self.run_cli("profiles")
+        self.assertEqual(code, 0)
+        self.assertIn("xhs-a    2 tabs (XHS A)", out)
+        self.assertIn("network: http://user:***@10.0.0.2:3128", out)
+        self.assertIn("waymark open URL --profile NAME", out)
+        self.assertIn("[profile xhs-a]", cli.show_tabs([{"id": 2, "title": "A", "url": "u", "profile": "xhs-a"}]))
+        self.assertTrue(cli.show_auth({"profile": "xhs-a", "profiles": ["default", "xhs-a"], "sites": []}).startswith("Profile xhs-a (others: default; --profile NAME)"))
 
     def test_read_offset_and_grep_reach_the_tool_and_say_how_to_continue(self):
         FakeWaymark.arguments.clear()

@@ -48,6 +48,11 @@ html.mac .strip { padding-left: 76px; } /* the traffic lights sit at x 14-68 (ma
 .tab .x svg { width: 12px; height: 12px; stroke-width: 1.8; }
 .tab.dragging { opacity: .5; }
 .tab.narrow .title, .tab.narrow .badge { display: none; }
+/* Tabs of a named profile (docs/profiles.md): a stripe in the profile's colour and its label, so two accounts of one
+   site are told apart at a glance. Default tabs look as before. */
+.tab.in-profile { box-shadow: inset 0 2px 0 var(--profile); }
+.tab .profile { flex: none; max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 600; letter-spacing: .2px; padding: 0 5px; border-radius: 5px; line-height: 16px; color: #fff; background: var(--profile); }
+.tab.narrow .profile { display: none; }
 .new-tab { -webkit-app-region: no-drag; margin: 0 0 4px 6px; }
 .strip-fill { flex: 1; min-width: 150px; height: 40px; }
 

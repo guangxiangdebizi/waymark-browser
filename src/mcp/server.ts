@@ -19,7 +19,7 @@ function result(value: unknown, origin?: string) {
 /** What a tool call asked for, without the values: no URLs' secrets, no typed text, no fill values. */
 export function summarizeArgs(tool: string, args: Record<string, any> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout']) if (args[key] !== undefined) out[key] = args[key];
+  for (const key of ['action', 'page', 'profile', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout']) if (args[key] !== undefined) out[key] = args[key];
   // Lengths only: a grep pattern or a page script may carry what the agent is looking for.
   if (typeof args.grep === 'string') out.grepLength = args.grep.length;
   if (typeof args.expression === 'string') out.expressionLength = args.expression.length;
@@ -35,6 +35,8 @@ export function summarizeArgs(tool: string, args: Record<string, any> = {}): Rec
 }
 
 /** Tab id or a word naming a tab relative to the caller (see PageRef); left out, the caller's current tab. */
+/** A profile name from the owner's settings (docs/profiles.md); left out, default. */
+const profileArg = z.string().min(1).max(32).optional();
 const pageArg = z.union([z.number().int(), z.string().min(1).max(300)]).optional()
   .describe('Tab id. Optional: left out, the tab this session used last (or the only tab it opened). Also "current", "opened" (the tab your last step opened), "active" (the tab shown in the window) or "url:<part of its address>".');
 /** Field values: text, or a number or boolean taken as its text. */
@@ -143,21 +145,21 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('screenshot', async args => runtime.screenshot(args.page as PageRef | undefined, args)));
 
   server.registerTool('tabs', {
-    description: 'List, open, activate, or close browser tabs. action defaults to list ("open" and "activate" also work). A tab opened with new becomes this session\'s current tab. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened.',
-    inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional() }
+    description: 'List, open, activate, or close browser tabs. action defaults to list ("open" and "activate" also work). A tab opened with new becomes this session\'s current tab. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened. profile (see the profiles tool): new opens the tab in that profile, with its own cookies, storage and proxy, for good; list keeps only that profile\'s tabs. Tabs of a profile other than default list it as profile.',
+    inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg }
   }, wrap('tabs', async (args, actor) => {
     const action = normalizeTabsAction(args.action, args.url);
-    const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url);
+    const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url, { profile: args.profile });
     if (action !== 'list' || !args.mine) return result;
     return openedByCaller(result as Array<{ openedBy?: { agent: string; session?: string } }>, actor);
   }));
 
   server.registerTool('navigate', {
-    description: 'Open an address in a tab ({url}), or go back, forward or reload ({action}). page is optional: left out, the tab this session used last; with url and no tab of its own yet, a new tab is opened for it (newTab:true always opens one). The result says which tab (page, and pageFrom when it was not given).',
-    inputSchema: { url: z.string().optional(), action: z.enum(['url', 'back', 'forward', 'reload', 'goto']).optional(), page: pageArg, newTab: z.boolean().optional() }
+    description: 'Open an address in a tab ({url}), or go back, forward or reload ({action}). page is optional: left out, the tab this session used last; with url and no tab of its own yet, a new tab is opened for it (newTab:true always opens one). profile: the address is opened as that profile (see the profiles tool): in this session\'s current tab when it is in that profile, else in a new tab of it; a tab given by page must be in it. The result says which tab (page, and pageFrom when it was not given).',
+    inputSchema: { url: z.string().optional(), action: z.enum(['url', 'back', 'forward', 'reload', 'goto']).optional(), page: pageArg, newTab: z.boolean().optional(), profile: profileArg }
   }, wrap('navigate', async args => {
     const { action, url, newTab } = normalizeNavigate(args);
-    return runtime.navigateAction(args.page as PageRef | undefined, action, url, { newTab });
+    return runtime.navigateAction(args.page as PageRef | undefined, action, url, { newTab, profile: args.profile });
   }));
 
   server.registerTool('snapshot', {
@@ -211,21 +213,26 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('wait', async args => runtime.wait(args.page as PageRef | undefined, normalizeWait(args))));
 
   server.registerTool('cookies', {
-    description: 'Export or import browser cookies so logins carry over between browsers. export returns cookies (optionally only for domains). import takes cookies (CDP, Playwright or Electron cookie objects) or fromCdp, the DevTools endpoint of another Chromium-based browser (e.g. http://127.0.0.1:9222), and copies its cookies in, optionally only for domains. Session cookies are kept across Waymark restarts.',
+    description: 'Export or import browser cookies so logins carry over between browsers. export returns cookies (optionally only for domains). import takes cookies (CDP, Playwright or Electron cookie objects) or fromCdp, the DevTools endpoint of another Chromium-based browser (e.g. http://127.0.0.1:9222), and copies its cookies in, optionally only for domains. Session cookies are kept across Waymark restarts. profile: the cookies of that profile (default when left out).',
     inputSchema: {
       action: z.enum(['export', 'import']), domains: z.array(z.string()).optional(),
       cookies: z.array(z.object({ name: z.string(), value: z.string(), domain: z.string() }).passthrough()).optional(),
-      fromCdp: z.string().url().optional()
+      fromCdp: z.string().url().optional(), profile: profileArg
     }
-  }, wrap('cookies', async args => runtime.cookies(args.action, { domains: args.domains, cookies: args.cookies, fromCdp: args.fromCdp })));
+  }, wrap('cookies', async args => runtime.cookies(args.action, { domains: args.domains, cookies: args.cookies, fromCdp: args.fromCdp, profile: args.profile })));
 
   server.registerTool('auth_status', {
-    description: 'Is this browser signed in to these sites? Each site is judged by the site itself, in one call: with a recipe (built in: github.com, google.com, x.com, claude.ai; more in the owner\'s auth.recipes) one GET with the site\'s cookies, outside every tab and without running page scripts (method "probe:recipe"); another site given as an address is fetched with and without cookies and compared ("probe:compare"); mode "cookies" only reads cookie metadata and sends nothing. sites: hosts or addresses; left out, the recipe sites that have cookies plus the owner\'s auth.sites. Each site: state (logged_in, logged_out, unknown, skipped), confidence, method, evidence, and when signed in session (cookie expiry; the server may end a session sooner). Answers are reused for 60 s (refresh:true asks again). account:true adds the account name where the recipe can read it. Cookie values are never returned. The first call after Waymark starts also has cookieRestore: whether session cookies came back after the restart.',
+    description: 'Is this browser signed in to these sites? Each site is judged by the site itself, in one call: with a recipe (built in: github.com, google.com, x.com, claude.ai; more in the owner\'s auth.recipes) one GET with the site\'s cookies, outside every tab and without running page scripts (method "probe:recipe"); another site given as an address is fetched with and without cookies and compared ("probe:compare"); mode "cookies" only reads cookie metadata and sends nothing. sites: hosts or addresses; left out, the recipe sites that have cookies plus the owner\'s auth.sites. Each site: state (logged_in, logged_out, unknown, skipped), confidence, method, evidence, and when signed in session (cookie expiry; the server may end a session sooner). Answers are reused for 60 s (refresh:true asks again). account:true adds the account name where the recipe can read it. Cookie values are never returned. The first call after Waymark starts also has cookieRestore: whether session cookies came back after the restart. profile: check that profile\'s sign-ins (default when left out); with profiles configured the result names its profile and lists the others.',
     inputSchema: {
       sites: z.union([z.array(z.string().min(1).max(2000)), z.string().max(4000)]).optional(), mode: z.enum(['probe', 'cookies']).optional(),
-      refresh: z.boolean().optional(), account: z.boolean().optional()
+      refresh: z.boolean().optional(), account: z.boolean().optional(), profile: profileArg
     }
-  }, wrap('auth_status', async args => runtime.authStatus({ sites: siteList(args.sites), mode: args.mode, refresh: args.refresh, account: args.account })));
+  }, wrap('auth_status', async args => runtime.authStatus({ sites: siteList(args.sites), mode: args.mode, refresh: args.refresh, account: args.account, profile: args.profile })));
+
+  server.registerTool('profiles', {
+    description: 'List the browser profiles: default, plus those the owner declared. Each profile has its own cookies, storage and cache, so one site can be signed in with a different account in each, side by side; open a tab in one with tabs {"action": "new", "profile": NAME} or navigate {"url", "profile"}. Each entry: name, label, the folder its data is in, how it reaches the network (proxy, never a password) and how many tabs it has open. Profiles separate storage and network exit, not the device fingerprint.',
+    inputSchema: {}
+  }, wrap('profiles', async () => ({ profiles: await runtime.profiles() })));
 
   server.registerTool('capabilities', {
     description: 'List registered local model and action providers with version and data-egress metadata.',

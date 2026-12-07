@@ -50,6 +50,7 @@
     "test:tab-close": "tsx tests/tab_close_e2e.ts",
     "test:controls": "tsx tests/declared_controls_e2e.ts",
     "test:demo": "tsx tests/demo_e2e.ts",
+    "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_chrome_e2e.ts",
     "bench:memory": "node benchmarks/memory/bench.mjs"
   },
   "engines": {
