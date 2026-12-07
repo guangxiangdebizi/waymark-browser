@@ -19,8 +19,9 @@ Waymark Browser 记录的所有内容都以文件形式存在你自己的机器�
 | 页面快照 | `data/electron-audit/snapshots/<id>.json` | 页面地址、标题，以及每个可见可交互元素一行：角色、名称（标签文字）和状态。文本框只记 `empty` 或 `filled`，不记内容；下拉框记已选项和选项文字；复选框记勾选与否。文件里的 `hash` 是其 `text` 的 SHA-256，账本里的步骤按 id 和 hash 指向它。 | 随引用它的账本行一起删除（`waymark prune`、`audit.retentionDays`）。 |
 | 截图 | `data/electron-audit/screens/<事件 id>.jpg` 或 `.png` | Agent 主动要的截图（`screenshot` 工具、`waymark screenshot`）。桌面应用不会每步自动截图（`APP/config/electron.json` 里 `audit.captureScreenshots` 为 `false`）。 | 启动时删除超过 `audit.screenshotRetentionDays`（默认 14 天）的截图；`waymark prune` 也会删。 |
 | 浏览器配置目录 | `data/electron-profile/` | Waymark 窗口的 Chromium 配置：cookie、local storage、IndexedDB、缓存、权限、你和 Agent 打开过的标签页历史。登录状态就存在这里。 | 一直保留，直到你删除。 |
+| 各 profile 的数据 | `data/electron-profile/profiles/<名字>/`（或这个 profile 的 `userDataDir`） | 设置文件 `profiles` 里声明的每个 profile 各有一份，内容和上面的浏览器配置目录相同（[profiles](profiles.zh-CN.md)），也有自己的 `waymark-session-cookies.json`。这个 profile 第一次开标签时创建。 | 一直保留，直到你删除；从设置里删掉 profile 不会删它的文件夹。 |
 | 会话 cookie 副本 | `data/electron-profile/waymark-session-cookies.json` | 浏览器会话 cookie（没有过期时间、Chromium 退出时会丢掉的那类）的副本，含名称和值，用来让登录在重启后还在。cookie 变化时和退出时写入。 | 启动时只恢复 30 天以内的副本。在 `APP/config/electron.json` 的 `browser` 下设 `"persistSessionCookies": false` 可关闭。 |
-| 设置 | `data/electron-settings.json` | 界面语言、各能力插槽当前用的实现、鼠标游走开关，以及你自己加的内容（下载限制、登录检测配方、首页快捷链接）。 | 直到你修改或删除。 |
+| 设置 | `data/electron-settings.json` | 界面语言、各能力插槽当前用的实现、鼠标游走开关，以及你自己加的内容（下载限制、登录检测配方、首页快捷链接、profile、代理规则）。写在这里的代理密码是明文；Waymark 不会把它写进账本、日志或返回结果。 | 直到你修改或删除。 |
 | 下载文件 | `data/downloads/<id>/` | Agent 用 `download` 工具下载的文件（`file/<名称>`）、记录文件 `download.json`（地址、大小、SHA-256、扫描结果），以及配置了扫描器时被标记文件的 `quarantine/`。Waymark 从不打开下载的文件。 | 直到你删除（`waymark downloads delete ID`）。设置文件里的 `downloads.directory` 可改目录。 |
 | 应用日志 | `~/.waymark/logs/app.log` | `waymark start` 启动的应用的控制台输出：启动信息、警告和错误。 | 每次启动追加，不轮转。 |
 | 进程文件 | `~/.waymark/app.json` | `waymark start` 启动的进程号、应用目录和地址，供 `waymark stop` 使用。 | `waymark stop` 时删除。 |
@@ -43,6 +44,7 @@ Waymark Browser 记录的所有内容都以文件形式存在你自己的机器�
 | 全部溯源记录 | 删除 `data/electron-audit/`，下次启动会新建空的。 |
 | 登录状态和浏览数据 | 删除 `data/electron-profile/`（含 `waymark-session-cookies.json`）。 |
 | 只删会话 cookie 副本 | 删除 `data/electron-profile/waymark-session-cookies.json`。 |
+| 某个 profile 的登录和数据 | 在 Waymark 停止时删除 `data/electron-profile/profiles/<名字>/`（或它的 `userDataDir`）。 |
 | 下载文件 | `waymark downloads delete ID`，或删除 `data/downloads/`。 |
 | 设置 | 删除 `data/electron-settings.json`，下次启动恢复默认。 |
 | Waymark 存的全部内容 | 删除 `~/.waymark` 和 `APP`（没用 `setup --dir` 另选目录时 `APP` 就在 `~/.waymark` 里），再 `pip uninstall waymark-browser`（或 `pipx uninstall waymark-browser`）。 |
