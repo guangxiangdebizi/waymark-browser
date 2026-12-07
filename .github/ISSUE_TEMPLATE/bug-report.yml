@@ -34,7 +34,7 @@ body:
     id: version
     attributes:
       label: Waymark 版本 / Version
-      placeholder: waymark-browser 0.7.6
+      placeholder: waymark-browser 0.8.0
     validations:
       required: true
   - type: dropdown

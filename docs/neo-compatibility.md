@@ -9,7 +9,7 @@
 | `navigate` | 基础兼容 | url/back/forward/reload |
 | `snapshot` | 部分兼容 | DOM 交互快照；完整 AX/iframe 未实现 |
 | `read` | 部分兼容 | 可见文本；markdown 语义未实现 |
-| `act` | 部分兼容 | click/fill/copy/paste/press/scroll/hover |
+| `act` | 部分兼容 | click/fill/copy/paste/press/scroll/hover/drag |
 | `wait` | 基础兼容 | text/selector/time，最长 30 秒 |
 | `capabilities` | 新增 | 模型/动作提供器与版本元数据 |
 | `challenge` | 新增 | OCR -> AI -> 人工异步恢复 |

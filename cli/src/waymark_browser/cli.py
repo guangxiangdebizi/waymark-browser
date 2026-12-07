@@ -192,7 +192,7 @@ def is_page(value: Any) -> bool:
 
 
 # The positionals after PAGE, per command. `waymark click e12` puts e12 in PAGE first; it is moved along here.
-AFTER_PAGE = {"click": ["ref"], "hover": ["ref"], "goto": ["target"], "select": ["ref", "option"], "type": ["text"],
+AFTER_PAGE = {"click": ["ref"], "hover": ["ref"], "drag": ["ref"], "goto": ["target"], "select": ["ref", "option"], "type": ["text"],
               "paste": ["ref", "text"], "press": ["key"], "scroll": ["direction"], "eval": ["expression"],
               "download": ["target"], "fill": ["pairs"]}
 
@@ -577,6 +577,37 @@ def check_ref(ref: str) -> str:
     return ref
 
 
+POINT = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*$")
+
+
+def number(value: float) -> Any:
+    """Whole numbers go out as integers (182, not 182.0)."""
+    return int(value) if float(value).is_integer() else value
+
+
+def drag_arguments(args: argparse.Namespace) -> dict:
+    """act arguments for `waymark drag`: where it ends is --to (a ref, or X,Y in viewport CSS pixels) or --dx/--dy."""
+    example = "waymark drag 3 e7 --to e9, or waymark drag 3 e7 --dx 180"
+    offset = args.dx is not None or args.dy is not None
+    if offset and args.to is not None:
+        raise SystemExit(f"drag: give --to or --dx/--dy, not both ({example})")
+    if not offset and args.to is None:
+        raise SystemExit(f"drag needs where to let go: --to REF, --to X,Y or --dx/--dy pixels ({example})")
+    arguments: dict = {"kind": "drag", "ref": args.ref}
+    if args.to is not None:
+        point = POINT.match(args.to)
+        if REF.match(args.to):
+            arguments["to"] = args.to
+        elif point:
+            arguments["to"] = {"x": number(float(point.group(1))), "y": number(float(point.group(2)))}
+        else:
+            raise SystemExit(f"drag: --to {args.to!r} is neither a ref like e12 nor a point X,Y ({example})")
+    for key in ("dx", "dy"):
+        if getattr(args, key) is not None:
+            arguments[key] = number(getattr(args, key))
+    return arguments
+
+
 def examples(*lines: str) -> str:
     return "examples:\n" + "\n".join(f"  {line}" for line in lines)
 
@@ -678,6 +709,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hover", help="hover an element ref")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
+    p = sub.add_parser("drag", help="drag an element ref to another ref, to a point, or by --dx/--dy pixels (sliders, puzzle pieces)", epilog=examples(
+        "waymark drag 3 e7 --to e9          # press on e7, let go over e9",
+        "waymark drag 3 e7 --dx 182         # a slider: 182 px to the right",
+        "waymark drag e7 --to 640,410       # a point in the viewport (CSS pixels, as in a screenshot at scale 1)",
+        "Both ends must be on screen; the path is human-like (eased, a little past the target and back)."))
+    p.add_argument("page", nargs="?", type=page_arg)
+    p.add_argument("ref")
+    p.add_argument("--to", metavar="REF|X,Y", help="where to let go: a ref, or X,Y in viewport CSS pixels")
+    p.add_argument("--dx", type=float, help="let go this many pixels right of the press (negative: left)")
+    p.add_argument("--dy", type=float, help="let go this many pixels below the press (negative: above)")
     p = sub.add_parser("fill", help="fill inputs: REF=VALUE ... (or REF VALUE ...)", epilog=examples(
         "waymark fill 3 e4=Tom e5=tom@example.com",
         "waymark fill 3 e4 Tom e5 tom@example.com      # the older pair form still works",
@@ -859,8 +900,9 @@ def run(args: argparse.Namespace) -> int:
         if args.direction not in ("up", "down", "left", "right"):
             raise SystemExit(f"scroll: direction must be up, down, left or right, not {args.direction!r}")
     fields = parse_fields(args.pairs) if command == "fill" else None
-    if command in ("click", "hover", "select", "paste") or (command == "type" and args.ref):
+    if command in ("click", "hover", "select", "paste", "drag") or (command == "type" and args.ref):
         check_ref(args.ref)
+    drag = drag_arguments(args) if command == "drag" else None
     if command == "tabs" and args.action != "list" and args.page is None:
         raise SystemExit(f"tabs {args.action} needs a PAGE, e.g. waymark tabs {args.action} 5")
     script = read_script(args) if command == "eval" else None
@@ -930,6 +972,8 @@ def run(args: argparse.Namespace) -> int:
         emit(page if as_json else show_read(page, args), as_json)
     elif command in ("click", "hover"):
         emit(client.call("act", with_page(args, {"kind": command, "ref": args.ref})), True)
+    elif command == "drag":
+        emit(client.call("act", with_page(args, drag)), True)
     elif command == "fill":
         emit(client.call("act", with_page(args, {"kind": "fill", "fields": fields})), True)
     elif command == "select":

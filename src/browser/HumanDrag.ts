@@ -4,15 +4,18 @@ const pause = (page: Page, min: number, max: number) => page.waitForTimeout(min 
 
 /**
  * Drag with the button already held, the way a hand does it: a quick start that slows into the target, a few pixels
- * past it and back, a slight vertical wobble, a short hold before letting go. Ends with the button still down so the
- * caller can check the result first; `release` lets go.
+ * past it and back, a slight wobble across the path, a short hold before letting go. Ends with the button still down so
+ * the caller can check the result first; `release` lets go. Any direction: a horizontal slider moves exactly as before
+ * (overshoot along x, wobble in y); a vertical or diagonal drag overshoots along its own path.
  */
 export async function dragTo(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<{ x: number; y: number }> {
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
   const duration = Math.min(1600, 420 + distance * 2.4 + Math.random() * 260);
   const overshoot = distance > 40 ? 2 + Math.random() * 6 : 0;
-  const direction = Math.sign(to.x - from.x) || 1;
-  const peak = { x: to.x + direction * overshoot, y: to.y };
+  // Unit vector of the drag (rightwards for a zero-length one) and the direction across it.
+  const along = distance ? { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance } : { x: 1, y: 0 };
+  const across = { x: -along.y, y: along.x };
+  const peak = { x: to.x + along.x * overshoot, y: to.y + along.y * overshoot };
   const steps = Math.max(12, Math.round(duration / 16));
   let wobble = 0;
   let at = from;
@@ -20,7 +23,8 @@ export async function dragTo(page: Page, from: { x: number; y: number }, to: { x
     const t = i / steps;
     const eased = 1 - Math.pow(1 - t, 3);
     wobble = Math.max(-2.5, Math.min(2.5, wobble + (Math.random() - 0.5) * 0.9));
-    at = { x: from.x + (peak.x - from.x) * eased, y: from.y + (peak.y - from.y) * eased + wobble * Math.sin(Math.PI * t) };
+    const off = wobble * Math.sin(Math.PI * t);
+    at = { x: from.x + (peak.x - from.x) * eased + across.x * off, y: from.y + (peak.y - from.y) * eased + across.y * off };
     await page.mouse.move(at.x, at.y);
     await page.waitForTimeout(duration / steps * (0.6 + Math.random() * 0.8));
   }
@@ -28,7 +32,7 @@ export async function dragTo(page: Page, from: { x: number; y: number }, to: { x
     await pause(page, 60, 160);
     const back = Math.max(3, Math.round(overshoot * 1.5));
     for (let i = 1; i <= back; i++) {
-      at = { x: peak.x + (to.x - peak.x) * (i / back), y: to.y };
+      at = { x: peak.x + (to.x - peak.x) * (i / back), y: peak.y + (to.y - peak.y) * (i / back) };
       await page.mouse.move(at.x, at.y);
       await page.waitForTimeout(18 + Math.random() * 22);
     }

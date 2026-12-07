@@ -50,6 +50,7 @@ test('a job summary says what to do next', () => {
   assert.match(summary.next, /ai_failed/);
   assert.match(summary.next, /"action": "human_start", "id": "j1"/);
   assert.match(summary.next, /person complete it in the Waymark window, then verify the business result/);
+  assert.match(summary.next, /"kind": "drag"/, 'sliders and puzzle pieces are dragged with act (#18)');
   assert.match(challengeSummary({ ...job, status: 'human_required' }).next, /person/);
   assert.match(challengeSummary({ ...job, status: 'ocr_running' }).next, /wait/);
   assert.match(challengeSummary({ ...job, status: 'resolved_unverified' }).next, /check that the page/);
@@ -183,14 +184,15 @@ test('a challenge inside a frame of an emptied document keeps the job open', asy
   const { broker, state, page, frame } = harness({ url: 'https://search.example/', facts: facts({ title: '安全验证', length: 60, textSignal: true }) });
   const job = await broker.onSettled(1);
   // The document empties into a frame of another origin, which is read in its own context.
-  const inner = { url: () => 'https://verify.vendor.example/frame', isDetached: () => false, evaluate: async () => facts({ title: '验证', length: 40, textSignal: true }) };
+  // The frame answers the cheap look with its facts; it has no widget Waymark works locally (the widget script finds none).
+  const inner = { url: () => 'https://verify.vendor.example/frame', isDetached: () => false, evaluate: async (script: string) => script.includes('knownFrame') ? facts({ title: '验证', length: 40, textSignal: true }) : null };
   page.frames = () => [frame, inner];
   state.facts = facts({ title: '', length: 0, frames: 1 });
   const summary = await broker.recheck(1);
   assert.equal(summary?.id, job!.id);
   assert.equal(job!.status, 'ai_recovery_required');
   // Solved inside the frame: the frame now shows results, and the job closes.
-  inner.evaluate = async () => facts({ title: 'Results', length: 3000 });
+  inner.evaluate = async (script: string) => script.includes('knownFrame') ? facts({ title: 'Results', length: 3000 }) : null;
   state.facts = facts({ title: '', length: 70, frames: 1 });
   assert.equal((await broker.recheck(1))?.status, 'resolved_unverified');
   assert.equal(job!.status, 'resolved_unverified');
