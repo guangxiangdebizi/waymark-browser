@@ -19,13 +19,17 @@ function result(value: unknown, origin?: string) {
 /** What a tool call asked for, without the values: no URLs' secrets, no typed text, no fill values. */
 export function summarizeArgs(tool: string, args: Record<string, any> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of ['action', 'page', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout']) if (args[key] !== undefined) out[key] = args[key];
+  for (const key of ['action', 'page', 'profile', 'kind', 'ref', 'key', 'direction', 'format', 'limit', 'offset', 'length', 'maxWidth', 'maxBytes', 'mine', 'for', 'fullPage', 'id', 'ms', 'newTab', 'mode', 'depth', 'timeout', 'dx', 'dy']) if (args[key] !== undefined) out[key] = args[key];
   // Lengths only: a grep pattern or a page script may carry what the agent is looking for.
   if (typeof args.grep === 'string') out.grepLength = args.grep.length;
   if (typeof args.expression === 'string') out.expressionLength = args.expression.length;
   if (typeof args.url === 'string') { try { const u = new URL(args.url); out.url = u.origin + u.pathname; } catch { out.url = String(args.url).slice(0, 120); } }
   // auth_status: how many sites, never which (an address may name a private host or path).
   if (args.sites !== undefined) out.sites = siteList(args.sites)?.length ?? 0;
+  // drag ends: a ref or a viewport point, never page content.
+  if (typeof args.to === 'string') out.to = args.to.slice(0, 20);
+  else if (isPoint(args.to)) out.to = { x: args.to.x, y: args.to.y };
+  if (isPoint(args.from)) out.from = { x: args.from.x, y: args.from.y };
   if (Array.isArray(args.fields)) out.fields = args.fields.length;
   else if (args.fields && typeof args.fields === 'object') out.fields = Object.keys(args.fields).length;
   if ((typeof args.value === 'string' || typeof args.value === 'number') && tool !== 'wait') out.valueLength = String(args.value).length;
@@ -34,9 +38,15 @@ export function summarizeArgs(tool: string, args: Record<string, any> = {}): Rec
   return out;
 }
 
+const isPoint = (value: unknown): value is { x: number; y: number } => Boolean(value) && typeof value === 'object' && typeof (value as { x?: unknown }).x === 'number' && typeof (value as { y?: unknown }).y === 'number';
+
 /** Tab id or a word naming a tab relative to the caller (see PageRef); left out, the caller's current tab. */
+/** A profile name from the owner's settings (docs/profiles.md); left out, default. */
+const profileArg = z.string().min(1).max(32).optional();
 const pageArg = z.union([z.number().int(), z.string().min(1).max(300)]).optional()
   .describe('Tab id. Optional: left out, the tab this session used last (or the only tab it opened). Also "current", "opened" (the tab your last step opened), "active" (the tab shown in the window) or "url:<part of its address>".');
+/** A point in the page's viewport (drag), CSS pixels from its top left corner. */
+const point = z.object({ x: z.number(), y: z.number() });
 /** Field values: text, or a number or boolean taken as its text. */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const isPlainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -49,7 +59,7 @@ export interface McpOptions {
 }
 
 export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBroker, options: McpOptions = {}): McpServer {
-  const server = new McpServer({ name: 'waymark', version: '0.7.6' });
+  const server = new McpServer({ name: 'waymark', version: '0.8.0' });
   const identities = options.identities ?? new IdentityRegistry();
   const actorFor = (extra?: RequestExtra): Actor => identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId });
   // Every tool call runs as its actor: ledger entries it writes carry agent, session and call id, and one mcp.call
@@ -143,21 +153,21 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('screenshot', async args => runtime.screenshot(args.page as PageRef | undefined, args)));
 
   server.registerTool('tabs', {
-    description: 'List, open, activate, or close browser tabs. action defaults to list ("open" and "activate" also work). A tab opened with new becomes this session\'s current tab. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened.',
-    inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional() }
+    description: 'List, open, activate, or close browser tabs. action defaults to list ("open" and "activate" also work). A tab opened with new becomes this session\'s current tab. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened. profile (see the profiles tool): new opens the tab in that profile, with its own cookies, storage and proxy, for good; list keeps only that profile\'s tabs. Tabs of a profile other than default list it as profile.',
+    inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg }
   }, wrap('tabs', async (args, actor) => {
     const action = normalizeTabsAction(args.action, args.url);
-    const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url);
+    const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url, { profile: args.profile });
     if (action !== 'list' || !args.mine) return result;
     return openedByCaller(result as Array<{ openedBy?: { agent: string; session?: string } }>, actor);
   }));
 
   server.registerTool('navigate', {
-    description: 'Open an address in a tab ({url}), or go back, forward or reload ({action}). page is optional: left out, the tab this session used last; with url and no tab of its own yet, a new tab is opened for it (newTab:true always opens one). The result says which tab (page, and pageFrom when it was not given).',
-    inputSchema: { url: z.string().optional(), action: z.enum(['url', 'back', 'forward', 'reload', 'goto']).optional(), page: pageArg, newTab: z.boolean().optional() }
+    description: 'Open an address in a tab ({url}), or go back, forward or reload ({action}). page is optional: left out, the tab this session used last; with url and no tab of its own yet, a new tab is opened for it (newTab:true always opens one). profile: the address is opened as that profile (see the profiles tool): in this session\'s current tab when it is in that profile, else in a new tab of it; a tab given by page must be in it. The result says which tab (page, and pageFrom when it was not given).',
+    inputSchema: { url: z.string().optional(), action: z.enum(['url', 'back', 'forward', 'reload', 'goto']).optional(), page: pageArg, newTab: z.boolean().optional(), profile: profileArg }
   }, wrap('navigate', async args => {
     const { action, url, newTab } = normalizeNavigate(args);
-    return runtime.navigateAction(args.page as PageRef | undefined, action, url, { newTab });
+    return runtime.navigateAction(args.page as PageRef | undefined, action, url, { newTab, profile: args.profile });
   }));
 
   server.registerTool('snapshot', {
@@ -193,10 +203,14 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('evaluate', async args => runtime.evaluate(args.page as PageRef | undefined, args.expression, { timeoutMs: args.timeoutMs })));
 
   server.registerTool('act', {
-    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"}, or for one field ref and value (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, ControlOrMeta+A; ControlOrMeta is Command on macOS and Control elsewhere). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
+    description: 'Execute a semantic browser action; pointer movement, keyboard timing and settle checks run locally through the active providers. page is optional (the tab this session used last; an act never falls back to a tab this session has not used). fill takes fields [{ref, value}] or {"e12": "value"}, or for one field ref and value (refs look like e12) and handles each by control type: text is typed, selects pick the option by label, checkboxes/radios are toggled, date-like inputs are set. select picks an option by label in a native select or custom combobox. type enters text into ref, or without ref at the caret of the focused field (it fails when no editable field has focus). press takes key names only (Enter, Tab, ArrowDown, ControlOrMeta+A; ControlOrMeta is Command on macOS and Control elsewhere). The result includes changes: elements that appeared (with refs), disappeared or changed state (field values included, secrets excepted), or the full snapshot after a navigation, so a new snapshot is rarely needed. drag presses, moves on a human-like path and lets go: it starts at ref (or at from {x, y}) and ends at to (a ref, or {x, y}) or dx/dy pixels from the start; points are CSS pixels in the viewport (as in a screenshot at scale 1), refs inside frames work, and both ends must be on screen (e.g. a slider: {"kind": "drag", "ref": "e7", "dx": 182}). When the action opened tabs (a target=_blank link, window.open, a form), the result also has opened [{id, url, title}] and a note; continue there with page set to that id.',
     inputSchema: {
-      page: pageArg, kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']),
+      page: pageArg, kind: z.enum(['click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type', 'drag']),
       ref: z.string().optional(), value: scalar.optional(),
+      to: z.union([z.string(), point]).optional().describe('drag: where to let go, a ref or {x, y} (viewport CSS pixels).'),
+      from: point.optional().describe('drag without ref: where to press, {x, y} (viewport CSS pixels).'),
+      dx: z.number().optional().describe('drag: let go this many CSS pixels right of the start (negative: left).'),
+      dy: z.number().optional().describe('drag: let go this many CSS pixels below the start (negative: above).'),
       fields: z.union([z.array(z.object({ ref: z.string(), value: scalar })), z.record(z.string(), scalar)]).optional(),
       key: z.string().optional(), direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional()
     }
@@ -211,21 +225,26 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('wait', async args => runtime.wait(args.page as PageRef | undefined, normalizeWait(args))));
 
   server.registerTool('cookies', {
-    description: 'Export or import browser cookies so logins carry over between browsers. export returns cookies (optionally only for domains). import takes cookies (CDP, Playwright or Electron cookie objects) or fromCdp, the DevTools endpoint of another Chromium-based browser (e.g. http://127.0.0.1:9222), and copies its cookies in, optionally only for domains. Session cookies are kept across Waymark restarts.',
+    description: 'Export or import browser cookies so logins carry over between browsers. export returns cookies (optionally only for domains). import takes cookies (CDP, Playwright or Electron cookie objects) or fromCdp, the DevTools endpoint of another Chromium-based browser (e.g. http://127.0.0.1:9222), and copies its cookies in, optionally only for domains. Session cookies are kept across Waymark restarts. profile: the cookies of that profile (default when left out).',
     inputSchema: {
       action: z.enum(['export', 'import']), domains: z.array(z.string()).optional(),
       cookies: z.array(z.object({ name: z.string(), value: z.string(), domain: z.string() }).passthrough()).optional(),
-      fromCdp: z.string().url().optional()
+      fromCdp: z.string().url().optional(), profile: profileArg
     }
-  }, wrap('cookies', async args => runtime.cookies(args.action, { domains: args.domains, cookies: args.cookies, fromCdp: args.fromCdp })));
+  }, wrap('cookies', async args => runtime.cookies(args.action, { domains: args.domains, cookies: args.cookies, fromCdp: args.fromCdp, profile: args.profile })));
 
   server.registerTool('auth_status', {
-    description: 'Is this browser signed in to these sites? Each site is judged by the site itself, in one call: with a recipe (built in: github.com, google.com, x.com, claude.ai; more in the owner\'s auth.recipes) one GET with the site\'s cookies, outside every tab and without running page scripts (method "probe:recipe"); another site given as an address is fetched with and without cookies and compared ("probe:compare"); mode "cookies" only reads cookie metadata and sends nothing. sites: hosts or addresses; left out, the recipe sites that have cookies plus the owner\'s auth.sites. Each site: state (logged_in, logged_out, unknown, skipped), confidence, method, evidence, and when signed in session (cookie expiry; the server may end a session sooner). Answers are reused for 60 s (refresh:true asks again). account:true adds the account name where the recipe can read it. Cookie values are never returned. The first call after Waymark starts also has cookieRestore: whether session cookies came back after the restart.',
+    description: 'Is this browser signed in to these sites? Each site is judged by the site itself, in one call: with a recipe (built in: github.com, google.com, x.com, claude.ai; more in the owner\'s auth.recipes) one GET with the site\'s cookies, outside every tab and without running page scripts (method "probe:recipe"); another site given as an address is fetched with and without cookies and compared ("probe:compare"); mode "cookies" only reads cookie metadata and sends nothing. sites: hosts or addresses; left out, the recipe sites that have cookies plus the owner\'s auth.sites. Each site: state (logged_in, logged_out, unknown, skipped), confidence, method, evidence, and when signed in session (cookie expiry; the server may end a session sooner). Answers are reused for 60 s (refresh:true asks again). account:true adds the account name where the recipe can read it. Cookie values are never returned. The first call after Waymark starts also has cookieRestore: whether session cookies came back after the restart. profile: check that profile\'s sign-ins (default when left out); with profiles configured the result names its profile and lists the others.',
     inputSchema: {
       sites: z.union([z.array(z.string().min(1).max(2000)), z.string().max(4000)]).optional(), mode: z.enum(['probe', 'cookies']).optional(),
-      refresh: z.boolean().optional(), account: z.boolean().optional()
+      refresh: z.boolean().optional(), account: z.boolean().optional(), profile: profileArg
     }
-  }, wrap('auth_status', async args => runtime.authStatus({ sites: siteList(args.sites), mode: args.mode, refresh: args.refresh, account: args.account })));
+  }, wrap('auth_status', async args => runtime.authStatus({ sites: siteList(args.sites), mode: args.mode, refresh: args.refresh, account: args.account, profile: args.profile })));
+
+  server.registerTool('profiles', {
+    description: 'List the browser profiles: default, plus those the owner declared. Each profile has its own cookies, storage and cache, so one site can be signed in with a different account in each, side by side; open a tab in one with tabs {"action": "new", "profile": NAME} or navigate {"url", "profile"}. Each entry: name, label, the folder its data is in, how it reaches the network (proxy, never a password) and how many tabs it has open. Profiles separate storage and network exit, not the device fingerprint.',
+    inputSchema: {}
+  }, wrap('profiles', async () => ({ profiles: await runtime.profiles() })));
 
   server.registerTool('capabilities', {
     description: 'List registered local model and action providers with version and data-egress metadata.',

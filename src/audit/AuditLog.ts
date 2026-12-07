@@ -16,6 +16,8 @@ export interface AuditEvent {
   /** One app launch; page ids restart at 1 on every launch, so a tab is (run, pageId). */
   run?: string;
   pageId?: number;
+  /** The tab's profile, when it is not default (docs/profiles.md). */
+  profile?: string;
   action: string;
   target?: unknown;
   basisSnapshotId?: string;
@@ -145,13 +147,18 @@ export class AuditLog {
 
   static safeName(name: string): boolean { return /^[A-Za-z0-9-]{6,64}\.(jpg|png)$/.test(name); }
 
+  /** The profile of a tab, so entries of a named profile's tab say so (set by the runtime). */
+  private profileOf?: (pageId: number) => string | undefined;
+  setProfileOf(lookup: (pageId: number) => string | undefined): void { this.profileOf = lookup; }
+
   record(input: Omit<AuditEvent, 'id' | 'sequence' | 'timestamp' | 'session' | 'run'> & { session?: string }): AuditEvent {
     const actor = input.actor ?? currentActor();
     const key = actor ? sessionKey(actor) : undefined;
     const session = input.session ?? (key && this.labels.get(key)) ?? actor?.session ?? this.session;
+    const profile = input.profile ?? (input.pageId !== undefined ? this.profileOf?.(input.pageId) : undefined);
     const event: AuditEvent = {
       id: randomUUID(), sequence: ++this.sequence, timestamp: new Date().toISOString(),
-      ...input, session, run: this.run, ...(actor ? { actor } : {})
+      ...input, ...(profile && profile !== 'default' ? { profile } : {}), session, run: this.run, ...(actor ? { actor } : {})
     };
     if (this.redactUrls) {
       event.before = redactPlace(event.before);

@@ -47,6 +47,10 @@ jobs:
         run: npm run test:downloads
       - name: Controls a page declares, for the takeover card (local forms and frames), in Chrome
         run: npm run test:controls
+      - name: Drag (ref to ref, by offset, between points, inside frames) and sliders in captcha frames, in Chrome
+        run: npm run test:drag
+      - name: Profiles and proxy rules with the Chrome driver (a context per profile, PAC rules), in Chrome
+        run: npx tsx tests/profiles_chrome_e2e.ts
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts
@@ -68,6 +72,11 @@ jobs:
         env:
           WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
         run: xvfb-run -a npx tsx tests/electron_download_e2e.ts
+      - name: Profiles and proxy routing in the production layout (separate sign-ins, rules, proxy sign-in, cookies per profile)
+        if: runner.os == 'Linux'
+        env:
+          WAYMARK_ELECTRON_ARGS: --no-sandbox --disable-gpu
+        run: xvfb-run -a npx tsx tests/profiles_e2e.ts
       - name: Agent provenance end-to-end (three agents, ddddocr, manager and insights windows)
         if: runner.os == 'Linux'
         env:

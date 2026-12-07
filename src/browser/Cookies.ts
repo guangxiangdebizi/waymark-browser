@@ -108,9 +108,10 @@ export interface CookieRestoreInfo {
   snapshot: 'restored' | 'none' | 'stale' | 'disabled';
 }
 
-let restoreInfo: CookieRestoreInfo | undefined;
-export function noteCookieRestore(info: Omit<CookieRestoreInfo, 'restoredAt'>, now = Date.now()): void { restoreInfo = { ...info, restoredAt: now }; }
-export function cookieRestoreInfo(): CookieRestoreInfo | undefined { return restoreInfo; }
+/** Per profile (docs/profiles.md): each profile restores its own snapshot. */
+const restoreInfo = new Map<string, CookieRestoreInfo>();
+export function noteCookieRestore(info: Omit<CookieRestoreInfo, 'restoredAt'>, now = Date.now(), profile = 'default'): void { restoreInfo.set(profile, { ...info, restoredAt: now }); }
+export function cookieRestoreInfo(profile = 'default'): CookieRestoreInfo | undefined { return restoreInfo.get(profile); }
 
 /** URL Electron's cookies.set needs to scope a cookie. */
 export function cookieUrl(cookie: CookieRecord): string {

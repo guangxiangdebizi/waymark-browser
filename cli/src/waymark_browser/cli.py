@@ -192,7 +192,7 @@ def is_page(value: Any) -> bool:
 
 
 # The positionals after PAGE, per command. `waymark click e12` puts e12 in PAGE first; it is moved along here.
-AFTER_PAGE = {"click": ["ref"], "hover": ["ref"], "goto": ["target"], "select": ["ref", "option"], "type": ["text"],
+AFTER_PAGE = {"click": ["ref"], "hover": ["ref"], "drag": ["ref"], "goto": ["target"], "select": ["ref", "option"], "type": ["text"],
               "paste": ["ref", "text"], "press": ["key"], "scroll": ["direction"], "eval": ["expression"],
               "download": ["target"], "fill": ["pairs"]}
 
@@ -348,7 +348,21 @@ def is_mine(tab: dict, who: Any) -> bool:
 def show_tabs(tabs: list, who: Any = None, mine_only: bool = False) -> str:
     if not tabs:
         return "No tabs you opened." if mine_only else "No tabs."
-    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{'  [profile ' + tab['profile'] + ']' if tab.get('profile') else ''}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+
+
+def show_profiles(profiles: list) -> str:
+    """One profile per line: name, label, open tabs, how it reaches the network, and where its data is (no passwords)."""
+    if not profiles:
+        return "No profiles."
+    width = max(len(item.get("name", "")) for item in profiles) + 2
+    lines = []
+    for item in profiles:
+        label = f" ({item['label']})" if item.get("label") and item.get("label") != item.get("name") else ""
+        tabs = item.get("tabs", 0)
+        lines.append(f"{item.get('name', '?'):<{width}}{tabs} tab{'' if tabs == 1 else 's'}{label}\n{'':<{width}}network: {item.get('proxy')}\n{'':<{width}}data: {item.get('dir')}")
+    lines.append("Open a tab in a profile: waymark open URL --profile NAME. Profiles are declared in the settings file (docs/profiles.md).")
+    return "\n".join(lines)
 
 
 def collapse_started(events: list) -> list:
@@ -510,6 +524,9 @@ def describe_restore(restore: dict) -> str:
 def show_auth(result: dict) -> str:
     """One row per site: SITE, STATE, EXPIRES, HOW (what was asked and answered). Never cookie values."""
     lines = []
+    if result.get("profile"):
+        others = [name for name in result.get("profiles") or [] if name != result["profile"]]
+        lines.append(f"Profile {result['profile']}" + (f" (others: {', '.join(others)}; --profile NAME)" if others else ""))
     if result.get("cookieRestore"):
         lines.append(describe_restore(result["cookieRestore"]))
     sites = result.get("sites") or []
@@ -558,6 +575,37 @@ def check_ref(ref: str) -> str:
     if not REF.match(ref):
         raise SystemExit(f"{ref!r} is not a ref: refs look like e12 and come from `waymark snapshot PAGE`.")
     return ref
+
+
+POINT = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*$")
+
+
+def number(value: float) -> Any:
+    """Whole numbers go out as integers (182, not 182.0)."""
+    return int(value) if float(value).is_integer() else value
+
+
+def drag_arguments(args: argparse.Namespace) -> dict:
+    """act arguments for `waymark drag`: where it ends is --to (a ref, or X,Y in viewport CSS pixels) or --dx/--dy."""
+    example = "waymark drag 3 e7 --to e9, or waymark drag 3 e7 --dx 180"
+    offset = args.dx is not None or args.dy is not None
+    if offset and args.to is not None:
+        raise SystemExit(f"drag: give --to or --dx/--dy, not both ({example})")
+    if not offset and args.to is None:
+        raise SystemExit(f"drag needs where to let go: --to REF, --to X,Y or --dx/--dy pixels ({example})")
+    arguments: dict = {"kind": "drag", "ref": args.ref}
+    if args.to is not None:
+        point = POINT.match(args.to)
+        if REF.match(args.to):
+            arguments["to"] = args.to
+        elif point:
+            arguments["to"] = {"x": number(float(point.group(1))), "y": number(float(point.group(2)))}
+        else:
+            raise SystemExit(f"drag: --to {args.to!r} is neither a ref like e12 nor a point X,Y ({example})")
+    for key in ("dx", "dy"):
+        if getattr(args, key) is not None:
+            arguments[key] = number(getattr(args, key))
+    return arguments
 
 
 def examples(*lines: str) -> str:
@@ -629,11 +677,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", nargs="?", default="list", choices=["list", "close", "activate"])
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("--mine", action="store_true", help="only the tabs this agent and session opened")
-    p = sub.add_parser("open", help="open a URL in a new tab")
+    p.add_argument("--profile", metavar="NAME", help="only the tabs of this profile (see: waymark profiles)")
+    p = sub.add_parser("open", help="open a URL in a new tab", epilog=examples(
+        "waymark open https://www.xiaohongshu.com --profile xhs-a   # in profile xhs-a: its own cookies, storage and proxy"))
     p.add_argument("target", metavar="url")
+    p.add_argument("--profile", metavar="NAME", help="open the tab in this profile (default when left out); see: waymark profiles")
     p = sub.add_parser("goto", help="navigate a tab (PAGE left out: your current tab, or a new one)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("target", metavar="url")
+    p.add_argument("--profile", metavar="NAME", help="as this profile: your current tab if it is in it, else a new tab of it")
+    sub.add_parser("profiles", help="list profiles (separate cookies, storage and proxy per account) and how each reaches the network")
     for name in ("back", "forward", "reload", "close"):
         p = sub.add_parser(name, help=f"{name} a tab" + (" (same as: tabs close PAGE)" if name == "close" else ""))
         p.add_argument("page", nargs=None if name == "close" else "?", type=page_arg)
@@ -656,6 +709,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hover", help="hover an element ref")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref")
+    p = sub.add_parser("drag", help="drag an element ref to another ref, to a point, or by --dx/--dy pixels (sliders, puzzle pieces)", epilog=examples(
+        "waymark drag 3 e7 --to e9          # press on e7, let go over e9",
+        "waymark drag 3 e7 --dx 182         # a slider: 182 px to the right",
+        "waymark drag e7 --to 640,410       # a point in the viewport (CSS pixels, as in a screenshot at scale 1)",
+        "Both ends must be on screen; the path is human-like (eased, a little past the target and back)."))
+    p.add_argument("page", nargs="?", type=page_arg)
+    p.add_argument("ref")
+    p.add_argument("--to", metavar="REF|X,Y", help="where to let go: a ref, or X,Y in viewport CSS pixels")
+    p.add_argument("--dx", type=float, help="let go this many pixels right of the press (negative: left)")
+    p.add_argument("--dy", type=float, help="let go this many pixels below the press (negative: above)")
     p = sub.add_parser("fill", help="fill inputs: REF=VALUE ... (or REF VALUE ...)", epilog=examples(
         "waymark fill 3 e4=Tom e5=tom@example.com",
         "waymark fill 3 e4 Tom e5 tom@example.com      # the older pair form still works",
@@ -783,6 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file", nargs="?", help="export: write JSON here (default stdout); import: read a JSON cookie array from here")
     p.add_argument("--from-cdp", metavar="URL", help="import straight from another Chromium's DevTools endpoint, e.g. http://127.0.0.1:9222")
     p.add_argument("--domain", action="append", help="only cookies for this domain and its subdomains (repeatable)")
+    p.add_argument("--profile", metavar="NAME", help="the cookies of this profile (default when left out)")
     p = sub.add_parser("auth", help="sign-in status per site, as each site sees it (never shows cookie values)", epilog=examples(
         "waymark auth                                   # sites with a recipe that have cookies, plus auth.sites from the settings file",
         "waymark auth github.com x.com",
@@ -794,6 +858,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline", action="store_true", help="look at cookies only: no request to any site")
     p.add_argument("--refresh", action="store_true", help="ask the sites again instead of reusing answers from the last 60 s")
     p.add_argument("--account", action="store_true", help="also show the account name, where the site's recipe can read it")
+    p.add_argument("--profile", metavar="NAME", help="check the sign-ins of this profile (default when left out)")
     sub.add_parser("tools", help="list MCP tools exposed by the app")
     p = sub.add_parser("call", help="call any MCP tool: JSON, @FILE, - (stdin) or key=value arguments", epilog=examples(
         "waymark call wait page=2 ms=6000                  # key=value, typed by the tool's schema (page and ms are numbers)",
@@ -835,8 +900,9 @@ def run(args: argparse.Namespace) -> int:
         if args.direction not in ("up", "down", "left", "right"):
             raise SystemExit(f"scroll: direction must be up, down, left or right, not {args.direction!r}")
     fields = parse_fields(args.pairs) if command == "fill" else None
-    if command in ("click", "hover", "select", "paste") or (command == "type" and args.ref):
+    if command in ("click", "hover", "select", "paste", "drag") or (command == "type" and args.ref):
         check_ref(args.ref)
+    drag = drag_arguments(args) if command == "drag" else None
     if command == "tabs" and args.action != "list" and args.page is None:
         raise SystemExit(f"tabs {args.action} needs a PAGE, e.g. waymark tabs {args.action} 5")
     script = read_script(args) if command == "eval" else None
@@ -877,13 +943,19 @@ def run(args: argparse.Namespace) -> int:
         if args.action != "list":
             emit(client.call("tabs", {"action": "close" if args.action == "close" else "active", "page": args.page}), True)
             return 0
-        tabs = client.call("tabs", {"action": "list", "mine": True} if args.mine else {"action": "list"})
+        arguments = {"action": "list", "mine": True} if args.mine else {"action": "list"}
+        if args.profile:
+            arguments["profile"] = args.profile
+        tabs = client.call("tabs", arguments)
         emit(tabs if as_json else show_tabs(tabs, who, mine_only=args.mine), as_json)
     elif command == "open":
-        tab = client.call("tabs", {"action": "new", "url": args.target})
-        emit(tab if as_json else f"Opened tab {tab['id']}: {tab.get('title')}\n{tab.get('url')}", as_json)
+        tab = client.call("tabs", {"action": "new", "url": args.target, **({"profile": args.profile} if args.profile else {})})
+        emit(tab if as_json else f"Opened tab {tab['id']}{' in profile ' + tab['profile'] if tab.get('profile') else ''}: {tab.get('title')}\n{tab.get('url')}", as_json)
     elif command == "goto":
-        emit(client.call("navigate", with_page(args, {"action": "url", "url": args.target})), True)
+        emit(client.call("navigate", with_page(args, {"action": "url", "url": args.target, **({"profile": args.profile} if args.profile else {})})), True)
+    elif command == "profiles":
+        result = client.call("profiles", {})
+        emit(result if as_json else show_profiles(result.get("profiles") or []), as_json)
     elif command in ("back", "forward", "reload"):
         emit(client.call("navigate", with_page(args, {"action": command})), True)
     elif command == "close":
@@ -900,6 +972,8 @@ def run(args: argparse.Namespace) -> int:
         emit(page if as_json else show_read(page, args), as_json)
     elif command in ("click", "hover"):
         emit(client.call("act", with_page(args, {"kind": command, "ref": args.ref})), True)
+    elif command == "drag":
+        emit(client.call("act", with_page(args, drag)), True)
     elif command == "fill":
         emit(client.call("act", with_page(args, {"kind": "fill", "fields": fields})), True)
     elif command == "select":
@@ -1053,6 +1127,8 @@ def run(args: argparse.Namespace) -> int:
         arguments: dict = {"action": args.action}
         if args.domain:
             arguments["domains"] = args.domain
+        if args.profile:
+            arguments["profile"] = args.profile
         if args.action == "export":
             result = client.call("cookies", arguments)
             if args.file:
@@ -1082,6 +1158,8 @@ def run(args: argparse.Namespace) -> int:
             arguments["refresh"] = True
         if args.account:
             arguments["account"] = True
+        if args.profile:
+            arguments["profile"] = args.profile
         result = client.call("auth_status", arguments)
         emit(result if as_json else show_auth(result), as_json)
     elif command == "tools":

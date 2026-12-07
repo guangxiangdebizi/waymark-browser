@@ -28,19 +28,32 @@ export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: 
 const meters = new AsyncLocalStorage<InputMeter>();
 const newMeter = (): InputMeter => ({ pointerPaths: 0, clicks: 0, keystrokes: 0, pastes: 0, pacedMs: 0 });
 import { domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from './Cookies.js';
-import { AuthProbe, type AuthCheckInput, type AuthStatusResult } from './AuthProbe.js';
+import { dragTo, release } from './HumanDrag.js';
+import { AuthProbe, type AuthCheckInput, type AuthStatusResult, type CookieJar } from './AuthProbe.js';
+import { cookieRestoreInfo } from './Cookies.js';
+import { DEFAULT_PROFILE, PROXY_ERRORS, ProfileConfigError, checkProfile, describeProfiles, describeRoute, pacUrl, profileDir, profileNames, profileSettings, proxyPlan, routeFor, usesProxy } from '../profiles.js';
 
 export interface ActInput {
   /** A tab id or a PageRef word; left out, the caller's current tab (see resolvePage). */
   page?: PageRef;
-  kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type';
+  kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type' | 'drag';
   ref?: string;
   fields?: Array<{ ref: string; value: string }>;
   value?: string;
   key?: string;
   direction?: 'up' | 'down' | 'left' | 'right';
   amount?: number;
+  /** drag: where to let go, a ref or a point in the viewport (CSS pixels from its top left corner). */
+  to?: string | ViewportPoint;
+  /** drag: where to press when no ref is given (viewport CSS pixels). */
+  from?: ViewportPoint;
+  /** drag: let go this many CSS pixels from where it pressed, instead of at `to`. */
+  dx?: number;
+  dy?: number;
 }
+
+/** A point in the page's viewport, in CSS pixels from its top left corner (frames included: one coordinate space). */
+export interface ViewportPoint { x: number; y: number }
 
 /**
  * A browser the runtime attaches to instead of launching (the Electron app). `reconnect` connects again to the same
@@ -54,6 +67,12 @@ export interface RuntimeDriver {
   windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
   /** Page.captureScreenshot through the tab's own DevTools client (base64), for tabs captured while the window is out of sight. */
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
+  /**
+   * Named profiles in the desktop app (docs/profiles.md): the profile of a tab, a profile's cookies, and fetch() over
+   * its session. Pages of every profile reach the runtime through the one DevTools context; storage does not, so
+   * cookies of a named profile go through the shell.
+   */
+  profiles?: { profileOf(targetId: string): Promise<string | undefined>; cookies(profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown>; fetch?(profile: string): typeof fetch };
 }
 
 /** An act input whose tab has been resolved to an id. */
@@ -79,7 +98,7 @@ export class BrowserRuntime {
   private activePage = 0;
   private nextPageId = 1;
   private driver?: RuntimeDriver;
-  private pageFactory?: (url: string) => Promise<Page>;
+  private pageFactory?: (url: string, profile?: string) => Promise<Page>;
   private handleNavigation?: (page: Page, url: string) => Promise<boolean>;
   private pageActivator?: (page: Page) => Promise<void>;
   private pageCloser?: (page: Page) => Promise<void>;
@@ -91,7 +110,12 @@ export class BrowserRuntime {
   private keyboard: KeyboardActor;
   private fastKeyboard?: KeyboardActor;
   private downloadStore?: DownloadStore;
-  private authProbe?: AuthProbe;
+  /** One sign-in checker per profile: each has its own cookies and cache. */
+  private authProbes = new Map<string, AuthProbe>();
+  /** The profile of each tab (absent: default), and with the Chrome driver one persistent context per named profile. */
+  private pageProfiles = new Map<number, string>();
+  private profileContexts = new Map<string, Promise<BrowserContext>>();
+  private contextProfiles = new WeakMap<BrowserContext, string>();
   /** Pages sized by emulation while the window was out of sight (fitViewport), with the session that holds it. */
   private fittedPages = new Map<Page, { session: CDPSession; width: number; height: number }>();
   private pacing: PacingModel;
@@ -155,6 +179,8 @@ export class BrowserRuntime {
       refs: pageId => [...this.refs.get(pageId)?.keys() ?? []].filter(ref => !this.refFrames.get(pageId)?.has(ref))
     }, audit);
     this.stopShellEvents = onShellTabEnd(event => this.shellTabEnded(event));
+    // Ledger entries of a named profile's tab say which profile the step ran in.
+    audit.setProfileOf?.(pageId => this.pageProfiles.get(pageId));
   }
 
   /** Pages opened by an agent call, and the hook the desktop shell uses to badge the tab with that agent. */
@@ -328,12 +354,14 @@ export class BrowserRuntime {
         if (!address) throw new Error(`Ref ${input.ref} is not a link with an address. Download by ref works for links (a[href]); for a button that makes the file in the page, find the file's address (read --html) and download that url.`);
       }
       const resolved = new URL(address!, page.url()).href;
-      const context = this.context!;
+      // The file is fetched as the tab's profile: its cookies, and its session's proxy.
+      const profile = await this.profileOf(pageId);
+      const jar = await this.jarFor(profile);
       const userAgent = await page.evaluate('navigator.userAgent').catch(() => undefined) as string | undefined;
       const record = await this.downloads.fetch({
-        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(), fetch: this.driver?.fetch,
+        url: resolved, pageId, maxBytes: input.maxBytes, timeoutMs: input.timeoutMs, userAgent, referer: page.url(), fetch: this.fetchFor(profile, resolved),
         refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
-        cookies: async url => (await context.cookies([url])).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+        cookies: async url => (await jar.cookies([url])).map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
       });
       const state = await this.pageState(page);
       this.audit.record({ pageId, action: 'download', target: { url: resolved, ...(input.ref ? { ref: input.ref } : {}) }, before: state, after: state, durationMs: Date.now() - start, status: record.status === 'saved' ? 'success' : 'warning',
@@ -566,8 +594,8 @@ export class BrowserRuntime {
   }
 
   /** A new tab for the caller (navigate with a url and no tab to use): theirs, like tabs new. */
-  private async openForCaller(via: string): Promise<ResolvedPage> {
-    const created = await this.newPage('about:blank');
+  private async openForCaller(via: string, profile?: string): Promise<ResolvedPage> {
+    const created = await this.newPage('about:blank', profile);
     const actor = currentActor();
     if (actor) this.openers.set(created.id, actor);
     this.rememberOpened(created.id, actor);
@@ -800,7 +828,7 @@ export class BrowserRuntime {
     return Math.round(ms);
   }
 
-  setPageHooks(hooks: { factory?: (url: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean }): void {
+  setPageHooks(hooks: { factory?: (url: string, profile?: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean }): void {
     this.pageFactory = hooks.factory;
     this.handleNavigation = hooks.navigate;
     this.pageActivator = hooks.activate;
@@ -819,12 +847,7 @@ export class BrowserRuntime {
     this.lastCall = Date.now();
     if (this.context) return;
     const executablePath = this.driver ? undefined : this.resolveExecutable();
-    this.context = this.driver ? this.driver.context : await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), {
-      executablePath,
-      headless: this.config.browser.headless,
-      viewport: null,
-      args: ['--no-first-run', '--no-default-browser-check']
-    });
+    this.context = this.driver ? this.driver.context : await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), this.launchOptions(DEFAULT_PROFILE, executablePath));
     for (const page of this.context.pages()) {
       if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport);
       this.register(page);
@@ -833,6 +856,104 @@ export class BrowserRuntime {
     if (!this.pages.size) await this.newPage('about:blank');
     if (this.config.browser.ambientMouse.enabled) this.ambient.start();
     this.audit.record({ action: 'browser.launch', status: 'info', detail: { executablePath, driver: this.driver ? 'electron' : 'chromium', headless: this.config.browser.headless } });
+  }
+
+  /**
+   * Chrome's launch options for a profile, with its proxy (docs/proxy.md). Proxies go in as Chrome switches, which
+   * leave loopback (Waymark's own pages) direct. A proxy that needs a user name is answered only by the desktop app:
+   * Chrome would need Playwright's httpCredentials, which also answer every site that asks.
+   */
+  private launchOptions(profile: string, executablePath: string | undefined) {
+    const args = ['--no-first-run', '--no-default-browser-check'];
+    let plan;
+    try { plan = proxyPlan(this.config, profile); }
+    catch (error) { throw new WaymarkError('USAGE', `${message(error)} (the Chrome driver; the desktop app reads the system proxy itself).`); }
+    const signedIn = plan.mode === 'fixed' ? Boolean(plan.server.username) : plan.mode === 'pac' ? profileSettings(this.config).rules.some(rule => rule.server.kind === 'proxy' && rule.server.username) || (plan.fallback.kind === 'proxy' && Boolean(plan.fallback.username)) : false;
+    if (signedIn) throw new WaymarkError('USAGE', `Profile ${profile}: proxies with a user name and password work in the desktop app only; the Chrome driver cannot answer them without also answering sites.`, { profile });
+    if (plan.mode === 'direct') args.push('--no-proxy-server');
+    else if (plan.mode === 'fixed') args.push(`--proxy-server=${plan.server.scheme}://${plan.server.host.includes(':') ? `[${plan.server.host}]` : plan.server.host}:${plan.server.port}`);
+    else if (plan.mode === 'pac') args.push(`--proxy-pac-url=${pacUrl(plan.script)}`);
+    return { executablePath, headless: this.config.browser.headless, viewport: null, args };
+  }
+
+  /** With the Chrome driver: a named profile's own persistent context, launched on first use. */
+  private async contextFor(profile: string): Promise<BrowserContext> {
+    if (profile === DEFAULT_PROFILE || this.driver) return this.context!;
+    let pending = this.profileContexts.get(profile);
+    if (!pending) {
+      pending = (async () => {
+        const context = await chromium.launchPersistentContext(profileDir(this.config, profile, fromRoot(this.config.browser.userDataDir)), this.launchOptions(profile, this.resolveExecutable()));
+        this.contextProfiles.set(context, profile);
+        // The blank page a persistent context opens with becomes the profile's first tab (newPage), not an extra one.
+        this.watch(context);
+        this.audit.record({ action: 'browser.launch', status: 'info', detail: { driver: 'chromium', profile } });
+        return context;
+      })();
+      pending.catch(() => this.profileContexts.delete(profile));
+      this.profileContexts.set(profile, pending);
+    }
+    return await pending;
+  }
+
+  /** A profile's cookie store: the DevTools context for default (and for every profile with the Chrome driver), else the shell's. */
+  private async jarFor(profile: string): Promise<CookieJar> {
+    if (profile === DEFAULT_PROFILE || !this.driver) return await this.contextFor(profile);
+    const shell = this.driver.profiles;
+    if (!shell) throw new WaymarkError('USAGE', `This Waymark cannot reach the cookies of profile ${profile}.`, { profile });
+    return {
+      cookies: async urls => await shell.cookies(profile, 'get', urls === undefined ? undefined : Array.isArray(urls) ? urls : [urls]) as Awaited<ReturnType<CookieJar['cookies']>>,
+      addCookies: async list => { await shell.cookies(profile, 'set', list); },
+      clearCookies: async (filter = {}) => {
+        const plain = (value: unknown) => typeof value === 'string' ? value : undefined;
+        await shell.cookies(profile, 'clear', { name: plain(filter.name), domain: plain(filter.domain), path: plain(filter.path) });
+      }
+    };
+  }
+
+  /**
+   * fetch() for Waymark's own requests in a profile (download, auth_status): the profile's session in the desktop app.
+   * The Chrome driver has no such session and uses Node's network, which knows no proxy: a request whose address the
+   * settings send through a proxy is refused there rather than sent directly.
+   */
+  private fetchFor(profile: string, address?: string): typeof fetch | undefined {
+    if (this.driver) return profile === DEFAULT_PROFILE ? this.driver.fetch : this.driver.profiles?.fetch?.(profile);
+    if (address) {
+      const route = routeFor(this.config, profile, address);
+      if (route.server.kind === 'proxy') throw new WaymarkError('USAGE', `${address} goes through ${describeRoute(route).proxy} (${describeRoute(route).via}) in profile ${profile}; with the Chrome driver Waymark's own requests cannot use a proxy. Use the desktop app, or read the page in a tab.`, { profile, ...describeRoute(route) });
+    }
+    return undefined;
+  }
+
+  /** The profile a tab belongs to; asked of the shell the first time when the tab was not made by the runtime. */
+  async profileOf(pageId: number): Promise<string> {
+    const known = this.pageProfiles.get(pageId);
+    if (known) return known;
+    const page = this.pages.get(pageId);
+    if (page && this.driver?.profiles) {
+      const target = await this.targetIdOf(page);
+      const profile = target ? await this.driver.profiles.profileOf(target).catch(() => undefined) : undefined;
+      if (profile && this.pages.get(pageId) === page) { this.pageProfiles.set(pageId, profile); return profile; }
+    }
+    return DEFAULT_PROFILE;
+  }
+
+  /** The profiles there are, how they reach the network (never a password), and how many tabs each has open. */
+  async profiles(): Promise<unknown> {
+    await this.launch();
+    const counts = new Map<string, number>();
+    for (const [id, page] of this.pages) if (!page.isClosed()) { const profile = await this.profileOf(id); counts.set(profile, (counts.get(profile) ?? 0) + 1); }
+    return describeProfiles(this.config, fromRoot(this.config.browser.userDataDir)).map(item => ({ ...item, tabs: counts.get(item.name) ?? 0 }));
+  }
+
+  /**
+   * A failed load through a proxy says which proxy, chosen by which setting, in which profile: the net error alone does
+   * not tell the agent that the site may be fine and the proxy is not.
+   */
+  private async proxyDetails(pageId: number, address: string | undefined, error: unknown): Promise<Record<string, unknown> | undefined> {
+    if (!address || !PROXY_ERRORS.test(message(error))) return undefined;
+    const profile = await this.profileOf(pageId);
+    const route = describeRoute(routeFor(this.config, profile, address));
+    return { profile, ...route, hint: `The proxy failed, not necessarily the site: ${route.proxy} (${route.via}, profile ${profile}). Check that the proxy runs and accepts this address, or change the proxy settings (docs/proxy.md).` };
   }
 
   private watch(context: BrowserContext): void {
@@ -920,27 +1041,31 @@ export class BrowserRuntime {
     this.ambient.stop();
     if (this.driver) await this.driver.close();
     else if (this.context) await this.context.close();
+    for (const pending of this.profileContexts.values()) await pending.then(context => context.close(), () => undefined).catch(() => undefined);
+    this.profileContexts.clear();
     this.context = undefined;
     this.pages.clear();
     await this.capabilities.close();
   }
 
   /** Export or import cookies. Values never go to the audit ledger, only counts and domains. */
-  async cookies(action: 'export' | 'import', options: { domains?: string[]; cookies?: CookieRecord[]; fromCdp?: string } = {}): Promise<unknown> {
+  async cookies(action: 'export' | 'import', options: { domains?: string[]; cookies?: CookieRecord[]; fromCdp?: string; profile?: string } = {}): Promise<unknown> {
     await this.launch();
-    const context = this.context!;
+    const profile = checkProfile(this.config, options.profile);
+    const context = await this.jarFor(profile);
+    const named = profile !== DEFAULT_PROFILE ? { profile } : {};
     if (action === 'export') {
       const list = (await context.cookies()).filter(cookie => domainMatches(cookie.domain, options.domains));
-      this.audit.record({ action: 'cookies.export', status: 'success', detail: { count: list.length, domains: [...new Set(list.map(c => c.domain))] } });
-      return { count: list.length, cookies: list };
+      this.audit.record({ action: 'cookies.export', status: 'success', detail: { count: list.length, domains: [...new Set(list.map(c => c.domain))], ...named } });
+      return { count: list.length, cookies: list, ...named };
     }
     const source = options.cookies ?? (options.fromCdp ? await readCdpCookies(options.fromCdp) : undefined);
     if (!source) throw new Error('import needs cookies (a JSON array) or fromCdp (a DevTools endpoint such as http://127.0.0.1:9222)');
     const list = source.filter(cookie => cookie?.name && cookie.domain && domainMatches(cookie.domain, options.domains)).map(toPlaywright);
     if (list.length) await context.addCookies(list);
     const domains = [...new Set(list.map(c => c.domain))];
-    this.audit.record({ action: 'cookies.import', status: 'success', detail: { count: list.length, domains, from: options.fromCdp ? 'cdp' : 'json' } });
-    return { imported: list.length, domains };
+    this.audit.record({ action: 'cookies.import', status: 'success', detail: { count: list.length, domains, from: options.fromCdp ? 'cdp' : 'json', ...named } });
+    return { imported: list.length, domains, ...named };
   }
 
   /**
@@ -948,25 +1073,40 @@ export class BrowserRuntime {
    * cookies, outside every tab); mode "cookies" only reads cookie metadata. Refused while paused, like every agent call.
    * The ledger gets site, state and method per site and the time taken: no cookie names or values, no account names.
    */
-  async authStatus(input: AuthCheckInput = {}): Promise<AuthStatusResult> {
+  async authStatus(input: AuthCheckInput & { profile?: string } = {}): Promise<AuthStatusResult & { profile?: string; profiles?: string[] }> {
     this.assertNotPaused();
     await this.launch();
     this.assertNotPaused();
-    this.authProbe ??= new AuthProbe({
-      jar: () => this.context!,
-      recipes: this.config.auth?.recipes,
-      sites: this.config.auth?.sites,
-      // Only the desktop app keeps session cookies across restarts (electron-main.ts); a launched Chrome profile does not.
-      persistSessionCookies: this.driver ? this.config.browser.persistSessionCookies !== false : false,
-      refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
-      userAgent: () => this.browserUserAgent(),
-      takeover: () => this.takenOverOrigins(),
-      ...(this.driver?.fetch ? { browserFetch: this.driver.fetch } : {})
-    });
+    // One profile per call (default when left out): sign-ins are per profile, and so are cookies and the proxy.
+    const profile = checkProfile(this.config, input.profile);
+    const jar = await this.jarFor(profile);
+    const browserFetch = this.fetchFor(profile);
+    // The Chrome driver probes over Node's network, which knows no proxy: with proxy settings for this profile it does not
+    // probe at all (mode "cookies" still works), rather than ask sites directly from the machine's own address.
+    if (!this.driver && input.mode !== 'cookies' && usesProxy(this.config, profile)) throw new WaymarkError('USAGE', `Profile ${profile} uses a proxy, and with the Chrome driver Waymark's own requests cannot; use mode "cookies", or the desktop app.`, { profile, example: { mode: 'cookies' } });
+    let probe = this.authProbes.get(profile);
+    if (!probe) {
+      probe = new AuthProbe({
+        jar: () => profile === DEFAULT_PROFILE && this.driver ? this.context! : jar,
+        recipes: this.config.auth?.recipes,
+        sites: this.config.auth?.sites,
+        // Only the desktop app keeps session cookies across restarts (electron-main.ts); a launched Chrome profile does not.
+        persistSessionCookies: this.driver ? this.config.browser.persistSessionCookies !== false : false,
+        refuseOrigins: [`http://${this.config.server.host}:${this.config.server.port}`],
+        userAgent: () => this.browserUserAgent(),
+        takeover: () => this.takenOverOrigins(),
+        restoreInfo: () => cookieRestoreInfo(profile),
+        ...(browserFetch ? { browserFetch } : {})
+      });
+      this.authProbes.set(profile, probe);
+    }
     const started = Date.now();
-    const result = await this.authProbe.check(input);
-    this.audit.record({ action: 'auth.check', status: 'info', durationMs: Date.now() - started, detail: { mode: input.mode ?? 'probe', sites: result.sites.map(({ site, state, method }) => ({ site, state, ...(method ? { method } : {}) })) } });
-    return result;
+    const { profile: _asked, ...checkInput } = input;
+    const result = await probe.check(checkInput);
+    const names = profileNames(this.config);
+    this.audit.record({ action: 'auth.check', status: 'info', durationMs: Date.now() - started, detail: { mode: input.mode ?? 'probe', ...(profile !== DEFAULT_PROFILE ? { profile } : {}), sites: result.sites.map(({ site, state, method }) => ({ site, state, ...(method ? { method } : {}) })) } });
+    // With profiles configured the result names the profile it describes, and the others there are to ask about.
+    return names.length > 1 ? { profile, ...result, profiles: names } : result;
   }
 
   /** Origins of tabs a person holds (the automation guard refuses them, e.g. a CAPTCHA handed over): auth_status skips them. */
@@ -1001,14 +1141,16 @@ export class BrowserRuntime {
     } catch { return undefined; }
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string } = {}): Promise<unknown> {
     await this.launch();
     if (action !== 'list') this.assertNotPaused();
     if (action !== 'list') await this.ambient.yield();
+    // new: the profile the tab is opened in; list: only that profile's tabs.
+    const profile = options.profile === undefined ? undefined : checkProfile(this.config, options.profile);
     if (action === 'new') {
       const actor = currentActor();
       // The tab is the caller's from the start: one whose load fails stays open, and the error points at it.
-      const created = await this.newPage(url ?? 'about:blank', async id => {
+      const created = await this.newPage(url ?? 'about:blank', profile, async id => {
         if (actor) this.openers.set(id, actor);
         this.rememberOpened(id, actor);
         const key = this.keyOf(actor);
@@ -1047,18 +1189,40 @@ export class BrowserRuntime {
       this.audit.record({ pageId, action: 'tabs.close', before, status: 'success' });
       return { closed: pageId };
     }
-    const pages = await this.listPages();
-    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length } });
+    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
+    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
     return pages;
   }
 
-  async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: { newTab?: boolean } = {}): Promise<unknown> {
+  async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: { newTab?: boolean; profile?: string } = {}): Promise<unknown> {
     if (action === 'url' && !url) throw usage('url is required: navigate {"url": "https://example.com"}', { url: 'https://example.com' });
     let target: ResolvedPage;
-    if (options.newTab) {
+    // A profile asked for: a tab given by id must be in it (a tab never changes profile); without one, the session's
+    // current tab is used when it is in that profile, else a new tab is opened in it.
+    const profile = options.profile === undefined ? undefined : checkProfile(this.config, options.profile);
+    let newTab = options.newTab;
+    let profileNote: string | undefined;
+    if (profile !== undefined && !newTab) {
+      await this.launch();
+      if (pageRef !== undefined) {
+        const given = await this.resolvePage(pageRef, action === 'url' ? 'navigate' : 'write', { url });
+        const has = await this.profileOf(given.id);
+        if (has !== profile) throw usage(`Tab ${given.id} is in profile ${has}, not ${profile}; a tab keeps its profile. Open the address in a new tab of ${profile}: navigate {"url": ..., "profile": "${profile}", "newTab": true}.`, { url: url ?? 'https://example.com', profile, newTab: true });
+      } else {
+        const key = this.keyOf(currentActor());
+        const focus = key ? this.focus.get(key) : undefined;
+        if (focus === undefined || !this.alive(focus) || await this.profileOf(focus) !== profile) {
+          if (action !== 'url') throw usage(`This session has no tab in profile ${profile} to go ${action} in; pass page, or navigate with a url to open one.`, { url: 'https://example.com', profile });
+          newTab = true;
+          profileNote = focus !== undefined && this.alive(focus) ? `Tab ${focus} is in profile ${await this.profileOf(focus)}; opened a tab in profile ${profile} instead.` : undefined;
+        }
+      }
+    }
+    if (newTab) {
       await this.launch();
       this.assertNotPaused();
-      target = await this.openForCaller('navigate');
+      target = await this.openForCaller('navigate', profile);
+      if (profileNote) target.note = profileNote;
       const key = this.keyOf(currentActor());
       if (key) this.focus.set(key, target.id);
       this.assertAllowed(target.id);
@@ -1094,7 +1258,11 @@ export class BrowserRuntime {
       const failed = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error) });
       if (raw === error) await this.capturePage(page, failed);
       // The caller has not heard of a tab opened for this call yet: name it (issue #15).
-      throw target.from === 'new-tab' && action === 'url' && raw === error ? this.openFailed(pageId, raw) : error;
+      const failure = target.from === 'new-tab' && action === 'url' && raw === error ? this.openFailed(pageId, raw) : error;
+      // A load the proxy refused says so (which proxy, which setting, which profile).
+      const proxy = raw === error ? await this.proxyDetails(pageId, url, raw).catch(() => undefined) : undefined;
+      if (proxy) throw new WaymarkError(failure instanceof WaymarkError ? failure.code : 'NAVIGATION_FAILED', message(failure), { ...(failure instanceof WaymarkError ? failure.data : { page: pageId }), ...proxy });
+      throw failure;
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1246,7 +1414,7 @@ export class BrowserRuntime {
         const inferred = inferredName(el);
         return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
       };
-      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[contenteditable="true"]';
+      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[role="slider"],[contenteditable="true"],[data-agent-challenge-handle]';
       window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
       const items = [];
       for (const el of Array.from(document.querySelectorAll(selector))) {
@@ -1263,9 +1431,12 @@ export class BrowserRuntime {
         }
         let ref = target.getAttribute('data-agent-ref');
         if (!ref) { ref = 'e' + (++window.__agentRefSeq); target.setAttribute('data-agent-ref', ref); }
-        const role = el.getAttribute('role') || (el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
+        // The grip of a slider challenge Waymark found (often a bare div) is listed too, so an agent can drag it (#18).
+        const grip = el.hasAttribute('data-agent-challenge-handle');
+        const role = el.getAttribute('role') || (grip ? 'slider' : el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
         const [state, stored] = stateOf(el);
-        items.push({ ref, role, ...named(el), state, stored });
+        const label = named(el);
+        items.push({ ref, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored });
       }
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
@@ -1484,6 +1655,8 @@ export class BrowserRuntime {
           const amount = (input.amount ?? 3) * 160;
           const delta = input.direction === 'up' || input.direction === 'left' ? -amount : amount;
           await page.mouse.wheel(input.direction === 'left' || input.direction === 'right' ? delta : 0, input.direction === 'left' || input.direction === 'right' ? 0 : delta);
+        } else if (input.kind === 'drag') {
+          await this.drag(input.page, page, input);
         }
         await page.waitForTimeout(this.config.browser.settleMs);
         const readyState = await page.evaluate('document.readyState').catch(() => null);
@@ -1600,6 +1773,45 @@ export class BrowserRuntime {
     const box = await locator.boundingBox({ timeout: this.timeout() });
     if (!box) throw new Error(`Target ${ref} is not visible; take a snapshot to see what is on screen`);
     return { x: box.x + box.width * (0.3 + Math.random() * 0.4), y: box.y + box.height * (0.3 + Math.random() * 0.4) };
+  }
+
+  /**
+   * Press, move and let go the way a hand does (HumanDrag): the pointer travels to where it presses, holds a moment,
+   * drags on an eased path that slows into the target (a little past it and back), and lets go. It starts at a ref or a
+   * point and ends at a ref, a point or an offset from the start. Refs inside frames work like any other: their boxes
+   * are in the page's viewport coordinates. The start is scrolled into view; both ends must then be on screen, since a
+   * drag cannot scroll while it holds.
+   */
+  private async drag(pageId: number, page: Page, input: ActOn): Promise<void> {
+    const start = input.ref ? await this.pointOf(pageId, input.ref) : input.from!;
+    const end = typeof input.to === 'string' ? await this.dropPoint(pageId, input.to)
+      : input.to ?? { x: start.x + (input.dx ?? 0), y: start.y + (input.dy ?? 0) };
+    const view = await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })') as { width: number; height: number };
+    const outside = (point: ViewportPoint) => point.x < 0 || point.y < 0 || point.x > view.width || point.y > view.height;
+    const where = (point: ViewportPoint) => `(${Math.round(point.x)}, ${Math.round(point.y)})`;
+    if (outside(start)) throw usage(`The drag would start at ${where(start)}, outside the visible ${view.width}x${view.height} viewport. Points are CSS pixels from the viewport's top left corner; take a screenshot or a snapshot to find the element.`, { kind: 'drag', ref: 'e12', dx: 180 });
+    if (outside(end)) throw usage(`The drag would end at ${where(end)}, outside the visible ${view.width}x${view.height} viewport${typeof input.to === 'string' ? ` (${input.to} is off screen)` : ''}. A drag cannot scroll while it holds: scroll so both ends are visible, or drag in shorter steps.`, { kind: 'drag', ref: 'e12', dx: 180 });
+    await this.pointerMove({ page, x: start.x, y: start.y }, 'click');
+    const meter = meters.getStore();
+    if (meter) meter.pointerPaths++;
+    await page.mouse.down();
+    try {
+      await page.waitForTimeout(90 + Math.random() * 140);
+      const at = await dragTo(page, start, end);
+      await release(page);
+      // The pointer actor's next path starts where the drag let go, not where it last moved by itself.
+      this.actor.place?.(page, at);
+    } catch (error) {
+      await page.mouse.up().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Where a drag lets go over a ref: near the middle of its box, without scrolling (that would move the start). */
+  private async dropPoint(pageId: number, ref: string): Promise<ViewportPoint> {
+    const box = await (await this.liveLocator(pageId, ref)).boundingBox({ timeout: this.timeout() });
+    if (!box) throw new Error(`Drop target ${ref} is not visible; take a snapshot to see what is on screen`);
+    return { x: box.x + box.width * (0.4 + Math.random() * 0.2), y: box.y + box.height * (0.4 + Math.random() * 0.2) };
   }
 
   private async kindOf(pageId: number, ref: string): Promise<{ tag: string; type: string; role: string; checked: boolean }> {
@@ -1780,23 +1992,34 @@ export class BrowserRuntime {
   }
 
   /** `claim` runs once the tab exists and before it loads, so a tab whose load fails still belongs to its caller. */
-  private async newPage(url: string, claim?: (id: number) => Promise<void>): Promise<PageSummary> {
-    const context = this.context!;
+  private async newPage(url: string, profile = DEFAULT_PROFILE, claim?: (id: number) => Promise<void>): Promise<PageSummary> {
     // A tab made here is opened by tabs new, not by a step another agent is running meanwhile (see openedTabs).
     this.creatingTabs++;
     let page: Page;
     let id: number;
     try {
-      page = this.pageFactory ? await this.pageFactory('about:blank') : await context.newPage();
+      if (this.pageFactory) page = await this.pageFactory('about:blank', profile);
+      else {
+        const context = await this.contextFor(profile);
+        // A profile's context opens with one blank page: that is its first tab.
+        const unused = profile !== DEFAULT_PROFILE ? context.pages().find(item => !this.ids.has(item) && item.url() === 'about:blank' && !item.isClosed()) : undefined;
+        page = unused ?? await context.newPage();
+      }
       id = this.register(page);
+      if (profile !== DEFAULT_PROFILE) this.pageProfiles.set(id, profile);
       this.reportedTabs.add(id);
     } finally { this.creatingTabs--; }
     if (this.config.browser.automationViewport) await page.setViewportSize(this.config.browser.automationViewport);
     await claim?.(id);
     try { await this.goto(page, url); }
-    catch (error) { this.activePage = id; throw this.openFailed(id, error); }
+    catch (error) {
+      this.activePage = id;
+      const failure = this.openFailed(id, error);
+      const proxy = await this.proxyDetails(id, url, error).catch(() => undefined);
+      throw proxy ? new WaymarkError(failure.code, failure.message, { ...failure.data, ...proxy }) : failure;
+    }
     this.activePage = id;
-    return { id, url: page.url(), title: await page.title(), active: true };
+    return { id, url: page.url(), title: await page.title(), active: true, ...(profile !== DEFAULT_PROFILE ? { profile } : {}) };
   }
 
   private register(page: Page, keep?: number): number {
@@ -1807,6 +2030,11 @@ export class BrowserRuntime {
     this.ids.set(page, id);
     this.pages.set(id, page);
     if (!this.activePage) this.activePage = id;
+    // The tab's profile: its context's with the Chrome driver; asked of the shell in the desktop app (a window.open of a
+    // profile's tab is in that profile too).
+    const contextProfile = this.profileContexts.size ? this.contextProfiles.get(page.context()) : undefined;
+    if (contextProfile) this.pageProfiles.set(id, contextProfile);
+    else if (this.driver?.profiles && profileNames(this.config).length > 1) void this.profileOf(id).catch(() => undefined);
     // With a driver that reconnects, pages also "close" when the connection drops (Playwright closes them before it
     // reports the drop); those tabs still exist and come back on reconnect, so decide once the drop is known.
     page.on('close', () => {
@@ -1851,6 +2079,7 @@ export class BrowserRuntime {
     this.seenRefs.delete(id);
     this.navigations.delete(id);
     this.captureUrls.delete(id);
+    this.pageProfiles.delete(id);
     if (this.activePage === id) this.activePage = order[index + 1] ?? order[index - 1] ?? 0;
   }
 
@@ -1867,7 +2096,8 @@ export class BrowserRuntime {
       const opener = this.openers.get(id);
       const title = await page.title();
       this.titles.set(id, title);
-      result.push({ id, url: page.url(), title, active: id === this.activePage, ...(opener ? { openedBy: { agent: opener.agent, session: opener.session, window: opener.window } } : {}) });
+      const profile = await this.profileOf(id);
+      result.push({ id, url: page.url(), title, active: id === this.activePage, ...(profile !== DEFAULT_PROFILE ? { profile } : {}), ...(opener ? { openedBy: { agent: opener.agent, session: opener.session, window: opener.window } } : {}) });
     }
     return result;
   }
@@ -1890,7 +2120,7 @@ export class BrowserRuntime {
   }
 
   private actionCapabilities(input: ActOn): Array<{ id: string; version: string }> {
-    if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select') return [this.actor.manifest];
+    if (input.kind === 'click' || input.kind === 'hover' || input.kind === 'select' || input.kind === 'drag') return [this.actor.manifest];
     if (input.kind === 'fill' || input.kind === 'type') return [this.actor.manifest, this.keyboardFor(this.page(input.page)).manifest];
     if (input.kind === 'paste' || input.kind === 'copy') return [this.clipboard.manifest];
     return [];
@@ -1900,6 +2130,7 @@ export class BrowserRuntime {
     if (input.kind === 'fill') return { fields: input.fields?.map(f => ({ ref: f.ref, valueLength: f.value.length })) };
     if (input.kind === 'paste' || input.kind === 'type' || input.kind === 'select') return { ref: input.ref, valueLength: input.value?.length };
     if (input.kind === 'copy') return { ref: input.ref };
+    if (input.kind === 'drag') return { ref: input.ref, from: input.from, to: input.to, dx: input.dx, dy: input.dy };
     return { ref: input.ref, key: input.key, direction: input.direction, amount: input.amount };
   }
 
@@ -2002,7 +2233,7 @@ export function readNote(frames: Array<{ frame: number; url: string; text: strin
   return 'The page\'s document is empty (no text) and has no frames: it may still be loading or be between redirects. wait {"ms": 1000} and read again, or navigate {"action": "reload"}.';
 }
 
-export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): void {
+export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields' | 'to' | 'from' | 'dx' | 'dy'>): void {
   const valid = /^e[0-9]+$/;
   const bad = (ref: string) => {
     const pair = /^(e[0-9]+)=/.exec(ref);
@@ -2015,6 +2246,36 @@ export function checkRefs(input: Pick<ActInput, 'kind' | 'ref' | 'fields'>): voi
     if (!input.fields?.length) throw usage('fill needs fields: [{"ref": "e12", "value": "..."}] or {"e12": "..."} (CLI: waymark fill PAGE e12=VALUE ...).', { kind: 'fill', fields: { e12: '...' } });
     for (const field of input.fields) if (!valid.test(field.ref)) throw bad(field.ref);
   }
+  if (input.kind === 'drag') {
+    if (typeof input.to === 'string' && !valid.test(input.to)) throw bad(input.to);
+    checkDrag(input);
+  }
+}
+
+const DRAG_EXAMPLE = { kind: 'drag', ref: 'e12', to: 'e15' };
+
+/**
+ * A drag names one start (ref, or a point `from`) and one end (`to`, a ref or a point; or `dx`/`dy`, pixels from the
+ * start). Points are CSS pixels in the page's viewport. Checked before the step waits on pacing, like refs.
+ */
+export function checkDrag(input: Pick<ActInput, 'ref' | 'to' | 'from' | 'dx' | 'dy'>): void {
+  const point = (value: unknown, name: string) => {
+    const p = value as Partial<ViewportPoint> | null;
+    if (!p || typeof p !== 'object' || typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x > 100000 || p.y > 100000) {
+      throw usage(`${name} must be a point {"x": ..., "y": ...} in the page's viewport: CSS pixels from its top left corner, as in a screenshot at scale 1.`, { kind: 'drag', from: { x: 120, y: 340 }, to: { x: 300, y: 340 } });
+    }
+  };
+  if (input.ref !== undefined && input.from !== undefined) throw usage('drag starts at ref or at from, not both.', DRAG_EXAMPLE);
+  if (input.ref === undefined && input.from === undefined) throw usage('drag needs where to press: ref (an element from the snapshot) or from {"x": ..., "y": ...}.', DRAG_EXAMPLE);
+  if (input.from !== undefined) point(input.from, 'from');
+  const offset = input.dx !== undefined || input.dy !== undefined;
+  if (offset && input.to !== undefined) throw usage('drag ends at to, or dx/dy from where it pressed, not both.', DRAG_EXAMPLE);
+  if (!offset && input.to === undefined) throw usage('drag needs where to let go: to (a ref, or {"x": ..., "y": ...}) or dx/dy (CSS pixels from where it pressed).', DRAG_EXAMPLE);
+  for (const [name, value] of [['dx', input.dx], ['dy', input.dy]] as const) {
+    if (value !== undefined && !(typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 10000)) throw usage(`${name} must be a number of CSS pixels between -10000 and 10000.`, { kind: 'drag', ref: 'e12', dx: 180 });
+  }
+  if (offset && !input.dx && !input.dy) throw usage('drag with dx/dy needs a distance: dx and dy are both 0.', { kind: 'drag', ref: 'e12', dx: 180 });
+  if (input.to !== undefined && typeof input.to !== 'string') point(input.to, 'to');
 }
 
 /** Patterns as in browser.ambientMouse.protectedSites: a substring of the URL, or /regex/. */

@@ -1,5 +1,5 @@
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions } from 'electron';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions, type Session, type Cookie } from 'electron';
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import v8 from 'node:v8';
 import { join, dirname } from 'node:path';
@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, fromRoot } from '../config.js';
 import { createTranslator } from '../i18n.js';
 import { ExternalNavigation, externalTarget } from './external-protocol.js';
-import { cookieUrl, noteCookieRestore, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
+import { cookieUrl, noteCookieRestore, restorable, toPlaywright, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 import { sessionFetch } from './netFetch.js';
 import { applicationMenu, historyShortcut, occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
+import { DEFAULT_PROFILE, needsProxyLogin, pacUrl, profileDir, profileSettings, proxyCredentials, proxyPlan, usesProxy } from '../profiles.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -49,7 +50,7 @@ const TOP = 84;
 const PANEL_WIDTH = 380;
 
 type Owner = 'agent' | 'user';
-interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string }
+interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string; profile: string }
 
 let shell: BrowserWindow;
 let activeId = 0;
@@ -116,7 +117,9 @@ function summary(id: number, state: TabState) {
     id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId,
     title: !url || url.startsWith('about:blank') ? t("新标签页") : contents.getTitle() || (url.startsWith(HOME_URL) ? t("新标签页") : url),
     canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward(),
-    isHome: url.startsWith(HOME_URL), zoom: Math.round(contents.getZoomFactor() * 100)
+    isHome: url.startsWith(HOME_URL), zoom: Math.round(contents.getZoomFactor() * 100),
+    // The tab strip marks tabs of a named profile; default tabs look as they always did.
+    ...(state.profile !== DEFAULT_PROFILE ? { profile: state.profile, profileLabel: profileSettings(config).profiles.get(state.profile)?.label ?? state.profile, profileColor: profileSettings(config).profiles.get(state.profile)?.color } : {})
   };
 }
 
@@ -169,11 +172,16 @@ function normalize(input: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(value)}`;
 }
 
-function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', background = false): number {
-  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
+function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', background = false, profile = DEFAULT_PROFILE): number {
+  // The tab lives in its profile's session for good: cookies, storage, cache and proxy are that profile's.
+  const store = profileSession(profile);
+  const view = new WebContentsView({ webPreferences: { session: store.session, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
   const contents = view.webContents;
   const id = contents.id;
-  const state: TabState = { view, external: new ExternalNavigation(), owner, loading: true };
+  const state: TabState = { view, external: new ExternalNavigation(), owner, loading: true, profile };
+  // Behind a proxy, WebRTC would still reach peers over UDP from the machine's own address, giving it away; keep it
+  // to the proxied path (no UDP unless a proxy supports it).
+  if (usesProxy(config, profile)) contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   tabs.set(id, state);
   shell.contentView.addChildView(view);
   view.setVisible(false);
@@ -200,10 +208,12 @@ function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', b
   });
   contents.setWindowOpenHandler(({ url: target, disposition }) => {
     if (externalTarget(target)) return { action: 'deny' };
-    createTab(randomUUID(), target, owner, disposition === 'background-tab');
+    // A link or window.open of a profile's tab opens in the same profile: elsewhere it would be another account.
+    createTab(randomUUID(), target, owner, disposition === 'background-tab', state.profile);
     return { action: 'deny' };
   });
-  void loadDirect(state, url === 'about:blank' ? `about:blank#${token}` : url).catch(() => undefined);
+  // The session is ready (proxy set, session cookies restored) before the tab's first request.
+  void store.ready.then(() => loadDirect(state, url === 'about:blank' ? `about:blank#${token}` : url)).catch(() => undefined);
   if (!background || !activeId) activate(id); else publish();
   return id;
 }
@@ -288,14 +298,14 @@ function pageMenu(id: number, contents: WebContents, params: Electron.ContextMen
   const items: MenuItemConstructorOptions[] = [];
   if (params.linkURL) {
     items.push(
-      { label: t("在新标签页中打开链接"), click: () => createTab(randomUUID(), params.linkURL, 'user', true) },
+      { label: t("在新标签页中打开链接"), click: () => createTab(randomUUID(), params.linkURL, 'user', true, tabs.get(id)?.profile) },
       { label: t("复制链接地址"), click: () => clipboard.writeText(params.linkURL) },
       { type: 'separator' }
     );
   }
   if (params.mediaType === 'image' && params.srcURL) {
     items.push(
-      { label: t("在新标签页中打开图片"), click: () => createTab(randomUUID(), params.srcURL, 'user', true) },
+      { label: t("在新标签页中打开图片"), click: () => createTab(randomUUID(), params.srcURL, 'user', true, tabs.get(id)?.profile) },
       { label: t("复制图片地址"), click: () => clipboard.writeText(params.srcURL) },
       { type: 'separator' }
     );
@@ -306,7 +316,7 @@ function pageMenu(id: number, contents: WebContents, params: Electron.ContextMen
   } else if (params.selectionText) {
     const text = params.selectionText.trim().slice(0, 40);
     items.push({ label: t("复制"), role: 'copy' },
-      { label: t("用必应搜索“{0}{1}”", [text, params.selectionText.length > 40 ? '…' : '']), click: () => createTab(randomUUID(), normalize(params.selectionText.replace(/\s+/g, ' ').trim()), 'user') },
+      { label: t("用必应搜索“{0}{1}”", [text, params.selectionText.length > 40 ? '…' : '']), click: () => createTab(randomUUID(), normalize(params.selectionText.replace(/\s+/g, ' ').trim()), 'user', false, tabs.get(id)?.profile) },
       { type: 'separator' });
   }
   items.push(
@@ -326,7 +336,7 @@ function tabMenu(id: number): void {
     { label: t("新标签页"), click: () => createTab(randomUUID(), HOME_URL, 'user') },
     { label: t("重新加载"), click: () => history(id, 'reload') },
     { label: t("复制网址"), click: () => clipboard.writeText(state.view.webContents.getURL()) },
-    { label: t("复制此标签页"), click: () => createTab(randomUUID(), state.view.webContents.getURL(), 'user') },
+    { label: t("复制此标签页"), click: () => createTab(randomUUID(), state.view.webContents.getURL(), 'user', false, state.profile) },
     { type: 'separator' },
     { label: t("关闭标签页"), click: () => closeByUser(id) },
     { label: t("关闭其他标签页"), enabled: tabs.size > 1, click: () => [...tabs.keys()].filter(other => other !== id).forEach(closeByUser) }
@@ -354,14 +364,15 @@ async function api(method: 'GET' | 'POST', path: string, body?: unknown): Promis
 
 // Session cookies (no expiry) live only in memory in Chromium, so a restart would log every site out. Like a normal
 // browser's "continue where you left off", Waymark snapshots them on every change and restores them on startup.
-// Persistent cookies are flushed to disk promptly as well, so a killed process loses nothing.
-const SESSION_COOKIE_FILE = () => join(app.getPath('userData'), 'waymark-session-cookies.json');
+// Persistent cookies are flushed to disk promptly as well, so a killed process loses nothing. Each profile keeps its
+// own snapshot in its own folder; the default profile's stays where it always was.
+const SESSION_COOKIE_NAME = 'waymark-session-cookies.json';
+const sessionCookieFile = (profile: string) => join(profile === DEFAULT_PROFILE ? app.getPath('userData') : profileDir(config, profile, app.getPath('userData')), SESSION_COOKIE_NAME);
 
-async function restoreSessionCookies(): Promise<void> {
+async function restoreSessionCookies(store: Electron.Cookies, profile: string): Promise<void> {
   let file: SessionCookieFile | undefined;
   // auth_status reports what happened here once (cookieRestore), so an agent knows whether sessions came back.
-  try { file = JSON.parse(readFileSync(SESSION_COOKIE_FILE(), 'utf8')) as SessionCookieFile; } catch { noteCookieRestore({ restored: 0, snapshot: 'none' }); return; }
-  const store = session.defaultSession.cookies;
+  try { file = JSON.parse(readFileSync(sessionCookieFile(profile), 'utf8')) as SessionCookieFile; } catch { noteCookieRestore({ restored: 0, snapshot: 'none' }, undefined, profile); return; }
   const existing = new Set((await store.get({})).map(c => `${c.domain}|${c.path}|${c.name}`));
   const usable = restorable(file);
   let restored = 0;
@@ -374,11 +385,10 @@ async function restoreSessionCookies(): Promise<void> {
     }).then(() => { restored++; }, () => undefined);
   }
   const stale = !usable.length && Array.isArray(file?.cookies) && file.cookies.length > 0;
-  noteCookieRestore({ savedAt: typeof file?.savedAt === 'number' ? file.savedAt : undefined, restored, snapshot: stale ? 'stale' : 'restored' });
+  noteCookieRestore({ savedAt: typeof file?.savedAt === 'number' ? file.savedAt : undefined, restored, snapshot: stale ? 'stale' : 'restored' }, undefined, profile);
 }
 
-function keepCookies(): void {
-  const store = session.defaultSession.cookies;
+function keepCookies(store: Electron.Cookies, profile: string): void {
   let timer: NodeJS.Timeout | undefined;
   const save = async (): Promise<void> => {
     timer = undefined;
@@ -386,13 +396,123 @@ function keepCookies(): void {
       name: c.name, value: c.value, domain: c.domain ?? '', path: c.path, secure: c.secure, httpOnly: c.httpOnly,
       sameSite: c.sameSite, hostOnly: c.hostOnly, session: true
     }));
-    const target = SESSION_COOKIE_FILE();
+    const target = sessionCookieFile(profile);
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(`${target}.tmp`, JSON.stringify({ savedAt: Date.now(), cookies: sessionCookies } satisfies SessionCookieFile));
     renameSync(`${target}.tmp`, target);
     await store.flushStore().catch(() => undefined);
   };
   store.on('changed', () => { timer ??= setTimeout(() => { void save().catch(() => undefined); }, 1500); });
   app.on('before-quit', () => { if (timer) { clearTimeout(timer); void save().catch(() => undefined); } });
+}
+
+/**
+ * The browser session of each profile, made on first use (an unused profile costs nothing). Every session gets the
+ * same treatment the default one always had: the permission gate (external protocols need the user's own click), the
+ * session-cookie copy, and its proxy. `ready` settles before any tab of the profile loads an address.
+ */
+interface ProfileSession { session: Session; ready: Promise<void> }
+const profileSessions = new Map<string, ProfileSession>();
+/** What the system proxy answered when Waymark started ("PROXY host:port" or "DIRECT"): rules fall back to it. */
+let systemProxyAnswer: string | undefined;
+
+function profileSession(profile: string): ProfileSession {
+  const known = profileSessions.get(profile);
+  if (known) return known;
+  if (!profileSettings(config).profiles.has(profile)) throw new Error(`Unknown profile ${profile}`);
+  const store = profile === DEFAULT_PROFILE ? session.defaultSession : session.fromPath(profileDir(config, profile, app.getPath('userData')));
+  const entry: ProfileSession = { session: store, ready: prepareSession(store, profile) };
+  profileSessions.set(profile, entry);
+  return entry;
+}
+
+async function prepareSession(store: Session, profile: string): Promise<void> {
+  store.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission !== 'openExternal') { callback(true); return; }
+    const url = 'externalURL' in details ? details.externalURL : undefined;
+    callback(Boolean(contents && url && tabs.get(contents.id)?.external.consume(url, u => app.getApplicationNameForProtocol(u))));
+  });
+  await applyProxy(store, profile);
+  if (config.browser.persistSessionCookies !== false) {
+    await restoreSessionCookies(store.cookies, profile).catch(() => undefined);
+    keepCookies(store.cookies, profile);
+  } else noteCookieRestore({ restored: 0, snapshot: 'disabled' }, undefined, profile);
+}
+
+/** The profile's proxy settings (docs/proxy.md) on a session; nothing at all when they leave the system proxy. */
+async function applyProxy(store: Session, profile: string): Promise<void> {
+  const plan = proxyPlan(config, profile, systemProxyAnswer);
+  if (plan.mode === 'direct') await store.setProxy({ mode: 'direct' });
+  else if (plan.mode === 'fixed') await store.setProxy({ mode: 'fixed_servers', proxyRules: `${plan.server.scheme}://${plan.server.host.includes(':') ? `[${plan.server.host}]` : plan.server.host}:${plan.server.port}` });
+  else if (plan.mode === 'pac') await store.setProxy({ mode: 'pac_script', pacScript: pacUrl(plan.script) });
+}
+
+/**
+ * Proxies that need a user name are answered from the settings, by host and port. A proxy that keeps refusing them
+ * is not answered again within 30 s, so a wrong password fails the request instead of asking forever.
+ */
+const credentials = proxyCredentials(config);
+const proxyAsks = new Map<string, number[]>();
+function proxyLogin(authInfo: { isProxy: boolean; host: string; port: number }): { username: string; password: string } | undefined {
+  if (!authInfo.isProxy) return undefined;
+  const key = `${authInfo.host.toLowerCase().replace(/^\[|\]$/g, '')}:${authInfo.port}`;
+  const found = credentials.get(key);
+  if (!found) return undefined;
+  const now = Date.now();
+  const recent = (proxyAsks.get(key) ?? []).filter(at => now - at < 30000);
+  recent.push(now);
+  proxyAsks.set(key, recent);
+  return recent.length > 3 ? undefined : found;
+}
+app.on('login', (event, _contents, _details, authInfo, callback) => {
+  const answer = proxyLogin(authInfo);
+  if (!answer) return;
+  event.preventDefault();
+  callback(answer.username, answer.password);
+});
+
+/** Cookies of a named profile for the runtime (default uses the DevTools context), in Playwright's shape. */
+async function profileCookies(profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown> {
+  const store = profileSession(profile);
+  await store.ready;
+  const jar = store.session.cookies;
+  const shape = (c: Cookie) => ({
+    name: c.name, value: c.value, domain: c.domain ?? '', path: c.path ?? '/', expires: c.session || !c.expirationDate ? -1 : c.expirationDate,
+    httpOnly: Boolean(c.httpOnly), secure: Boolean(c.secure), sameSite: c.sameSite === 'strict' ? 'Strict' : c.sameSite === 'no_restriction' ? 'None' : 'Lax'
+  });
+  if (op === 'get') {
+    const urls = Array.isArray(arg) ? arg.map(String) : typeof arg === 'string' ? [arg] : [];
+    if (!urls.length) return (await jar.get({})).map(shape);
+    const seen = new Map<string, ReturnType<typeof shape>>();
+    for (const url of urls) for (const c of await jar.get({ url })) seen.set(`${c.domain}|${c.path}|${c.name}`, shape(c));
+    return [...seen.values()];
+  }
+  if (op === 'set') {
+    for (const raw of (Array.isArray(arg) ? arg : []) as CookieRecord[]) {
+      const c = toPlaywright(raw);
+      // Playwright's convention: a leading dot makes a domain cookie, none a host-only one.
+      await jar.set({
+        url: cookieUrl(c), name: c.name, value: c.value, path: c.path, domain: c.domain.startsWith('.') ? c.domain : undefined, secure: c.secure, httpOnly: c.httpOnly,
+        ...(c.expires > 0 ? { expirationDate: c.expires } : {}), sameSite: c.sameSite === 'Strict' ? 'strict' : c.sameSite === 'None' ? 'no_restriction' : 'lax'
+      });
+    }
+    await jar.flushStore().catch(() => undefined);
+    return null;
+  }
+  const filter = (arg ?? {}) as { name?: string; domain?: string; path?: string };
+  for (const c of await jar.get({})) {
+    if (filter.name !== undefined && c.name !== filter.name) continue;
+    if (filter.domain !== undefined && c.domain !== filter.domain) continue;
+    if (filter.path !== undefined && c.path !== filter.path) continue;
+    await jar.remove(cookieUrl({ ...c, domain: c.domain ?? '' }), c.name).catch(() => undefined);
+  }
+  return null;
+}
+
+/** The profile of the tab showing a DevTools target. */
+function profileOfTarget(targetId: string): string | undefined {
+  const id = webContents.fromDevToolsTargetId(targetId)?.id;
+  return id === undefined ? undefined : tabs.get(id)?.profile;
 }
 
 /** macOS's menu bar (Edit and Window menus, Cmd+Q), labelled in the UI language; none on Windows and Linux. */
@@ -402,15 +522,12 @@ function setMenu(): void {
 }
 
 app.whenReady().then(async () => {
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (permission !== 'openExternal') { callback(true); return; }
-    const url = 'externalURL' in details ? details.externalURL : undefined;
-    callback(Boolean(contents && url && tabs.get(contents.id)?.external.consume(url, u => app.getApplicationNameForProtocol(u))));
-  });
-  if (config.browser.persistSessionCookies !== false) {
-    await restoreSessionCookies().catch(() => undefined);
-    keepCookies();
-  } else noteCookieRestore({ restored: 0, snapshot: 'disabled' });
+  // Rules that fall back to the system proxy need its answer written into their PAC script; read it before any session
+  // is changed (the default session still follows the system settings here).
+  if (profileSettings(config).rules.length && profileSettings(config).fallback.kind === 'system') {
+    systemProxyAnswer = await session.defaultSession.resolveProxy('https://www.example.com/').catch(() => 'DIRECT');
+  }
+  await profileSession(DEFAULT_PROFILE).ready;
   setMenu();
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'Waymark', applicationVersion: app.getVersion() });
   const dark = nativeTheme.shouldUseDarkColors;
@@ -509,9 +626,38 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
 
 // Requests Waymark makes outside the tabs (auth_status, downloads) go through the tabs' own session: same proxy, cookies, TLS.
-// (session.defaultSession only exists once the app is ready, so it is looked up per request.)
-const netFetch = ((input: string | URL | Request, init?: RequestInit) => sessionFetch(session.defaultSession)(input, init)) as typeof fetch;
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, windowState, capture };
+// (Sessions only exist once the app is ready, so they are looked up per request.) netFetchFor: a profile's session.
+//
+// A request that must not carry the session's cookies is sent with credentials "omit", and Electron then answers no
+// sign-in request at all, a proxy's included. Behind a proxy that wants a user name such requests go through a twin
+// session instead: in memory, same proxy, and its cookie jar kept empty (Set-Cookie is dropped on the way in), so
+// credentials can be "include" for the proxy while no cookie of the profile is sent.
+const netFetchFor = (profile: string) => (async (input: string | URL | Request, init?: RequestInit) => {
+  const store = profileSession(profile);
+  await store.ready;
+  const login = needsProxyLogin(config, profile);
+  if (init?.credentials !== 'include' && login) return await sessionFetch(await anonymousSession(profile), { proxyLogin, cookieless: true, dropReferer: true })(input, init);
+  return await sessionFetch(store.session, { proxyLogin, dropReferer: login })(input, init);
+}) as typeof fetch;
+const anonymousSessions = new Map<string, Promise<Session>>();
+function anonymousSession(profile: string): Promise<Session> {
+  let pending = anonymousSessions.get(profile);
+  if (!pending) {
+    pending = (async () => {
+      const twin = session.fromPartition(`waymark-anonymous-${profile}`);
+      twin.webRequest.onHeadersReceived((details, callback) => {
+        const headers = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([name]) => name.toLowerCase() !== 'set-cookie'));
+        callback({ responseHeaders: headers });
+      });
+      await applyProxy(twin, profile);
+      return twin;
+    })();
+    anonymousSessions.set(profile, pending);
+  }
+  return pending;
+}
+const netFetch = netFetchFor(DEFAULT_PROFILE);
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget };
 
 let runtimeHandle: { shutdown(): Promise<void> } | undefined;
 async function startRuntime(): Promise<void> {

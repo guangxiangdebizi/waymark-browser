@@ -34,7 +34,7 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
   };
   const call = async <T>(name: string, ...args: unknown[]) => await shell[name](...args) as T;
   const bridge: ShellBridge = {
-    createTab: token => call('createTab', token, 'about:blank'),
+    createTab: (token, profile) => call('createTab', token, 'about:blank', 'agent', false, profile),
     openDirectExternal: (tab, url) => call('openDirectExternal', tab, url),
     activate: id => call('activate', id),
     close: id => call('close', id),
@@ -43,7 +43,10 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     openWindow: (kind, query) => call('openWindow', kind, query),
     ...(shell.netFetch ? { fetch: shell.netFetch as typeof fetch } : {}),
     ...(shell.windowState ? { windowState: () => call('windowState') } : {}),
-    ...(shell.capture ? { capture: (targetId: string, params: Record<string, unknown>) => call('capture', targetId, params) } : {})
+    ...(shell.capture ? { capture: (targetId: string, params: Record<string, unknown>) => call('capture', targetId, params) } : {}),
+    profileOf: targetId => call('profileOfTarget', targetId),
+    profileCookies: (profile, op, arg) => call('profileCookies', profile, op, arg),
+    ...(shell.netFetchFor ? { fetchFor: (profile: string) => shell.netFetchFor(profile) as typeof fetch } : {})
   };
   const booted = await bootRuntime(config, context, bridge, async () => { quit(); }, reconnect);
   return {

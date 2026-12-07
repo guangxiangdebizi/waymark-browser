@@ -127,7 +127,7 @@ detected
 ```text
 navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_required）
   └─ 观察：snapshot（必要时 read、screenshot）
-       └─ act：点击、拖动、输入，作用在挑战组件上（iframe 内的 ref 一样可用）
+       └─ act：点击、拖动（kind: drag）、输入，作用在挑战组件上（iframe 内的 ref 一样可用）
             ├─ act 结束后 job 自动重评：信号消失 -> resolved_unverified，结束
             ├─ 仍在：再观察、再 act；确认已解决 -> challenge {action: "ai_resolved", id}
             └─ 解决不了 -> challenge {action: "ai_failed", id}
@@ -140,6 +140,14 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 - `read`：主文档没有正文就读各个 iframe 的正文，每段前面是 `[frame N: 地址]`，结果附 `frames`（编号、地址、名称、正文长度）和 `note`；iframe 也没有正文、或根本没有 iframe 时，`note` 说明页面为空并建议 `wait {"ms": 1000}` 后再读或 `reload`。
 - `snapshot`：主文档没有可交互元素，或页面上有未结束的挑战 job 时，同时列出各 iframe 的可交互元素，放在 `Frame N: 地址` 行下；这些 ref 与主文档的 ref 统一编号（不会重名），`refs[ref].frame` 标明所在 iframe，`act` 直接可用。iframe 被移除后，其 ref 按 `STALE_REF`（removed）处理。
 - 两者都附 `challenge` 摘要。挑战既不在主文档也不在任何 iframe（例如由 canvas 绘制）时，用 `screenshot` 观察，或 `challenge {action: "ai_failed"}` 交给人工。
+
+拖动（#18）：
+
+- `act {"kind": "drag"}` 有三种写法：`ref` → `to`（另一个 ref）；`ref` 加 `dx`/`dy`（像素偏移，滑块常用，如 `{"kind": "drag", "ref": "e7", "dx": 182}`）；`from` → `to` 两个视口坐标点（CSS 像素，从视口左上角算，与 scale 1 的截图一致，适合只画在 canvas 上、没有 ref 的组件）。iframe 内的 ref 一样可用：元素位置统一换算到页面视口坐标。
+- 轨迹复用本地滑块求解用的 `HumanDrag`：指针先按当前 pointer 能力移到起点，按下稍停，缓动拖到终点（略过头再回来，路径横向轻微抖动），停一下再松开。经过 pacing、计入 dashboard 的指针路径数，账本记 `drag` 和两端（ref、点或偏移）。
+- 起点会滚动到可见；拖动按住期间不能滚动，所以两端都必须在视口内，否则在按下之前就返回 `USAGE`。
+- 挑战在 iframe 里时，检测会在那个 iframe 里再跑一遍组件识别（拖动提示 + 滑块手柄、文字图片、按序点击）。验证码提供方的 iframe（地址含 captcha 等）整页都是挑战，手柄不需要周围再出现“验证”字样。识别成 slider 的照常走本地尝试（在 iframe 里找手柄和背景图，截图和鼠标仍在页面坐标）。检测找到的手柄即使是没有名字的 div，也会以 `slider "(challenge slider handle)"` 出现在 snapshot 里，可以直接 `act drag`。
+- 腾讯防水墙新版 `captcha.gtimg.com/.../drag_ele.*.html`（混元生成背景、双三角缺口）识别为 slider，但不做本地缺口定位，直接 `ai_recovery_required`，`detail` 写明用 `act drag` 或 `human_start`。
 
 ## 5. 溯源模型
 

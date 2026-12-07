@@ -16,6 +16,10 @@ interface Detection {
   detail: string;
   /** Click targets the page spells out as text ("click 猫 山 水 in order"), so no OCR of the prompt is needed. */
   tokens?: string[];
+  /** The frame the widget was found in (its marks live in that document); left out, the page's own document. */
+  frame?: Frame;
+  /** A widget Waymark recognises but does not solve locally (the reason goes to the AI as the job's detail). */
+  local?: false;
 }
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -62,6 +66,23 @@ export function titleNamesChallenge(title: string): boolean {
 }
 
 /**
+ * Tencent captcha's newer drag_ele template (captcha.gtimg.com/.../drag_ele.*.html): pieces on a generated picture, two
+ * triangular cut-outs instead of one gap, so the local gap matching made for classic one-gap puzzles does not apply.
+ * Recognised so it goes straight to the AI (with act drag) or a person instead of a local attempt bound to fail (#18).
+ */
+export function tencentDragTemplate(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return /(^|\.)captcha\.gtimg\.com$/i.test(parsed.hostname) && /drag_ele/i.test(parsed.pathname);
+  } catch { return false; }
+}
+
+/** The address of a frame says it is a challenge provider's (reCAPTCHA, hCaptcha, Turnstile, GeeTest, any captcha path). */
+export function challengeFrameUrl(url: string): boolean {
+  return /captcha|recaptcha|hcaptcha|turnstile|geetest/i.test(url);
+}
+
+/**
  * Is a page with challenge words a verification page, or an ordinary page that mentions them (an article about 验证码,
  * a help page)? The words alone count on a short page only; a longer one needs a visible challenge widget, or a title
  * that is the challenge's name and a modest length. A known challenge frame (reCAPTCHA, hCaptcha, Turnstile) counts.
@@ -90,7 +111,7 @@ export function challengeSummary(job: ChallengeJob): ChallengeSummary {
   const next = job.status === 'detected' || job.status === 'ocr_running'
     ? 'Waymark is solving this challenge locally; wait a moment, then read or snapshot again. Do not treat this page as business data.'
     : job.status === 'ai_recovery_required'
-      ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act, then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}. If this verification needs a person, call challenge {"action": "human_start", "id": ${id}} now. Have the person complete it in the Waymark window, then verify the business result.`
+      ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act (a slider or puzzle piece: act {"kind": "drag", "ref": "<handle ref>", "dx": <pixels>}, or from/to points {x, y} read off a screenshot), then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}. If this verification needs a person, call challenge {"action": "human_start", "id": ${id}} now. Have the person complete it in the Waymark window, then verify the business result.`
       : job.status === 'human_required' || job.status === 'human_takeover'
         ? `A person has to solve this challenge in the Waymark window; automated reads and actions on this tab are refused until then. Check challenge {"action": "status", "id": ${id}} later.`
         : job.status === 'resolved_unverified'
@@ -111,6 +132,8 @@ export class ChallengeBroker {
   private byPage = new Map<number, string>();
   /** Per page, what the page looked like at the last check (probeKey): an unchanged page is not checked again. */
   private probes = new Map<number, string>();
+  /** Per job, the frame its widget was found in: the local attempt marks, reads and finds the widget there. */
+  private frames = new Map<string, Frame>();
 
 
   constructor(private runtime: BrowserRuntime, private config: AppConfig, private capabilities: CapabilityRegistry) {
@@ -154,6 +177,8 @@ export class ChallengeBroker {
 
   /** Local attempt where one fits and the budget allows, else the job goes to the AI. */
   private async attempt(job: ChallengeJob, detection: Detection): Promise<ChallengeJob> {
+    if (detection.frame) this.frames.set(job.id, detection.frame); else this.frames.delete(job.id);
+    if (detection.local === false) return this.requireAi(job, detection.detail);
     if (job.ocrAttempts < this.config.challenge.maxOcrAttempts) {
       if (detection.kind === 'text_image') return this.runOcr(job);
       if (detection.kind === 'slider') return this.runLocal(job, () => this.solveSlider(job));
@@ -264,8 +289,9 @@ export class ChallengeBroker {
     this.transition(job, 'ocr_running', 'Local ddddocr attempt started');
     try {
       const page = await this.runtime.getPage(job.pageId);
-      const image = page.locator('[data-agent-challenge-image]').first();
-      const input = page.locator('[data-agent-challenge-input]').first();
+      const scope = this.scope(job, page);
+      const image = scope.locator('[data-agent-challenge-image]').first();
+      const input = scope.locator('[data-agent-challenge-input]').first();
       if (!await image.count() || !await input.count()) return this.requireAi(job, 'Challenge elements changed before OCR');
       const bytes = await image.screenshot({ type: 'png' });
       const frames = await this.sampleIfAnimated(page, image, bytes);
@@ -279,11 +305,11 @@ export class ChallengeBroker {
       await input.fill(answer);
       this.runtime.audit.record({ pageId: job.pageId, action: 'challenge.ocr_filled', status: 'info', detail: { jobId: job.id, answerLength: answer.length }, capabilities: [this.capabilities.get(this.config.capabilities.challengeOcr).manifest] });
       if (!this.config.challenge.autoSubmit) return this.requireAi(job, 'OCR answer filled; automatic submit disabled');
-      const submit = page.locator('[data-agent-challenge-submit]').first();
+      const submit = scope.locator('[data-agent-challenge-submit]').first();
       if (await submit.count()) await submit.click();
       else await input.press('Enter');
       await page.waitForTimeout(this.config.browser.settleMs);
-      const remaining = await this.detectSafely(page);
+      const remaining = await this.detectSafely(page, { frames: scope !== page });
       if (!remaining) {
         this.transition(job, 'resolved_unverified', 'Challenge disappeared after OCR; verify the business result');
       } else {
@@ -335,7 +361,7 @@ export class ChallengeBroker {
       const failure = await solve();
       if (failure) return this.requireAi(job, failure);
       await page.waitForTimeout(Math.max(this.config.browser.settleMs, 600));
-      const remaining = await this.detectSafely(page);
+      const remaining = await this.detectSafely(page, { frames: this.frames.has(job.id) });
       if (!remaining) this.transition(job, 'resolved_unverified', `Challenge disappeared after OCR ${job.kind === 'slider' ? 'slider drag' : 'ordered clicks'}; verify the business result`);
       else this.requireAi(job, `Challenge remains after the local ${job.kind === 'slider' ? 'slider' : 'ordered-click'} attempt`);
       return job;
@@ -345,7 +371,35 @@ export class ChallengeBroker {
     }
   }
 
-  private async box(page: Page, name: string): Promise<Box | null> {
+  /**
+   * Where a job's widget lives: the frame it was found in, or the page's own document. Locators in a frame report boxes
+   * in the page's viewport, so screenshots (clip) and the mouse stay on the page; only finding and marking move.
+   */
+  private scope(job: ChallengeJob, page: Page): Page | Frame {
+    const frame = this.frames.get(job.id);
+    if (!frame) return page;
+    if (frame.isDetached()) throw new Error('The challenge frame went away');
+    return frame;
+  }
+
+  /**
+   * A box a script measured with getBoundingClientRect, in the page's viewport: inside a frame the script measures from
+   * the frame's own top left corner, so the frame's content box (where it sits on the page, plus border and padding) is
+   * added. Locators need none of this: Playwright reports their boxes in the page's viewport already.
+   */
+  private async viewportBox(scope: Page | Frame, script: string): Promise<Box | null> {
+    const box = await scope.evaluate(script) as Box | null;
+    if (!box || !('parentFrame' in scope) || !scope.parentFrame()) return box;
+    const element = await scope.frameElement();
+    try {
+      const outer = await element.boundingBox();
+      if (!outer) return null;
+      const inset = await element.evaluate(el => { const style = getComputedStyle(el as Element); return { x: parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft), y: parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) }; });
+      return { ...box, x: box.x + outer.x + inset.x, y: box.y + outer.y + inset.y };
+    } finally { await element.dispose().catch(() => undefined); }
+  }
+
+  private async box(page: Page | Frame, name: string): Promise<Box | null> {
     const locator = page.locator(mark(name)).first();
     if (!await locator.count()) return null;
     const box = await locator.boundingBox();
@@ -361,18 +415,19 @@ export class ChallengeBroker {
    */
   private async solveSlider(job: ChallengeJob): Promise<string | null> {
     const page = await this.runtime.getPage(job.pageId);
+    const scope = this.scope(job, page);
     const vision = this.vision()!;
     const pointer = this.pointer();
-    await page.locator(mark('handle')).first().scrollIntoViewIfNeeded().catch(() => undefined);
-    const handle = await this.box(page, 'handle');
+    await scope.locator(mark('handle')).first().scrollIntoViewIfNeeded().catch(() => undefined);
+    const handle = await this.box(scope, 'handle');
     if (!handle) return 'Slider handle disappeared';
-    const idleBg = await this.box(page, 'bg');
+    const idleBg = await this.box(scope, 'bg');
     const idleFrame = idleBg ? await this.shot(page, idleBg) : null;
     const grip = { x: handle.x + handle.width * (0.35 + Math.random() * 0.3), y: handle.y + handle.height * (0.35 + Math.random() * 0.3) };
     await pointer.move({ page, x: grip.x, y: grip.y }, 'click');
     await sleep(page, 220, 420);
-    await this.markSlider(page);
-    const bg = await this.box(page, 'bg');
+    await this.markSlider(scope);
+    const bg = await this.box(scope, 'bg');
     if (!bg) return 'No slider image appeared on hover';
     const hoverFrame = await this.shot(page, bg);
     await page.mouse.down();
@@ -394,7 +449,7 @@ export class ChallengeBroker {
       regions = found.filter(plausible);
       revealedBy = 'hover';
     }
-    const pieceBox = await this.box(page, 'piece');
+    const pieceBox = await this.box(scope, 'piece');
     let pieceX: number | undefined, gapX: number | undefined;
     if (regions.length >= 2) {
       const sorted = [...regions].sort((a, b) => a.x - b.x);
@@ -406,7 +461,7 @@ export class ChallengeBroker {
       pieceX = pieceBox ? pieceBox.x - bg.x : Math.max(0, handle.x - bg.x);
     } else if (pieceBox) {
       revealedBy = 'none';
-      const piece = await page.locator(mark('piece')).first().screenshot({ type: 'png' });
+      const piece = await scope.locator(mark('piece')).first().screenshot({ type: 'png' });
       const background = await this.shot(page, bg);
       const target = (await vision.vision('slide_match', { piece: b64(piece), background: b64(background) })).target;
       if (target?.length) { gapX = target[0] * scale; pieceX = pieceBox.x - bg.x; }
@@ -416,7 +471,7 @@ export class ChallengeBroker {
     let at = await dragTo(page, grip, { x: grip.x + (gapX - pieceX), y: grip.y });
     if (pieceBox) {
       // The piece is an element: read where it actually went and correct, in case handle and piece move at different rates.
-      const now = await this.box(page, 'piece');
+      const now = await this.box(scope, 'piece');
       const off = now ? gapX - (now.x - bg.x) : 0;
       if (Math.abs(off) > 1.5 && Math.abs(off) < bg.width / 3) at = await nudge(page, at, off);
     }
@@ -426,7 +481,7 @@ export class ChallengeBroker {
   }
 
   /** After hover or press the widget may have rendered its image; mark it again. */
-  private async markSlider(page: Page): Promise<void> {
+  private async markSlider(page: Page | Frame): Promise<void> {
     await page.evaluate(`(() => {
       const handle = document.querySelector('[data-agent-challenge-handle]');
       if (!handle) return;
@@ -454,11 +509,12 @@ export class ChallengeBroker {
    */
   private async solveClicks(job: ChallengeJob, detection: Detection): Promise<string | null> {
     const page = await this.runtime.getPage(job.pageId);
+    const scope = this.scope(job, page);
     const vision = this.vision()!;
-    await page.locator(mark('canvas')).first().scrollIntoViewIfNeeded().catch(() => undefined);
-    const canvas = await this.box(page, 'canvas');
+    await scope.locator(mark('canvas')).first().scrollIntoViewIfNeeded().catch(() => undefined);
+    const canvas = await this.box(scope, 'canvas');
     if (!canvas) return 'Click challenge image disappeared';
-    const prompt = await this.box(page, 'prompt');
+    const prompt = await this.box(scope, 'prompt');
     const area = [canvas, ...(prompt ? [prompt] : [])];
     const left = Math.max(0, Math.min(...area.map(b => b.x))), top = Math.max(0, Math.min(...area.map(b => b.y)));
     const clip = { x: left, y: top, width: Math.max(...area.map(b => b.x + b.width)) - left, height: Math.max(...area.map(b => b.y + b.height)) - top };
@@ -477,7 +533,7 @@ export class ChallengeBroker {
     const unique = frames.filter((f, i) => !i || !f.equals(frames[i - 1]));
     const kept = frames.map((f, i) => ({ f, t: times[i] })).filter((_, i) => !i || !frames[i].equals(frames[i - 1]) || i === frames.length - 1);
     // The instruction itself ("please click in order:") sits in the prompt area; its characters are not targets.
-    const said = await page.evaluate(`(() => {
+    const said = await this.viewportBox(scope, `(() => {
       const prompt = document.querySelector('[data-agent-challenge-prompt]');
       if (!prompt) return null;
       const walker = document.createTreeWalker(prompt, NodeFilter.SHOW_TEXT);
@@ -486,7 +542,7 @@ export class ChallengeBroker {
         const r = range.getBoundingClientRect(); if (r.width > 2) return { x: r.x, y: r.y, width: r.width, height: r.height };
       }
       return null;
-    })()`) as Box | null;
+    })()`);
     const plan = await vision.vision('click_plan', { frames: kept.map(k => b64(k.f)), times: kept.map(k => k.t), canvas: rel(canvas), prompt: prompt ? rel(prompt) : undefined, exclude: said ? rel(said) : undefined, tokens: detection.tokens });
     this.observed(job, { frames: frames.length, keyframes: unique.length, method: plan.method, items: plan.items, textMatched: plan.textMatched, candidates: plan.candidates, cycled: plan.cycled });
     if (!plan.points.length) return `Ordered-click plan failed: ${plan.reason ?? 'no targets'}`;
@@ -495,7 +551,7 @@ export class ChallengeBroker {
       await sleep(page, 280, 720);
       await pointer.invoke({ page, x: clip.x + point.x * scale + (Math.random() - 0.5) * 4, y: clip.y + point.y * scale + (Math.random() - 0.5) * 4 });
     }
-    const confirm = await this.box(page, 'confirm');
+    const confirm = await this.box(scope, 'confirm');
     if (confirm) {
       await sleep(page, 350, 700);
       await pointer.invoke({ page, x: confirm.x + confirm.width * (0.3 + Math.random() * 0.4), y: confirm.y + confirm.height * (0.3 + Math.random() * 0.4) });
@@ -554,21 +610,48 @@ export class ChallengeBroker {
     const found = await this.detectWidget(page);
     if (found) return found;
     const facts = options.facts ?? await this.facts(page.mainFrame());
-    if (challengePage(facts)) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, detail: 'Interactive or unrecognized challenge signal detected' };
-    return options.frames || facts.length <= NEARLY_EMPTY ? await this.frameChallenge(page) : null;
+    const isChallenge = challengePage(facts);
+    // The page is a challenge with frames (an overlay whose slider sits in a provider's frame), its document is (nearly)
+    // empty, or a job is being checked again: look into the frames. A widget found there is more precise than
+    // "interactive", so it wins; otherwise the page's own verdict stands.
+    const inFrames = options.frames || facts.length <= NEARLY_EMPTY || (isChallenge && facts.frames > 0) ? await this.frameChallenge(page) : null;
+    if (inFrames && inFrames.kind !== 'interactive') return inFrames;
+    if (isChallenge) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, detail: 'Interactive or unrecognized challenge signal detected' };
+    return inFrames;
   }
 
-  /** A challenge drawn in a frame, same-origin or not: each frame is read in its own context (at most 8, 1.5 s each). */
+  /**
+   * A challenge drawn in a frame, same-origin or not: each frame is read in its own context (at most 8, 1.5 s each).
+   * The challenge frame is then searched for the widgets Waymark works locally (slider, text image, ordered clicks) the
+   * same way as a page's own document, so a slider inside a provider's frame is a slider, not "interactive" (#18).
+   * Tencent's drag_ele template is named as such and goes to the AI: its two-cut-out puzzle is not the gap local
+   * matching finds.
+   */
   private async frameChallenge(page: Page): Promise<Detection | null> {
     const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 8);
     const seen = await Promise.all(frames.map(async frame => ({ frame, facts: await bounded(this.facts(frame), 1500).catch(() => undefined) })));
-    const hit = seen.find(({ frame, facts }) => /captcha|recaptcha|hcaptcha|turnstile|geetest/i.test(frame.url()) || (facts && challengePage(facts)));
+    const hit = seen.find(({ frame, facts }) => challengeFrameUrl(frame.url()) || (facts && challengePage(facts)));
     if (!hit) return null;
-    return { kind: 'interactive', hasImage: false, hasInput: !!hit.facts?.field, hasSubmit: false, detail: `Challenge inside a frame (${redactUrl(hit.frame.url()).slice(0, 200)})` };
+    const where = redactUrl(hit.frame.url()).slice(0, 200);
+    if (tencentDragTemplate(hit.frame.url())) {
+      // Its grip is still found and marked, so a snapshot lists it as a ref the agent can drag.
+      await bounded(this.detectWidget(hit.frame, true), 1500).catch(() => null);
+      return { kind: 'slider', hasImage: true, hasInput: false, hasSubmit: false, local: false, frame: hit.frame,
+        detail: `Tencent captcha drag_ele puzzle inside a frame (${where}): two cut-outs on a generated picture, which local gap matching does not solve. Look at it with a screenshot, then drag the piece with act {"kind": "drag", "ref": "<handle ref>", "dx": <pixels>} or {"kind": "drag", "from": {"x": ..., "y": ...}, "to": {"x": ..., "y": ...}}; or hand it to a person with human_start` };
+    }
+    // A provider's frame is all challenge, so its widgets count without the challenge words around them.
+    const widget = await bounded(this.detectWidget(hit.frame, challengeFrameUrl(hit.frame.url())), 1500).catch(() => null);
+    if (widget) return { ...widget, frame: hit.frame, detail: `${widget.detail} inside a frame (${where})` };
+    return { kind: 'interactive', hasImage: false, hasInput: !!hit.facts?.field, hasSubmit: false, detail: `Challenge inside a frame (${where})` };
   }
 
-  private async detectWidget(page: Page): Promise<Detection | null> {
-    return (await page.evaluate(`(() => {
+  /**
+   * The widgets Waymark works locally, found and marked in one document: the page's own, or a frame's. `inside`: the
+   * document is a challenge provider's frame, where a grip or a prompt needs no challenge words or class names around it.
+   */
+  private async detectWidget(target: Page | Frame, inside = false): Promise<Detection | null> {
+    return (await target.evaluate(`(() => {
+      const inside = ${inside ? 'true' : 'false'};
       const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
       const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
       const marks = ${JSON.stringify(MARKS.map(m => 'data-agent-challenge-' + m))};
@@ -576,7 +659,7 @@ export class ChallengeBroker {
       const text = (document.body?.innerText || '').slice(0, 50000);
       const signal = /${SIGNAL}/i.test(text);
       // Dragging and clicking are only done inside something that is plainly a challenge widget.
-      const widget = el => { for (let n = el, i = 0; n && i < 10; n = n.parentElement, i++) if (/captcha|verif|geetest|yidun|tcaptcha|nc[-_]|puzzle|\\u9a8c\\u8bc1/i.test((n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '') + ' ' + (n.getAttribute('aria-label') || ''))) return true; return false; };
+      const widget = el => { if (inside) return true; for (let n = el, i = 0; n && i < 10; n = n.parentElement, i++) if (/captcha|verif|geetest|yidun|tcaptcha|nc[-_]|puzzle|\\u9a8c\\u8bc1/i.test((n.id || '') + ' ' + (typeof n.className === 'string' ? n.className : '') + ' ' + (n.getAttribute('aria-label') || ''))) return true; return false; };
       const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]),textarea')).filter(el => {
         const formText = el.closest('form')?.textContent || '';
         return /captcha|\\u9a8c\\u8bc1\\u7801/i.test([el.getAttribute('name'), el.getAttribute('id'), el.getAttribute('placeholder'), formText].join(' '));

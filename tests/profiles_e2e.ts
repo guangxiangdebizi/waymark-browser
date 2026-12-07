@@ -1,0 +1,179 @@
+// Profiles and proxy routing in the desktop app as `waymark start` runs it (issues #23, #24): Electron started
+// directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
+// its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
+// proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
+import assert from 'node:assert/strict';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import electronPath from 'electron';
+
+const directory = mkdtempSync(join(tmpdir(), 'waymark-profiles-'));
+const freePort = async () => {
+  const probe = createServer();
+  await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>(done => probe.close(() => done()));
+  return port;
+};
+const listen = async (handler: (req: IncomingMessage, res: ServerResponse) => void) => {
+  const server = createServer(handler);
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  return { server, port: (server.address() as { port: number }).port };
+};
+const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(`<!doctype html><title>t</title>${body}`); };
+
+// The site both accounts sign in to: /login?who=X sets a session cookie, /me shows it, /open has a target=_blank link.
+const site = await listen((req, res) => {
+  const url = new URL(req.url!, 'http://site');
+  if (url.pathname === '/login') return html(res, `<p>signed in</p>`, { 'set-cookie': `who=${url.searchParams.get('who')}; Path=/; SameSite=Lax` });
+  if (url.pathname === '/open') return html(res, `<a href="/me" target="_blank">open me</a>`);
+  return html(res, `<p id="me">me=${/who=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? 'nobody'}</p>`);
+});
+const siteUrl = `http://127.0.0.1:${site.port}`;
+
+// Two HTTP proxies that answer every request themselves and log the address asked for; the second wants a user name.
+const seen: string[] = [];
+const proxy = await listen((req, res) => { seen.push(`open ${req.url}`); html(res, `<p>via proxy ${new URL(req.url!).host}</p>`); });
+const locked = await listen((req, res) => {
+  if (req.headers['proxy-authorization'] !== `Basic ${Buffer.from('agent:pa:ss').toString('base64')}`) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="wm"' }); res.end(); return; }
+  seen.push(`locked ${req.url}`);
+  if (new URL(req.url!).pathname === '/file.txt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('file through the locked proxy'); return; }
+  html(res, `<p>authorized ${new URL(req.url!).host}</p>`);
+});
+const deadPort = await freePort();
+
+const port = await freePort();
+const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+Object.assign(config.server, { port });
+config.settingsFile = join(directory, 'settings.json');
+config.browser.userDataDir = join(directory, 'profile');
+config.browser.ambientMouse.enabled = false;
+config.audit.directory = join(directory, 'audit');
+config.profiles = {
+  a: { label: 'Account A' },
+  b: { label: 'Account B', color: '#2f9e44' },
+  locked: { proxy: `http://agent:pa%3Ass@127.0.0.1:${locked.port}` },
+  dead: { proxy: `http://127.0.0.1:${deadPort}` }
+};
+config.proxy = { default: 'direct', rules: [{ match: ['*.wm-proxied.test'], server: `http://127.0.0.1:${proxy.port}` }] };
+writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
+const base = `http://127.0.0.1:${port}`;
+
+let child: ChildProcess | undefined;
+let log = '';
+async function start(): Promise<void> {
+  const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
+  child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout!.on('data', chunk => { log += chunk; });
+  child.stderr!.on('data', chunk => { log += chunk; });
+  const started = Date.now();
+  for (;;) {
+    try { if ((await (await fetch(base + '/api/status')).json()).tabs >= 1) return; } catch { /* starting */ }
+    if (Date.now() - started > 60000) throw new Error('Waymark did not start:\n' + log);
+    await new Promise(r => setTimeout(r, 200));
+  }
+}
+async function stop(): Promise<void> {
+  if (!child) return;
+  const exited = new Promise(done => child!.once('exit', done));
+  child.kill();
+  await Promise.race([exited, new Promise(r => setTimeout(r, 8000))]);
+  child = undefined;
+}
+
+let id = 0;
+async function call(name: string, args: unknown = {}): Promise<any> {
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'codex', 'x-waymark-session': 'profiles' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+  const text = await response.text();
+  const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
+  const body: string = reply.result.content[0].text;
+  const value = JSON.parse(body.slice(body.indexOf('\n') + 1, body.lastIndexOf('\n[END_UNTRUSTED')));
+  if (reply.result.isError) throw Object.assign(new Error(value.error), { payload: value });
+  return value;
+}
+const failure = async (name: string, args: unknown) => { try { await call(name, args); } catch (error) { return (error as { payload: Record<string, unknown> }).payload; } throw new Error(`${name} did not fail`); };
+const text = async (page: number) => (await call('read', { page })).text as string;
+
+try {
+  await start();
+  const listed = await call('profiles');
+  assert.deepEqual(listed.profiles.map((p: { name: string }) => p.name), ['default', 'a', 'b', 'locked', 'dead']);
+  assert.ok(!JSON.stringify(listed).includes('pa:ss') && !JSON.stringify(listed).includes('pa%3Ass'), 'no proxy password in the listing');
+
+  // Two accounts of one site, side by side; default sees neither.
+  const tabA = (await call('tabs', { action: 'new', url: `${siteUrl}/login?who=alice`, profile: 'a' })).id;
+  const tabB = (await call('tabs', { action: 'new', url: `${siteUrl}/login?who=bob`, profile: 'b' })).id;
+  await call('navigate', { page: tabA, url: `${siteUrl}/me` });
+  await call('navigate', { page: tabB, url: `${siteUrl}/me` });
+  assert.match(await text(tabA), /me=alice/);
+  assert.match(await text(tabB), /me=bob/, 'signing in as bob in b did not replace alice in a');
+  const plain = (await call('tabs', { action: 'new', url: `${siteUrl}/me` })).id;
+  assert.match(await text(plain), /me=nobody/);
+  await call('navigate', { page: tabA, action: 'reload' });
+  assert.match(await text(tabA), /me=alice/);
+
+  // A target=_blank link of a's tab opens in a.
+  await call('navigate', { page: tabA, url: `${siteUrl}/open` });
+  const snapshot = await call('snapshot', { page: tabA });
+  const link = (Object.values(snapshot.refs) as Array<{ ref: string; name: string }>).find(ref => ref.name === 'open me')!;
+  const clicked = await call('act', { page: tabA, kind: 'click', ref: link.ref });
+  const popup = clicked.opened?.[0]?.id;
+  assert.ok(popup, 'the click opened a tab');
+  await call('wait', { page: popup, text: 'me=' });
+  assert.match(await text(popup), /me=alice/, 'the popup of a profile tab is in that profile');
+  const tabs = await call('tabs', { action: 'list' });
+  assert.equal(tabs.find((t: { id: number }) => t.id === popup).profile, 'a');
+  assert.equal(tabs.find((t: { id: number }) => t.id === plain).profile, undefined);
+  assert.deepEqual((await call('tabs', { action: 'list', profile: 'b' })).map((t: { id: number }) => t.id), [tabB]);
+
+  const exported = await call('cookies', { action: 'export', profile: 'b', domains: ['127.0.0.1'] });
+  assert.deepEqual(exported.cookies.map((c: { name: string; value: string }) => `${c.name}=${c.value}`), ['who=bob']);
+  const tabMoved = await failure('navigate', { page: tabA, url: `${siteUrl}/me`, profile: 'b' });
+  assert.equal(tabMoved.code, 'USAGE');
+
+  // Proxy rules: *.wm-proxied.test goes through the proxy, everything else (default "direct") does not.
+  const proxied = (await call('tabs', { action: 'new', url: 'http://one.wm-proxied.test/hello' })).id;
+  assert.match(await text(proxied), /via proxy one\.wm-proxied\.test/);
+  await failure('tabs', { action: 'new', url: 'http://two.wm-direct.test/' });
+  assert.ok(seen.includes('open http://one.wm-proxied.test/hello'));
+  assert.ok(!seen.some(line => line.includes('wm-direct')), 'a host no rule matches went direct');
+
+  // A profile's own proxy, with a user name: its tabs, its downloads and its auth_status probes go through it.
+  const lockedTab = (await call('tabs', { action: 'new', url: 'http://any.wm-locked.test/page', profile: 'locked' })).id;
+  assert.match(await text(lockedTab), /authorized any\.wm-locked\.test/);
+  const file = await call('download', { page: lockedTab, url: 'http://files.wm-locked.test/file.txt', inline: true });
+  assert.equal(Buffer.from(file.base64, 'base64').toString(), 'file through the locked proxy');
+  // A probe only asks a site the profile has cookies for: give the locked profile one (cookies import per profile).
+  await call('cookies', { action: 'import', profile: 'locked', cookies: [{ name: 'sid', value: 'x', domain: 'who.wm-locked.test', path: '/' }] });
+  const auth = await call('auth_status', { profile: 'locked', sites: ['http://who.wm-locked.test/me'] });
+  assert.equal(auth.profile, 'locked');
+  assert.ok(seen.includes('locked http://who.wm-locked.test/me'), `the probe went through the profile's proxy: ${seen.join(', ')}`);
+  assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
+
+  // A proxy that is down: the error names it, the setting that chose it and the profile.
+  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead' });
+  assert.equal(dead.code, 'NAVIGATION_FAILED');
+  assert.equal(dead.profile, 'dead');
+  assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);
+  assert.equal(dead.via, 'profile proxy');
+
+  // Session cookies of every profile come back after a restart (each profile keeps its own copy).
+  await new Promise(r => setTimeout(r, 2500));
+  await stop();
+  await start();
+  const againA = (await call('tabs', { action: 'new', url: `${siteUrl}/me`, profile: 'a' })).id;
+  const againB = (await call('tabs', { action: 'new', url: `${siteUrl}/me`, profile: 'b' })).id;
+  assert.match(await text(againA), /me=alice/);
+  assert.match(await text(againB), /me=bob/);
+  const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
+  assert.ok(ledger.split('\n').some(line => line.includes('"profile":"b"') && line.includes('"action":"navigate"')), 'the ledger names the profile of a step');
+  console.log('PROFILES E2E PASS: separate sign-ins, popup inherits its profile, proxy rules and profile proxy (with sign-in), dead proxy named, session cookies restored per profile');
+} finally {
+  await stop();
+  site.server.close();
+  proxy.server.close();
+  locked.server.close();
+}

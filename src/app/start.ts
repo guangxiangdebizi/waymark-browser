@@ -15,14 +15,16 @@ export async function startWaymark() {
   await electronApp.firstWindow();
   const shell = <T>(name: string, ...args: unknown[]) => electronApp.evaluate(async (_electron, value) => (globalThis as any).agentShell[value.name](...value.args), { name, args }) as Promise<T>;
   const bridge: ShellBridge = {
-    createTab: token => shell('createTab', token, 'about:blank'),
+    createTab: (token, profile) => shell('createTab', token, 'about:blank', 'agent', false, profile),
     openDirectExternal: (tab, url) => shell('openDirectExternal', tab, url),
     activate: id => shell('activate', id),
     close: id => shell('close', id),
     setOwner: (id, owner) => shell('setOwner', id, owner),
     setAgent: (id, label) => shell('setAgent', id, label),
     openWindow: (kind, query) => shell('openWindow', kind, query),
-    tabOf: targetId => electronApp.evaluate(({ webContents }, id) => webContents.fromDevToolsTargetId(id)?.id, targetId)
+    tabOf: targetId => electronApp.evaluate(({ webContents }, id) => webContents.fromDevToolsTargetId(id)?.id, targetId),
+    profileOf: targetId => shell('profileOfTarget', targetId),
+    profileCookies: (profile, op, arg) => shell('profileCookies', profile, op, arg)
   };
   const { runtime, server, capabilities } = await bootRuntime(config, electronApp.context(), bridge, () => electronApp.close());
   const closed = new Promise<void>(resolveClose => electronApp.once('close', resolveClose)).then(async () => {

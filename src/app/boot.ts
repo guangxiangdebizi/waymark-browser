@@ -14,7 +14,8 @@ import { shellTabs } from './shellTabs.js';
 
 /** What the runtime needs from the desktop shell (electron-main.ts's agentShell), however it reaches it. */
 export interface ShellBridge {
-  createTab(token: string): Promise<number>;
+  /** A new tab in a profile (default when left out); docs/profiles.md. */
+  createTab(token: string, profile?: string): Promise<number>;
   openDirectExternal(tab: number | string, url: string): Promise<void>;
   activate(id: number): Promise<void>;
   close(id: number): Promise<void>;
@@ -29,6 +30,12 @@ export interface ShellBridge {
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
   /** The native tab showing a DevTools target (webContents.fromDevToolsTargetId); see shellTabs.ts. */
   tabOf?(targetId: string): Promise<number | undefined>;
+  /** The profile of the tab showing a DevTools target (electron-main.ts profileOfTarget). */
+  profileOf?(targetId: string): Promise<string | undefined>;
+  /** Cookies of a named profile (get, set, clear), in Playwright's shape (electron-main.ts profileCookies). */
+  profileCookies?(profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown>;
+  /** fetch() over a profile's own session (proxy, cookies, TLS); only when the runtime shares the shell's process. */
+  fetchFor?(profile: string): typeof fetch;
 }
 
 /**
@@ -39,15 +46,16 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
   applyRetention(audit, config);
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}) });
+  const profiles = bridge.profileOf && bridge.profileCookies ? { profileOf: bridge.profileOf, cookies: bridge.profileCookies, ...(bridge.fetchFor ? { fetch: bridge.fetchFor } : {}) } : undefined;
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}), ...(profiles ? { profiles } : {}) });
   // Native tab id by DevTools target id, for every tab of the window, not only those the factory made (shellTabs.ts).
   const native = shellTabs(page => runtime.targetIdOf(page), bridge);
   const webContentsOf = native.of;
   runtime.setPageHooks({
     filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') && !page.url().startsWith('devtools://'),
-    factory: async () => {
+    factory: async (_url, profile) => {
       const token = randomUUID();
-      const id = await bridge.createTab(token);
+      const id = await bridge.createTab(token, profile);
       const page = await runtime.findPageByUrl(token, id);
       const target = await runtime.targetIdOf(page);
       if (target) native.remember(target, id);

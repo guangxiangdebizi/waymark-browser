@@ -8,14 +8,29 @@ import { Readable } from 'node:stream';
  *
  * credentials: "include" lets the session send its own cookies and store the cookies the answer sets (on redirects too),
  * exactly as a tab would; anything else sends none, and a cookie header the caller sets is passed through unchanged.
- * (session.fetch() cannot do this: it throws on redirect: "manual".)
+ * (session.fetch() cannot do this: it throws on redirect: "manual".) See SessionFetchOptions for proxies that ask for a user name.
  */
-export function sessionFetch(session: Session): typeof fetch {
+export interface SessionFetchOptions {
+  /** Answers a proxy's request for a user name (proxies from the settings, docs/proxy.md). */
+  proxyLogin?: (authInfo: { isProxy: boolean; host: string; port: number }) => { username: string; password: string } | undefined;
+  /** The session's cookie jar stays empty (electron-main.ts anonymousSession): "include" then sends no cookie. */
+  cookieless?: boolean;
+  /**
+   * Behind a proxy that asks for a user name, a request with a Referer header set by hand fails with
+   * ERR_BLOCKED_BY_CLIENT when it is sent again with the answer; such requests go without one.
+   */
+  dropReferer?: boolean;
+}
+
+export function sessionFetch(session: Session, options: SessionFetchOptions = {}): typeof fetch {
+  const { proxyLogin, cookieless = false, dropReferer = false } = options;
   return ((input: string | URL | Request, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const browserCookies = init.credentials === 'include';
+    // cookieless: a session whose cookie jar stays empty (electron-main.ts anonymousSession), so "include" sends no cookie
+    // yet lets a proxy's sign-in request be answered.
+    const browserCookies = init.credentials === 'include' || cookieless;
     const request = net.request({ url, method: init.method ?? 'GET', session, redirect: 'manual', useSessionCookies: browserCookies, credentials: browserCookies ? 'include' : 'omit' });
-    new Headers(init.headers).forEach((value, name) => request.setHeader(name, value));
+    new Headers(init.headers).forEach((value, name) => { if (!(dropReferer && name === 'referer')) request.setHeader(name, value); });
     const signal = init.signal;
     let settled = false;
     const settle = (fn: () => void) => { if (settled) return; settled = true; signal?.removeEventListener('abort', onAbort); fn(); };
@@ -31,6 +46,11 @@ export function sessionFetch(session: Session): typeof fetch {
     request.on('response', response => {
       const body = [101, 204, 205, 304].includes(response.statusCode) ? null : Readable.toWeb(response as unknown as Readable) as ReadableStream;
       settle(() => resolve(new Response(body, { status: response.statusCode, statusText: response.statusMessage, headers: toHeaders(response.headers) })));
+    });
+    // A proxy that asks for a user name gets the one from the settings (the tabs get it through app 'login').
+    request.on('login', (authInfo, callback) => {
+      const answer = proxyLogin?.(authInfo);
+      if (answer) callback(answer.username, answer.password); else callback();
     });
     request.on('error', error => settle(() => reject(error)));
     request.end();

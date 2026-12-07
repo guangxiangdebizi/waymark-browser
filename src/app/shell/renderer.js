@@ -29,9 +29,9 @@
         : tab.isHome ? '<span class="logo" style="width:16px;height:16px;font-size:9px;border-radius:5px">W</span>'
         : tab.favicon ? `<img src="${esc(tab.favicon)}" alt="" draggable="false">`
         : `<span class="globe">${icon('globe')}</span>`;
-      return `<div class="tab${tab.active ? ' active' : ''}${width < 96 ? ' narrow' : ''}" role="tab" draggable="true" data-id="${tab.id}" title="${esc(tab.title)}
+      return `<div class="tab${tab.active ? ' active' : ''}${width < 96 ? ' narrow' : ''}${tab.profile ? ' in-profile' : ''}"${tab.profile ? ` style="--profile:${esc(tab.profileColor || '#868e96')}"` : ''} role="tab" draggable="true" data-id="${tab.id}" title="${esc(tab.title)}
 ${esc(tab.url)}" style="flex-basis:${width}px">
-        <span class="fav">${fav}</span><span class="title">${esc(tab.title)}</span>${tab.owner === 'agent' ? `<span class="badge" title="${th("此标签页由 AI 打开")}">${esc(tab.agent || 'AI')}</span>` : ''}
+        ${tab.profile ? `<span class="profile" style="--profile:${esc(tab.profileColor || '#868e96')}" title="${th("配置“{0}”中的标签页：独立的 Cookie、存储和代理", [tab.profileLabel || tab.profile])}">${esc(tab.profileLabel || tab.profile)}</span>` : ''}<span class="fav">${fav}</span><span class="title">${esc(tab.title)}</span>${tab.owner === 'agent' ? `<span class="badge" title="${th("此标签页由 AI 打开")}">${esc(tab.agent || 'AI')}</span>` : ''}
         <button class="x" data-close="${tab.id}" title="${th("关闭标签页 (Ctrl+W)")}">${icon('close')}</button></div>`;
     }).join('');
     box.querySelectorAll('.fav img').forEach(img => img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'globe', innerHTML: icon('globe') })); }, { once: true }));

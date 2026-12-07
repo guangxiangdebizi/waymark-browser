@@ -219,15 +219,16 @@ Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.
 | `screenshot` | Save a tab's screenshot to the trace folder (or return it inline); `maxWidth` captures it smaller |
 | `stats` | Per-agent work, automation counts, token estimates and suggestions |
 | `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
-| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's |
-| `navigate` | url / back / forward / reload; returns any detected challenge |
+| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's; `profile` opens a tab in a profile, or lists only its tabs |
+| `navigate` | url / back / forward / reload; returns any detected challenge; `profile` opens the address as that profile |
+| `profiles` | The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
 | `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
 | `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`). A document without text is read through its frames; on a verification page, `challenge` with the next step |
-| `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref; pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
+| `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref, and drag (ref to ref, by `dx`/`dy`, or between viewport points; refs inside frames too); pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
 | `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
-| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude, and, unverified so far, Bilibili, Xiaohongshu, Douyin, Zhihu and Taobao; add your own), or cookie metadata only; never cookie values ([docs](docs/auth-status.md)) |
+| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude, and, unverified so far, Bilibili, Xiaohongshu, Douyin, Zhihu and Taobao; add your own), or cookie metadata only; never cookie values; per profile ([docs](docs/auth-status.md)) |
 | `challenge` | Inspect or advance OCR → AI → human challenge jobs |
 | `audit` | Read the ledger and the snapshot behind any action |
 | `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |
