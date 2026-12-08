@@ -19,7 +19,7 @@
     const leftBtn = $('#tabs-left'), rightBtn = $('#tabs-right'), newBtn = $('#new-tab'), allBtn = $('#all-tabs');
     const S = {
       tabs: [], tasks: new Map(), helps: [], working: new Map(), showWorking: true,
-      collapsed: new Set(store.get('collapsedGroups', [])),
+      collapsed: new Set(store.get('collapsedGroups', [])), remote: new Map(),
       width: IDEAL, overflow: false, locked: false, anchor: null, lead: 0, lockWidth: 0, lockContent: 0, unlockTimer: 0,
       lastActive: null, lastCount: 0, dragId: null, hotId: null, pointer: null, popOpen: false
     };
@@ -41,8 +41,34 @@
       const task = tab?.taskId ? S.tasks.get(tab.taskId) : undefined;
       const client = (tab && clientOf(tab)) || { kind: 'unknown', label: 'AI' };
       const ended = task ? !['working', 'waiting_human'].includes(task.status) : false;
-      const name = task?.name || tab?.groupName || '';
-      return { id: groupId, task, client, color: C.color(client), name, ended, label: name ? `${C.label(client)}/${name}` : C.label(client), count: S.tabs.filter(item => item.groupId === groupId).length };
+      // An agent can restyle its own group (tab_groups update): its name and colour win over the defaults.
+      const style = task?.group || {};
+      const name = style.name || task?.name || tab?.groupName || '';
+      const color = HEX.test(style.color || '') ? style.color : C.color(client);
+      return { id: groupId, task, client, color, name, ended, label: name ? `${C.label(client)}/${name}` : C.label(client), count: S.tabs.filter(item => item.groupId === groupId).length };
+    }
+    const HEX = /^#[0-9a-f]{6}$/i;
+    /**
+     * The collapsed state an agent asked for (tab_groups update collapsed). Only a change is applied, so a later push
+     * of the same value (a title update, a task update) never undoes what the person did with the chip.
+     */
+    function syncRemoteCollapsed() {
+      let changed = false;
+      for (const id of new Set(S.tabs.map(tab => tab.groupId).filter(Boolean))) {
+        const tab = S.tabs.find(item => item.groupId === id);
+        const task = tab?.taskId ? S.tasks.get(tab.taskId) : undefined;
+        const wanted = typeof task?.group?.collapsed === 'boolean' ? task.group.collapsed : typeof tab.groupCollapsed === 'boolean' ? tab.groupCollapsed : undefined;
+        if (wanted === undefined) continue;
+        // An agent never pulls the person off the tab they are looking at: the collapse waits until they leave the group.
+        if (wanted && S.tabs.some(item => item.active && item.groupId === id)) continue;
+        const seen = S.remote.get(id);
+        S.remote.set(id, wanted);
+        // First sight: only a collapse request is news; "expanded" is the default and must not reopen a group the person closed.
+        if (seen === wanted || (seen === undefined && !wanted)) continue;
+        if (wanted ? collapseGroup(id) : S.collapsed.delete(id)) changed = true;
+      }
+      for (const id of [...S.remote.keys()]) if (!S.tabs.some(tab => tab.groupId === id)) S.remote.delete(id);
+      if (changed) saveCollapsed();
     }
     const helpFor = tab => S.helps.find(help => (help.status === 'pending' || help.status === 'claimed') && (help.tabId === tab.id || (help.tabId == null && help.taskId && help.taskId === tab.taskId)));
     const isWorking = tab => {
@@ -72,7 +98,7 @@
         <button class="x" data-close="${tab.id}" tabindex="-1" aria-label="${th("关闭标签页 (Ctrl+W)")}">${icon('close')}</button>${group ? '<i class="gline"></i>' : ''}</div>`;
     }
     function chipHtml(group, collapsed) {
-      const status = group.task ? { working: t("进行中"), waiting_human: t("等你处理"), done: t("已完成"), stopped: t("已停止"), failed: t("失败") }[group.task.status] || '' : '';
+      const status = group.task ? { working: t("进行中"), waiting_human: t("等你处理"), done: t("已完成"), idle: t("闲置结束"), stopped: t("已停止"), failed: t("失败") }[group.task.status] || '' : '';
       const needs = S.tabs.some(tab => tab.groupId === group.id && helpFor(tab));
       const tip = [group.label, status, (Number(group.count) === 1 ? t("1 个标签") : t("{0} 个标签", [group.count])), collapsed ? t("点击展开") : t("点击折叠")].filter(Boolean).join(' · ');
       return `<button class="gchip${collapsed ? ' collapsed' : ''}${group.ended ? ' ended' : ''}${needs ? ' needs' : ''}" data-group="${esc(group.id)}" style="--g:${group.color}" title="${esc(tip)}" aria-expanded="${!collapsed}">
@@ -283,19 +309,23 @@
 
     function toggleGroup(id) {
       if (S.collapsed.has(id)) S.collapsed.delete(id);
-      else {
-        // Collapsing the group of the active tab moves to the nearest tab outside it, so something stays selected.
-        const active = S.tabs.find(tab => tab.active);
-        if (active?.groupId === id) {
-          const index = S.tabs.indexOf(active);
-          const next = S.tabs.slice(index).find(tab => tab.groupId !== id) || S.tabs.slice(0, index).reverse().find(tab => tab.groupId !== id);
-          if (!next) return;
-          shell.activate(next.id);
-        }
-        S.collapsed.add(id);
-      }
+      else if (!collapseGroup(id)) return;
       saveCollapsed();
       render();
+    }
+    /** Collapse one group; false when it holds every tab (nothing would stay selected). */
+    function collapseGroup(id) {
+      if (S.collapsed.has(id)) return false;
+      // Collapsing the group of the active tab moves to the nearest tab outside it, so something stays selected.
+      const active = S.tabs.find(tab => tab.active);
+      if (active?.groupId === id) {
+        const index = S.tabs.indexOf(active);
+        const next = S.tabs.slice(index).find(tab => tab.groupId !== id) || S.tabs.slice(0, index).reverse().find(tab => tab.groupId !== id);
+        if (!next) return false;
+        shell.activate(next.id);
+      }
+      S.collapsed.add(id);
+      return true;
     }
     function saveCollapsed() {
       const live = new Set(S.tabs.map(tab => tab.groupId).filter(Boolean));
@@ -353,7 +383,7 @@
       let index = -1;
       const rows = sections.map(section => {
         const head = section.group
-          ? `<div class="ph" style="--g:${section.group.color}"><i class="sw"></i><b>${esc(section.group.label)}</b><span class="muted">${esc(section.group.task ? { working: t("进行中"), waiting_human: t("等你处理"), done: t("已完成"), stopped: t("已停止"), failed: t("失败") }[section.group.task.status] || '' : '')}</span><button class="link" data-pop-close-group="${esc(section.group.id)}">${th("关闭这组 {0} 个", [S.tabs.filter(tab => tab.groupId === section.group.id).length])}</button></div>`
+          ? `<div class="ph" style="--g:${section.group.color}"><i class="sw"></i><b>${esc(section.group.label)}</b><span class="muted">${esc(section.group.task ? { working: t("进行中"), waiting_human: t("等你处理"), done: t("已完成"), idle: t("闲置结束"), stopped: t("已停止"), failed: t("失败") }[section.group.task.status] || '' : '')}</span><button class="link" data-pop-close-group="${esc(section.group.id)}">${th("关闭这组 {0} 个", [S.tabs.filter(tab => tab.groupId === section.group.id).length])}</button></div>`
           : `<div class="ph"><i class="sw plain"></i><b>${S.tabs.some(tab => !tab.groupId && tab.owner === 'agent') ? th("其他标签") : th("你打开的标签")}</b></div>`;
         return head + section.tabs.map(tab => {
           index++;
@@ -395,9 +425,9 @@
     }
 
     return {
-      setTabs(tabs) { S.tabs = tabs; render(); },
+      setTabs(tabs) { S.tabs = tabs; syncRemoteCollapsed(); render(); },
       setMeta({ tasks, helps, working, showWorking } = {}) {
-        if (tasks) S.tasks = tasks;
+        if (tasks) { S.tasks = tasks; syncRemoteCollapsed(); }
         if (helps) S.helps = helps;
         if (working) S.working = working;
         if (showWorking !== undefined) S.showWorking = showWorking;

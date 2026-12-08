@@ -119,7 +119,7 @@
     site.dataset.kind = secure ? 'secure' : 'info';
     site.title = secure ? t("连接是安全的") : t("此连接不是 HTTPS");
   }
-  const STATUS_TEXT = { working: () => t("进行中"), waiting_human: () => t("等你处理"), done: () => t("已完成"), stopped: () => t("已停止"), failed: () => t("失败") };
+  const STATUS_TEXT = { working: () => t("进行中"), waiting_human: () => t("等你处理"), done: () => t("已完成"), idle: () => t("闲置结束"), stopped: () => t("已停止"), failed: () => t("失败") };
   function renderPill() {
     const pill = $('#ai-pill');
     const text = $('#ai-pill-text');

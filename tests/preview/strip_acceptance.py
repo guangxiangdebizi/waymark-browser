@@ -85,6 +85,41 @@ async def main():
         await page.goto(f'file://{HTML}?tabs=10'); await page.wait_for_timeout(800)
         tw = await page.evaluate("document.querySelector('.tab .title').getBoundingClientRect().width")
         check('1280px, 10 tabs: titles visible', tw >= 24, f'title {tw:.0f}px')
+        await ctx.close()
+        # An agent restyles its own group (tab_groups update): name and colour show, a collapse request applies once and
+        # never undoes the person expanding the group again.
+        ctx = await b.new_context(viewport={'width': 1440, 'height': 800}); page = await ctx.new_page()
+        errs = []
+        page.on('pageerror', lambda e: errs.append(str(e)))
+        await page.goto(f'file://{HTML}?tabs=10&active=0'); await page.wait_for_timeout(800)
+        restyle = '''async ([collapsed]) => {
+          const { tasks } = await agentShell.apiGet('/api/tasks'); const task = tasks.find(x => x.id === 'c0dx41pe');
+          agentShell.__mock.emit('api', { type: 'task', data: { ...task, group: { name: 'Issue 巡检', color: '#e8590c', collapsed } } });
+          await new Promise(r => setTimeout(r, 150));
+          const chip = document.querySelector(`.gchip[data-group="${task.groupId}"]`);
+          return { group: task.groupId, collapsed: chip.classList.contains('collapsed'), name: chip.querySelector('.gname')?.textContent || '',
+            color: chip.style.getPropertyValue('--g').trim() };
+        }'''
+        s1 = await page.evaluate(restyle, [True])
+        check('agent group style: custom name and colour shown', s1['name'] == 'Issue 巡检' and s1['color'].lower() == '#e8590c', json.dumps(s1, ensure_ascii=False))
+        check('agent group style: collapse request applied', s1['collapsed'])
+        await page.click(f'.gchip[data-group="{s1["group"]}"]'); await page.wait_for_timeout(200)
+        s2 = await page.evaluate(restyle, [True])
+        check('agent group style: a repeated push keeps the group the person expanded', not s2['collapsed'])
+        s3 = await page.evaluate(restyle, [False])
+        s4 = await page.evaluate(restyle, [True])
+        check('agent group style: a new collapse request applies again', not s3['collapsed'] and s4['collapsed'])
+        # The person is on a tab of the group: the agent's collapse waits until they switch away.
+        await page.click(f'.gchip[data-group="{s1["group"]}"]'); await page.wait_for_timeout(200)
+        await page.evaluate(restyle, [False])
+        mine = await page.evaluate(f"agentShell.__mock.tabs().find(t => t.groupId === '{s1['group']}').id")
+        await page.evaluate(f"agentShell.__mock.activate({mine})"); await page.wait_for_timeout(200)
+        s5 = await page.evaluate(restyle, [True])
+        check('agent group style: no collapse under the tab the person is on', not s5['collapsed'])
+        await page.evaluate("agentShell.__mock.activate(agentShell.__mock.tabs()[0].id)"); await page.wait_for_timeout(250)
+        later = await page.evaluate(f"document.querySelector('.gchip[data-group=\"{s1['group']}\"]').classList.contains('collapsed')")
+        check('agent group style: the waiting collapse applies once they leave the group', later)
+        check('agent group style: no script errors', not errs, '; '.join(errs))
         await ctx.close(); await b.close()
     failed = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(failed)}/{len(results)} passed')

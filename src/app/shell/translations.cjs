@@ -629,6 +629,20 @@
     ["操作", "Operate", "操作", "조작", "Operar", "Agir", "Bedienen", "Operar"],
     ["打开", "Open", "開く", "열기", "Abrir", "Ouvrir", "Öffnen", "Abrir"],
     ["{0} 失败", "{0} failed", "{0} に失敗", "{0} 실패", "{0} falló", "Échec de {0}", "{0} fehlgeschlagen", "{0} falhou"],
+    // Task status: ended after going quiet (tasks.idleEndMinutes)
+    ["闲置结束", "Ended when idle", "アイドルで終了", "유휴 상태로 종료", "Finalizada por inactividad", "Terminée (inactivité)", "Wegen Inaktivität beendet", "Encerrada por inatividade"],
+    // 0.9 tool steps and skill saving
+    ["搜索页面", "Searched the page", "ページを検索", "페이지 검색", "Buscó en la página", "Recherche dans la page", "Seite durchsucht", "Pesquisou a página"],
+    ["选择上传文件", "Selected files to upload", "アップロードするファイルを選択", "업로드할 파일 선택", "Eligió archivos para subir", "Fichiers à envoyer choisis", "Dateien zum Hochladen gewählt", "Escolheu arquivos para enviar"],
+    ["比较页面快照", "Compared page snapshots", "ページのスナップショットを比較", "페이지 스냅샷 비교", "Comparó capturas de la página", "Instantanés de page comparés", "Seiten-Snapshots verglichen", "Comparou instantâneos da página"],
+    ["管理标签组", "Managed tab groups", "タブグループを管理", "탭 그룹 관리", "Gestionó grupos de pestañas", "Groupes d’onglets gérés", "Tab-Gruppen verwaltet", "Gerenciou grupos de abas"],
+    ["保存技能", "Saved a skill", "スキルを保存", "스킬 저장", "Guardó una habilidad", "Compétence enregistrée", "Skill gespeichert", "Salvou uma habilidade"],
+    ["查阅技能", "Looked up skills", "スキルを参照", "스킬 조회", "Consultó habilidades", "Compétences consultées", "Skills nachgeschlagen", "Consultou habilidades"],
+    ["记录技能使用", "Recorded a skill run", "スキルの使用を記録", "스킬 사용 기록", "Registró un uso de habilidad", "Utilisation de compétence notée", "Skill-Ausführung erfasst", "Registrou um uso de habilidade"],
+    ["页面存为 PDF", "Saved the page as PDF", "ページを PDF で保存", "페이지를 PDF로 저장", "Guardó la página como PDF", "Page enregistrée en PDF", "Seite als PDF gespeichert", "Salvou a página como PDF"],
+    ["管理浏览器窗口", "Managed browser windows", "ブラウザーウィンドウを管理", "브라우저 창 관리", "Gestionó ventanas del navegador", "Fenêtres du navigateur gérées", "Browserfenster verwaltet", "Gerenciou janelas do navegador"],
+    ["搜索浏览记录", "Searched browsing history", "閲覧履歴を検索", "방문 기록 검색", "Buscó en el historial", "Historique de navigation recherché", "Browserverlauf durchsucht", "Pesquisou o histórico"],
+    ["这个任务已经存成技能了", "This task is already saved as a skill", "このタスクはすでにスキルとして保存されています", "이 작업은 이미 스킬로 저장되어 있습니다", "Esta tarea ya está guardada como habilidad", "Cette tâche est déjà enregistrée comme compétence", "Diese Aufgabe ist bereits als Skill gespeichert", "Esta tarefa já foi salva como habilidade"],
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = rows;
   else root.WaymarkTranslations = rows;
