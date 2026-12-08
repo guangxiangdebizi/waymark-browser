@@ -28,11 +28,16 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   const localPath = paths.local ?? './config/local.json';
   const sources = [defaults, path];
   let merged = mergeConfig(readConfig(defaults), readConfig(path));
-  if (existsSync(resolve(localPath))) { merged = mergeConfig(merged, readConfig(localPath)); sources.push(localPath); }
+  const localFound = existsSync(resolve(localPath));
+  if (localFound) { merged = mergeConfig(merged, readConfig(localPath)); sources.push(localPath); }
   const config = merged as unknown as AppConfig;
   config.mode = mode;
   config.taskSettings = taskSettings(merged, taskSettings(config.taskSettings));
-  if (existsSync(resolve(config.settingsFile))) {
+  // Where each layer came from, for startup diagnostics: sources as supplied, local and settingsFile resolved.
+  // config.settingsFile may still be replaced after loading (test fixtures), so errors that name it read the live value.
+  const settingsFound = existsSync(resolve(config.settingsFile));
+  config.configProvenance = { sources, local: resolve(localPath), localFound, settingsFile: resolve(config.settingsFile), settingsFound };
+  if (settingsFound) {
     sources.push(config.settingsFile);
     const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
@@ -86,6 +91,7 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   // A mistake in profiles or proxy stops Waymark here, naming the setting, instead of sending traffic the wrong way.
   profileSettings(config);
   if (!paths.quiet) console.log(`Waymark config (${mode}): ${sources.join(' -> ')}${['PORT', 'EXECUTABLE', 'HEADLESS', 'PYTHON'].filter(key => env(key) !== undefined).map(key => ` -> WAYMARK_${key}`).join('')}`);
+  if (!paths.quiet && !settingsFound) console.log(`Waymark runtime settings: ${resolve(config.settingsFile)} not found. The files above apply; you can create it (JSON) to change settings. Waymark does not create it at startup.`);
   return config;
 }
 

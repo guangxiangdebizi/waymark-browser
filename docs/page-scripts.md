@@ -7,7 +7,7 @@ tool and `waymark eval` are **off by default**, and only the owner of the browse
 
 ## Turning it on
 
-Add this to the settings file (`data/electron-settings.json` for the app) and restart Waymark:
+Add this to `config/local.json` to enable page scripts in both the desktop app and the Chromium server. If the active runtime settings file (`data/settings.json` by default) sets `browser.allowPageScripts`, it takes precedence. Restart Waymark after changing either file:
 
 ```json
 { "browser": { "allowPageScripts": true } }

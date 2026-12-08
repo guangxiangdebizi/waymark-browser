@@ -348,7 +348,21 @@ def is_mine(tab: dict, who: Any) -> bool:
 def show_tabs(tabs: list, who: Any = None, mine_only: bool = False) -> str:
     if not tabs:
         return "No tabs you opened." if mine_only else "No tabs."
-    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{'  [profile ' + tab['profile'] + ']' if tab.get('profile') else ''}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{'  [profile ' + tab['profile'] + ']' if tab.get('profile') else ''}{tab_error(tab)}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+
+
+def tab_error(tab: dict) -> str:
+    """A tab kept after a failed open (keepOnError) is marked, so it is not taken for a working page."""
+    return f"  [error {tab['error']}]" if tab.get("error") else ""
+
+
+def show_task_tabs(tabs: dict) -> str:
+    """Task-sectioned tabs. A degraded browser is reported even when the last known tabs are still listed."""
+    sections = [("Mine", "mine"), ("Other agents", "otherAgents"), ("User", "user")]
+    lines = [f"{title}:\n{show_tabs(tabs[key])}" for title, key in sections if tabs.get(key)]
+    if tabs.get("degraded"):
+        lines.insert(0, "Browser degraded." + (" These are the last known tabs; Waymark is reconnecting and they may be out of date." if lines else ""))
+    return "\n".join(lines) or "No tabs."
 
 
 def show_profiles(profiles: list) -> str:
@@ -1004,9 +1018,7 @@ def run(args: argparse.Namespace) -> int:
             arguments["profile"] = args.profile
         tabs = client.call("tabs", arguments)
         if isinstance(tabs, dict) and not as_json:
-            sections = [("Mine", "mine"), ("Other agents", "otherAgents"), ("User", "user")]
-            emit("\n".join(f"{title}:\n{show_tabs(tabs[key])}" for title, key in sections if tabs.get(key))
-                 or ("Browser degraded." if tabs.get("degraded") else "No tabs."), False)
+            emit(show_task_tabs(tabs), False)
         else:
             emit(tabs if as_json else show_tabs(tabs, who, mine_only=args.mine), as_json)
     elif command == "open":

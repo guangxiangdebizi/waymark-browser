@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type Browser } from 'playwright-core';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -157,8 +157,59 @@ try {
   assert.deepEqual(list.otherAgents.map((tab: { id: number }) => tab.id), [tabB.id]);
   assert.ok(list.user.length >= 1);
   assert.match((await b('navigate', { page: tabA.id, url: site + '/shared' })).warning, /Alice inventory/);
+  // #25: two MCP sessions of the same client (same clientInfo, no account) are separate, separately named tasks.
+  const [one, two] = await Promise.all([connect('claude-code'), connect('claude-code')]);
+  await one('name_session', { name: 'Same client one' });
+  await two('name_session', { name: 'Same client two' });
+  const [whoOne, whoTwo] = await Promise.all([one('whoami'), two('whoami')]);
+  assert.equal(whoOne.agent, whoTwo.agent);
+  assert.notEqual(whoOne.session, whoTwo.session);
+  assert.equal(whoOne.sessionLabel, 'Same client one');
+  assert.equal(whoTwo.sessionLabel, 'Same client two');
+  assert.notEqual(whoOne.taskId, whoTwo.taskId);
+  assert.notEqual(whoOne.groupId, whoTwo.groupId);
+  const [tabOne, tabTwo] = await Promise.all([one('tabs', { action: 'open', url: site + '/one' }), two('tabs', { action: 'open', url: site + '/two' })]);
+  assert.ok(!tabOne.isError && !tabTwo.isError, JSON.stringify({ tabOne, tabTwo }));
+  const [listOne, listTwo] = await Promise.all([one('tabs'), two('tabs')]);
+  const ids = (tabs: { id: number }[]) => tabs.map(tab => tab.id);
+  assert.deepEqual(ids(listOne.mine), [tabOne.id]);
+  assert.deepEqual(ids(listTwo.mine), [tabTwo.id]);
+  assert.ok(ids(listOne.otherAgents).includes(tabTwo.id) && ids(listTwo.otherAgents).includes(tabOne.id));
+  const theirs = listOne.otherAgents.find((tab: any) => tab.id === tabTwo.id);
+  assert.equal(theirs.taskName, 'Same client two');
+  assert.equal(theirs.sessionLabel, 'Same client two');
+  for (const [listed, who] of [[listOne, whoOne], [listTwo, whoTwo]]) {
+    assert.equal(listed.isolation, 'per-connection');
+    assert.equal(listed.isolation, who.isolation);
+    assert.equal(listed.taskId, who.taskId);
+    assert.equal(listed.groupId, who.groupId);
+    assert.equal(listed.sessionLabel, who.sessionLabel);
+    assert.equal(listed.sharedTask, undefined);
+  }
+  assert.equal(listOne.taskName, 'Same client one');
+  const mineOnly = await one('tabs', { mine: true });
+  assert.deepEqual(ids(mineOnly.mine), [tabOne.id]);
+  assert.deepEqual(mineOnly.otherAgents, []);
+  assert.deepEqual(mineOnly.user, []);
+  assert.match((await two('navigate', { page: tabOne.id, url: site + '/one-shared' })).warning, /Same client one/);
+  assert.match((await two('act', { page: tabOne.id, kind: 'scroll', direction: 'down' })).warning, /Same client one/);
+  // Legacy stateless CLI calls with an explicit session identifier keep working and say that they share a task.
+  const rawList = await fetch(api + '/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/0.9.0', 'x-waymark-session': 'iss-legacy-test' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tabs', arguments: { action: 'list' } } })
+  });
+  assert.ok(rawList.ok, String(rawList.status));
+  const rawBody = await rawList.text();
+  const rawMessage = JSON.parse(rawBody.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? rawBody);
+  const legacyText: string = rawMessage.result.content[0].text;
+  const legacy = JSON.parse(legacyText.slice(legacyText.indexOf('\n') + 1, legacyText.lastIndexOf('\n[END_UNTRUSTED_PAGE_CONTENT')));
+  assert.ok(Array.isArray(legacy.mine) && Array.isArray(legacy.user), legacyText);
+  assert.equal(legacy.isolation, 'shared-stateless');
+  assert.equal(legacy.sharedTask, true);
   await post('/api/settings', { forbidCrossTask: true, tidyOnFinish: false });
   assert.equal((await b('navigate', { page: tabA.id, url: site + '/refused' })).code, 'TAB_OWNED_BY_OTHER_TASK');
+  assert.equal((await two('navigate', { page: tabOne.id, url: site + '/refused' })).code, 'TAB_OWNED_BY_OTHER_TASK');
+  assert.equal((await two('act', { page: tabOne.id, kind: 'scroll', direction: 'down' })).code, 'TAB_OWNED_BY_OTHER_TASK');
   assert.equal((await b('read')).page, tabB.id);
   const detail = await fetch(`${api}/api/tasks/${alice.taskId}`).then(res => res.json());
   assert.ok(detail.timeline.length > 0 && detail.timeline.every((step: any) => step.actor.taskId === alice.taskId));
@@ -167,6 +218,14 @@ try {
   assert.equal(detail.tabs[0].open, true);
   assert.ok(detail.steps.length && detail.steps.every((step: any, i: number) => step.text && (!i || step.at <= detail.steps[i - 1].at)));
   console.log('PASS: independent MCP identities, three sections, cross-task policy and task audit');
+
+  const scripts = await a('evaluate', { page: tabA.id, expression: 'document.title' });
+  assert.equal(scripts.code, 'PAGE_SCRIPTS_OFF', JSON.stringify(scripts));
+  assert.ok(scripts.error.includes(resolvePath(local)) && scripts.error.includes(resolvePath(config.settingsFile)), scripts.error);
+  assert.equal(scripts.localFile, resolvePath(local));
+  assert.equal(scripts.settingsFile, resolvePath(config.settingsFile));
+  assert.deepEqual(scripts.howToEnable, { browser: { allowPageScripts: true } });
+  console.log('PASS: PAGE_SCRIPTS_OFF names the shared override and runtime settings files in use');
 
   const count = runtime.pageCount();
   const failed = await a('tabs', { action: 'open', url: site + '/broken' });
@@ -215,12 +274,22 @@ try {
 
   const interstitial = await a('tabs', { action: 'open', url: site + '/interstitial' });
   assert.equal(interstitial.challenge.kind, 'interstitial');
+  const blocked = await a('read', { page: interstitial.id });
+  assert.ok(!blocked.isError, JSON.stringify(blocked));
+  assert.equal(blocked.challenge?.kind, 'interstitial', JSON.stringify(blocked));
+  assert.ok(blocked.challenge.id !== undefined, JSON.stringify(blocked.challenge));
+  assert.equal(blocked.challenge.id, interstitial.challenge.id);
+  assert.equal(typeof blocked.challenge.status, 'string');
   const timedOut = await a('wait', { page: interstitial.id, challenge: 'passed', timeout: 200 });
   assert.equal(timedOut.matched, false);
   assert.equal(timedOut.challenge.status, 'human_required');
   const waiting = a('wait', { page: interstitial.id, challenge: 'passed', timeout: 3000 });
   await (await runtime.getPage(interstitial.id)).getByRole('button', { name: 'Clear local fixture' }).click();
   assert.equal((await waiting).matched, true);
+  const handedBack = await a('read', { page: interstitial.id });
+  assert.ok(!handedBack.isError, JSON.stringify(handedBack));
+  assert.ok(!handedBack.challenge || handedBack.challenge.status === 'resolved_unverified', JSON.stringify(handedBack.challenge));
+  assert.equal((await a('challenge', { action: 'status', id: String(blocked.challenge.id) })).status, 'resolved_unverified');
   console.log('PASS: passive interstitial detection and wait for local human clearance');
 
   await transports[0].terminateSession();

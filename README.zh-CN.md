@@ -97,6 +97,8 @@ Waymark 的所有会话都成功提交了表单。0.5.0 没有一个会话的按
 
 ## 快速开始
 
+从源码运行时，见[桌面应用与 Chromium 服务的命令和能力对照](docs/quickstart/README.zh-CN.md#桌面应用与-chromium-服务)。
+
 需要 **Node.js 22+** 和 Python 3.9+。
 
 ```bash

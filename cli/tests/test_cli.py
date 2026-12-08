@@ -272,6 +272,28 @@ class CliIssue6Tests(unittest.TestCase):
         self.assertNotIn("Theirs  [opened by claude-code] (yours)", out)
         self.assertEqual(cli.show_tabs([], who, mine_only=True), "No tabs you opened.")
 
+    def test_task_tabs_show_degraded_and_failed_tabs(self):
+        task_tabs = {
+            "mine": [{"id": 4, "title": "Broken", "url": "http://127.0.0.1:1/broken", "active": False, "taskId": "t1", "error": "NAVIGATION_FAILED", "taskName": "Inventory", "sessionLabel": "Inventory"},
+                     {"id": 5, "title": "Fine", "url": "http://127.0.0.1:1/ok", "active": True, "taskId": "t1", "error": None}],
+            "otherAgents": [], "user": [{"id": 1, "title": "Home", "url": "http://127.0.0.1:9510/home", "active": False, "taskId": None, "error": None}],
+            "degraded": True, "isolation": "per-connection", "taskId": "t1", "sessionLabel": "Inventory"}
+        out = cli.show_task_tabs(task_tabs)
+        self.assertTrue(out.startswith("Browser degraded."), out)
+        self.assertIn("last known tabs", out)
+        self.assertIn("    4  Broken  [error NAVIGATION_FAILED]\n", out)
+        self.assertIn("*   5  Fine\n", out)
+        self.assertNotIn("Home  [error", out)
+        self.assertEqual(cli.show_task_tabs({"mine": [], "otherAgents": [], "user": [], "degraded": True}), "Browser degraded.")
+        self.assertEqual(cli.show_task_tabs({"mine": [], "otherAgents": [], "user": [], "degraded": False}), "No tabs.")
+        with patch.object(Client, "call", return_value=task_tabs):
+            code, out = self.run_cli("tabs")
+            self.assertEqual(code, 0)
+            self.assertIn("Browser degraded.", out)
+            self.assertIn("[error NAVIGATION_FAILED]", out)
+            code, out = self.run_cli("--json", "tabs")
+            self.assertEqual(json.loads(out), task_tabs)
+
     def test_profile_options_reach_the_tools_and_profiles_are_listed(self):
         FakeWaymark.arguments.clear()
         self.run_cli("--json", "open", "https://x.test/", "--profile", "xhs-a")
