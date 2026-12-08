@@ -182,8 +182,8 @@ try {
   writeFileSync(join(output, 'insights.json'), JSON.stringify(insights, null, 2));
 
   // The tab strip names the agent that opened each tab.
-  await shell.waitForFunction(() => [...document.querySelectorAll('.tab .badge')].map(b => b.textContent).join(',').includes('Codex'));
-  const badges = await shell.evaluate(() => [...document.querySelectorAll('.tab .badge')].map(b => b.textContent));
+  await shell.waitForFunction(() => [...document.querySelectorAll('.tab .cdot')].map(b => b.getAttribute('title')).join(',').includes('Codex'));
+  const badges = await shell.evaluate(() => [...document.querySelectorAll('.tab .cdot')].map(b => b.getAttribute('title')));
   for (const label of ['Codex', 'Claude Code', 'WorkBuddy']) assert.ok(badges.includes(label), `badge ${label}: ${badges}`);
   await shell.screenshot({ path: join(output, 'browser-window.png') });
   void workbuddyTab;
