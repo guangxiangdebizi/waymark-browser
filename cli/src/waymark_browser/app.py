@@ -339,13 +339,14 @@ def build(app_dir: Path) -> None:
     env.pop("NODE_ENV", None)
     # Older Electron versions download in npm postinstall. Keep the two retries independent there too.
     npm_env = {**env, "ELECTRON_SKIP_BINARY_DOWNLOAD": "1"}
-    ci = [npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--loglevel=http", "--fetch-retries=0"]
+    ci = [npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--loglevel=http"]
     try:
-        run_install(ci, app_dir, npm_env, progress_line=npm_progress)
+        run_install([*ci, "--fetch-retries=0"], app_dir, npm_env, progress_line=npm_progress)
     except SystemExit as error:
         print(f"npm install failed ({error}). Retrying with {NPM_MIRROR} ...", flush=True)
         # npm rewrites the default registry host in package-lock.json, keeping the locked integrity hashes.
-        run_install([*ci, f"--registry={NPM_MIRROR}", "--replace-registry-host=npmjs"], app_dir, npm_env,
+        run_install([*ci, f"--registry={NPM_MIRROR}", "--replace-registry-host=npmjs", "--fetch-retries=2",
+                     "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000"], app_dir, npm_env,
                     progress_line=npm_progress)
     ensure_electron(app_dir, env)
     run([npm, "run", "build"], app_dir, env)
