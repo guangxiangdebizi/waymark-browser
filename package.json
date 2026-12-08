@@ -28,7 +28,8 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json && node scripts/copy-app-assets.mjs",
-    "start": "node dist/index.js",
+    "start": "node -e \"console.warn('npm start is a compatibility alias; use npm run server for Chromium or npm run app for the desktop window.')\" && npm run server",
+    "server": "node dist/index.js",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
     "test:challenge": "tsx tests/challenge_recheck_e2e.ts",

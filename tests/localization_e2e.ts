@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ const probe = createServer();
 await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
 const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 config.server.port = port;
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');

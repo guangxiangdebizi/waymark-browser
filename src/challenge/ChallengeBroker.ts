@@ -7,6 +7,11 @@ import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { PointerActor } from '../browser/InputActor.js';
 import { dragTo, nudge, release } from '../browser/HumanDrag.js';
 import { hasVision, type ChallengeVision, type Region } from './DdddOcrWorker.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { currentActor } from '../audit/Actor.js';
+
+const INTERSTITIAL_TITLE = /^\s*(?:just a moment|\u8bf7\u7a0d\u5019)[\s.!\u2026\u3002]*$/i;
+const INTERSTITIAL_SELECTOR = '.cf-turnstile, #cf-turnstile, iframe[src^="https://challenges.cloudflare.com/"]';
 
 interface Detection {
   kind: ChallengeJob['kind'];
@@ -44,7 +49,7 @@ const NEARLY_EMPTY = 200;
 const OPEN: ChallengeStatus[] = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
 
 /** What one cheap evaluate tells about a document: title, text length, challenge words, fields, widgets and frames. */
-export interface PageFacts { title: string; length: number; textSignal: boolean; field: boolean; widget: boolean; knownFrame: boolean; frames: number }
+export interface PageFacts { title: string; length: number; textSignal: boolean; field: boolean; widget: boolean; knownFrame: boolean; frames: number; interstitial?: boolean }
 
 const FACTS = `(() => {
   const signal = /${SIGNAL}/i;
@@ -55,6 +60,7 @@ const FACTS = `(() => {
     field: !!document.querySelector('input[name*="captcha" i],input[id*="captcha" i],input[placeholder*="captcha" i],input[placeholder*="\\u9a8c\\u8bc1\\u7801"]'),
     widget: Array.from(document.querySelectorAll(${JSON.stringify(WIDGET)})).slice(0, 20).some(shown),
     knownFrame: !!document.querySelector(${JSON.stringify(KNOWN_FRAME)}),
+    interstitial: !!document.querySelector(${JSON.stringify(INTERSTITIAL_SELECTOR)}),
     frames: document.querySelectorAll('iframe,frame').length
   };
 })()`;
@@ -97,23 +103,25 @@ export function challengePage(facts: PageFacts): boolean {
 
 /** Worth the full detect: some sign of a challenge, or an empty document with frames (the challenge may be inside). */
 export function worthChecking(facts: PageFacts): boolean {
-  return facts.textSignal || new RegExp(SIGNAL, 'i').test(facts.title) || facts.field || facts.widget || facts.knownFrame || (facts.length <= NEARLY_EMPTY && facts.frames > 0);
+  return facts.interstitial || INTERSTITIAL_TITLE.test(facts.title) || facts.textSignal || new RegExp(SIGNAL, 'i').test(facts.title) || facts.field || facts.widget || facts.knownFrame || (facts.length <= NEARLY_EMPTY && facts.frames > 0);
 }
 
 /** What has to change before a read or snapshot looks again: address, title, signs, frames, text length in steps of 64. */
 export function probeKey(url: string, facts: PageFacts): string {
-  return [url, facts.title, facts.textSignal, facts.field, facts.widget, facts.knownFrame, facts.frames, Math.floor(facts.length / 64)].join('\n');
+  return [url, facts.title, facts.textSignal, facts.field, facts.widget, facts.knownFrame, facts.interstitial, facts.frames, Math.floor(facts.length / 64)].join('\n');
 }
 
 /** A job as an agent is told about it with its read or snapshot: what it is and what to do next. */
 export function challengeSummary(job: ChallengeJob): ChallengeSummary {
   const id = JSON.stringify(job.id);
-  const next = job.status === 'detected' || job.status === 'ocr_running'
+  const next = job.kind === 'interstitial' && OPEN.includes(job.status)
+    ? 'Wait for the interstitial to clear with wait {"challenge":"passed"}; if it needs a person, use request_human_help.'
+    : job.status === 'detected' || job.status === 'ocr_running'
     ? 'Waymark is solving this challenge locally; wait a moment, then read or snapshot again. Do not treat this page as business data.'
     : job.status === 'ai_recovery_required'
       ? `This tab shows a verification page (${job.kind}), not business data. Take a snapshot (elements inside frames are listed too), solve it with act (a slider or puzzle piece: act {"kind": "drag", "ref": "<handle ref>", "dx": <pixels>}, or from/to points {x, y} read off a screenshot), then call challenge {"action": "ai_resolved", "id": ${id}}; if you cannot, call challenge {"action": "ai_failed", "id": ${id}}. If this verification needs a person, call challenge {"action": "human_start", "id": ${id}} now. Have the person complete it in the Waymark window, then verify the business result.`
       : job.status === 'human_required' || job.status === 'human_takeover'
-        ? `A person has to solve this challenge in the Waymark window; automated reads and actions on this tab are refused until then. Check challenge {"action": "status", "id": ${id}} later.`
+        ? `A person has to solve this challenge in the Waymark window; automated writes on this tab are refused until then. Check challenge {"action": "status", "id": ${id}} later.`
         : job.status === 'resolved_unverified'
           ? 'The challenge is over but nothing verified the result: check that the page shows what you expected before going on.'
           : 'This challenge job is closed; if the page still shows a challenge, navigate again.';
@@ -177,6 +185,7 @@ export class ChallengeBroker {
 
   /** Local attempt where one fits and the budget allows, else the job goes to the AI. */
   private async attempt(job: ChallengeJob, detection: Detection): Promise<ChallengeJob> {
+    if (detection.kind === 'interstitial') return job;
     if (detection.frame) this.frames.set(job.id, detection.frame); else this.frames.delete(job.id);
     if (detection.local === false) return this.requireAi(job, detection.detail);
     if (job.ocrAttempts < this.config.challenge.maxOcrAttempts) {
@@ -261,6 +270,39 @@ export class ChallengeBroker {
 
   list(): ChallengeJob[] { return [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
   get(id: string): ChallengeJob { const job = this.jobs.get(id); if (!job) throw new Error(`Unknown challenge job: ${id}`); return job; }
+
+  async waitPassed(pageId: number, timeout = 10_000, signal?: AbortSignal) {
+    const start = Date.now();
+    return this.runtime.waitOn(pageId, async page => {
+      do {
+        signal?.throwIfAborted();
+        const facts = await this.facts(page.mainFrame()).catch(() => undefined);
+        if (facts) {
+          const detection = this.cockpit(page.url()) ? null : await this.detectSafely(page, { facts });
+          const job = this.activeForPage(pageId);
+          if (detection === null) {
+            if (job && this.isOpen(job)) this.transition(job, 'resolved_unverified', 'Challenge signals disappeared; verify the business result');
+            return { matched: true, page: pageId, waitedMs: Date.now() - start, url: page.url(), title: facts.title };
+          }
+          if (detection?.kind === 'interstitial' && !this.isOpen(job)) await this.onSettled(pageId, facts);
+        }
+        const remaining = timeout - (Date.now() - start);
+        if (remaining <= 0) break;
+        await delay(Math.min(remaining, 150), undefined, { signal });
+      } while (!page.isClosed());
+      const job = this.activeForPage(pageId);
+      if (job && this.isOpen(job) && job.kind === 'interstitial' && job.status === 'detected') this.transition(job, 'human_required', 'An interstitial is still present and may need a person.');
+      return { matched: false, page: pageId, waitedMs: Date.now() - start, url: page.url(), title: await page.title().catch(() => ''), note: 'A person may need to complete this challenge once.', challenge: job ? challengeSummary(job) : undefined };
+    });
+  }
+
+  bindHumanHelp(): void {
+    this.runtime.humanHelp?.on('change', request => {
+      if (!request.challengeId || request.status === 'pending') return;
+      const job = this.jobs.get(request.challengeId);
+      if (job && this.isOpen(job)) this.transition(job, request.status === 'resolved' ? 'resolved_unverified' : 'cancelled', request.note ?? 'Human help ended');
+    });
+  }
 
   async command(action: 'list' | 'status' | 'ai_failed' | 'ai_resolved' | 'human_start' | 'human_complete' | 'cancel', id?: string, detail?: string): Promise<unknown> {
     if (action === 'list') return this.list();
@@ -570,6 +612,16 @@ export class ChallengeBroker {
     job.detail = detail;
     job.updatedAt = new Date().toISOString();
     this.runtime.audit.record({ pageId: job.pageId, action: `challenge.${status}`, status: status === 'failed' ? 'failure' : 'info', detail: { jobId: job.id, reason: detail, ocrAttempts: job.ocrAttempts, aiAttempts: job.aiAttempts } });
+    const help = this.runtime.humanHelp;
+    if (!help) return;
+    if (status === 'human_required' || status === 'human_takeover') {
+      const taskId = currentActor()?.taskId ?? this.runtime.tabOwnership.get(job.pageId)?.taskId;
+      const task = taskId && this.runtime.tasks?.get(taskId);
+      if (task && (task.status === 'working' || task.status === 'waiting_human')) help.request(task.id, { kind: 'captcha', reason: detail, page: job.pageId }, job.id);
+    } else if (!OPEN.includes(status)) {
+      const item = help.byChallenge(job.id);
+      if (item) help.finish(item.id, status === 'resolved_unverified' ? 'resolved' : 'cancelled', detail);
+    }
   }
 
   private activeForPage(pageId: number): ChallengeJob | undefined {
@@ -581,7 +633,7 @@ export class ChallengeBroker {
     const job = this.activeForPage(pageId);
     if (job && ['human_required', 'human_takeover'].includes(job.status)) {
       this.runtime.audit.record({ pageId, action: 'challenge.automation_blocked', status: 'failure', detail: { jobId: job.id, state: job.status } });
-      throw new Error(`Page is paused for human challenge recovery (job ${job.id}); automated reads/actions are blocked`);
+      throw new Error(`Page is paused for human challenge recovery (job ${job.id}); automated writes are blocked`);
     }
   }
 
@@ -607,9 +659,10 @@ export class ChallengeBroker {
    * document is (nearly) empty, or a job is being checked again, the frames are looked into as well.
    */
   private async detect(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null> {
+    const facts = options.facts ?? await this.facts(page.mainFrame());
+    if (facts.interstitial || INTERSTITIAL_TITLE.test(facts.title)) return { kind: 'interstitial', hasImage: false, hasInput: false, hasSubmit: false, local: false, detail: 'Turnstile or Cloudflare interstitial detected' };
     const found = await this.detectWidget(page);
     if (found) return found;
-    const facts = options.facts ?? await this.facts(page.mainFrame());
     const isChallenge = challengePage(facts);
     // The page is a challenge with frames (an overlay whose slider sits in a provider's frame), its document is (nearly)
     // empty, or a job is being checked again: look into the frames. A widget found there is more precise than

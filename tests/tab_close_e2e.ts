@@ -3,6 +3,7 @@
 // under the id its error names. Run after `npm run build`. Both layouts are run: the runtime inside Electron's main
 // process (as `waymark start` runs it), and Playwright driving Electron from this process (start.ts, the layout of
 // WAYMARK_LEGACY_DRIVER=1).
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -28,7 +29,7 @@ async function freePort(): Promise<number> {
 }
 
 function writeConfig(directory: string, port: number): string {
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   Object.assign(config.server, { port });
   config.settingsFile = join(directory, 'settings.json');
   config.browser.userDataDir = join(directory, 'profile');

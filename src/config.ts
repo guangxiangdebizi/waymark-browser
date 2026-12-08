@@ -3,18 +3,40 @@ import { resolve } from 'node:path';
 import type { AppConfig } from './types.js';
 import { normalizeLanguage } from './i18n.js';
 import { profileSettings } from './profiles.js';
+import { taskSettings } from './tasks/settings.js';
 
 /** WAYMARK_* is the public prefix; AGENT_BROWSER_* is still honoured for setups created before the rename. */
 export function env(name: string): string | undefined {
   return process.env[`WAYMARK_${name}`] ?? process.env[`AGENT_BROWSER_${name}`];
 }
 
-export function loadConfig(): AppConfig {
-  const path = env('CONFIG') ?? './config/development.json';
-  const config = JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, '')) as AppConfig;
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+export function mergeConfig(base: Record<string, unknown>, overrides: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...base };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key)) continue;
+    const prior = merged[key];
+    merged[key] = record(prior) && record(value) ? mergeConfig(prior, value) : value;
+  }
+  return merged;
+}
+const readConfig = (path: string) => JSON.parse(readFileSync(resolve(path), 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>;
+
+export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defaults?: string; form?: string; local?: string; quiet?: boolean } = {}): AppConfig {
+  const path = paths.form ?? env('CONFIG') ?? (mode === 'desktop' ? './config/electron.json' : './config/development.json');
+  const defaults = paths.defaults ?? './config/default.json';
+  const localPath = paths.local ?? './config/local.json';
+  const sources = [defaults, path];
+  let merged = mergeConfig(readConfig(defaults), readConfig(path));
+  if (existsSync(resolve(localPath))) { merged = mergeConfig(merged, readConfig(localPath)); sources.push(localPath); }
+  const config = merged as unknown as AppConfig;
+  config.mode = mode;
+  config.taskSettings = taskSettings(merged, taskSettings(config.taskSettings));
   if (existsSync(resolve(config.settingsFile))) {
+    sources.push(config.settingsFile);
     const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
+    config.taskSettings = taskSettings(local, config.taskSettings);
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
     if (typeof selected === 'string') config.capabilities.clipboard = selected;
@@ -63,6 +85,7 @@ export function loadConfig(): AppConfig {
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
   // A mistake in profiles or proxy stops Waymark here, naming the setting, instead of sending traffic the wrong way.
   profileSettings(config);
+  if (!paths.quiet) console.log(`Waymark config (${mode}): ${sources.join(' -> ')}${['PORT', 'EXECUTABLE', 'HEADLESS', 'PYTHON'].filter(key => env(key) !== undefined).map(key => ` -> WAYMARK_${key}`).join('')}`);
   return config;
 }
 

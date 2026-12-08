@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -21,7 +22,7 @@ class FakePage extends EventEmitter {
 
 test('closing tabs preserves a live active page for CLI and ambient input', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-tabs-'));
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   config.browser.ambientMouse.enabled = false;
   const pages = [new FakePage(), new FakePage(), new FakePage()];
   const context = new EventEmitter() as EventEmitter & { pages: () => Page[] };

@@ -1,6 +1,7 @@
 // Real app, real agents: two CLI agents (Codex, Claude Code) and one MCP-session client (WorkBuddy) work in Waymark at
 // the same time; the ledger, the agent manager and the insights dashboard must tell them apart. Screenshots of both
 // windows go to .research/provenance/.
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -29,7 +30,7 @@ const probe = createServer();
 await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
 const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 config.server.port = port;
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');

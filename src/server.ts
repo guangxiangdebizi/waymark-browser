@@ -21,17 +21,48 @@ import { buildProvenance, sessionDetail } from './insights/Provenance.js';
 import { agentsHtml } from './web/agents.js';
 import { insightsHtml } from './web/insights.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { type Socket } from 'node:net';
+import { resolve } from 'node:path';
+import { identifyTaskClient, TaskStore } from './tasks/TaskStore.js';
+import { HumanHelp, type HelpRequest } from './tasks/HumanHelp.js';
+import { attachTaskApi } from './tasks/api.js';
+import { taskSettings } from './tasks/settings.js';
+import type { Actor } from './audit/Actor.js';
 
 export interface ServerHooks {
   /** Open a local page in its own desktop window (the Electron shell provides this). */
   openWindow?: (kind: 'agents' | 'insights', query?: string) => Promise<boolean> | boolean;
+  focusWindow?: () => void;
+  humanHelp?: (request: HelpRequest, tabId?: number) => void;
+  notification?: (title: string, body: string, focus?: () => void, page?: number) => boolean;
 }
 
 const isInitialize = (body: unknown) => (Array.isArray(body) ? body : [body]).some(message => (message as { method?: string })?.method === 'initialize');
 
 export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
   const app = express();
+  if (!['127.0.0.1', 'localhost', '::1'].includes(config.server.host)) throw new Error('Waymark HTTP must bind to loopback.');
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
+  config.taskSettings = taskSettings(config.taskSettings);
+  const tasks = new TaskStore(config.taskDirectory ?? resolve(dirname(runtime.audit.root), 'tasks'));
+  const help = new HumanHelp(tasks);
+  runtime.tasks = tasks;
+  runtime.humanHelp = help;
+  challenges.bindHumanHelp?.();
+  const expectedHost = `${config.server.host === '::1' ? '[::1]' : config.server.host}:${config.server.port}`;
+  app.use((req, res, next) => {
+    if (config.server.port && req.get('host') !== expectedHost) { res.status(403).json({ error: 'Unexpected Host for loopback service' }); return; }
+    if (req.path === '/mcp' && req.get('origin') && req.get('origin') !== `http://${expectedHost}`) {
+      res.status(403).json({ error: 'Cross-origin MCP request refused' }); return;
+    }
+    next();
+  });
+  const taskCleanup = new Map<string, Promise<number[]>>();
+  tasks.on('finished', task => {
+    if (!runtime.taskSettings.tidyOnFinish || task.status === 'stopped') return;
+    const pending = runtime.tidyTask(task.id).finally(() => taskCleanup.delete(task.id));
+    taskCleanup.set(task.id, pending);
+  });
   app.use(express.json({ limit: '1mb' }));
   // Pages in other tabs can fire simple cross-origin POSTs at localhost; cockpit writes require JSON and a local origin.
   app.use('/api', (req, res, next) => {
@@ -41,22 +72,38 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     if (!req.is('application/json')) { res.status(415).json({ error: 'Use application/json' }); return; }
     next();
   });
+  attachTaskApi(app, { config, tasks, help, runtime, hooks });
 
-  // MCP. A client that initializes gets a session (Mcp-Session-Id), so its clientInfo identifies every later call and
-  // several windows of the same agent stay apart. Requests without a session id are served statelessly as before, so
-  // simple clients (curl, the Waymark CLI, scripts) keep working; they can name themselves with X-Waymark-* headers.
   const identities = new IdentityRegistry();
-  const mcpOptions = { identities, assumptions: config.insights };
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer }>();
+  const mcpOptions = { identities, assumptions: config.insights, tasks, help, desktop: !!hooks.humanHelp };
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; key: string }>();
+  const sockets = new WeakMap<Socket, Map<string, string>>();
+  const cliKey = (session: string) => `cli:${session}`;
+  const actorFor = (key: string, info?: { name?: string; version?: string }, cli?: string, stateful = false, isolation: Actor['isolation'] = 'per-connection'): Actor => {
+    const client = identifyTaskClient(info, cli);
+    const task = tasks.connect(key, client, stateful, isolation === 'shared-stateless');
+    return {
+      agent: client.kind === 'cli' ? 'waymark-cli' : client.kind,
+      source: client.kind === 'cli' ? 'declared' : info ? 'mcp-client' : 'unknown',
+      session: key, sessionSource: stateful ? 'mcp-session' : 'fingerprint',
+      transport: client.kind === 'cli' ? 'cli' : stateful ? 'mcp-session' : 'mcp-http',
+      client: info?.name ? { name: info.name, version: info.version } : undefined,
+      taskId: task.id, isolation
+    };
+  };
   const closeSession = (id: string) => {
     const entry = sessions.get(id);
     if (!entry) return;
     sessions.delete(id);
     identities.forgetSession(id);
+    tasks.disconnect(entry.key);
     void entry.transport.close().catch(() => undefined);
     void entry.server.close().catch(() => undefined);
   };
-  const sweeper = setInterval(() => { for (const id of identities.expire()) closeSession(id); }, 10 * 60 * 1000);
+  const sweeper = setInterval(() => {
+    tasks.expire();
+    for (const id of identities.expire()) closeSession(id);
+  }, 5_000);
   sweeper.unref();
   app.post('/mcp', async (req, res) => {
     // An agent is here (connecting, listing tools or acting): have the OCR model ready before it meets a CAPTCHA.
@@ -64,20 +111,43 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const sessionId = req.get('mcp-session-id');
     const known = sessionId ? sessions.get(sessionId) : undefined;
     if (known) { await known.transport.handleRequest(req, res, req.body); return; }
-    const stateless = Boolean(sessionId) || req.get('x-waymark-stateless') === '1' || !isInitialize(req.body);
-    if (stateless) {
-      // An unknown session id (for example after Waymark restarted) is served statelessly rather than refused.
-      const server = createMcpServer(runtime, challenges, mcpOptions);
+    if (sessionId) {
+      res.status(404).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32001, message: 'Unknown MCP session; initialize again.' } });
+      return;
+    }
+    if (!isInitialize(req.body)) {
+      const cli = req.get('x-waymark-client');
+      const explicit = req.get('x-waymark-session')?.slice(0, 160);
+      const keyType = cli?.startsWith('cli/') && explicit ? cliKey(explicit) : undefined;
+      let connection = sockets.get(req.socket);
+      if (!connection) {
+        connection = new Map();
+        sockets.set(req.socket, connection);
+        req.socket.once('close', () => { for (const key of connection!.values()) tasks.disconnect(key); });
+      }
+      const fingerprint = JSON.stringify([req.get('user-agent'), cli, req.get('x-waymark-client-info')]);
+      let key = keyType ?? connection.get(fingerprint);
+      if (!key) { key = randomUUID(); connection.set(fingerprint, key); }
+      const actor = actorFor(key, undefined, cli, false, keyType ? 'shared-stateless' : 'per-connection');
+      const server = createMcpServer(runtime, challenges, { ...mcpOptions, actor: () => ({ ...actor, taskId: tasks.forSession(key)?.id }) });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on('close', () => { void transport.close(); void server.close(); });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
       return;
     }
-    const server = createMcpServer(runtime, challenges, mcpOptions);
+    const key = randomUUID();
+    const cli = req.get('x-waymark-client');
+    const server = createMcpServer(runtime, challenges, { ...mcpOptions, actor: () => actorFor(key, server.server.getClientVersion(), cli, true) });
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: id => { sessions.set(id, { transport, server }); identities.noteSession(id); },
+      onsessioninitialized: id => {
+        sessions.set(id, { transport, server, key });
+        identities.noteSession(id);
+        const info = server.server.getClientVersion();
+        const actor = actorFor(key, info, cli, true);
+        runtime.audit.record({ action: 'agent.connected', status: 'info', actor, detail: { client: info } });
+      },
       onsessionclosed: id => closeSession(id)
     });
     server.server.oninitialized = () => {
@@ -85,8 +155,6 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       if (!id) return;
       const client = server.server.getClientVersion();
       identities.noteSession(id, client ? { name: client.name, version: client.version } : undefined);
-      const actor = identities.resolve({ headers: req.headers as Record<string, string>, url: new URL(req.originalUrl, 'http://local'), sessionId: id });
-      runtime.audit.record({ action: 'agent.connected', status: 'info', actor, detail: { client: client ? { name: client.name, version: client.version } : undefined, userAgent: req.get('user-agent')?.slice(0, 120) } });
     };
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
@@ -109,9 +177,9 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   }
   app.get('/', (_req, res) => res.redirect('/home'));
   app.get('/home', (_req, res) => res.type('html').send(homeHtml(config)));
-  app.get('/audit', (_req, res) => res.type('html').send(dashboardHtml(config.uiLanguage)));
-  app.get('/agents', (_req, res) => res.type('html').send(agentsHtml(config.uiLanguage)));
-  app.get('/insights', (_req, res) => res.type('html').send(insightsHtml(config.uiLanguage)));
+  app.get('/audit', (_req, res) => res.redirect('/home#history'));
+  app.get('/agents', (_req, res) => res.redirect('/home#clients'));
+  app.get('/insights', (_req, res) => res.redirect('/home#history'));
 
   // Provenance: agent -> session -> tab -> step, and the statistics built on it. Read-only, local only.
   const days = (value: unknown, fallback = 30) => Math.min(3650, Math.max(1, Number(value) || fallback));
@@ -182,7 +250,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const recentAgents = new Map<string, string>();
     for (const event of runtime.audit.list(2000, item => item.action === 'mcp.call' && Date.now() - Date.parse(item.timestamp) < 10 * 60000)) if (!recentAgents.has(agentOf(event))) recentAgents.set(agentOf(event), event.timestamp);
     res.json({
-      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(),
+      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(), degraded: runtime.isDegraded(),
       uiLanguage: config.uiLanguage,
       clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(),
       slots: runtime.slots(),
@@ -204,10 +272,11 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const item = runtime.audit.get(req.params.id);
     if (!item) res.status(404).json({ error: 'not found' }); else res.json(item);
   });
-  app.get('/api/settings', (_req, res) => res.json({ uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots: runtime.slots() }));
+  app.get('/api/settings', (_req, res) => res.json({ uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots: runtime.slots(), ...config.taskSettings }));
   app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
     try {
       const uiLanguage = req.body?.uiLanguage;
+      const nextSettings = taskSettings(req.body, config.taskSettings, true);
       if (uiLanguage !== undefined && !languageCodes.includes(uiLanguage)) throw new Error('Unsupported UI language');
       if (req.body?.clipboardProvider !== undefined) runtime.setClipboardProvider(String(req.body.clipboardProvider));
       if (typeof req.body?.ambientMouseEnabled === 'boolean') runtime.setAmbientMouseEnabled(req.body.ambientMouseEnabled);
@@ -219,13 +288,15 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       const path = fromRoot(config.settingsFile);
       mkdirSync(dirname(path), { recursive: true });
       const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+      Object.assign(current, nextSettings);
       current.uiLanguage = uiLanguage ?? config.uiLanguage;
       const slots = runtime.slots();
       current.capabilities = { ...current.capabilities, clipboard: slots.clipboard.active, pointer: slots.pointer.active, keyboard: slots.keyboard.active, pacing: slots.pacing.active, idle: slots.idle.active, challengeOcr: slots.ocr.active };
       current.browser = { ...current.browser, ambientMouse: { ...current.browser?.ambientMouse, enabled: runtime.getAmbientMouseState().enabled } };
       writeFileSync(path, JSON.stringify(current, null, 2));
       config.uiLanguage = current.uiLanguage;
-      res.json({ ok: true, uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots });
+      config.taskSettings = nextSettings;
+      res.json({ ok: true, uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots, ...nextSettings });
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
   }));
   app.get('/api/challenges', (_req, res) => res.json(challenges.list()));
@@ -245,13 +316,20 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     });
   }
 
-  return new Promise<{ close: () => Promise<void> }>(resolvePromise => {
+  return new Promise<{ close: () => Promise<void> }>((resolvePromise, reject) => {
     const http = app.listen(config.server.port, config.server.host, () => {
       console.log(`Waymark MCP: http://${config.server.host}:${config.server.port}/mcp`);
       console.log(`Waymark audit: http://${config.server.host}:${config.server.port}/audit`);
       console.log(`Waymark agents: http://${config.server.host}:${config.server.port}/agents  insights: /insights`);
-      resolvePromise({ close: () => new Promise(resolveClose => { clearInterval(sweeper); for (const id of [...sessions.keys()]) closeSession(id); http.close(() => resolveClose()); }) });
+      resolvePromise({ close: async () => {
+        clearInterval(sweeper);
+        for (const id of [...sessions.keys()]) closeSession(id);
+        for (const task of tasks.ordered()) tasks.finish(task.id, 'done');
+        await Promise.allSettled(taskCleanup.values());
+        await new Promise<void>(resolveClose => { http.close(() => resolveClose()); http.closeAllConnections(); });
+      } });
     });
+    http.once('error', error => { clearInterval(sweeper); reject(error); });
   });
 }
 

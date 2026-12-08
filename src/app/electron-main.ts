@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, ipcMain, Menu, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions, type Session, type Cookie } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions, type Session, type Cookie } from 'electron';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import v8 from 'node:v8';
@@ -16,7 +16,7 @@ import { DEFAULT_PROFILE, needsProxyLogin, pacUrl, profileDir, profileSettings, 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 process.env.WAYMARK_CONFIG ??= process.env.AGENT_BROWSER_CONFIG ?? './config/electron.json';
-const config = loadConfig();
+const config = loadConfig('desktop');
 const t = (key: string, values?: unknown[]) => createTranslator(config.uiLanguage).t(key, values);
 app.setPath('userData', fromRoot(config.browser.userDataDir));
 // An occluded, covered or locked window must not demote its pages to hidden: a hidden page reports
@@ -50,12 +50,14 @@ const TOP = 84;
 const PANEL_WIDTH = 380;
 
 type Owner = 'agent' | 'user';
-interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string; profile: string }
+interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string; profile: string; group?: { pageId: number; taskId: string; groupId?: string; groupName: string; color: string; ownerLabel: string; error?: string } }
 
 let shell: BrowserWindow;
 let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
+const inputLocks = new Map<number, number>();
+const notices = new Set<Notification>();
 // The runtime (same process, see inprocess.ts) maps its tabs to ours by DevTools target id, so it can tell an agent
 // whether the user, the page or a crash ended a tab (browser/TabEvents.ts).
 setShellTargetResolver(targetId => webContents.fromDevToolsTargetId(targetId)?.id);
@@ -114,7 +116,7 @@ function summary(id: number, state: TabState) {
   const contents = state.view.webContents;
   const url = contents.getURL();
   return {
-    id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId,
+    id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId, ...state.group,
     title: !url || url.startsWith('about:blank') ? t("新标签页") : contents.getTitle() || (url.startsWith(HOME_URL) ? t("新标签页") : url),
     canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward(),
     isHome: url.startsWith(HOME_URL), zoom: Math.round(contents.getZoomFactor() * 100),
@@ -152,6 +154,7 @@ function close(id: number): void {
   const order = [...tabs.keys()];
   const index = order.indexOf(id);
   tabs.delete(id);
+  inputLocks.delete(id);
   shell.contentView.removeChildView(state.view);
   state.view.webContents.close();
   if (activeId === id) activeId = order[index + 1] ?? order[index - 1] ?? 0;
@@ -196,7 +199,8 @@ function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', b
   contents.on('did-navigate', () => { state.favicon = undefined; publish(); });
   contents.on('did-navigate-in-page', publish);
   contents.on('zoom-changed', (_event, direction) => zoom(id, direction === 'in' ? 1 : -1));
-  contents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });
+  contents.on('before-input-event', (event, input) => { if (shortcut(input) || (inputLocks.get(id) ?? 0) > Date.now()) event.preventDefault(); });
+  contents.on('before-mouse-event', event => { if ((inputLocks.get(id) ?? 0) > Date.now()) event.preventDefault(); });
   contents.on('context-menu', (_event, params) => pageMenu(id, contents, params));
   contents.on('render-process-gone', (_event, details) => { if (details.reason !== 'clean-exit') reportShellTabEnd(id, 'crash'); });
   // A tab that ends without close() was closed by its own page (window.close) or torn down by Electron.
@@ -563,7 +567,7 @@ app.whenReady().then(async () => {
 
 ipcMain.handle('tabs:list', () => listTabs());
 ipcMain.handle('tabs:new', (_event, url?: string) => createTab(randomUUID(), url ? normalize(url) : HOME_URL, 'user'));
-ipcMain.handle('tabs:active', (_event, id: number) => activate(id));
+ipcMain.handle('tabs:active', (_event, id: number) => { runtimeHandle?.runtime.markUserTab(id); activate(id); });
 ipcMain.handle('tabs:close', (_event, id: number) => closeByUser(id));
 ipcMain.handle('tabs:navigate', (_event, id: number, url: string) => navigate(id, url));
 ipcMain.handle('tabs:history', (_event, id: number, action: 'back' | 'forward' | 'reload' | 'stop' | 'home') => history(id, action));
@@ -624,6 +628,53 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 }
 
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
+ipcMain.handle('console:open', (_event, section?: string) => {
+  const url = HOME_URL + (section && /^[a-z-]+$/.test(section) ? '#' + section : '');
+  const found = listTabs().find(tab => tab.url === url);
+  if (found) { activate(found.id); return found.id; }
+  return createTab(randomUUID(), url, 'user');
+});
+ipcMain.handle('task:takeover', (_event, taskId: string, held: boolean) => runtimeHandle?.runtime.setTaskTakeover(taskId, held) ?? false);
+ipcMain.handle('task:detachTab', (_event, id: number) => runtimeHandle?.runtime.markUserTab(id, true));
+ipcMain.handle('notification:test', () => notify('Waymark', 'Test notification'));
+
+function focusWindow(): void {
+  if (!shell || shell.isDestroyed()) return;
+  if (shell.isMinimized()) shell.restore();
+  shell.show();
+  shell.focus();
+}
+
+function notify(title: string, body: string, tabId?: number): boolean {
+  if (!Notification.isSupported()) return false;
+  const notification = new Notification({ title, body });
+  notices.add(notification);
+  const forget = () => notices.delete(notification);
+  notification.once('close', forget);
+  notification.once('failed', forget);
+  notification.once('click', () => { if (tabId !== undefined) activate(tabId); focusWindow(); forget(); });
+  notification.show();
+  return true;
+}
+
+function publishGroup(id: number, group: NonNullable<TabState['group']>): void {
+  const tab = tabs.get(id);
+  if (tab) { tab.group = group; publish(); }
+}
+
+function publishHelp(request: { tabId?: number }): void {
+  if (request.tabId !== undefined) inputLocks.delete(request.tabId);
+  if (shell && !shell.isDestroyed()) shell.webContents.send('human-help:changed', request);
+}
+
+function publishWork(event: { type: 'work:start' | 'work:end'; tabId: number }, lock: boolean): void {
+  if (event.type === 'work:start' && lock) inputLocks.set(event.tabId, Date.now() + 1500);
+  else inputLocks.delete(event.tabId);
+  if (shell && !shell.isDestroyed()) {
+    shell.webContents.send(event.type, event);
+    shell.webContents.send('work:changed', event);
+  }
+}
 
 // Requests Waymark makes outside the tabs (auth_status, downloads) go through the tabs' own session: same proxy, cookies, TLS.
 // (Sessions only exist once the app is ready, so they are looked up per request.) netFetchFor: a profile's session.
@@ -657,9 +708,9 @@ function anonymousSession(profile: string): Promise<Session> {
   return pending;
 }
 const netFetch = netFetchFor(DEFAULT_PROFILE);
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget };
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, notify };
 
-let runtimeHandle: { shutdown(): Promise<void> } | undefined;
+let runtimeHandle: { shutdown(): Promise<void>; runtime: import('../browser/BrowserRuntime.js').BrowserRuntime } | undefined;
 async function startRuntime(): Promise<void> {
   try {
     const { startInProcess } = await import('./inprocess.js');

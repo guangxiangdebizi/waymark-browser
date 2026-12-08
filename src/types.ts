@@ -3,6 +3,9 @@ import type { PluginEntry } from './capabilities/plugins.js';
 export interface AppConfig {
   uiLanguage?: string;
   settingsFile: string;
+  taskDirectory?: string;
+  taskSettings?: import('./tasks/settings.js').TaskSettings;
+  mode?: 'server' | 'desktop';
   server: { host: string; port: number };
   browser: {
     executablePath: string;
@@ -110,7 +113,7 @@ export interface ChallengeJob {
   id: string;
   pageId: number;
   origin: string;
-  kind: 'text_image' | 'slider' | 'click_sequence' | 'interactive' | 'unknown';
+  kind: 'text_image' | 'slider' | 'click_sequence' | 'interactive' | 'interstitial' | 'unknown';
   status: ChallengeStatus;
   createdAt: string;
   updatedAt: string;

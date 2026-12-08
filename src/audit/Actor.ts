@@ -33,6 +33,10 @@ export interface Actor {
   /** One MCP tool call; every event the call writes shares it. */
   call?: string;
   tool?: string;
+  taskId?: string;
+  isolation?: 'per-connection' | 'shared-stateless';
+  warnings?: string[];
+  pageUsed?: number;
 }
 
 export interface KnownAgent { id: string; label: string; pattern: RegExp }
@@ -121,7 +125,7 @@ export function identify(input: IdentityInput): Actor {
   const declaredSource = header(headers, 'x-waymark-agent-source');
   const declaredSession = header(headers, 'x-waymark-session') ?? clean(query.session);
   const window = header(headers, 'x-waymark-window') ?? clean(query.window) ?? input.declared?.window;
-  const viaCli = header(headers, 'x-waymark-client') === 'cli';
+  const viaCli = /^cli(?:\/[^\s/]+)?$/i.test(header(headers, 'x-waymark-client') ?? '');
   const client = input.clientInfo?.name ? { name: clean(input.clientInfo.name)!, version: clean(input.clientInfo.version, 40) } : undefined;
   let agent: string | undefined;
   let source: IdentitySource = 'unknown';

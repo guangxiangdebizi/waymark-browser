@@ -70,8 +70,8 @@ export interface IdleHost {
 
 /** After this the tick is told to stop (abort) and undo; it is never abandoned while it may still change the page. */
 const TICK_LIMIT_MS = 20000;
-/** Every single page operation of a tick is cut off after this, so a tick (and a yield waiting on it) always ends. */
-const STEP_LIMIT_MS = 8000;
+const STEP_LIMIT_MS = 2000;
+export const IDLE_ACTION_BUDGET_MS = { move: 2000, pause: 3000, scroll: 3000, click: 2000, visit: 10000 } as const;
 const MAX_STEPS = 16;
 const VISIT_EVERY_MS = 45000;
 
@@ -171,7 +171,8 @@ export class IdleController {
     try { this.host.guard(target.id); } catch { return; }
     const { id, page } = target;
     // One page operation: cut off after STEP_LIMIT_MS; a step that does not answer stops the tick (abort) and the undo runs.
-    const step = <T>(work: Promise<T>, ms = STEP_LIMIT_MS) => within(work, ms, abort);
+    let stepDeadline = 0;
+    const step = <T>(work: Promise<T>, ms = STEP_LIMIT_MS) => within(work, stepDeadline ? Math.max(0, stepDeadline - Date.now()) : ms, abort);
     const planner = this.host.planner();
     const actor = this.host.actor();
     const before = { url: page.url(), title: await within(page.title(), STEP_LIMIT_MS).catch(() => '') };
@@ -187,6 +188,8 @@ export class IdleController {
     // The step running when the tick was cut off (a step timeout or an error): it already acted on the page.
     let inFlight: IdleStep['type'] | undefined;
     let failure: string | undefined;
+    let hitBudget = false;
+    let clicked = false;
     // Where idle behaviour itself left the page: any other address at undo time means someone else navigated.
     const settle = async () => { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })).catch(() => undefined); visited = page.url(); };
     this.moving = true;
@@ -198,6 +201,7 @@ export class IdleController {
       for (const next of steps) {
         if (signal.aborted || page.isClosed() || this.host.busy(id)) break;
         inFlight = next.type;
+        stepDeadline = Date.now() + IDLE_ACTION_BUDGET_MS[next.type];
         if (next.type === 'move') await step(actor.move({ page, x: next.x, y: next.y, signal }, 'ambient'));
         else if (next.type === 'pause') await sleep(next.ms, signal);
         else if (next.type === 'scroll') {
@@ -208,7 +212,7 @@ export class IdleController {
           if (!scene.scene.allow.click || !await step(this.safeToClick(page, next.x, next.y))) continue;
           if (!scene.restore.token) await step(this.prepare(page, scene.restore));
           if (signal.aborted) break;
-          try { await step(actor.invoke({ page, x: next.x, y: next.y, signal })); }
+          try { await step(actor.invoke({ page, x: next.x, y: next.y, signal })); clicked = true; }
           finally {
             // A click on page background that navigates anyway (an SPA card handler) is undone like a visit.
             if (page.url() !== before.url) { visit = { url: before.url, restore: scene.restore }; left = 'click'; await settle(); }
@@ -224,7 +228,8 @@ export class IdleController {
           if (signal.aborted) break;
           try {
             await step(actor.invoke({ page, x: point.x, y: point.y, signal }));
-            await step(page.waitForURL(url => url.href !== before.url, { timeout: 3000, waitUntil: 'domcontentloaded' })).catch(() => undefined);
+            clicked = true;
+            await step(page.waitForURL(url => url.href !== before.url, { timeout: 3000, waitUntil: 'domcontentloaded' })).catch(error => { if (error instanceof IdleBudgetError) throw error; });
           } finally {
             if (page.url() !== before.url) { visit = { url: before.url, restore: scene.restore }; left = 'visit'; await settle(); }
           }
@@ -235,7 +240,7 @@ export class IdleController {
           while (!signal.aborted && Date.now() < until && page.url() === visited) {
             const size = page.viewportSize() ?? scene.scene.viewport;
             await step(actor.move({ page, x: 40 + Math.random() * Math.max(1, size.width - 80), y: 40 + Math.random() * Math.max(1, size.height - 80), signal }, 'ambient'));
-            await sleep(integer(300, 900), signal);
+            await step(sleep(integer(300, 900), signal));
           }
         }
         done.push(next.type);
@@ -243,7 +248,8 @@ export class IdleController {
       }
     } catch (error) {
       // A navigation, a closed tab or a step that did not answer ends the behaviour; the undo below still runs.
-      status = 'warning';
+      hitBudget = error instanceof IdleBudgetError;
+      if (!hitBudget) status = 'warning';
       failure = error instanceof Error ? error.message : String(error);
     }
     finally {
@@ -259,6 +265,7 @@ export class IdleController {
       this.moving = false;
       // A step cut off part-way already acted on the page (pointer moved, wheel turned): the ledger records it as such.
       const cutOff = failure && inFlight && inFlight !== 'pause' && inFlight !== left ? inFlight : undefined;
+      if (hitBudget) this.audit.record({ pageId: id, action: 'idle.cut', status: 'debug', detail: { stepsDone: done.length, clicked, navigated: !!visit, step: inFlight, error: failure } });
       if ((done.length || visit || cutOff) && !page.isClosed()) {
         // A step cut off after it left the page (timeout, abort) is still recorded as what it was.
         if (left && !done.includes(left)) done.push(left);
@@ -268,7 +275,7 @@ export class IdleController {
           pageId: id, action: changed ? `idle.${touched.includes('visit') ? 'visit' : touched.includes('click') ? 'click' : 'scroll'}` : 'mouse.ambient',
           before, after: { url: page.url(), title: await within(page.title(), STEP_LIMIT_MS).catch(() => '') },
           capabilities: [planner.manifest, actor.manifest], status,
-          detail: { autonomous: true, clicked: touched.includes('click') || touched.includes('visit'), steps: done, interrupted: signal.aborted, visited, restored, ...(skipped ? { restoreSkipped: skipped } : {}), ...(cutOff ? { cutOff, error: failure } : {}), visibility }
+          detail: { autonomous: true, clicked, navigated: !!visit, stepsDone: done.length, steps: done, interrupted: signal.aborted, visited, restored, ...(skipped ? { restoreSkipped: skipped } : {}), ...(cutOff ? { cutOff, error: failure } : {}), visibility }
         });
       }
     }
@@ -441,9 +448,11 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * Wait for one page operation, at most `ms`: then reject (and abort the tick, so pointer work in flight stops before it
  * clicks). The operation itself is never left with an unhandled rejection.
  */
+class IdleBudgetError extends Error {}
+
 function within<T>(work: Promise<T>, ms: number, abort?: AbortController): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { abort?.abort(); reject(new Error(`idle step did not finish within ${ms} ms`)); }, ms);
+    const timer = setTimeout(() => { abort?.abort(); reject(new IdleBudgetError(`idle step did not finish within ${ms} ms`)); }, ms);
     timer.unref?.();
     work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
   });

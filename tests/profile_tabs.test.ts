@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -37,7 +38,7 @@ const rejection = async (work: () => Promise<unknown>) => await work().then(() =
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-profile-tabs-'));
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   config.browser.settleMs = 0;

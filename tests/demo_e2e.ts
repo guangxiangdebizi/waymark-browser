@@ -2,6 +2,7 @@
 // The app runs on a random free port with its own profile, ledger and settings in a temporary directory, so it never
 // touches another Waymark on this machine (9510 or any other). The demo is the Python CLI from cli/src, run as a user
 // would run it; this script then reads the same ledger back over the cockpit API and checks what the demo claimed.
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -17,7 +18,7 @@ await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
 const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
 assert.notEqual(port, 9510);
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');

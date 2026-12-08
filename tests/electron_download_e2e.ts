@@ -4,6 +4,7 @@
 // the same SHA-256; the page must not navigate; on Windows the file carries Zone.Identifier ZoneId=3.
 // Run: npm run build && npx tsx tests/electron_download_e2e.ts   (extra Electron flags via WAYMARK_ELECTRON_ARGS,
 // e.g. "--disable-gpu"; the CLI runs with WAYMARK_PYTHON, default python on Windows, python3 elsewhere).
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -35,7 +36,7 @@ const probe = createServer();
 await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
 const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');

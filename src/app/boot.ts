@@ -8,6 +8,8 @@ import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { createCapabilities } from '../capabilities/local.js';
 import { startServer } from '../server.js';
 import { agentLabel } from '../audit/Actor.js';
+import { taskColor } from '../tasks/TaskStore.js';
+import type { HelpRequest } from '../tasks/HumanHelp.js';
 import { applyRetention } from '../audit/retention.js';
 import { runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
 import { shellTabs } from './shellTabs.js';
@@ -22,6 +24,11 @@ export interface ShellBridge {
   setOwner(id: number, owner: 'agent' | 'user'): Promise<void>;
   setAgent(id: number, label: string): Promise<void>;
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
+  focusWindow?(): void;
+  publishHelp?(request: HelpRequest & { tabId?: number }): void;
+  publishWork?(event: { type: 'work:start' | 'work:end'; tabId: number; taskId: string; client: string; color: string }, lock: boolean): void;
+  publishGroup?(tabId: number, group: { pageId: number; taskId: string; groupId?: string; groupName: string; color: string; ownerLabel: string; error?: string }): void;
+  notification?(title: string, body: string, pageId?: number): boolean;
   /** fetch() over the browser's network stack (src/app/netFetch.ts); without it Waymark's own requests use Node's fetch. */
   fetch?: typeof fetch;
   /** Whether the window shows its pages, and their size (src/app/electron-main.ts windowState). */
@@ -51,6 +58,25 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   // Native tab id by DevTools target id, for every tab of the window, not only those the factory made (shellTabs.ts).
   const native = shellTabs(page => runtime.targetIdOf(page), bridge);
   const webContentsOf = native.of;
+  const nativePages = new Map<number, number>();
+  const sendGroup = (pageId: number, id: number) => {
+    const tab = runtime.tabOwnership.get(pageId);
+    const task = tab?.taskId ? runtime.tasks?.get(tab.taskId) : undefined;
+    if (task) bridge.publishGroup?.(id, { pageId, taskId: task.id, groupId: tab?.groupId,
+      groupName: `${task.client.label}/${task.name}`, color: taskColor(task.client.kind), ownerLabel: task.client.label, error: tab?.error });
+  };
+  runtime.onTaskTabChange = (pageId, action) => {
+    const id = nativePages.get(pageId);
+    if (action === 'closed') nativePages.delete(pageId);
+    else if (id !== undefined) sendGroup(pageId, id);
+  };
+  runtime.onWork = (event, page) => {
+    const id = nativePages.get(event.tabId);
+    if (id !== undefined) bridge.publishWork?.({ ...event, tabId: id }, runtime.taskSettings.lockInputWhileWorking);
+    else void webContentsOf(page).then(tabId => {
+      if (tabId !== undefined) bridge.publishWork?.({ ...event, tabId }, runtime.taskSettings.lockInputWhileWorking);
+    }).catch(() => undefined);
+  };
   runtime.setPageHooks({
     filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') && !page.url().startsWith('devtools://'),
     factory: async (_url, profile) => {
@@ -76,15 +102,27 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     activate: page => native.activate(page),
     close: page => native.close(page)
   });
-  runtime.setTabOpenedHook(async (_pageId, actor, page) => {
+  runtime.setTabOpenedHook(async (pageId, actor, page) => {
     const id = await webContentsOf(page);
-    if (id && actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
+    if (id !== undefined) {
+      nativePages.set(pageId, id);
+      sendGroup(pageId, id);
+      if (actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
+    }
   });
   const challenges = new ChallengeBroker(runtime, config, capabilities);
   // Startup steps (opening the start page) are Waymark's own, not an unknown agent's.
   return await runAs(SYSTEM_ACTOR, async () => {
   await runtime.launch();
-  const server = await startServer(config, runtime, challenges, { openWindow: async (kind, query) => await bridge.openWindow(kind, query ?? '') });
+  const server = await startServer(config, runtime, challenges, {
+    openWindow: async (kind, query) => await bridge.openWindow(kind, query ?? ''),
+    focusWindow: bridge.focusWindow,
+    humanHelp: request => bridge.publishHelp?.({ ...request, tabId: request.page === undefined ? undefined : nativePages.get(request.page) }),
+    notification: (title, body, _focus, page) => bridge.notification?.(title, body, page === undefined ? undefined : nativePages.get(page)) ?? false
+  });
+  runtime.tasks?.on('task', task => {
+    for (const [pageId, id] of nativePages) if (runtime.tabOwnership.get(pageId)?.taskId === task.id) sendGroup(pageId, id);
+  });
   // Reuse the blank page created at launch for the home page, and hand it to the user rather than labelling it as an AI tab.
   const homeUrl = `http://${config.server.host}:${config.server.port}/home`;
   const startup = await runtime.tabs('list') as Array<{ id: number; url: string }>;

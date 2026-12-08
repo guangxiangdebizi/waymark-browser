@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -136,7 +137,7 @@ class FakePage extends EventEmitter {
 
 test('tabs a call is about: the session\'s own, never a person\'s for an act; closes are explained and told once', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-target-'));
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   const pages: FakePage[] = [new FakePage('https://person.test/inbox', 'Inbox')];

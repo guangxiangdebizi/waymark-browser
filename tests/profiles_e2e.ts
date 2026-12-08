@@ -2,6 +2,7 @@
 // directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
 // its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
 // proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -46,7 +47,7 @@ const locked = await listen((req, res) => {
 const deadPort = await freePort();
 
 const port = await freePort();
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');

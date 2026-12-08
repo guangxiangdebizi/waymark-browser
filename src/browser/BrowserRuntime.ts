@@ -17,8 +17,13 @@ import { HumanPacing, clampDelay, looksLikeCommit, type PacingContext, type Paci
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../capabilities/slots.js';
 import { FastKeyboard, HumanKeyboard, type KeyboardActor } from './HumanKeyboard.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentActor, LOCAL_UI_ACTOR, openedByCaller, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
-import { WaymarkError, usage } from '../errors.js';
+import { currentActor, LOCAL_UI_ACTOR, openedByCaller, runAs, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
+import { errorPayload, WaymarkError, usage } from '../errors.js';
+import { activeTask, taskColor, type TaskStore } from '../tasks/TaskStore.js';
+import { describeTab, matchesCloseFilter, partitionTabs, type CloseFilter, type TabOwnership } from '../tasks/tabs.js';
+import type { HumanHelp } from '../tasks/HumanHelp.js';
+import { taskDefaults } from '../tasks/settings.js';
+import { recover, RECOVERY_BUDGET_MS, SELF_HEAL_MS } from './Recovery.js';
 import { closedMessage, parsePageRef, publicReason, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
 import { hasShellTargets, onShellTabEnd, shellIdForTarget, type ShellTabEvent } from './TabEvents.js';
 import type { WaitSpec } from '../mcp/normalize.js';
@@ -90,6 +95,102 @@ const NOTICE_LIMIT = 10;
 export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
 
 export class BrowserRuntime {
+  tasks?: TaskStore;
+  humanHelp?: HumanHelp;
+  readonly tabOwnership = new Map<number, TabOwnership>();
+  private readonly takeover = new Set<string>();
+  onTaskTabChange?: (pageId: number, action: 'updated' | 'closed') => void;
+  onWork?: (event: { type: 'work:start' | 'work:end'; tabId: number; taskId: string; client: string; color: string }, page: Page) => void;
+  private readonly work = new Map<string, { page: Page; tabId: number; taskId: string; client: string; color: string }>();
+
+  get taskSettings() { return this.config.taskSettings ?? taskDefaults; }
+  isDegraded(): boolean { return Boolean(this.connectionFailed); }
+
+  markUserTab(shellId: number, detach = false): void {
+    for (const [id, native] of this.shellIds) {
+      if (shellId !== native) continue;
+      const entry = this.tabOwnership.get(id);
+      if (entry) {
+        entry.touched = true;
+        if (detach) delete entry.groupId;
+        this.onTaskTabChange?.(id, 'updated');
+      }
+      break;
+    }
+  }
+
+  setTaskTakeover(taskId: string, held: boolean): boolean {
+    if (!this.tasks?.get(taskId)) return false;
+    if (held) {
+      this.takeover.add(taskId);
+      for (const [key, event] of this.work) if (event.taskId === taskId) this.endWork(key);
+    } else this.takeover.delete(taskId);
+    return true;
+  }
+
+  async watchTask(taskId: string, page?: number): Promise<number | undefined> {
+    const latest = page ?? this.tasks?.page(taskId);
+    const id = latest !== undefined && this.alive(latest) ? latest :
+      [...this.tabOwnership].reverse().find(([id, entry]) => entry.taskId === taskId && this.alive(id))?.[0];
+    if (id !== undefined) await runAs(LOCAL_UI_ACTOR, () => this.tabs('active', id));
+    return id;
+  }
+
+  async tidyTask(taskId: string): Promise<number[]> {
+    const closed: number[] = [];
+    for (const [id, entry] of this.tabOwnership) {
+      if (entry.taskId !== taskId || !entry.groupId || entry.touched || !this.alive(id)) continue;
+      try { await runAs(SYSTEM_ACTOR, () => this.closeTab(id)); closed.push(id); }
+      catch (error) { this.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
+    }
+    return closed;
+  }
+
+  async taskTabs(taskId?: string, profile?: string, mine?: boolean) {
+    await this.launch().catch(error => { if (!this.isDegraded()) throw error; });
+    const pages = this.isDegraded()
+      ? [...this.pages].map(([id, page]) => ({ id, url: page.url(), title: this.titles.get(id) ?? '', active: id === this.activePage, profile: this.pageProfiles.get(id) }))
+      : await this.listPages();
+    const sections = partitionTabs(pages.filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile)
+      .map(page => describeTab(page, this.tabOwnership.get(page.id), this.tasks)), taskId, this.isDegraded());
+    return mine ? { ...sections, otherAgents: [], user: [] } : sections;
+  }
+
+  private ownTab(id: number, actor: Actor | undefined): void {
+    if (actor) this.openers.set(id, actor);
+    const task = actor?.taskId ? this.tasks?.get(actor.taskId) : undefined;
+    if (!task) return;
+    this.tabOwnership.set(id, { taskId: task.id, groupId: task.groupId, lastUsed: Date.now() });
+    this.onTaskTabChange?.(id, 'updated');
+  }
+
+  private writeGuard(id: number): void {
+    const actor = currentActor();
+    if (actor) actor.pageUsed = id;
+    if (actor?.source === 'local-ui' || actor?.source === 'system') return;
+    const help = this.humanHelp?.pending(id);
+    if (help) throw new WaymarkError('HUMAN_TAKEOVER', help.reason, { page: id, helpId: help.id });
+    if (!actor?.taskId) return;
+    const task = this.tasks?.get(actor.taskId);
+    if (task && (!activeTask(task) || this.takeover.has(task.id))) throw new WaymarkError(task.status === 'stopped' ? 'TASK_STOPPED' : 'HUMAN_TAKEOVER', 'Task writes are paused.', { page: id });
+    const ownerId = this.tabOwnership.get(id)?.taskId;
+    if (ownerId === actor.taskId) return;
+    const owner = ownerId ? this.tasks?.get(ownerId) : undefined;
+    const warning = owner ? `This is a tab belonging to ${owner.name}.` : 'This is a user tab.';
+    if (!actor.warnings?.includes(warning)) {
+      actor.warnings?.push(warning);
+      this.audit.record({ pageId: id, action: 'tabs.cross_task', status: 'warning', detail: { ownerTaskId: ownerId, refused: this.taskSettings.forbidCrossTask } });
+    }
+    if (this.taskSettings.forbidCrossTask) throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', warning, { page: id, taskId: ownerId });
+  }
+
+  private endWork(key: string): void {
+    const event = this.work.get(key);
+    if (!event) return;
+    this.work.delete(key);
+    const { page, ...payload } = event;
+    this.onWork?.({ type: 'work:end', ...payload }, page);
+  }
   private context?: BrowserContext;
   private pages = new Map<number, Page>();
   private ids = new WeakMap<Page, number>();
@@ -163,7 +264,7 @@ export class BrowserRuntime {
         return page ? { id, page } : undefined;
       },
       busy: pageId => this.busyPages.has(pageId),
-      guard: pageId => this.assertAllowed(pageId),
+      guard: pageId => { this.assertAllowed(pageId); this.writeGuard(pageId); },
       actor: () => this.actor,
       planner: () => this.idle,
       sinceAgentMs: pageId => Date.now() - (this.observedAt.get(pageId) ?? 0),
@@ -194,6 +295,7 @@ export class BrowserRuntime {
   private reconnecting?: Promise<void>;
   private lostAt?: number;
   private connectionFailed?: string;
+  private healTimer?: ReturnType<typeof setTimeout>;
   private closing = false;
   private lastCall = Date.now();
   private disconnects = 0;
@@ -391,7 +493,7 @@ export class BrowserRuntime {
    * The script is not stored in the ledger (only its length and hash), nor is the result.
    */
   async evaluate(pageRef: PageRef | undefined, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
-    if (!this.config.browser.allowPageScripts) throw new WaymarkError('PAGE_SCRIPTS_OFF', 'Page scripts are off: a script can read and change anything the page can, so Waymark runs them only when the owner allows it. To allow them, set "browser": { "allowPageScripts": true } in the settings file and restart Waymark (docs/page-scripts.md). Without scripts, use read (text or --html) and snapshot.', { howToEnable: { browser: { allowPageScripts: true } } });
+    if (!this.config.browser.allowPageScripts) throw new WaymarkError('PAGE_SCRIPTS_OFF', `Page scripts are off. Set browser.allowPageScripts to true in config/local.json and check that ${this.config.settingsFile} does not override it; then restart Waymark. Without scripts, use read and snapshot.`, { howToEnable: { browser: { allowPageScripts: true } } });
     if (!expression.trim()) throw usage('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()', { expression: 'document.title' });
     const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
     const target = await this.enter(pageRef, 'write');
@@ -421,8 +523,16 @@ export class BrowserRuntime {
   }
 
   /** Start of every agent call on a page: idle behaviour stops and undoes itself before the agent touches anything. */
-  private async claim(pageId: number): Promise<void> {
+  private async claim(pageId: number, writing = false): Promise<void> {
     await this.ambient.yield();
+    const caller = currentActor();
+    const task = caller?.taskId ? this.tasks?.get(caller.taskId) : undefined;
+    if (writing && task && caller?.call && this.onWork) {
+      const page = this.page(pageId);
+      const event = { page, tabId: pageId, taskId: task.id, client: task.client.label, color: taskColor(task.client.kind) };
+      this.work.set(caller.call, event);
+      this.onWork({ type: 'work:start', tabId: pageId, taskId: task.id, client: event.client, color: event.color }, page);
+    }
     this.busyPages.add(pageId);
     const notice = this.ambient.takeNotice(pageId);
     if (notice) this.idleNotices.set(pageId, notice);
@@ -438,6 +548,8 @@ export class BrowserRuntime {
 
   /** End of an agent call: the agent now holds this page's state, and thinks from here. */
   private release(pageId: number, shownLines?: number): void {
+    const call = currentActor()?.call;
+    if (call) this.endWork(call);
     this.busyPages.delete(pageId);
     this.observedAt.set(pageId, Date.now());
     if (shownLines !== undefined) this.shown.set(pageId, shownLines);
@@ -446,7 +558,6 @@ export class BrowserRuntime {
   /** The agent waits on a page (for text, a selector or time): idle behaviour may move the pointer but not leave or click. */
   async waitOn<T>(pageId: number, work: (page: Page) => Promise<T>): Promise<T> {
     await this.launch();
-    this.assertAllowed(pageId);
     await this.ambient.yield();
     this.waiting.add(pageId);
     try { return await work(this.page(pageId)); }
@@ -482,6 +593,7 @@ export class BrowserRuntime {
   /** Session key of the caller, when it can be told apart from others (an unidentified caller has no current tab). */
   private keyOf(actor: Actor | undefined): string | undefined {
     if (!actor || (actor.agent === 'unknown' && !actor.session)) return undefined;
+    if (actor.taskId) return `task:${actor.taskId}`;
     return sessionKey(actor);
   }
 
@@ -490,6 +602,7 @@ export class BrowserRuntime {
   /** Live tabs this caller opened (same agent, same session), oldest first. */
   private tabsOf(actor: Actor | undefined): number[] {
     if (!actor) return [];
+    if (actor.taskId) return [...this.tabOwnership].filter(([id, tab]) => tab.taskId === actor.taskId && this.alive(id)).map(([id]) => id);
     const owned = openedByCaller([...this.openers].map(([id, opener]) => ({ id, openedBy: { agent: opener.agent, session: opener.session } })), actor);
     return owned.map(tab => tab.id).filter(id => this.alive(id)).sort((a, b) => a - b);
   }
@@ -499,7 +612,14 @@ export class BrowserRuntime {
     await this.launch();
     this.assertNotPaused();
     const target = await this.resolvePage(pageRef, intent, options);
-    this.assertAllowed(target.id);
+    if (intent !== 'read') {
+      this.writeGuard(target.id);
+      this.assertAllowed(target.id);
+    }
+    const actor = currentActor();
+    if (actor) actor.pageUsed = target.id;
+    const entry = this.tabOwnership.get(target.id);
+    if (entry) entry.lastUsed = Date.now();
     await this.fitViewport(this.page(target.id));
     return target;
   }
@@ -597,7 +717,7 @@ export class BrowserRuntime {
   private async openForCaller(via: string, profile?: string): Promise<ResolvedPage> {
     const created = await this.newPage('about:blank', profile);
     const actor = currentActor();
-    if (actor) this.openers.set(created.id, actor);
+    this.ownTab(created.id, actor);
     this.rememberOpened(created.id, actor);
     this.audit.record({ pageId: created.id, action: 'tabs.new', target: { via }, after: { url: created.url, title: created.title }, status: 'success' });
     try { await this.tabOpenedHook?.(created.id, actor, this.page(created.id)); } catch { /* badge only */ }
@@ -841,8 +961,9 @@ export class BrowserRuntime {
   setRecheckHook(recheck: (pageId: number) => Promise<ChallengeSummary | undefined>, open: (pageId: number) => boolean): void { this.recheckHook = recheck; this.challengeOpen = open; }
 
   async launch(): Promise<void> {
+    if (this.connectionFailed) throw this.degradedError();
     if (this.reconnecting) await this.reconnecting;
-    if (this.context && this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.connectionFailed) throw this.degradedError();
     if (this.context && this.driver?.reconnect && Date.now() - this.lastCall > (this.config.browser.connectionProbeAfterMs ?? 60000)) await this.probeConnection();
     this.lastCall = Date.now();
     if (this.context) return;
@@ -958,7 +1079,8 @@ export class BrowserRuntime {
 
   private watch(context: BrowserContext): void {
     context.on('page', page => this.register(page));
-    if (this.driver?.reconnect) context.browser()?.once('disconnected', () => this.connectionLost(context));
+    context.browser?.()?.once('disconnected', () => this.connectionLost(context));
+    context.once?.('close', () => this.connectionLost(context));
   }
 
   /** The tab's DevTools target id, which survives a reconnect (unlike the Page object). */
@@ -980,23 +1102,39 @@ export class BrowserRuntime {
    * calls arriving now wait for the reconnect, then find their tabs under the same ids.
    */
   private connectionLost(context: BrowserContext): void {
-    if (this.closing || this.context !== context || this.reconnecting || !this.driver?.reconnect) return;
+    if (this.closing || this.context !== context || this.reconnecting || this.connectionFailed) return;
     this.lostAt = Date.now();
     this.disconnects++;
     this.ambient.stop();
     this.audit.record({ action: 'browser.disconnected', status: 'warning', detail: { tabs: this.pages.size } });
-    const reconnect = this.driver.reconnect.bind(this.driver);
-    this.reconnecting = (async () => {
-      let lastError = '';
-      for (const wait of [0, 500, 1000, 2000, 4000, 8000, 15000]) {
-        if (this.closing) return;
-        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
-        try { await this.reattach(await reconnect()); return; }
-        catch (error) { lastError = error instanceof Error ? error.message : String(error); }
+    this.recoverBrowser();
+  }
+
+  private degradedError(): WaymarkError {
+    return new WaymarkError('BROWSER_DEGRADED', `${this.connectionFailed}. Waymark retries recovery in the background.`, { degraded: true });
+  }
+
+  private recoverBrowser(budget = RECOVERY_BUDGET_MS): void {
+    if (this.closing || this.reconnecting) return;
+    const reconnect = this.driver?.reconnect?.bind(this.driver);
+    if (!reconnect && this.driver) {
+      this.connectionFailed = 'The browser driver disconnected and does not support reconnect';
+      return;
+    }
+    this.reconnecting = recover(async signal => {
+      const context = reconnect ? await reconnect() :
+        await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), { ...this.launchOptions(DEFAULT_PROFILE, this.resolveExecutable()), timeout: budget });
+      if (signal.aborted || this.closing) {
+        if (!reconnect) await context.close().catch(() => undefined);
+        throw signal.reason ?? new Error('Runtime closed');
       }
-      this.connectionFailed = `The browser connection was lost and could not be restored (${lastError.split('\n')[0]})`;
+      await this.reattach(context, signal);
+    }, budget).then(() => { this.connectionFailed = undefined; }, error => {
+      if (this.closing) return;
+      this.connectionFailed = `The browser connection was lost (${message(error).split('\n')[0]})`;
       this.audit.record({ action: 'browser.reconnect', status: 'failure', error: this.connectionFailed });
-    })().finally(() => { this.reconnecting = undefined; });
+      this.healTimer = setTimeout(() => this.recoverBrowser(), SELF_HEAL_MS).unref();
+    }).finally(() => { this.reconnecting = undefined; });
   }
 
   /** Long quiet (sleep?): check the connection answers before using it; a dead one is replaced like a dropped one. */
@@ -1012,18 +1150,20 @@ export class BrowserRuntime {
     this.audit.record({ action: 'browser.unresponsive', status: 'warning', detail: { quietMs: Date.now() - this.lastCall } });
     this.connectionLost(context);
     if (this.reconnecting) await this.reconnecting;
-    if (this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.connectionFailed) throw this.degradedError();
   }
 
   /** Take the new connection's pages; a tab that existed before keeps its id, refs and opener. */
-  private async reattach(context: BrowserContext): Promise<void> {
+  private async reattach(context: BrowserContext, signal: AbortSignal): Promise<void> {
     const byTarget = new Map<string, number>();
     for (const [id, target] of this.pageTargets) byTarget.set(target, id);
     const previous = new Set(this.pages.keys());
-    this.context = context;
     const kept: number[] = [];
-    for (const page of context.pages()) {
-      const target = await this.targetIdOf(page);
+    const entries = await Promise.all(context.pages().map(async page => [page, await this.targetIdOf(page)] as const));
+    signal.throwIfAborted();
+    if (this.closing) throw new Error('Runtime closed');
+    this.context = context;
+    for (const [page, target] of entries) {
       const id = target ? byTarget.get(target) : undefined;
       if (id !== undefined) { this.register(page, id); kept.push(id); }
       else this.register(page);
@@ -1037,6 +1177,7 @@ export class BrowserRuntime {
 
   async close(): Promise<void> {
     this.closing = true;
+    clearTimeout(this.healTimer);
     this.stopShellEvents?.();
     this.ambient.stop();
     if (this.driver) await this.driver.close();
@@ -1141,28 +1282,42 @@ export class BrowserRuntime {
     } catch { return undefined; }
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string } = {}): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number } = {}): Promise<unknown> {
     await this.launch();
-    if (action !== 'list') this.assertNotPaused();
+    if (action !== 'list' && currentActor()?.source !== 'local-ui') this.assertNotPaused();
     if (action !== 'list') await this.ambient.yield();
     // new: the profile the tab is opened in; list: only that profile's tabs.
     const profile = options.profile === undefined ? undefined : checkProfile(this.config, options.profile);
     if (action === 'new') {
       const actor = currentActor();
-      // The tab is the caller's from the start: one whose load fails stays open, and the error points at it.
-      const created = await this.newPage(url ?? 'about:blank', profile, async id => {
-        if (actor) this.openers.set(id, actor);
+      let created: PageSummary;
+      try { created = await this.newPage(url ?? 'about:blank', profile, async id => {
+        this.ownTab(id, actor);
+        if (actor) actor.pageUsed = id;
         this.rememberOpened(id, actor);
         const key = this.keyOf(actor);
         if (key) this.focus.set(key, id);
         try { await this.tabOpenedHook?.(id, actor, this.page(id)); } catch { /* badge only */ }
-      });
+      }); } catch (error) {
+        const payload = errorPayload(error);
+        if (typeof payload.page !== 'number' || !actor?.taskId) throw error;
+        const id = payload.page;
+        if (options.keepOnError || !this.alive(id)) throw error;
+        await this.closeTab(id);
+        return { ok: false, closed: true, error: payload.error.replace(' The tab stays open on the browser\'s error page.', ''), code: payload.code, page: id };
+      }
       this.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
-      return { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
+      const opened = { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
+      if (actor?.taskId) {
+        const challenge = url ? await this.settledHook(created.id) : undefined;
+        return { ...describeTab(opened, this.tabOwnership.get(created.id), this.tasks), challenge };
+      }
+      return opened;
     }
     if (action === 'active') {
       if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.active, e.g. {"action": "active", "page": 3}', { action: 'active', page: 3 });
       const pageId = (await this.resolvePage(pageRef, 'write')).id;
+      this.writeGuard(pageId);
       const page = this.page(pageId);
       await page.bringToFront();
       await this.pageActivator?.(page);
@@ -1171,8 +1326,30 @@ export class BrowserRuntime {
       return { pageId };
     }
     if (action === 'close') {
+      if (options.filter) {
+        const { filter, exceptPage } = options;
+        const closed: number[] = [], errors: Array<Record<string, unknown>> = [];
+        const caller = currentActor();
+        for (const [id, page] of this.pages) {
+          if (id === exceptPage || page.isClosed() || profile && (this.pageProfiles.get(id) ?? DEFAULT_PROFILE) !== profile) continue;
+          if (!matchesCloseFilter(this.tabOwnership.get(id) ?? { lastUsed: this.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
+          try { this.writeGuard(id); this.assertAllowed(id); await this.closeTab(id); closed.push(id); }
+          catch (error) { errors.push({ page: id, ...errorPayload(error) }); }
+        }
+        return { closed, errors };
+      }
       if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.close, e.g. {"action": "close", "page": 3}', { action: 'close', page: 3 });
       const pageId = (await this.resolvePage(pageRef, 'write')).id;
+      this.writeGuard(pageId);
+      if (currentActor()?.source !== 'local-ui') this.assertAllowed(pageId);
+      return await this.closeTab(pageId);
+    }
+    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
+    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
+    return pages;
+  }
+
+  private async closeTab(pageId: number): Promise<{ closed: number }> {
       const closing = this.page(pageId);
       const before = await this.pageState(closing);
       this.noteClosing(pageId, this.closeReasonOf(currentActor()));
@@ -1188,10 +1365,6 @@ export class BrowserRuntime {
       this.unregister(pageId);
       this.audit.record({ pageId, action: 'tabs.close', before, status: 'success' });
       return { closed: pageId };
-    }
-    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
-    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
-    return pages;
   }
 
   async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: { newTab?: boolean; profile?: string } = {}): Promise<unknown> {
@@ -1231,7 +1404,7 @@ export class BrowserRuntime {
     this.agentPage = pageId;
     const page = this.page(pageId);
     const before = await this.pageState(page);
-    await this.claim(pageId);
+    await this.claim(pageId, true);
     const started = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, status: 'started' });
     const start = Date.now();
     const epoch = this.disconnects;
@@ -1597,12 +1770,13 @@ export class BrowserRuntime {
     const input: ActOn = { ...raw, page: resolved.id };
     this.agentPage = input.page;
     const page = this.page(input.page);
-    await this.claim(input.page);
+    await this.claim(input.page, true);
     const epoch = this.disconnects;
     let shownLines: number | undefined;
     try {
       // A challenge drawn since the agent last looked is found before the step, and a page that now needs a person is refused.
       await this.recheckHook(input.page);
+      this.writeGuard(input.page);
       this.assertAllowed(input.page);
       const before = await this.pageState(page);
       const previous = this.refs.get(input.page);
@@ -1728,7 +1902,7 @@ export class BrowserRuntime {
     const opened: Array<{ id: number; url: string; title: string }> = [];
     for (const tab of found) {
       if (!tab) continue;
-      if (actor && !this.openers.has(tab.id)) this.openers.set(tab.id, actor);
+      if (actor && !this.openers.has(tab.id)) this.ownTab(tab.id, actor);
       this.audit.record({ pageId: tab.id, action: 'tabs.new', target: { from: input.page, via: input.kind, ...(input.ref ? { ref: input.ref } : {}) }, after: { url: tab.url, title: tab.title }, status: 'success' });
       try { await this.tabOpenedHook?.(tab.id, actor, tab.page); } catch { /* badge only */ }
       opened.push({ id: tab.id, url: tab.url, title: tab.title });
@@ -2014,6 +2188,8 @@ export class BrowserRuntime {
     try { await this.goto(page, url); }
     catch (error) {
       this.activePage = id;
+      const ownership = this.tabOwnership.get(id);
+      if (ownership) { ownership.error = 'NAVIGATION_FAILED'; this.onTaskTabChange?.(id, 'updated'); }
       const failure = this.openFailed(id, error);
       const proxy = await this.proxyDetails(id, url, error).catch(() => undefined);
       throw proxy ? new WaymarkError(failure.code, failure.message, { ...failure.data, ...proxy }) : failure;
@@ -2029,6 +2205,8 @@ export class BrowserRuntime {
     const id = keep ?? this.nextPageId++;
     this.ids.set(page, id);
     this.pages.set(id, page);
+    if (!this.tabOwnership.has(id)) this.tabOwnership.set(id, { lastUsed: Date.now() });
+    this.onTaskTabChange?.(id, 'updated');
     if (!this.activePage) this.activePage = id;
     // The tab's profile: its context's with the Chrome driver; asked of the shell in the desktop app (a window.open of a
     // profile's tab is in that profile too).
@@ -2057,6 +2235,10 @@ export class BrowserRuntime {
   /** Forget a tab. `reason` says why it closed when nothing more specific was noted; null: not a tab (Waymark's own window). */
   private unregister(id: number, reason?: CloseReason | null): void {
     const page = this.pages.get(id);
+    if (page) this.onTaskTabChange?.(id, 'closed');
+    const help = this.humanHelp?.pending(id);
+    if (help) this.humanHelp?.finish(help.id, 'cancelled', 'Tab closed');
+    this.tabOwnership.delete(id);
     if (page && reason !== null) this.bury(id, page, this.pendingClose.get(id) ?? reason ?? { kind: 'unknown' });
     const order = [...this.pages.keys()];
     const index = order.indexOf(id);

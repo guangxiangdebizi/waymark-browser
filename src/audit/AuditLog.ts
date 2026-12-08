@@ -25,7 +25,7 @@ export interface AuditEvent {
   before?: { url: string; title: string };
   after?: { url: string; title: string };
   durationMs?: number;
-  status: 'started' | 'success' | 'failure' | 'info' | 'warning';
+  status: 'started' | 'success' | 'failure' | 'info' | 'warning' | 'debug';
   error?: string;
   detail?: unknown;
   capabilities?: Array<{ id: string; version: string }>;

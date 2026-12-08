@@ -27,5 +27,11 @@ contextBridge.exposeInMainWorld('agentShell', {
   openWindow: (kind: string) => ipcRenderer.invoke('window:open', kind),
   onTabs: subscribe('tabs:changed'),
   onPanel: subscribe('panel:changed'),
-  onCommand: subscribe('shell:command')
+  onCommand: subscribe('shell:command'),
+  onWork: subscribe('work:changed'),
+  onHumanHelp: subscribe('human-help:changed'),
+  openConsole: (section?: string) => ipcRenderer.invoke('console:open', section),
+  humanTakeover: (taskId: string, held: boolean) => ipcRenderer.invoke('task:takeover', taskId, held),
+  detachTabGroup: (id: number) => ipcRenderer.invoke('task:detachTab', id),
+  testNotification: () => ipcRenderer.invoke('notification:test')
 });
