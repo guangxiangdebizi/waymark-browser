@@ -27,6 +27,12 @@
 - **Idle steps** have their own time budgets and report which step was cut off (#26). `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
 - Agent identity no longer guesses "Claude Code" for unknown clients such as a Python CLI.
 
+### Memory
+
+- An MCP disconnect leaves the original task and tabs available for two minutes. Reconnect with the original `groupId`. A connected task with no calls for 15 minutes ends as `idle`. Configure `tasks.idleEndMinutes` and `tasks.closeTabsOnEnd`; activated, detached, held and help tabs stay open when the task is tidied.
+- In the Windows 40-tab desktop benchmark, task cleanup reclaimed 1,936.2 MiB of private memory and the process count returned from 45 to 5. Sixty seconds after cleanup, private memory was 433.8 MiB (baseline: 442.8 MiB). The reconnect window intentionally retains the tabs until it expires.
+- Closed tabs release their refs and snapshot hashes. Finished tasks release their in-memory records, group indexes and notices. The ledger keeps history and screenshots on disk. See [memory settings](docs/memory.md) and the [benchmark comparison](bench/comparison.md).
+
 ### Setup works without GitHub
 
 - The PyPI package carries the app source (about 360 KB more), so `waymark setup` no longer downloads it from GitHub; `--ref` and `--archive` still work. npm and the Electron download fall back to mainland mirrors (npmmirror) when the default registry stalls or fails. A machine in mainland China without a proxy now installs end to end.

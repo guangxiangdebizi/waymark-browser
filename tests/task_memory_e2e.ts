@@ -10,9 +10,16 @@ import { chromium } from 'playwright-core';
 const base = process.env.WAYMARK_URL;
 const profile = process.env.WAYMARK_TEST_PROFILE;
 assert(base && profile && new URL(base).port !== '9510');
-const fixture = createServer((_req, res) => {
+const silence = Buffer.alloc(8044, 128);
+silence.write('RIFF', 0); silence.writeUInt32LE(8036, 4); silence.write('WAVEfmt ', 8);
+silence.writeUInt32LE(16, 16); silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22);
+silence.writeUInt32LE(8000, 24); silence.writeUInt32LE(8000, 28); silence.writeUInt16LE(1, 32); silence.writeUInt16LE(8, 34);
+silence.write('data', 36); silence.writeUInt32LE(8000, 40);
+const fixture = createServer((req, res) => {
+  if (req.url === '/silent.wav') { res.setHeader('content-type', 'audio/wav'); res.end(silence); return; }
   res.setHeader('content-type', 'text/html');
-  res.end('<title>Task lifecycle</title><input aria-label="Draft"><button onclick="this.textContent=\'Clicked\'">Count</button>');
+  res.end('<title>Task lifecycle</title><input aria-label="Draft"><button onclick="this.textContent=\'Clicked\'">Count</button>' +
+    (req.url === '/user' ? '<audio muted loop src="/silent.wav"></audio><button onclick="document.querySelector(\'audio\').play()">Play fixture</button>' : ''));
 });
 await new Promise<void>(done => fixture.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${(fixture.address() as { port: number }).port}/`;
@@ -99,6 +106,12 @@ try {
   assert.equal((await resumedStream.call('whoami')).taskId, streamedTask.taskId);
   await api(`/api/tasks/${streamedTask.taskId}/stop`, {});
 
+  await shell.evaluate(target => (window as any).agentShell.newTab(target), url + 'user');
+  await until(async () => context.pages().some(page => page.url() === url + 'user'));
+  const userTab = context.pages().find(page => page.url() === url + 'user')!;
+  await userTab.getByRole('textbox', { name: 'Draft' }).fill('Unsaved draft');
+  await userTab.getByRole('button', { name: 'Play fixture' }).click();
+  await until(async () => userTab.locator('audio').evaluate(node => !(node as HTMLAudioElement).paused));
   const owner = await connect();
   const t = await owner.call('whoami');
   const tabs = [];
@@ -118,7 +131,9 @@ try {
     assert(!present.groupId, `protected page ${tab.id} stayed grouped`);
   }
   assert(!remain.some(tab => tab.pageId === tabs[4].id));
-  console.log('TASK MEMORY E2E PASS: MCP grace, original tab and ref, idle release, history, and four native tab protections');
+  assert.equal(await userTab.getByRole('textbox', { name: 'Draft' }).inputValue(), 'Unsaved draft');
+  assert.equal(await userTab.locator('audio').evaluate(node => (node as HTMLAudioElement).paused), false);
+  console.log('TASK MEMORY E2E PASS: MCP grace, original tab and ref, idle release, history, four native tab protections, user draft and playing media');
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   await browser.close().catch(() => undefined);

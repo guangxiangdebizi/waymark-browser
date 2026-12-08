@@ -1,5 +1,37 @@
 # Memory: where it goes and what Waymark does about it
 
+## Waymark 0.9 task lifecycle
+
+- **MCP session closes:** Waymark leaves the task and its tabs in place for two minutes. To resume, initialize a new session with the same client identity and call `tabs` with `{"action":"list","groupId":"<original groupId>"}`. This restores the task without opening a tab. `whoami` returns the group ID.
+- **A connected task is inactive:** After 15 minutes without a call, Waymark ends the task as `idle`. In-flight calls are allowed to finish. The next tool call on that connection starts a new task. If a session closes, the two-minute reconnect window takes precedence over idle expiry.
+- **You stop a task:** The console and `waymark stop <taskId>` end it immediately. An ended task stays in History with its steps and screenshots. The tabs you activated or detached, tabs waiting for human help, and tabs held by a user stay open. Waymark removes their task group when it tidies the task.
+- **Memory release:** Closed tabs release live refs and snapshot hashes, viewport CDP sessions, native tab mappings and page-local notices. Finished tasks release their group index, recent page, work and notices. The ledger retains a bounded recent tail and at most four cached time windows of up to 2,000 events each. Task history and screenshots remain on disk.
+
+Set the following in `config/local.json`:
+
+```json
+{
+  "tasks": {
+    "closeTabsOnEnd": true,
+    "idleEndMinutes": 15
+  }
+}
+```
+
+`closeTabsOnEnd` is the existing **Tidy on finish** setting (`tidyOnFinish` in the settings API). Set it to `false` to leave tabs and their groups open. Set `idleEndMinutes` to `0` to disable idle expiry. This does not turn off explicit stop or reconnect-grace expiry.
+
+The console API returns `Task.status: "idle"` as a terminal state. Retained tabs have no `groupId` after tidying, but keep `taskId` for History. Idle expiry leaves the MCP connection available for a new task.
+
+### Measurement and limits
+
+Run `npm run build`, then `npm run bench:memory`. The benchmark uses an isolated desktop profile and loopback port. See [the v0.9 comparison](../bench/comparison.md) for the 40-tab workload and ten close-and-reopen cycles.
+
+- A client without an open MCP event stream or a close request is detected by task inactivity. Closing an ordinary HTTP request is not a session disconnect.
+- Ordinary background tabs are not discarded. Electron's [renderer termination](https://www.electronjs.org/docs/latest/api/web-contents#contentsforcefullycrashrenderer) can affect other tabs that share a renderer; [navigation history restore](https://www.electronjs.org/docs/latest/api/navigation-history#navigationhistoryrestoreoptions) is best-effort and does not preserve arbitrary live page state.
+- Background throttling, process isolation and screenshot quality are unchanged.
+
+## Memory improvements introduced before 0.9
+
 Speed and feel come first: nothing here may make a page open, an action, a CAPTCHA or switching tabs slower, or make
 the pointer and keyboard less human. Within that, Waymark holds as little memory as it can. Every change below was
 measured with the benchmark in `benchmarks/memory/` against the previous release, and the ones that did not pay off
