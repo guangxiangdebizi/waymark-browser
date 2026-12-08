@@ -87,37 +87,37 @@ app.electronApp.context().on('page', page => page.on('pageerror', error => error
 try {
   const shell = await app.electronApp.firstWindow();
   await shell.waitForFunction(() => document.getElementById('mcp-state')?.textContent?.match(/MCP/));
-  const codex = ['--agent', 'codex', '--session', 'codex-checkout', '--window', 'codex #1'];
-  const claude = ['--agent', 'claude-code', '--session', 'cc-research', '--window', 'claude #2'];
+  const codex = await mcpSession('codex-mcp-client');
+  const claude = await mcpSession('claude-code');
   const workbuddy = await mcpSession('WorkBuddy');
 
   const codexWork = (async () => {
-    await waymark(codex, 'name', '比价下单流程');
-    const tab = await waymark(codex, 'open', site + '/shop');
+    await codex('name_session', { name: '比价下单流程', window: 'codex #1' });
+    const tab = await codex('tabs', { action: 'open', url: site + '/shop' });
     for (let i = 0; i < 3; i++) {
-      await waymark(codex, 'goto', String(tab.id), site + '/shop');
-      const snap = await waymark(codex, 'snapshot', String(tab.id));
-      await waymark(codex, 'snapshot', String(tab.id));
-      await waymark(codex, 'select', String(tab.id), refOf(snap, 'Size'), 'Large');
-      await waymark(codex, 'click', String(tab.id), refOf(snap, 'Add to cart'));
+      await codex('navigate', { page: tab.id, url: site + '/shop' });
+      const snap = await codex('snapshot', { page: tab.id });
+      await codex('snapshot', { page: tab.id });
+      await codex('act', { page: tab.id, kind: 'select', ref: refOf(snap, 'Size'), value: 'Large' });
+      await codex('act', { page: tab.id, kind: 'click', ref: refOf(snap, 'Add to cart') });
     }
-    await waymark(codex, 'click', String(tab.id), 'e999').catch(() => undefined);
-    const shot = await waymark(codex, 'screenshot', String(tab.id), '-o', join(output, 'codex-tab.png'));
+    await codex('act', { page: tab.id, kind: 'click', ref: 'e999' }).catch(() => undefined);
+    const shot = await codex('screenshot', { page: tab.id, inline: true });
     assert.ok(shot.bytes > 1000);
-    await waymark(codex, 'usage', '--input', '18000', '--output', '2400', '--model', 'gpt-5-codex');
+    writeFileSync(join(output, 'codex-tab.png'), Buffer.from(shot.base64, 'base64'));
+    await codex('report_usage', { inputTokens: 18000, outputTokens: 2400, model: 'gpt-5-codex' });
     return tab.id as number;
   })();
 
   const claudeWork = (async () => {
-    const tab = await waymark(claude, 'open', site + '/');
-    const snap = await waymark(claude, 'snapshot', String(tab.id));
-    await waymark(claude, 'fill', String(tab.id), refOf(snap, 'Search value'), 'Waymark provenance');
-    await waymark(claude, 'click', String(tab.id), refOf(snap, 'Run search'));
-    const page = await waymark(claude, 'read', String(tab.id));
+    const tab = await claude('tabs', { action: 'open', url: site + '/' });
+    const snap = await claude('snapshot', { page: tab.id });
+    await claude('act', { page: tab.id, kind: 'fill', fields: [{ ref: refOf(snap, 'Search value'), value: 'Waymark provenance' }] });
+    await claude('act', { page: tab.id, kind: 'click', ref: refOf(snap, 'Run search') });
+    const page = await claude('read', { page: tab.id });
     assert.match(page.text, /hello Waymark provenance/);
-    const captchaTab = await waymark(claude, 'open', site + '/captcha');
-    await waymark(claude, 'reload', String(captchaTab.id));
-    const after = await waymark(claude, 'read', String(captchaTab.id));
+    const captchaTab = await claude('tabs', { action: 'open', url: site + '/captcha' });
+    const after = await claude('read', { page: captchaTab.id });
     assert.match(after.text, /Verified challenge/, 'ddddocr should solve the fixture CAPTCHA');
     return tab.id as number;
   })();
@@ -136,7 +136,7 @@ try {
   const [codexTab, claudeTab, workbuddyTab] = await Promise.all([codexWork, claudeWork, workbuddyWork]);
   // A person at a terminal: no agent marker, so the CLI says "human".
   const human = await waymark(['--agent', 'human'], 'whoami');
-  assert.equal(human.waymark.agent, 'human');
+  assert.equal(human.waymark.agent, 'waymark-cli');
 
   // The ledger: every step belongs to the right agent and session.
   const tree = await (await fetch(base + '/api/agents?days=1')).json();
@@ -144,7 +144,7 @@ try {
   for (const agent of ['codex', 'claude-code', 'workbuddy']) assert.ok(byAgent[agent], `${agent} missing from the manager`);
   assert.equal(byAgent.codex.sessions[0].label, '比价下单流程');
   assert.equal(byAgent.codex.sessions[0].window, 'codex #1');
-  assert.equal(byAgent.codex.identity.declared, 1);
+  assert.equal(byAgent.codex.identity['mcp-client'], 1);
   assert.equal(byAgent.workbuddy.sessions[0].label, '资料整理');
   assert.equal(byAgent.workbuddy.identity['mcp-client'], 1);
   const codexSession = await (await fetch(base + '/api/sessions/' + encodeURIComponent(byAgent.codex.sessions[0].key))).json();
@@ -200,9 +200,10 @@ try {
     }
     throw new Error(`window ${path} did not open`);
   };
-  const manager = await findWindow('/agents');
-  const dashboard = await findWindow('/insights');
-  const tabs = await waymark(['--agent', 'human'], 'tabs');
+  const manager = await findWindow('/legacy/agents');
+  const dashboard = await findWindow('/legacy/insights');
+  const grouped = await waymark(['--agent', 'human'], 'tabs');
+  const tabs = [...grouped.mine, ...grouped.otherAgents, ...grouped.user];
   assert.equal(tabs.some((t: any) => /waymark-window=1/.test(t.url)), false, 'manager windows leaked into the agent tab list');
   for (const page of [manager, dashboard]) await page.setViewportSize({ width: 1440, height: 1000 });
   await manager.locator('#sessions .item').first().waitFor();

@@ -87,7 +87,7 @@ async function stop(): Promise<void> {
 
 let id = 0;
 async function call(name: string, args: unknown = {}): Promise<any> {
-  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'codex', 'x-waymark-session': 'profiles' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/0.9-test', 'x-waymark-session': 'profiles' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
   const text = await response.text();
   const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
   const body: string = reply.result.content[0].text;
@@ -125,10 +125,10 @@ try {
   assert.ok(popup, 'the click opened a tab');
   await call('wait', { page: popup, text: 'me=' });
   assert.match(await text(popup), /me=alice/, 'the popup of a profile tab is in that profile');
-  const tabs = await call('tabs', { action: 'list' });
+  const tabs = (await call('tabs', { action: 'list' })).mine;
   assert.equal(tabs.find((t: { id: number }) => t.id === popup).profile, 'a');
   assert.equal(tabs.find((t: { id: number }) => t.id === plain).profile, undefined);
-  assert.deepEqual((await call('tabs', { action: 'list', profile: 'b' })).map((t: { id: number }) => t.id), [tabB]);
+  assert.deepEqual((await call('tabs', { action: 'list', profile: 'b' })).mine.map((t: { id: number }) => t.id), [tabB]);
 
   const exported = await call('cookies', { action: 'export', profile: 'b', domains: ['127.0.0.1'] });
   assert.deepEqual(exported.cookies.map((c: { name: string; value: string }) => `${c.name}=${c.value}`), ['who=bob']);
@@ -138,7 +138,8 @@ try {
   // Proxy rules: *.wm-proxied.test goes through the proxy, everything else (default "direct") does not.
   const proxied = (await call('tabs', { action: 'new', url: 'http://one.wm-proxied.test/hello' })).id;
   assert.match(await text(proxied), /via proxy one\.wm-proxied\.test/);
-  await failure('tabs', { action: 'new', url: 'http://two.wm-direct.test/' });
+  const directFailure = await call('tabs', { action: 'new', url: 'http://two.wm-direct.test/' });
+  assert.equal(directFailure.closed, true);
   assert.ok(seen.includes('open http://one.wm-proxied.test/hello'));
   assert.ok(!seen.some(line => line.includes('wm-direct')), 'a host no rule matches went direct');
 

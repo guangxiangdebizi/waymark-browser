@@ -20,6 +20,7 @@ export async function startWaymark() {
     activate: id => shell('activate', id),
     close: id => shell('close', id),
     setOwner: (id, owner) => shell('setOwner', id, owner),
+    ownerOf: id => shell('ownerOf', id),
     setAgent: (id, label) => shell('setAgent', id, label),
     openWindow: (kind, query) => shell('openWindow', kind, query),
     focusWindow: () => { void shell('focusWindow').catch(() => undefined); },

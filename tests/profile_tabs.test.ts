@@ -38,7 +38,7 @@ const rejection = async (work: () => Promise<unknown>) => await work().then(() =
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-profile-tabs-'));
-  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+  const config = { ...loadConfig('desktop', { form: './config/electron.json', quiet: true }) };
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   config.browser.settleMs = 0;

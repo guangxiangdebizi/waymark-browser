@@ -11,6 +11,8 @@ function fakeRuntime(audit: AuditLog) {
   let next = 1;
   return {
     audit,
+    taskTabs: async () => ({ mine: [], otherAgents: [], user: [], degraded: false }),
+    tidyTask: async () => [],
     capabilities: { list: () => [] },
     isPaused: () => false, setPaused: () => undefined, busyCount: () => 0, pageCount: () => 0,
     getClipboardProviderId: () => 'action.clipboard.virtual', getAmbientMouseState: () => ({ enabled: false, moving: false }), slots: () => ({}),
@@ -36,6 +38,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
   const root = mkdtempSync(join(process.cwd(), 'data', 'server-prov-'));
   const config = loadConfig();
   config.server.port = 19000 + Math.floor(Math.random() * 900);
+  config.taskDirectory = join(root, 'tasks');
   const audit = new AuditLog(root);
   const server = await startServer(config, fakeRuntime(audit) as any, { list: () => [], command: async () => ({}) } as any);
   const base = `http://127.0.0.1:${config.server.port}`;
@@ -65,16 +68,14 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
 
     const events = audit.all();
     const tabsNew = events.filter(e => e.action === 'tabs.new');
-    assert.deepEqual(tabsNew.map(e => e.actor?.agent), ['codex', 'codex', 'workbuddy']);
+    assert.deepEqual(tabsNew.map(e => e.actor?.agent), ['codex', 'codex', 'unknown']);
     assert.notEqual(tabsNew[0].actor?.session, tabsNew[1].actor?.session);
-    assert.equal(tabsNew[2].actor?.source, 'declared');
+    assert.equal(tabsNew[2].actor?.source, 'unknown');
     assert.equal(events.filter(e => e.action === 'agent.connected').length, 3);
     const calls = events.filter(e => e.action === 'mcp.call');
     assert.ok(calls.every(c => typeof (c.detail as any).responseChars === 'number'));
     assert.ok(calls.some(c => c.actor?.agent === 'unknown'));
-    const named = calls.filter(c => c.actor?.agent === 'gemini-cli');
-    assert.equal(named.length, 2);
-    assert.equal(named[1].session, 'nightly report');
+    assert.ok(calls.every(c => c.actor?.agent !== 'gemini-cli'));
 
     const tree = await fetch(base + '/api/agents?days=1').then(r => r.json());
     const codex = tree.agents.find((a: any) => a.agent === 'codex');
@@ -87,9 +88,10 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     assert.equal(typeof insights.metric, 'undefined');
     const identity = await fetch(base + '/api/identity', { headers: { 'x-waymark-agent': 'codex' } }).then(r => r.json());
     assert.equal(identity.agent, 'codex');
-    for (const page of ['/agents', '/insights']) {
-      const html = await fetch(base + page).then(r => r.text());
-      assert.match(html, /<script src="\/assets\/(agents|insights)\.js">/);
+    for (const [page, destination] of [['/agents', '/home#clients'], ['/insights', '/home#history'], ['/audit', '/home#history']]) {
+      const response = await fetch(base + page, { redirect: 'manual' });
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), destination);
     }
     for (const asset of ['agents.js', 'insights.js', 'charts.js']) assert.equal((await fetch(base + '/assets/' + asset)).status, 200);
     assert.equal((await fetch(base + '/api/audit/screens/..%2Fevents.jsonl')).status, 404);
@@ -100,10 +102,10 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     const dry = await fetch(base + '/api/audit/prune', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ days: 30 }) }).then(r => r.json());
     assert.equal(dry.dryRun, true);
     assert.equal((await fetch(base + '/api/audit/prune', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.test' }, body: JSON.stringify({ days: 1, dryRun: false }) })).status, 403);
-    // DELETE ends an MCP session; a later call with the stale id still works statelessly.
+    // DELETE ends an MCP session; a stale id must not silently downgrade.
     assert.equal((await fetch(base + '/mcp', { method: 'DELETE', headers: { 'mcp-session-id': codexA.session!, 'mcp-protocol-version': '2025-03-26' } })).status, 200);
     const stale = await rpc(base, callTool(9, 'tabs', { action: 'list' }), { 'mcp-session-id': codexA.session! });
-    assert.equal(stale.status, 200);
+    assert.equal(stale.status, 404);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

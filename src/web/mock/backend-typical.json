@@ -1,0 +1,100 @@
+{
+  "GET /api/tasks": {
+    "tasks": [{
+      "id": "c41e857a", "name": "Read project notes", "client": { "kind": "codex", "label": "Codex", "version": "0.9.0" },
+      "mcpSession": "c24cf976-f68d-4a2a-86a7-96d0b860c526", "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b",
+      "profile": "default", "status": "waiting_human", "startedAt": "2026-12-08T01:00:00.000Z", "lastActivityAt": "2026-12-08T01:02:00.000Z",
+      "currentStep": "Reading Project Notes", "sites": ["https://notes.example.test"],
+      "stats": { "actions": 9, "failed": 0, "tokensEst": 382, "secondsSaved": 0 },
+      "needsLook": { "kind": "login", "reason": "Sign in to view the notes", "pageId": 2, "since": "2026-12-08T01:02:00.000Z" }, "thumbnails": ["41a18c34.jpg"]
+    }]
+  },
+  "GET /api/tasks/:id": {
+    "task": {
+      "id": "c41e857a", "name": "Read project notes", "client": { "kind": "codex", "label": "Codex", "version": "0.9.0" },
+      "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b", "profile": "default", "status": "waiting_human",
+      "startedAt": "2026-12-08T01:00:00.000Z", "lastActivityAt": "2026-12-08T01:02:00.000Z",
+      "currentStep": "Reading Project Notes", "sites": ["https://notes.example.test"],
+      "stats": { "actions": 9, "failed": 0, "tokensEst": 382, "secondsSaved": 0 }, "thumbnails": ["41a18c34.jpg"]
+    },
+    "timeline": [{
+      "id": "41a18c34", "sequence": 13, "timestamp": "2026-12-08T01:01:00.000Z", "session": "Read project notes",
+      "actor": { "agent": "codex", "source": "mcp-client", "transport": "mcp-session", "taskId": "c41e857a" },
+      "pageId": 2, "action": "navigate", "status": "success", "after": { "url": "https://notes.example.test/", "title": "Project Notes" }, "screenshot": "41a18c34.jpg"
+    }],
+    "tabs": [{
+      "id": 2, "url": "https://notes.example.test/", "title": "Project Notes", "active": true, "taskId": "c41e857a",
+      "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b", "error": null, "ownerLabel": "Codex",
+      "taskName": "Read project notes", "groupName": "Codex/Read project notes", "color": "#267963"
+    }]
+  },
+  "POST /api/tasks/:id/stop": {
+    "ok": true,
+    "task": {
+      "id": "c41e857a", "name": "Read project notes", "client": { "kind": "codex", "label": "Codex" },
+      "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b", "profile": "default", "status": "stopped",
+      "startedAt": "2026-12-08T01:00:00.000Z", "lastActivityAt": "2026-12-08T01:02:00.000Z", "endedAt": "2026-12-08T01:05:00.000Z",
+      "sites": ["https://notes.example.test"], "stats": { "actions": 9, "failed": 0, "tokensEst": 382, "secondsSaved": 0 }, "thumbnails": []
+    },
+    "closed": [2]
+  },
+  "POST /api/tasks/:id/watch": { "ok": true, "page": 2 },
+  "POST /api/tasks/:id/takeover": { "ok": true, "held": true },
+  "GET /api/summary": {
+    "timePeriod": "morning", "working": 0, "secondsSaved": 0,
+    "happeningNow": [{
+      "id": "c41e857a", "name": "Read project notes", "client": { "kind": "codex", "label": "Codex" },
+      "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b", "profile": "default", "status": "waiting_human",
+      "startedAt": "2026-12-08T01:00:00.000Z", "lastActivityAt": "2026-12-08T01:02:00.000Z", "currentStep": "Reading Project Notes",
+      "sites": ["https://notes.example.test"], "stats": { "actions": 9, "failed": 0, "tokensEst": 382, "secondsSaved": 0 },
+      "needsLook": { "kind": "login", "reason": "Sign in to view the notes", "pageId": 2, "since": "2026-12-08T01:02:00.000Z" }, "thumbnails": []
+    }],
+    "needsLook": [{
+      "id": "c41e857a", "name": "Read project notes", "client": { "kind": "codex", "label": "Codex" },
+      "groupId": "536ac9e7-aaa0-4701-887a-70ae2fab678b", "profile": "default", "status": "waiting_human",
+      "startedAt": "2026-12-08T01:00:00.000Z", "lastActivityAt": "2026-12-08T01:02:00.000Z",
+      "sites": ["https://notes.example.test"], "stats": { "actions": 9, "failed": 0, "tokensEst": 382, "secondsSaved": 0 },
+      "needsLook": { "kind": "login", "reason": "Sign in to view the notes", "pageId": 2, "since": "2026-12-08T01:02:00.000Z" }, "thumbnails": []
+    }],
+    "recent": [{
+      "id": "93cea742", "name": "Find API docs", "client": { "kind": "cursor", "label": "Cursor" },
+      "groupId": "6d0f0d5e-f415-4e36-9e27-ee31828bc36e", "profile": "default", "status": "done",
+      "startedAt": "2026-12-08T00:55:00.000Z", "lastActivityAt": "2026-12-08T00:58:00.000Z", "endedAt": "2026-12-08T00:58:00.000Z",
+      "sites": ["https://docs.example.test"], "stats": { "actions": 4, "failed": 0, "tokensEst": 120, "secondsSaved": 0 }, "thumbnails": []
+    }]
+  },
+  "GET /api/clients": {
+    "mcp": "http://127.0.0.1:9510/mcp",
+    "clients": [
+      { "kind": "claude-code", "installed": true, "connected": false, "lastSeen": null, "setupCommand": "claude mcp add --transport http --scope user waymark http://127.0.0.1:9510/mcp" },
+      { "kind": "codex", "installed": true, "connected": true, "lastSeen": "2026-12-08T01:02:00.000Z", "setupCommand": "codex mcp add waymark --url http://127.0.0.1:9510/mcp" },
+      { "kind": "cursor", "installed": true, "connected": false, "lastSeen": "2026-12-08T00:58:00.000Z", "setupCommand": "C:/Users/Example/.cursor/mcp.json" },
+      { "kind": "vscode", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/AppData/Roaming/Code/User/mcp.json" },
+      { "kind": "workbuddy", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/.workbuddy/mcp.json" },
+      { "kind": "claude-desktop", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "waymark mcp --url http://127.0.0.1:9510/mcp" }
+    ]
+  },
+  "POST /api/clients/:kind/connect": { "ok": true, "changed": true, "path": "C:/Users/Example/.codex/config.toml", "backup": "C:/Users/Example/.codex/config.toml.waymark-a4e26bd1.bak" },
+  "GET /api/human-help": {
+    "requests": [{ "id": "2dc89444-95ee-415d-853a-36ec0237b093", "taskId": "c41e857a", "kind": "login", "reason": "Sign in to view the notes", "page": 2, "status": "pending", "createdAt": "2026-12-08T01:02:00.000Z" }]
+  },
+  "POST /api/human-help": { "id": "2dc89444-95ee-415d-853a-36ec0237b093", "taskId": "c41e857a", "kind": "login", "reason": "Sign in to view the notes", "page": 2, "status": "pending", "createdAt": "2026-12-08T01:02:00.000Z" },
+  "POST /api/human-help/:id/resolve": { "id": "2dc89444-95ee-415d-853a-36ec0237b093", "taskId": "c41e857a", "kind": "login", "reason": "Sign in to view the notes", "page": 2, "status": "resolved", "createdAt": "2026-12-08T01:02:00.000Z", "endedAt": "2026-12-08T01:03:00.000Z", "note": "Signed in" },
+  "POST /api/human-help/:id/cancel": { "id": "2dc89444-95ee-415d-853a-36ec0237b093", "taskId": "c41e857a", "kind": "login", "reason": "Sign in to view the notes", "page": 2, "status": "cancelled", "createdAt": "2026-12-08T01:02:00.000Z", "endedAt": "2026-12-08T01:03:00.000Z" },
+  "GET /api/storage": { "screenshots": 54650, "recordings": 279810, "audit": 51820, "total": 386280, "historyDays": 30 },
+  "POST /api/storage/cleanup": { "ok": true, "dryRun": false, "audit": { "cutoff": "2026-11-08T01:00:00.000Z", "kept": 140, "removed": 23, "snapshotsRemoved": 5, "screenshotsRemoved": 3, "dryRun": false }, "recordingsRemoved": 1 },
+  "GET /api/settings": {
+    "uiLanguage": "en", "clipboardProvider": "action.clipboard.virtual", "ambientMouse": { "enabled": false, "moving": false }, "slots": {},
+    "notifyWhenStuck": true, "tidyOnFinish": true, "lockInputWhileWorking": true, "forbidCrossTask": false, "historyDays": 30, "theme": "system"
+  },
+  "POST /api/settings": {
+    "ok": true, "uiLanguage": "en", "clipboardProvider": "action.clipboard.virtual", "ambientMouse": { "enabled": false, "moving": false }, "slots": {},
+    "notifyWhenStuck": true, "tidyOnFinish": false, "lockInputWhileWorking": true, "forbidCrossTask": true, "historyDays": 14, "theme": "dark"
+  },
+  "POST /api/notifications/test": { "ok": true },
+  "GET /api/events": [
+    "event: ready\ndata: {}\n\n",
+    "event: tab\ndata: {\"tabId\":2,\"action\":\"updated\",\"taskId\":\"c41e857a\",\"groupId\":\"536ac9e7-aaa0-4701-887a-70ae2fab678b\",\"lastUsed\":1796691600000}\n\n",
+    "event: human-help\ndata: {\"id\":\"2dc89444-95ee-415d-853a-36ec0237b093\",\"taskId\":\"c41e857a\",\"kind\":\"login\",\"reason\":\"Sign in to view the notes\",\"page\":2,\"status\":\"pending\",\"createdAt\":\"2026-12-08T01:02:00.000Z\"}\n\n"
+  ]
+}

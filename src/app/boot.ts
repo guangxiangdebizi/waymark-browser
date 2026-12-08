@@ -22,6 +22,7 @@ export interface ShellBridge {
   activate(id: number): Promise<void>;
   close(id: number): Promise<void>;
   setOwner(id: number, owner: 'agent' | 'user'): Promise<void>;
+  ownerOf?(id: number): Promise<'agent' | 'user' | undefined>;
   setAgent(id: number, label: string): Promise<void>;
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
   focusWindow?(): void;
@@ -78,7 +79,8 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     }).catch(() => undefined);
   };
   runtime.setPageHooks({
-    filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') && !page.url().startsWith('devtools://'),
+    filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') &&
+      !page.url().includes('waymark-input-shield=1') && !page.url().startsWith('devtools://'),
     factory: async (_url, profile) => {
       const token = randomUUID();
       const id = await bridge.createTab(token, profile);
@@ -100,6 +102,10 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
       return true;
     },
     activate: page => native.activate(page),
+    canClaimPopup: bridge.ownerOf ? async page => {
+      const id = await webContentsOf(page);
+      return id !== undefined && await bridge.ownerOf!(id) === 'agent';
+    } : undefined,
     close: page => native.close(page)
   });
   runtime.setTabOpenedHook(async (pageId, actor, page) => {

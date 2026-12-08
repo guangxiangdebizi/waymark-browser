@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
-export const RECOVERY_BUDGET_MS = 15_000;
+// Leave time for the HTTP transport to serialize and send the degraded response.
+export const RECOVERY_BUDGET_MS = 14_800;
 export const SELF_HEAL_MS = 30_000;
 
 export async function recover<T>(attempt: (signal: AbortSignal) => Promise<T>, budget = RECOVERY_BUDGET_MS, retry = [0, 500, 1000, 2000, 4000, 4000]): Promise<T> {

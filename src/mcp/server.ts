@@ -5,7 +5,7 @@ import { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { IdentityRegistry, agentLabel, identityHint, normalizeAgent, openedByCaller, runAs, withCall, type Actor } from '../audit/Actor.js';
 import { sessionKey } from '../audit/AuditLog.js';
-import { computeInsights, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
+import { computeInsights, DEFAULT_ASSUMPTIONS, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 import { errorPayload, usage, WaymarkError } from '../errors.js';
 import { activeTask, type TaskStore } from '../tasks/TaskStore.js';
 import type { HumanHelp } from '../tasks/HumanHelp.js';
@@ -67,7 +67,11 @@ export interface McpOptions {
 export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBroker, options: McpOptions = {}): McpServer {
   const server = new McpServer({ name: 'waymark', version: '0.8.0' });
   const identities = options.identities ?? new IdentityRegistry();
-  const actorFor = (extra?: RequestExtra): Actor => options.actor?.() ?? identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId });
+  const actorFor = (extra?: RequestExtra): Actor => {
+    const actor = options.actor?.();
+    if (actor) return { ...actor, window: identities.resolve({ sessionId: actor.session }).window ?? actor.window };
+    return identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId });
+  };
   // Every tool call runs as its actor: ledger entries it writes carry agent, session and call id, and one mcp.call
   // entry records what the call cost the agent (characters in and out, time) without any page content.
   const wrap = (tool: string, fn: (args: any, actor: Actor, extra?: RequestExtra) => Promise<unknown>) => async (args: any, extra?: RequestExtra) => {
@@ -102,6 +106,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
           actor.taskId = task.id;
         }
         if (task && !activeTask(task) && writing) throw new WaymarkError('TASK_STOPPED', 'This task has ended; initialize a new session or reopen its group.');
+        if (task && writing && runtime.isTaskTakenOver?.(task.id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this task.');
         if (task && activeTask(task)) options.tasks?.touch(task.id);
         const value = await fn(args, actor, extra) as { base64?: string; page?: unknown; id?: unknown; pageId?: unknown; url?: string; title?: string; ok?: boolean; error?: string } | undefined;
         // Inline image bytes are counted apart: the CLI writes them to a file, a model would see an image instead.
@@ -110,10 +115,13 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         if (value?.ok === false) error = value.error;
         if (actor.taskId && !['whoami', 'stats', 'audit', 'name_session'].includes(tool) && !(tool === 'tabs' && m === 'list')) {
           const step = runtime.audit.list(1, event => event.actor?.call === actor.call && !!event.screenshot)[0];
+          const secondsSaved = runtime.audit.list(30, event => event.actor?.call === actor.call && event.action === 'challenge.resolved_unverified' &&
+            /after OCR/i.test(String((event.detail as { reason?: string })?.reason ?? ''))).length *
+            (options.assumptions?.humanSecondsPerCaptcha ?? DEFAULT_ASSUMPTIONS.humanSecondsPerCaptcha);
           const action = ({ snapshot: 'Inspecting', read: 'Reading', navigate: 'Opening', tabs: m === 'new' ? 'Opening' : 'Managing tabs', act: 'Operating on' } as Record<string, string>)[tool] ?? tool;
           options.tasks?.record(actor.taskId, [action, value?.title].filter(Boolean).join(' '), {
             page, url: value?.url ?? step?.after?.url, profile: args.profile, failed: value?.ok === false,
-            chars: JSON.stringify(args ?? {}).length + (value?.base64 ? 0 : JSON.stringify(value ?? null).length), thumbnail: step?.screenshot
+            chars: JSON.stringify(args ?? {}).length + (value?.base64 ? 0 : JSON.stringify(value ?? null).length), thumbnail: step?.screenshot, secondsSaved
           });
         }
         output = result(withNotices(value));
@@ -130,7 +138,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
       }
       try {
         // name_session may have just declared who the caller is; its own bookkeeping entry already counts as theirs.
-        const owner = tool === 'name_session' && !options.actor ? { ...actorFor(extra), call: actor.call, tool } : actor;
+        const owner = tool === 'name_session' ? { ...actorFor(extra), call: actor.call, tool } : actor;
         runtime.audit.record({
           actor: owner, action: 'mcp.call', status: 'info', pageId: page,
           durationMs: Date.now() - started,
@@ -146,8 +154,9 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     inputSchema: { name: z.string().min(1).max(80), category: z.string().optional(), summary: z.string().max(500).optional(), agent: z.string().max(60).optional(), window: z.string().max(80).optional() }
   }, wrap('name_session', async ({ name, category, summary, agent, window }, actor, extra) => {
     if (actor.taskId) options.tasks?.rename(actor.taskId, name);
-    if (agent || window) identities.declare({ headers: extra?.requestInfo?.headers, sessionId: extra?.sessionId }, { agent, window });
-    const updated = !options.actor && (agent || window) ? identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId }) : actor;
+    if (options.actor && window) identities.declare({ sessionId: actor.session }, { window });
+    else if (!options.actor && (agent || window)) identities.declare({ headers: extra?.requestInfo?.headers, sessionId: extra?.sessionId }, { agent, window });
+    const updated = agent || window ? actorFor(extra) : actor;
     // A caller nobody can tell apart keeps the old behaviour: the name becomes the default label.
     if (updated.agent === 'unknown' && !updated.session) runtime.audit.setSession(name);
     else runtime.audit.labelSession(sessionKey(updated), name);
@@ -318,7 +327,10 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   server.registerTool('challenge', {
     description: 'Inspect or advance an asynchronous OCR -> AI recovery -> human recovery challenge job. Jobs are found after navigate and act, and before read, snapshot and act when the page changed. For ai_recovery_required: snapshot, solve the challenge with act, then ai_resolved (or ai_failed). A job closes by itself (resolved_unverified) when its signals leave the page or the tab leaves its origin.',
     inputSchema: { action: z.enum(['list', 'status', 'ai_failed', 'ai_resolved', 'human_start', 'cancel']), id: z.string().optional(), detail: z.string().max(1000).optional() }
-  }, wrap('challenge', async args => challenges.command(args.action, args.id, args.detail)));
+  }, wrap('challenge', async args => {
+    if (options.tasks && args.action !== 'list' && args.action !== 'status') runtime.assertTaskTabWrite(challenges.get(args.id).pageId);
+    return challenges.command(args.action, args.id, args.detail);
+  }));
 
   server.registerTool('audit', {
     description: 'Read the local action ledger and the snapshot basis for a traced action.',

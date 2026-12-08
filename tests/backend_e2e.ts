@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium, type Browser } from 'playwright-core';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { AuditLog } from '../src/audit/AuditLog.js';
+import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
+import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
+import { createLocalCapabilities } from '../src/capabilities/local.js';
+import { loadConfig } from '../src/config.js';
+import { startServer } from '../src/server.js';
+
+const root = mkdtempSync(join(tmpdir(), 'waymark-09-e2e-'));
+const probe = createServer();
+await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+const port = (probe.address() as { port: number }).port;
+assert.notEqual(port, 9510);
+await new Promise<void>(resolve => probe.close(() => resolve()));
+const fixture = createServer((req, res) => {
+  if (req.url === '/broken') { req.socket.destroy(); return; }
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  res.end(req.url === '/interstitial' ? readFileSync('tests/fixtures/interstitial.html') : '<title>Fixture</title><main>Application content</main>');
+});
+await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
+const site = `http://127.0.0.1:${(fixture.address() as { port: number }).port}`;
+const api = `http://127.0.0.1:${port}`;
+const config = loadConfig('server', { quiet: true });
+config.server.port = port;
+config.settingsFile = join(root, 'settings.json');
+config.taskDirectory = join(root, 'tasks');
+config.audit = { directory: join(root, 'audit'), captureScreenshots: false };
+config.challenge.ocrPrewarm = 'off';
+let browser: Browser;
+const openBrowser = async () => {
+  browser = await chromium.launch({ channel: process.env.WAYMARK_CHROME ? undefined : 'chrome', executablePath: process.env.WAYMARK_CHROME, headless: true });
+  return browser.newContext();
+};
+let available = true;
+const context = await openBrowser();
+const capabilities = createLocalCapabilities(config);
+const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), capabilities, {
+  context, close: async () => browser.close(),
+  reconnect: async () => available ? openBrowser() : new Promise(() => {})
+});
+const challenges = new ChallengeBroker(runtime, config, capabilities);
+const events: string[] = [];
+const server = await startServer(config, runtime, challenges, {
+  humanHelp: request => events.push(request.status), notification: () => { events.push('notification'); return true; }
+});
+const clients: Client[] = [];
+const transports: StreamableHTTPClientTransport[] = [];
+async function connect(name: string) {
+  const transport = new StreamableHTTPClientTransport(new URL(api + '/mcp'));
+  const client = new Client({ name, version: '9.9' });
+  await client.connect(transport);
+  assert.ok(transport.sessionId);
+  clients.push(client);
+  transports.push(transport);
+  return async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    const text = (result.content as { text: string }[])[0].text;
+    return { isError: !!result.isError, ...JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n[END_UNTRUSTED_PAGE_CONTENT'))) };
+  };
+}
+const post = async (path: string, body: unknown) => {
+  const response = await fetch(api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.ok(response.ok, `${path}: ${response.status} ${response.ok ? '' : await response.text()}`);
+  return response.json();
+};
+try {
+  const stream = await fetch(api + '/api/events');
+  assert.match(stream.headers.get('content-type') ?? '', /text\/event-stream/);
+  const reader = stream.body!.getReader();
+  const chunks: string[] = [];
+  const streamed = (async () => {
+    const decoder = new TextDecoder();
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      chunks.push(decoder.decode(chunk.value, { stream: true }));
+    }
+  })();
+  const [a, b] = await Promise.all([connect('claude-code'), connect('codex-mcp-client')]);
+  const [alice, bob] = await Promise.all([a('whoami'), b('whoami')]);
+  assert.equal(alice.agent, 'claude-code');
+  assert.equal(bob.agent, 'codex');
+  assert.notEqual(alice.taskId, bob.taskId);
+  assert.notEqual(alice.groupId, bob.groupId);
+  assert.equal(alice.isolation, 'per-connection');
+  await a('name_session', { name: 'Alice inventory' });
+  const [tabA, tabB] = await Promise.all([a('tabs', { action: 'open', url: site + '/a' }), b('tabs', { action: 'open', url: site + '/b' })]);
+  assert.ok(!tabA.isError && !tabB.isError, JSON.stringify({ tabA, tabB }));
+  const list = await a('tabs');
+  assert.deepEqual(list.mine.map((tab: { id: number }) => tab.id), [tabA.id]);
+  assert.deepEqual(list.otherAgents.map((tab: { id: number }) => tab.id), [tabB.id]);
+  assert.ok(list.user.length >= 1);
+  assert.match((await b('navigate', { page: tabA.id, url: site + '/shared' })).warning, /Alice inventory/);
+  await post('/api/settings', { forbidCrossTask: true, tidyOnFinish: false });
+  assert.equal((await b('navigate', { page: tabA.id, url: site + '/refused' })).code, 'TAB_OWNED_BY_OTHER_TASK');
+  const detail = await fetch(`${api}/api/tasks/${alice.taskId}`).then(res => res.json());
+  assert.ok(detail.timeline.length > 0 && detail.timeline.every((step: any) => step.actor.taskId === alice.taskId));
+  assert.deepEqual(detail.tabs.map((tab: any) => tab.id), [tabA.id]);
+  console.log('PASS: independent MCP identities, three sections, cross-task policy and task audit');
+
+  const count = runtime.pageCount();
+  const failed = await a('tabs', { action: 'open', url: site + '/broken' });
+  assert.equal(failed.closed, true, JSON.stringify(failed));
+  assert.equal(runtime.pageCount(), count);
+  const retained = await a('tabs', { action: 'open', url: site + '/broken', keepOnError: true });
+  assert.equal((await a('tabs')).mine.find((tab: any) => tab.id === retained.page).error, 'NAVIGATION_FAILED');
+  assert.deepEqual((await a('tabs', { action: 'close', filter: { task: 'mine', error: true }, exceptPage: tabA.id })).closed, [retained.page]);
+  assert.equal(runtime.pageCount(), count);
+  console.log('PASS: failed open cleanup, error annotation and filtered bulk close');
+
+  const requested = await a('request_human_help', { kind: 'login', reason: 'Please review the local form', page: tabA.id });
+  assert.equal(requested.status, 'pending');
+  const w = a('await_human_help', { id: requested.id, timeoutMs: 5_000 });
+  assert.equal((await a('navigate', { page: tabA.id, url: site })).code, 'HUMAN_TAKEOVER');
+  assert.ok(!(await a('read', { page: tabA.id })).isError);
+  assert.equal((await fetch(api + '/api/summary').then(r => r.json())).needsLook[0].id, alice.taskId);
+  const resolvedAt = performance.now();
+  await post(`/api/human-help/${requested.id}/resolve`, { note: 'Reviewed' });
+  assert.equal((await w).status, 'resolved');
+  assert.ok(performance.now() - resolvedAt < 1000);
+  assert.deepEqual(events, ['pending', 'notification', 'resolved']);
+  await sleep(50);
+  assert.match(chunks.join(''), /event: ready/);
+  assert.match(chunks.join(''), /event: task/);
+  assert.match(chunks.join(''), /event: tab/);
+  assert.match(chunks.join(''), /event: human-help/);
+  await reader.cancel();
+  await streamed;
+  console.log('PASS: human request, write freeze, readable tab and immediate handback');
+
+  const interstitial = await a('tabs', { action: 'open', url: site + '/interstitial' });
+  assert.equal(interstitial.challenge.kind, 'interstitial');
+  const timedOut = await a('wait', { page: interstitial.id, challenge: 'passed', timeout: 200 });
+  assert.equal(timedOut.matched, false);
+  assert.equal(timedOut.challenge.status, 'human_required');
+  const waiting = a('wait', { page: interstitial.id, challenge: 'passed', timeout: 3000 });
+  await (await runtime.getPage(interstitial.id)).getByRole('button', { name: 'Clear local fixture' }).click();
+  assert.equal((await waiting).matched, true);
+  console.log('PASS: passive interstitial detection and wait for local human clearance');
+
+  await transports[0].terminateSession();
+  const reconnect = await connect('claude-code');
+  await reconnect('tabs', { action: 'new', groupId: alice.groupId });
+  assert.equal((await reconnect('whoami')).taskId, alice.taskId);
+  await post(`/api/tasks/${alice.taskId}/stop`, { closeTabs: false });
+  assert.equal((await reconnect('tabs', { action: 'new' })).code, 'TASK_STOPPED');
+  assert.ok(!(await reconnect('read', { page: tabA.id })).isError);
+  console.log('PASS: group reconnect restores task; Stop leaves reads available');
+
+  available = false;
+  const disconnected = await b('tabs', { action: 'new' });
+  assert.ok(disconnected.id);
+  await browser!.close();
+  const start = performance.now();
+  const lost = await b('tabs', { action: 'open', url: site + '/after-loss' });
+  const ms = performance.now() - start;
+  assert.equal(lost.code, 'BROWSER_DEGRADED', JSON.stringify(lost));
+  assert.ok(ms < 15_250, `${ms} ms`);
+  assert.equal((await b('tabs')).degraded, true);
+  assert.equal((await fetch(api + '/api/status').then(r => r.json())).degraded, true);
+  console.log(`PASS: actual Chromium disconnect -> BROWSER_DEGRADED in ${Math.round(ms)} ms`);
+  available = true;
+  const deadline = Date.now() + 42_000;
+  while (runtime.isDegraded() && Date.now() < deadline) await sleep(250);
+  assert.equal(runtime.isDegraded(), false);
+  assert.ok((await b('tabs', { action: 'open', url: site + '/healed' })).id);
+  console.log('PASS: scheduled browser self-heal and next open');
+} finally {
+  await Promise.allSettled(clients.map(client => client.close()));
+  await server.close();
+  await runtime.close();
+  fixture.closeAllConnections();
+  await new Promise<void>(resolve => fixture.close(() => resolve()));
+  rmSync(root, { recursive: true, force: true });
+}

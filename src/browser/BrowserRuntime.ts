@@ -128,6 +128,9 @@ export class BrowserRuntime {
     return true;
   }
 
+  isTaskTakenOver(taskId: string): boolean { return this.takeover.has(taskId); }
+  assertTaskTabWrite(id: number): void { this.writeGuard(id); this.assertNotPaused(); }
+
   async watchTask(taskId: string, page?: number): Promise<number | undefined> {
     const latest = page ?? this.tasks?.page(taskId);
     const id = latest !== undefined && this.alive(latest) ? latest :
@@ -203,6 +206,7 @@ export class BrowserRuntime {
   private handleNavigation?: (page: Page, url: string) => Promise<boolean>;
   private pageActivator?: (page: Page) => Promise<void>;
   private pageCloser?: (page: Page) => Promise<void>;
+  private canClaimPopup?: (page: Page) => Promise<boolean>;
   private pageFilter: (page: Page) => boolean = () => true;
   private actor: PointerActor;
   private clipboard: ClipboardCapability;
@@ -874,6 +878,8 @@ export class BrowserRuntime {
 
   /** A page moved to another document: its refs are retired (and remembered, to say so if one is used again). */
   private markNavigated(pageId: number, url: string): void {
+    const tab = this.tabOwnership.get(pageId);
+    if (tab?.error && !url.startsWith('chrome-error:')) { delete tab.error; this.onTaskTabChange?.(pageId, 'updated'); }
     const before = new Set([...this.seenRefs.get(pageId) ?? [], ...this.refs.get(pageId)?.keys() ?? []]);
     this.navigations.set(pageId, { at: new Date().toISOString(), url: redactUrl(url), before });
     this.seenRefs.set(pageId, new Set());
@@ -948,11 +954,12 @@ export class BrowserRuntime {
     return Math.round(ms);
   }
 
-  setPageHooks(hooks: { factory?: (url: string, profile?: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean }): void {
+  setPageHooks(hooks: { factory?: (url: string, profile?: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean; canClaimPopup?: (page: Page) => Promise<boolean> }): void {
     this.pageFactory = hooks.factory;
     this.handleNavigation = hooks.navigate;
     this.pageActivator = hooks.activate;
     this.pageCloser = hooks.close;
+    this.canClaimPopup = hooks.canClaimPopup;
     if (hooks.filter) this.pageFilter = hooks.filter;
   }
 
@@ -1786,6 +1793,7 @@ export class BrowserRuntime {
       const info = input.ref ? previous?.get(input.ref) : undefined;
       const commit = looksLikeCommit(info?.role, info?.name);
       const pacedMs = input.kind === 'copy' ? 0 : await this.pace({ pageId: input.page, kind: input.kind, commit });
+      this.writeGuard(input.page);
       await this.captureDone(page);
       // Tabs that exist now; any other tab registered by the end of the step was opened by it (link, window.open, form).
       const known = new Set(this.pages.keys());
@@ -1800,6 +1808,7 @@ export class BrowserRuntime {
           if (!input.fields?.length) throw new Error('fields is required for fill: [{ ref, value }]');
           for (const [index, field] of input.fields.entries()) {
             if (index > 0) await this.pace({ pageId: input.page, kind: 'field', commit: false, index });
+            this.writeGuard(input.page);
             await this.fillField(input.page, page, field.ref, field.value);
           }
         } else if (input.kind === 'select') {
@@ -1888,6 +1897,7 @@ export class BrowserRuntime {
       // Chromium links a popup to the page that opened it: a tab with another opener came from somewhere else.
       const opener = await page.opener().catch(() => null);
       if (opener && opener !== source) return undefined;
+      if (this.canClaimPopup && !await this.canClaimPopup(page).catch(() => false)) return undefined;
       this.reportedTabs.add(id);
       // A new tab starts blank and then loads its address; report the address it was opened for.
       if (!page.url() || page.url() === 'about:blank') await page.waitForURL(url => url.href !== 'about:blank', { timeout: 2000, waitUntil: 'commit' }).catch(() => undefined);

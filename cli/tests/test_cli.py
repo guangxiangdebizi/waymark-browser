@@ -143,11 +143,11 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(WaymarkError):
             unwrap(envelope({"error": "boom"}, error=True))
 
-    def test_tool_call_initializes_then_calls(self):
+    def test_stateless_tool_call_needs_no_initialize(self):
         FakeWaymark.calls.clear()
         tabs = Client(self.url + "/mcp").call("tabs", {"action": "list"})
         self.assertEqual(tabs[0]["title"], "首页")
-        self.assertEqual(FakeWaymark.calls, ["initialize", "tabs"])
+        self.assertEqual(FakeWaymark.calls, ["tabs"])
 
     def test_human_commands(self):
         code, out = self.run_cli("tabs")

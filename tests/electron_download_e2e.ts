@@ -52,7 +52,7 @@ child.stdout.on('data', chunk => { log += chunk; });
 child.stderr.on('data', chunk => { log += chunk; });
 let id = 0;
 async function call(name: string, args: unknown = {}) {
-  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'codex', 'x-waymark-session': 'electron-download' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/0.9-test', 'x-waymark-session': 'electron-download' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
   const text = await response.text();
   const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
   const body: string = reply.result.content[0].text;
@@ -74,7 +74,8 @@ try {
   const tab = await call('tabs', { action: 'new', url: site });
   const snapshot = await call('snapshot', { page: tab.id });
   const link = (Object.values(snapshot.refs) as Array<{ ref: string; name: string }>).find(r => r.name === 'Q3 report')!.ref;
-  const tabsBefore = (await call('tabs', { action: 'list' })).length;
+  const rows = (result: any) => [...result.mine, ...result.otherAgents, ...result.user];
+  const tabsBefore = rows(await call('tabs', { action: 'list' })).length;
 
   // 1. MCP download by link ref, in the Electron app, with the tab's HttpOnly cookie.
   const record = await call('download', { page: tab.id, ref: link });
@@ -90,7 +91,7 @@ try {
   assert.ok(fileRequests[0].cookie?.split('; ').includes(COOKIE), `the HttpOnly cookie was sent: ${fileRequests[0].cookie}`);
 
   // 2. The page did not navigate or see a click, and no tab opened.
-  const tabsAfter = await call('tabs', { action: 'list' });
+  const tabsAfter = rows(await call('tabs', { action: 'list' }));
   assert.equal(tabsAfter.length, tabsBefore);
   assert.equal(tabsAfter.find((t: any) => t.id === tab.id).url, site);
   const scripted = await call('read', { page: tab.id, format: 'html' });
@@ -119,7 +120,7 @@ try {
   const events = await (await fetch(`${base}/api/audit/events?limit=200`)).json() as Array<{ action: string; status: string; actor?: { agent: string }; detail?: { sha256?: string } }>;
   const downloads = events.filter(e => e.action === 'download' && e.status === 'success');
   assert.equal(downloads.length, 2);
-  assert.ok(downloads.every(e => e.actor?.agent === 'codex' && e.detail?.sha256 === record.sha256));
+  assert.ok(downloads.every(e => e.actor?.agent === 'waymark-cli' && e.detail?.sha256 === record.sha256));
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   for (const secret of ['electron-s3ss10n', 'link-token-9', payload.subarray(0, 300).toString('base64')]) assert.equal(ledger.includes(secret), false, `${secret} in the ledger`);
   console.log(`ELECTRON DOWNLOAD E2E PASS: in-process Electron (pid ${child.pid}), HttpOnly-cookie download by ref, CLI copy with the same sha256 ${record.sha256.slice(0, 12)}..., page not navigated, ledger without secrets, ${Date.now() - started} ms`);

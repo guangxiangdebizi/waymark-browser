@@ -53,10 +53,10 @@ class WaymarkError(RuntimeError):
 # Process exit code for each error code; src/errors.ts has the same table (a test keeps the two in step).
 EXIT_CODES = {
     "USAGE": 2, "PAGE_REQUIRED": 2, "AMBIGUOUS_PAGE": 2, "PAGE_SCRIPTS_OFF": 2,
-    "PAUSED": 4, "HUMAN_TAKEOVER": 4,
+    "PAUSED": 4, "HUMAN_TAKEOVER": 4, "TASK_STOPPED": 4, "TAB_OWNED_BY_OTHER_TASK": 4,
     "PAGE_CLOSED": 5, "PAGE_UNKNOWN": 5,
     "STALE_REF": 6,
-    "CONNECTION_LOST": 7,
+    "CONNECTION_LOST": 7, "BROWSER_DEGRADED": 7,
     "TIMEOUT": 1, "NAVIGATION_FAILED": 1,
 }
 
@@ -120,6 +120,12 @@ def unwrap(result: dict) -> Any:
             raise WaymarkError(str(value.get("error")), code=value.get("code"), data=value)
         raise WaymarkError(str(value))
     return value
+
+
+def tab_rows(result: Any) -> list:
+    if isinstance(result, dict):
+        return [row for key in ("mine", "otherAgents", "user") for row in result.get(key, [])]
+    return result
 
 
 class Client:
@@ -195,7 +201,7 @@ class Client:
 
     # ----- MCP tools -----
     def call(self, tool: str, arguments: dict | None = None) -> Any:
-        if not self._initialized:
+        if not self._initialized and not self.stateless:
             self.initialize()
         return unwrap(self.rpc("tools/call", {"name": tool, "arguments": arguments or {}}))
 
@@ -211,7 +217,7 @@ class Client:
         self._initialized = False
 
     def tools(self) -> list[dict]:
-        if not self._initialized:
+        if not self._initialized and not self.stateless:
             self.initialize()
         return self.rpc("tools/list").get("tools", [])
 

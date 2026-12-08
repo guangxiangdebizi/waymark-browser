@@ -100,6 +100,8 @@ export class TaskStore extends EventEmitter {
     if (current?.status === 'stopped' || target && (target.status === 'stopped' || target.status === 'failed')) throw new WaymarkError('TASK_STOPPED', 'This task cannot be resumed.');
     if (!target) throw new WaymarkError('USAGE', 'Unknown groupId.');
     if (target === current) return target;
+    if (activeTask(target)) throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', 'This group still has an active session.');
+    if (current && current.client.kind !== target.client.kind) throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', 'The group belongs to another client kind.');
     if (current) this.finish(current.id, 'done');
     this.bindings.set(session, target.id);
     target.mcpSession = mcp ? session : undefined;

@@ -57,6 +57,9 @@ let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
 const inputLocks = new Map<number, number>();
+let inputShield: WebContentsView | undefined;
+let shieldTimer: ReturnType<typeof setTimeout> | undefined;
+let shieldTab: number | undefined;
 const notices = new Set<Notification>();
 // The runtime (same process, see inprocess.ts) maps its tabs to ours by DevTools target id, so it can tell an agent
 // whether the user, the page or a crash ended a tab (browser/TabEvents.ts).
@@ -82,6 +85,28 @@ function layout(): void {
   }
   const { width, height } = pageSize();
   for (const { view } of tabs.values()) view.setBounds({ x: 0, y: TOP, width, height });
+  inputShield?.setBounds({ x: 0, y: TOP, width, height });
+}
+
+// CDP input also reaches Electron's before-input/before-mouse events. A transparent sibling
+// receives physical input while CDP keeps addressing the underlying tab directly.
+function refreshInputShield(): void {
+  clearTimeout(shieldTimer);
+  if (!inputShield || !shell || shell.isDestroyed()) return;
+  const remaining = (inputLocks.get(activeId) ?? 0) - Date.now();
+  if (remaining > 0) {
+    if (shieldTab === undefined || shieldTab !== activeId) {
+      shell.contentView.addChildView(inputShield);
+      inputShield.webContents.focus();
+    }
+    shieldTab = activeId;
+    shieldTimer = setTimeout(refreshInputShield, remaining).unref();
+  } else if (shieldTab !== undefined) {
+    shell.contentView.removeChildView(inputShield);
+    const focused = inputShield.webContents.isFocused();
+    shieldTab = undefined;
+    if (focused) tabs.get(activeId)?.view.webContents.focus();
+  }
 }
 
 /**
@@ -145,6 +170,7 @@ function activate(id: number): void {
   activeId = id;
   for (const [otherId, other] of tabs) other.view.setVisible(otherId === id);
   state.view.webContents.focus();
+  refreshInputShield();
   publish();
 }
 
@@ -199,8 +225,7 @@ function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', b
   contents.on('did-navigate', () => { state.favicon = undefined; publish(); });
   contents.on('did-navigate-in-page', publish);
   contents.on('zoom-changed', (_event, direction) => zoom(id, direction === 'in' ? 1 : -1));
-  contents.on('before-input-event', (event, input) => { if (shortcut(input) || (inputLocks.get(id) ?? 0) > Date.now()) event.preventDefault(); });
-  contents.on('before-mouse-event', event => { if ((inputLocks.get(id) ?? 0) > Date.now()) event.preventDefault(); });
+  contents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });
   contents.on('context-menu', (_event, params) => pageMenu(id, contents, params));
   contents.on('render-process-gone', (_event, details) => { if (details.reason !== 'clean-exit') reportShellTabEnd(id, 'crash'); });
   // A tab that ends without close() was closed by its own page (window.close) or torn down by Electron.
@@ -561,7 +586,15 @@ app.whenReady().then(async () => {
   });
   void shell.loadFile(join(__dirname, 'shell', 'index.html'), { query: { 'agent-shell': '1', lang: config.uiLanguage || 'en', platform: process.platform } });
   shell.webContents.on('did-finish-load', publish);
-  if (inProcess) shell.webContents.once('did-finish-load', () => { void startRuntime(); });
+  if (inProcess) {
+    inputShield = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    inputShield.setBackgroundColor('#00000000');
+    inputShield.webContents.on('before-input-event', event => event.preventDefault());
+    inputShield.webContents.on('before-mouse-event', event => event.preventDefault());
+    const shieldReady = inputShield.webContents.loadURL('data:text/html,%3Ctitle%3EWaymark%20input%20shield%3C%2Ftitle%3E#waymark-input-shield=1').catch(() => undefined);
+    shell.once('closed', () => { clearTimeout(shieldTimer); if (!inputShield?.webContents.isDestroyed()) inputShield?.webContents.close(); });
+    shell.webContents.once('did-finish-load', () => { void shieldReady.then(startRuntime); });
+  }
   shell.webContents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });
 });
 
@@ -569,8 +602,8 @@ ipcMain.handle('tabs:list', () => listTabs());
 ipcMain.handle('tabs:new', (_event, url?: string) => createTab(randomUUID(), url ? normalize(url) : HOME_URL, 'user'));
 ipcMain.handle('tabs:active', (_event, id: number) => { runtimeHandle?.runtime.markUserTab(id); activate(id); });
 ipcMain.handle('tabs:close', (_event, id: number) => closeByUser(id));
-ipcMain.handle('tabs:navigate', (_event, id: number, url: string) => navigate(id, url));
-ipcMain.handle('tabs:history', (_event, id: number, action: 'back' | 'forward' | 'reload' | 'stop' | 'home') => history(id, action));
+ipcMain.handle('tabs:navigate', (_event, id: number, url: string) => { runtimeHandle?.runtime.markUserTab(id); return navigate(id, url); });
+ipcMain.handle('tabs:history', (_event, id: number, action: 'back' | 'forward' | 'reload' | 'stop' | 'home') => { runtimeHandle?.runtime.markUserTab(id); return history(id, action); });
 ipcMain.handle('tabs:zoom', (_event, id: number, step: number) => zoom(id, step));
 ipcMain.handle('tabs:menu', (_event, id: number) => tabMenu(id));
 ipcMain.handle('tabs:move', (_event, id: number, beforeId: number | null) => {
@@ -622,7 +655,7 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
   win.on('closed', () => windows.delete(kind));
   win.once('ready-to-show', () => win.show());
   // waymark-window=1 keeps these windows out of the agent-controllable page list.
-  void win.loadURL(`${API}/${kind}?waymark-window=1${query ? '&' + query.replace(/^[?&]/, '') : ''}`).catch(() => undefined);
+  void win.loadURL(`${API}/legacy/${kind}?waymark-window=1${query ? '&' + query.replace(/^[?&]/, '') : ''}`).catch(() => undefined);
   win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith(API)) createTab(randomUUID(), url, 'user'); return { action: 'deny' }; });
   return true;
 }
@@ -664,12 +697,14 @@ function publishGroup(id: number, group: NonNullable<TabState['group']>): void {
 
 function publishHelp(request: { tabId?: number }): void {
   if (request.tabId !== undefined) inputLocks.delete(request.tabId);
+  refreshInputShield();
   if (shell && !shell.isDestroyed()) shell.webContents.send('human-help:changed', request);
 }
 
 function publishWork(event: { type: 'work:start' | 'work:end'; tabId: number }, lock: boolean): void {
   if (event.type === 'work:start' && lock) inputLocks.set(event.tabId, Date.now() + 1500);
   else inputLocks.delete(event.tabId);
+  refreshInputShield();
   if (shell && !shell.isDestroyed()) {
     shell.webContents.send(event.type, event);
     shell.webContents.send('work:changed', event);
@@ -708,7 +743,7 @@ function anonymousSession(profile: string): Promise<Session> {
   return pending;
 }
 const netFetch = netFetchFor(DEFAULT_PROFILE);
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, notify };
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, notify, ownerOf: (id: number) => tabs.get(id)?.owner };
 
 let runtimeHandle: { shutdown(): Promise<void>; runtime: import('../browser/BrowserRuntime.js').BrowserRuntime } | undefined;
 async function startRuntime(): Promise<void> {

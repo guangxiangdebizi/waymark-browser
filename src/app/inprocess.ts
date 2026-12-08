@@ -39,6 +39,7 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     activate: id => call('activate', id),
     close: id => call('close', id),
     setOwner: (id, owner) => call('setOwner', id, owner),
+    ownerOf: id => call('ownerOf', id),
     setAgent: (id, label) => call('setAgent', id, label),
     openWindow: (kind, query) => call('openWindow', kind, query),
     focusWindow: () => shell.focusWindow(),

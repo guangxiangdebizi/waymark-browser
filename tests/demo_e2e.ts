@@ -23,6 +23,7 @@ Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
 config.audit.directory = join(directory, 'audit');
+config.taskSettings!.tidyOnFinish = false;
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
 const base = `http://127.0.0.1:${port}`;
 const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);

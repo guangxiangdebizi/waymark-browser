@@ -15,7 +15,7 @@ import { languageCodes, normalizeLanguage } from './i18n.js';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from './capabilities/slots.js';
 import { randomUUID } from 'node:crypto';
 import v8 from 'node:v8';
-import { IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, KNOWN_AGENTS } from './audit/Actor.js';
+import { IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, KNOWN_AGENTS } from './audit/Actor.js';
 import { computeInsights, serializeReport, agentOf } from './insights/Insights.js';
 import { buildProvenance, sessionDetail } from './insights/Provenance.js';
 import { agentsHtml } from './web/agents.js';
@@ -37,7 +37,7 @@ export interface ServerHooks {
   notification?: (title: string, body: string, focus?: () => void, page?: number) => boolean;
 }
 
-const isInitialize = (body: unknown) => (Array.isArray(body) ? body : [body]).some(message => (message as { method?: string })?.method === 'initialize');
+const initMessage = (body: unknown) => (Array.isArray(body) ? body : [body]).find(message => (message as { method?: string })?.method === 'initialize') as { params?: { clientInfo?: { name?: string; version?: string } } } | undefined;
 
 export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
   const app = express();
@@ -59,7 +59,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   });
   const taskCleanup = new Map<string, Promise<number[]>>();
   tasks.on('finished', task => {
-    if (!runtime.taskSettings.tidyOnFinish || task.status === 'stopped') return;
+    if (!config.taskSettings?.tidyOnFinish || task.status === 'stopped') return;
     const pending = runtime.tidyTask(task.id).finally(() => taskCleanup.delete(task.id));
     taskCleanup.set(task.id, pending);
   });
@@ -83,7 +83,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const client = identifyTaskClient(info, cli);
     const task = tasks.connect(key, client, stateful, isolation === 'shared-stateless');
     return {
-      agent: client.kind === 'cli' ? 'waymark-cli' : client.kind,
+      agent: client.kind === 'cli' ? 'waymark-cli' : client.kind === 'unknown' ? normalizeAgent(info?.name) ?? 'unknown' : client.kind,
       source: client.kind === 'cli' ? 'declared' : info ? 'mcp-client' : 'unknown',
       session: key, sessionSource: stateful ? 'mcp-session' : 'fingerprint',
       transport: client.kind === 'cli' ? 'cli' : stateful ? 'mcp-session' : 'mcp-http',
@@ -96,6 +96,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     if (!entry) return;
     sessions.delete(id);
     identities.forgetSession(id);
+    identities.forgetSession(entry.key);
     tasks.disconnect(entry.key);
     void entry.transport.close().catch(() => undefined);
     void entry.server.close().catch(() => undefined);
@@ -115,7 +116,8 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       res.status(404).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32001, message: 'Unknown MCP session; initialize again.' } });
       return;
     }
-    if (!isInitialize(req.body)) {
+    const initializing = initMessage(req.body);
+    if (!initializing) {
       const cli = req.get('x-waymark-client');
       const explicit = req.get('x-waymark-session')?.slice(0, 160);
       const keyType = cli?.startsWith('cli/') && explicit ? cliKey(explicit) : undefined;
@@ -123,7 +125,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       if (!connection) {
         connection = new Map();
         sockets.set(req.socket, connection);
-        req.socket.once('close', () => { for (const key of connection!.values()) tasks.disconnect(key); });
+        req.socket.once('close', () => { for (const key of connection!.values()) { identities.forgetSession(key); tasks.disconnect(key); } });
       }
       const fingerprint = JSON.stringify([req.get('user-agent'), cli, req.get('x-waymark-client-info')]);
       let key = keyType ?? connection.get(fingerprint);
@@ -144,7 +146,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       onsessioninitialized: id => {
         sessions.set(id, { transport, server, key });
         identities.noteSession(id);
-        const info = server.server.getClientVersion();
+        const info = server.server.getClientVersion() ?? initializing.params?.clientInfo;
         const actor = actorFor(key, info, cli, true);
         runtime.audit.record({ action: 'agent.connected', status: 'info', actor, detail: { client: info } });
       },
@@ -180,6 +182,8 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   app.get('/audit', (_req, res) => res.redirect('/home#history'));
   app.get('/agents', (_req, res) => res.redirect('/home#clients'));
   app.get('/insights', (_req, res) => res.redirect('/home#history'));
+  app.get('/legacy/agents', (_req, res) => res.type('html').send(agentsHtml(config.uiLanguage)));
+  app.get('/legacy/insights', (_req, res) => res.type('html').send(insightsHtml(config.uiLanguage)));
 
   // Provenance: agent -> session -> tab -> step, and the statistics built on it. Read-only, local only.
   const days = (value: unknown, fallback = 30) => Math.min(3650, Math.max(1, Number(value) || fallback));

@@ -39,6 +39,8 @@ jobs:
         run: npm run test:tools
       - name: Default tabs per session, lenient arguments, error codes, closed tabs and stale refs explained, in Chrome
         run: npm run test:target
+      - name: Task isolation, human handback and degraded recovery in Chrome
+        run: npm run test:backend
       - name: Reconnect after a dropped or silent DevTools connection, in Chrome
         run: npm run test:reconnect
       - name: Idle clicks stay off SPA cards, in Chrome

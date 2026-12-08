@@ -215,9 +215,13 @@ test('a pointer move cut off by its step limit is still in the ledger', async ()
   await advance(1000 + 9000);
   const record = t.events.find(event => event.action === 'mouse.ambient');
   assert.ok(record, `no ledger entry for an idle tick that moved the pointer: ${JSON.stringify(t.events)}`);
-  assert.equal(record.status, 'warning');
+  assert.equal(record.status, 'info');
   assert.equal(record.detail.cutOff, 'move');
-  assert.match(record.detail.error, /did not finish within 8000 ms/);
+  assert.match(record.detail.error, /did not finish within 2000 ms/);
+  const cut = t.events.find(event => event.action === 'idle.cut');
+  assert.equal(cut?.status, 'debug');
+  assert.equal(cut?.detail.stepsDone, 0);
+  assert.equal(cut?.detail.navigated, false);
   assert.equal(record.detail.clicked, false);
   t.idle.stop();
 });
