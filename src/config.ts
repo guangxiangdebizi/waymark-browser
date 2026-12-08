@@ -31,12 +31,12 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   if (existsSync(resolve(localPath))) { merged = mergeConfig(merged, readConfig(localPath)); sources.push(localPath); }
   const config = merged as unknown as AppConfig;
   config.mode = mode;
-  config.taskSettings = taskSettings(merged, taskSettings(config.taskSettings));
+  config.taskSettings = taskSettings(config.tasks, taskSettings(merged, taskSettings(config.taskSettings)));
   if (existsSync(resolve(config.settingsFile))) {
     sources.push(config.settingsFile);
     const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
-    config.taskSettings = taskSettings(local, config.taskSettings);
+    config.taskSettings = taskSettings((local as Pick<AppConfig, 'tasks'>).tasks, taskSettings(local, config.taskSettings));
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
     if (typeof selected === 'string') config.capabilities.clipboard = selected;

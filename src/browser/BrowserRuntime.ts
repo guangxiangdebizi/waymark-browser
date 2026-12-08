@@ -101,7 +101,7 @@ export class BrowserRuntime {
   readonly tabOwnership = new Map<number, TabOwnership>();
   private readonly takeover = new Set<string>();
   private readonly tabTakeovers = new Set<number>();
-  onTaskTabChange?: (pageId: number, action: 'updated' | 'closed') => void;
+  onTaskTabChange?: (pageId: number, action: 'updated' | 'closed', targetId?: string) => void;
   onWork?: (event: WorkEvent, page: Page) => void;
   onStatus?: () => void;
   onTakeover?: () => void;
@@ -174,12 +174,31 @@ export class BrowserRuntime {
 
   async tidyTask(taskId: string): Promise<number[]> {
     const closed: number[] = [];
-    for (const [id, entry] of this.tabOwnership) {
-      if (entry.taskId !== taskId || !entry.groupId || entry.touched || !this.alive(id)) continue;
-      try { await runAs(SYSTEM_ACTOR, () => this.closeTab(id)); closed.push(id); }
-      catch (error) { this.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
+    const tabs = [...this.tabOwnership].filter(([, entry]) => entry.taskId === taskId);
+    const held = this.takeover.has(taskId);
+    const protectedTabs = new Set(tabs.filter(([id]) => held || this.tabTakeovers.has(id) || this.humanHelp?.pending(id)).map(([id]) => id));
+    for (const [id, entry] of tabs) {
+      if (!this.alive(id)) continue;
+      const shouldClose = () => this.tabOwnership.get(id) === entry && !!entry.groupId && !entry.touched && !protectedTabs.has(id) &&
+        !this.tabTakeovers.has(id) && !this.humanHelp?.pending(id) && !this.busyPages.has(id);
+      try {
+        if (shouldClose() && (await runAs(SYSTEM_ACTOR, () => this.closeTab(id, shouldClose))).closed) { closed.push(id); continue; }
+      } catch (error) { this.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
+      if (this.tabOwnership.get(id) === entry && entry.groupId) {
+        delete entry.groupId;
+        this.onTaskTabChange?.(id, 'updated');
+      }
     }
     return closed;
+  }
+
+  releaseTask(taskId: string): void {
+    const key = `task:${taskId}`;
+    this.focus.delete(key);
+    this.lastOpened.delete(key);
+    this.notices.delete(key);
+    for (const [workId, work] of this.work) if (work.taskId === taskId) this.endWork(workId);
+    this.clearTaskTakeovers(taskId);
   }
 
   async taskTabs(taskId?: string, profile?: string, mine?: boolean) {
@@ -874,7 +893,8 @@ export class BrowserRuntime {
     const keys = new Set<string>();
     const opener = this.openers.get(id);
     const openerKey = this.keyOf(opener);
-    if (openerKey) keys.add(openerKey);
+    const openerTask = opener?.taskId ? this.tasks?.get(opener.taskId) : undefined;
+    if (openerKey && (!openerTask || activeTask(openerTask))) keys.add(openerKey);
     for (const [key, focused] of this.focus) if (focused === id) keys.add(key);
     if (except) keys.delete(except);
     for (const key of keys) {
@@ -931,7 +951,8 @@ export class BrowserRuntime {
     if (previous !== undefined && withoutHash(previous) !== withoutHash(url)) this.markNavigated(pageId, url);
     this.captureUrls.set(pageId, url);
     const seen = this.seenRefs.get(pageId) ?? new Set<string>();
-    for (const ref of refs) seen.add(ref);
+    for (const ref of refs) { seen.delete(ref); seen.add(ref); }
+    while (seen.size > 20_000) seen.delete(seen.values().next().value!);
     this.seenRefs.set(pageId, seen);
   }
 
@@ -1403,9 +1424,10 @@ export class BrowserRuntime {
     return pages;
   }
 
-  private async closeTab(pageId: number): Promise<{ closed: number }> {
+  private async closeTab(pageId: number, shouldClose?: () => boolean): Promise<{ closed: number }> {
       const closing = this.page(pageId);
       const before = await this.pageState(closing);
+      if (shouldClose && !shouldClose()) return { closed: 0 };
       this.noteClosing(pageId, this.closeReasonOf(currentActor()));
       try {
         if (this.pageCloser) await this.pageCloser(closing);
@@ -1718,14 +1740,17 @@ export class BrowserRuntime {
         kept.push(start + item.stored);
       }
     }
+    if (this.pages.get(pageId) !== page || page.isClosed()) throw this.missingPage(pageId);
+    const previous = this.refs.get(pageId);
     this.refs.set(pageId, refs);
     this.noteRefs(pageId, url, refs.keys());
     // The agent sees field values; the ledger copy of the snapshot keeps only filled/empty, like the ledger's fill entries.
     const persisted = this.audit.saveSnapshot({ id, pageId, url, title, text: kept.join('\n'), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
     this.snapshotHashes.set(id, persisted.hash);
     // Only snapshots that a live ref still points at are needed as a trace basis; drop the rest (no growth over time).
-    const live = new Set([...this.refs.values()].flatMap(map => [...map.values()].map(info => info.snapshotId)));
-    for (const key of this.snapshotHashes.keys()) if (!live.has(key)) this.snapshotHashes.delete(key);
+    const live = new Set([...refs.values()].map(info => info.snapshotId));
+    if (!live.has(id)) this.snapshotHashes.delete(id);
+    for (const info of previous?.values() ?? []) if (!live.has(info.snapshotId)) this.snapshotHashes.delete(info.snapshotId);
     return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
   }
 
@@ -2280,9 +2305,9 @@ export class BrowserRuntime {
     });
     page.on('crash', () => { if (this.pages.get(id) === page) this.pageCrashed(id); });
     // The DevTools target id survives a reconnect, and maps the tab to the desktop shell's own tab (close reasons).
-    if (this.driver?.reconnect || hasShellTargets()) void this.targetIdOf(page).then(target => {
+    if (this.driver || hasShellTargets()) void this.targetIdOf(page).then(target => {
       if (!target || this.pages.get(id) !== page) return;
-      if (this.driver?.reconnect) this.pageTargets.set(id, target);
+      this.pageTargets.set(id, target);
       const shellId = shellIdForTarget(target);
       if (shellId !== undefined) this.shellIds.set(id, shellId);
     });
@@ -2294,7 +2319,8 @@ export class BrowserRuntime {
   /** Forget a tab. `reason` says why it closed when nothing more specific was noted; null: not a tab (Waymark's own window). */
   private unregister(id: number, reason?: CloseReason | null): void {
     const page = this.pages.get(id);
-    if (page) this.onTaskTabChange?.(id, 'closed');
+    if (!page) return;
+    this.onTaskTabChange?.(id, 'closed', this.pageTargets.get(id));
     const help = this.humanHelp?.pending(id);
     if (help) this.humanHelp?.finish(help.id, 'cancelled', 'Tab closed');
     this.tabOwnership.delete(id);
@@ -2302,7 +2328,13 @@ export class BrowserRuntime {
     const order = [...this.pages.keys()];
     const index = order.indexOf(id);
     this.pages.delete(id);
+    for (const ref of this.refs.get(id)?.values() ?? []) this.snapshotHashes.delete(ref.snapshotId);
     this.refs.delete(id);
+    this.idleNotices.delete(id);
+    const fit = this.fittedPages.get(page);
+    this.fittedPages.delete(page);
+    if (fit) void fit.session.detach().catch(() => undefined);
+    this.capturing.delete(page);
     this.refFrames.delete(id);
     this.frameSeq.delete(id);
     this.tabTakeovers.delete(id);

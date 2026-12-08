@@ -73,6 +73,8 @@ export class AuditLog {
   /** The side panel and the MCP audit tool read the newest entries; everything older is read from disk on demand. */
   private static readonly RECENT_LIMIT = 1000;
   private static readonly CACHE_MS = 15000;
+  private static readonly CACHE_WINDOWS = 4;
+  private static readonly CACHE_EVENTS = 2000;
   redactUrls = true;
 
   constructor(directory: string) {
@@ -206,22 +208,24 @@ export class AuditLog {
   }
 
   /** The same as all(), streamed from disk without blocking the event loop on a large ledger. */
-  async read(since = ''): Promise<AuditEvent[]> {
+  async read(since = '', filter?: (event: AuditEvent) => boolean): Promise<AuditEvent[]> {
     if (!existsSync(this.eventsPath)) return [];
     const size = statSync(this.eventsPath).size;
-    const cached = this.cache.get(since);
+    const cached = filter ? undefined : this.cache.get(since);
     if (cached && cached.size === size) return cached.events;
     const events: AuditEvent[] = [];
     const byId = new Map<string, AuditEvent>();
     const lines = createInterface({ input: createReadStream(this.eventsPath, { encoding: 'utf8', highWaterMark: 256 * 1024 }), crlfDelay: Infinity });
-    for await (const line of lines) collect(line, since, events, byId);
-    this.remember(since, size, events);
+    for await (const line of lines) collect(line, since, events, byId, filter);
+    if (!filter) this.remember(since, size, events);
     return events;
   }
 
   private remember(since: string, size: number, events: AuditEvent[]): void {
-    const previous = this.cache.get(since);
-    if (previous) clearTimeout(previous.timer);
+    const drop = (key: string) => { clearTimeout(this.cache.get(key)?.timer); this.cache.delete(key); };
+    drop(since);
+    if (!since || events.length > AuditLog.CACHE_EVENTS) return;
+    if (this.cache.size >= AuditLog.CACHE_WINDOWS) drop(this.cache.keys().next().value!);
     const timer = setTimeout(() => this.cache.delete(since), AuditLog.CACHE_MS);
     timer.unref?.();
     this.cache.set(since, { size, events, timer });
@@ -244,7 +248,20 @@ export class AuditLog {
   }
 
   private scan(id: string): AuditEvent | undefined {
-    return this.all().find(event => event.id === id);
+    if (!existsSync(this.eventsPath)) return;
+    let event: AuditEvent | undefined;
+    const token = JSON.stringify(id);
+    forEachLine(this.eventsPath, line => {
+      if (!line.includes(token)) return;
+      try {
+        const row = JSON.parse(line) as AuditEvent;
+        if (row.id === id) event = row;
+        if (!event || row.action !== 'trace.screenshot') return;
+        const link = row.detail as { eventId?: string; file?: string } | undefined;
+        if (link?.eventId === id && link.file) event.screenshot = link.file;
+      } catch { /* torn line */ }
+    });
+    return event;
   }
 
   /**
@@ -314,7 +331,7 @@ export function sessionKey(actor: Actor): string {
 
 function localDay(iso: string): string { return iso.slice(0, 10); }
 
-function collect(line: string, since: string, events: AuditEvent[], byId: Map<string, AuditEvent>): void {
+function collect(line: string, since: string, events: AuditEvent[], byId: Map<string, AuditEvent>, filter?: (event: AuditEvent) => boolean): void {
   if (!line) return;
   if (since) {
     const at = line.indexOf('"timestamp":"');
@@ -328,6 +345,7 @@ function collect(line: string, since: string, events: AuditEvent[], byId: Map<st
       if (owner && detail?.file) owner.screenshot = detail.file;
       return;
     }
+    if (filter && !filter(event)) return;
     events.push(event);
     byId.set(event.id, event);
   } catch { /* torn line */ }

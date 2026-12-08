@@ -72,9 +72,12 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
       color: taskColor(task.client.kind), ownerLabel: task.client.label, client: task.client
     } : {}) });
   };
-  runtime.onTaskTabChange = (pageId, action) => {
+  runtime.onTaskTabChange = (pageId, action, targetId) => {
     const id = nativePages.get(pageId);
-    if (action === 'closed') nativePages.delete(pageId);
+    if (action === 'closed') {
+      nativePages.delete(pageId);
+      if (targetId) native.forget(targetId);
+    }
     else if (id !== undefined) sendGroup(pageId, id);
   };
   runtime.onWork = (event, page) => {

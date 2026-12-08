@@ -4,6 +4,7 @@ export interface AppConfig {
   uiLanguage?: string;
   settingsFile: string;
   taskDirectory?: string;
+  tasks?: { closeTabsOnEnd?: boolean; idleEndMinutes?: number };
   taskSettings?: import('./tasks/settings.js').TaskSettings;
   mode?: 'server' | 'desktop';
   server: { host: string; port: number };

@@ -46,8 +46,8 @@ function inventory(path: string): Array<{ path: string; bytes: number; modifiedA
   } catch { return []; }
 }
 
-export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks }) {
-  const { config, tasks, help, runtime, hooks } = services;
+export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks; cleanup(id: string): Promise<number[]> | undefined }) {
+  const { config, tasks, help, runtime, hooks, cleanup } = services;
   const mcp = `http://${config.server.host}:${config.server.port}/mcp`;
   const taskRoot = resolve(config.taskDirectory ?? join(dirname(runtime.audit.root), 'tasks'));
   const skillsRoot = join(dirname(taskRoot), 'skills');
@@ -73,8 +73,8 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
   const statusData = () => ({ paused: runtime.isPaused(), degraded: runtime.isDegraded(), busy: runtime.busyCount() });
   runtime.onStatus = () => emit('status', statusData());
   const onTab = runtime.onTaskTabChange;
-  runtime.onTaskTabChange = (tabId, action) => {
-    onTab?.(tabId, action);
+  runtime.onTaskTabChange = (tabId, action, targetId) => {
+    onTab?.(tabId, action, targetId);
     emit('tab', { tabId, action, ...runtime.tabOwnership.get(tabId) });
     emit('summary', {});
   };
@@ -109,7 +109,7 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     const task = tasks.get(req.params.id);
     if (!task) return error(res, 404, 'Unknown task');
     const pinned = await runtime.taskTabs(task.id, undefined, true);
-    const timeline = (await runtime.audit.read(task.startedAt)).filter(event => event.actor?.taskId === task.id && !event.action.startsWith('idle.') && event.action !== 'trace.screenshot');
+    const timeline = await runtime.audit.read(task.startedAt, event => event.actor?.taskId === task.id && !event.action.startsWith('idle.'));
     const live = new Set(pinned.mine.map(tab => tab.id));
     const historical = new Map<string, TaskTab & { closed: true; run?: string }>();
     for (const step of timeline) {
@@ -135,10 +135,9 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
   });
   app.post('/api/tasks/:id/stop', async (req, res) => {
     if (req.body?.closeTabs !== undefined && typeof req.body.closeTabs !== 'boolean') return error(res, 400, 'closeTabs must be boolean');
-    const task = tasks.finish(req.params.id, 'stopped');
+    const task = tasks.finish(req.params.id, 'stopped', req.body?.closeTabs);
     if (!task) return error(res, 404, 'Unknown task');
-    runtime.setTaskTakeover(task.id, false);
-    const closed = (req.body?.closeTabs ?? runtime.taskSettings.tidyOnFinish) ? await runtime.tidyTask(task.id) : [];
+    const closed = await cleanup(task.id) ?? [];
     res.json({ ok: true, task, closed });
   });
   app.post('/api/tasks/:id/watch', async (req, res) => {

@@ -14,11 +14,13 @@ await new Promise(done => probe.close(done));
 if (port === 9510) throw new Error('The test must not use the regular Waymark port');
 const base = `http://127.0.0.1:${port}`;
 const path = join(directory, 'config.json');
+const test = process.argv[2] ?? 'tests/electron_mcp_e2e.ts';
 writeFileSync(path, JSON.stringify({
   settingsFile: join(directory, 'settings.json'), server: { port }, audit: { directory: join(directory, 'audit') },
   browser: { userDataDir: join(directory, 'profile') }, challenge: { ocrPrewarm: 'off' }
 }));
 const env = { ...process.env, WAYMARK_CONFIG: path, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1', WAYMARK_URL: base };
+if (test === 'tests/task_memory_e2e.ts') Object.assign(env, { WAYMARK_MEMORY_BENCH: '1', WAYMARK_TEST_PROFILE: join(directory, 'profile') });
 const child = spawn(electron, [...(env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean), resolve('dist/app/electron-main.js')], { env, stdio: 'inherit' });
 const closed = new Promise(done => { child.once('error', done); child.once('exit', done); });
 try {
@@ -27,7 +29,7 @@ try {
     if (child.exitCode !== null || Date.now() > deadline) throw new Error('Isolated Electron did not start');
     await sleep(250);
   }
-  const runner = spawn(process.execPath, ['--import', 'tsx', 'tests/electron_mcp_e2e.ts'], { env, stdio: 'inherit' });
+  const runner = spawn(process.execPath, ['--import', 'tsx', test], { env, stdio: 'inherit' });
   process.exitCode = await new Promise(done => { runner.once('exit', code => done(code ?? 1)); runner.once('error', () => done(1)); });
 } finally {
   if (child.exitCode === null && child.pid) {

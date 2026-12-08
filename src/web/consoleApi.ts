@@ -4,7 +4,7 @@
  * assumption" are not spelled out in DESIGN_0.9 and are listed in CHANGES.md for the backend to confirm.
  */
 
-export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'stopped' | 'failed';
+export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'idle' | 'stopped' | 'failed';
 export type ClientKind = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'claude-desktop' | 'cli' | 'unknown';
 export type HelpKind = 'login' | 'captcha' | 'approval' | 'other';
 

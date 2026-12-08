@@ -86,6 +86,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
       let code: string | undefined;
       let page: number | undefined = typeof args?.page === 'number' ? args.page : undefined;
       let binaryChars = 0;
+      let endCall: (() => void) | undefined;
       // What happened to this session's tabs since its last call (closed, crashed) rides along once, on any object result.
       const withNotices = (value: unknown) => {
         if (!isPlainObject(value)) return value;
@@ -102,14 +103,17 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
           || tool === 'challenge' && m !== 'list' && m !== 'status';
         let task = actor.taskId ? options.tasks?.get(actor.taskId) : undefined;
         if (task?.status === 'stopped' && writing) throw new WaymarkError('TASK_STOPPED', 'This task was stopped by the operator.');
-        if (tool === 'tabs' && m === 'new' && args.groupId !== undefined && actor.session && options.tasks) {
+        if (tool === 'tabs' && (m === 'new' || m === 'list') && args.groupId !== undefined && actor.session && options.tasks) {
           task = options.tasks.rebind(actor.session, args.groupId, !!extra?.sessionId);
           actor.taskId = task.id;
         }
         if (task && !activeTask(task) && writing) throw new WaymarkError('TASK_STOPPED', 'This task has ended; initialize a new session or reopen its group.');
         if (task && writing && runtime.isTaskTakenOver?.(task.id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this task.');
         const stepLabel = ({ snapshot: 'Inspecting', read: 'Reading', navigate: 'Navigating', tabs: m === 'new' ? 'Opening a tab' : 'Managing tabs', act: 'Operating on the page' } as Record<string, string>)[tool];
-        if (task && activeTask(task)) options.tasks?.touch(task.id, tool === 'tabs' && m === 'list' ? undefined : stepLabel);
+        if (task && activeTask(task)) {
+          endCall = options.tasks?.beginCall(task.id);
+          options.tasks?.touch(task.id, tool === 'tabs' && m === 'list' ? undefined : stepLabel);
+        }
         const value = await fn(args, actor, extra) as { base64?: string; page?: unknown; id?: unknown; pageId?: unknown; url?: string; title?: string; ok?: boolean; error?: string } | undefined;
         // Inline image bytes are counted apart: the CLI writes them to a file, a model would see an image instead.
         if (value && typeof value === 'object' && typeof value.base64 === 'string') binaryChars = value.base64.length;
@@ -137,7 +141,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         // A failure that names a tab the call opened (a new tab that could not load) is recorded on that tab.
         page ??= actor.pageUsed ?? (typeof payload.page === 'number' ? payload.page : undefined);
         output = { ...result(withNotices(payload)), isError: true };
-      }
+      } finally { endCall?.(); }
       try {
         // name_session may have just declared who the caller is; its own bookkeeping entry already counts as theirs.
         const owner = tool === 'name_session' ? { ...actorFor(extra), call: actor.call, tool } : actor;
@@ -196,7 +200,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('screenshot', async args => runtime.screenshot(args.page as PageRef | undefined, args)));
 
   server.registerTool('tabs', {
-    description: 'List tabs under mine, otherAgents and user. Use open/new to create a tab (groupId reconnects a previous task); a failed open closes its tab unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
+    description: 'List tabs under mine, otherAgents and user. With groupId, list reconnects a previous task without opening a tab. Use open/new to create a tab; a failed open closes it unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
     inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg,
       groupId: z.string().max(80).optional(), keepOnError: z.boolean().optional(),
       filter: z.object({ task: z.literal('mine').optional(), error: z.literal(true).optional(), idleMinutes: z.number().min(0).optional() }).optional(),

@@ -40,7 +40,7 @@ config.challenge.ocrPrewarm = 'off';
 process.env.CODEX_HOME = join(root, 'codex');
 const old = new TaskStore(config.taskDirectory, () => Date.now() - 3 * 86_400_000);
 const oldTask = old.connect('old-session', { kind: 'cli', label: 'Waymark CLI' });
-old.disconnect('old-session');
+old.disconnect('old-session', 0);
 let browser: Browser;
 const openBrowser = async () => {
   browser = await chromium.launch({ channel: process.env.WAYMARK_CHROME ? undefined : 'chrome', executablePath: process.env.WAYMARK_CHROME, headless: true });
