@@ -125,3 +125,18 @@ test('client setup backs up original contents and never replaces a Waymark entry
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).mcpServers, { existing: { url: 'http://localhost:1234/mcp' }, waymark: { url } });
   assert.equal(connectClient('cursor', 'http://localhost:1/mcp', targets).changed, false);
 });
+
+test('client setup preserves JSONC comments and writes the Claude Code HTTP transport', t => {
+  const root = temp(t);
+  const code = join(root, 'mcp.json'), claude = join(root, 'claude.json');
+  writeFileSync(code, '{\n  // Existing servers\n  "servers": { "local": { "command": "local" }, },\n}\n');
+  const mcp = 'http://127.0.0.1:19418/mcp';
+  const targets = [{ kind: 'vscode', field: 'servers', root, path: code }, { kind: 'claude-code', field: 'mcpServers', root, path: claude }];
+  connectClient('vscode', mcp, targets);
+  const result = readFileSync(code, 'utf8');
+  assert.match(result, /\/\/ Existing servers/);
+  assert.match(result, /"local"/);
+  assert.match(result, /"waymark":[\s\S]*"type": "http"/);
+  connectClient('claude-code', mcp, targets);
+  assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).mcpServers.waymark, { type: 'http', url: mcp });
+});

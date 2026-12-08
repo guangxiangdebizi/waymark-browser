@@ -85,6 +85,7 @@ type ActOn = ActInput & { page: number };
 
 /** The tab a call resolved to, and how (results echo both as page and pageFrom). */
 export interface ResolvedPage { id: number; from: PageFrom; note?: string }
+export interface WorkEvent { type: 'work:start' | 'work:end'; workId: string; tabId: number; taskId: string; client: string; color: string }
 
 /** Kept for this long, at most this many: enough to explain a closed tab to the agents that used it. */
 const TOMBSTONE_MS = 24 * 3600 * 1000;
@@ -100,7 +101,7 @@ export class BrowserRuntime {
   readonly tabOwnership = new Map<number, TabOwnership>();
   private readonly takeover = new Set<string>();
   onTaskTabChange?: (pageId: number, action: 'updated' | 'closed') => void;
-  onWork?: (event: { type: 'work:start' | 'work:end'; tabId: number; taskId: string; client: string; color: string }, page: Page) => void;
+  onWork?: (event: WorkEvent, page: Page) => void;
   private readonly work = new Map<string, { page: Page; tabId: number; taskId: string; client: string; color: string }>();
 
   get taskSettings() { return this.config.taskSettings ?? taskDefaults; }
@@ -134,7 +135,7 @@ export class BrowserRuntime {
   async watchTask(taskId: string, page?: number): Promise<number | undefined> {
     const latest = page ?? this.tasks?.page(taskId);
     const id = latest !== undefined && this.alive(latest) ? latest :
-      [...this.tabOwnership].reverse().find(([id, entry]) => entry.taskId === taskId && this.alive(id))?.[0];
+      [...this.tabOwnership].filter(([id, entry]) => entry.taskId === taskId && this.alive(id)).sort((a, b) => b[1].lastUsed - a[1].lastUsed)[0]?.[0];
     if (id !== undefined) await runAs(LOCAL_UI_ACTOR, () => this.tabs('active', id));
     return id;
   }
@@ -192,7 +193,7 @@ export class BrowserRuntime {
     if (!event) return;
     this.work.delete(key);
     const { page, ...payload } = event;
-    this.onWork?.({ type: 'work:end', ...payload }, page);
+    this.onWork?.({ type: 'work:end', workId: key, ...payload }, page);
   }
   private context?: BrowserContext;
   private pages = new Map<number, Page>();
@@ -527,16 +528,20 @@ export class BrowserRuntime {
   }
 
   /** Start of every agent call on a page: idle behaviour stops and undoes itself before the agent touches anything. */
-  private async claim(pageId: number, writing = false): Promise<void> {
-    await this.ambient.yield();
+  private startWork(pageId: number): void {
     const caller = currentActor();
     const task = caller?.taskId ? this.tasks?.get(caller.taskId) : undefined;
-    if (writing && task && caller?.call && this.onWork) {
+    if (task && caller?.call && this.onWork) {
       const page = this.page(pageId);
       const event = { page, tabId: pageId, taskId: task.id, client: task.client.label, color: taskColor(task.client.kind) };
       this.work.set(caller.call, event);
-      this.onWork({ type: 'work:start', tabId: pageId, taskId: task.id, client: event.client, color: event.color }, page);
+      this.onWork({ type: 'work:start', workId: caller.call, tabId: pageId, taskId: task.id, client: event.client, color: event.color }, page);
     }
+  }
+
+  private async claim(pageId: number, writing = false): Promise<void> {
+    await this.ambient.yield();
+    if (writing) this.startWork(pageId);
     this.busyPages.add(pageId);
     const notice = this.ambient.takeNotice(pageId);
     if (notice) this.idleNotices.set(pageId, notice);
@@ -707,8 +712,8 @@ export class BrowserRuntime {
         else throw await this.pageRequired(intent);
       }
     }
-    // Reading the tab a person is looking at does not make it this session's tab: writes there still need its id.
-    if (key && resolved.from !== 'active') this.focus.set(key, resolved.id);
+    // Looking at another task's or a user's tab never changes the caller's implicit target.
+    if (key && resolved.from !== 'active' && (!actor?.taskId || this.tabOwnership.get(resolved.id)?.taskId === actor.taskId)) this.focus.set(key, resolved.id);
     return resolved;
   }
 
@@ -1108,13 +1113,13 @@ export class BrowserRuntime {
    * The DevTools connection dropped. Steps that were running fail (they are not repeated: they may have taken effect);
    * calls arriving now wait for the reconnect, then find their tabs under the same ids.
    */
-  private connectionLost(context: BrowserContext): void {
+  private connectionLost(context: BrowserContext, budget = RECOVERY_BUDGET_MS): void {
     if (this.closing || this.context !== context || this.reconnecting || this.connectionFailed) return;
     this.lostAt = Date.now();
     this.disconnects++;
     this.ambient.stop();
     this.audit.record({ action: 'browser.disconnected', status: 'warning', detail: { tabs: this.pages.size } });
-    this.recoverBrowser();
+    this.recoverBrowser(budget);
   }
 
   private degradedError(): WaymarkError {
@@ -1149,13 +1154,14 @@ export class BrowserRuntime {
     const context = this.context!;
     const browser = context.browser();
     if (!browser) return;
+    const started = Date.now();
     const answered = await Promise.race([
       browser.newBrowserCDPSession().then(async cdp => { try { await cdp.send('Browser.getVersion'); return true; } finally { await cdp.detach().catch(() => undefined); } }).catch(() => false),
       new Promise<boolean>(resolve => setTimeout(() => resolve(false), 3000).unref?.())
     ]);
     if (answered) return;
     this.audit.record({ action: 'browser.unresponsive', status: 'warning', detail: { quietMs: Date.now() - this.lastCall } });
-    this.connectionLost(context);
+    this.connectionLost(context, Math.max(1, RECOVERY_BUDGET_MS - (Date.now() - started)));
     if (this.reconnecting) await this.reconnecting;
     if (this.connectionFailed) throw this.degradedError();
   }
@@ -1777,7 +1783,7 @@ export class BrowserRuntime {
     const input: ActOn = { ...raw, page: resolved.id };
     this.agentPage = input.page;
     const page = this.page(input.page);
-    await this.claim(input.page, true);
+    await this.claim(input.page);
     const epoch = this.disconnects;
     let shownLines: number | undefined;
     try {
@@ -1795,6 +1801,7 @@ export class BrowserRuntime {
       const pacedMs = input.kind === 'copy' ? 0 : await this.pace({ pageId: input.page, kind: input.kind, commit });
       this.writeGuard(input.page);
       await this.captureDone(page);
+      this.startWork(input.page);
       // Tabs that exist now; any other tab registered by the end of the step was opened by it (link, window.open, form).
       const known = new Set(this.pages.keys());
       const started = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, status: 'started', detail: { pacedMs } });

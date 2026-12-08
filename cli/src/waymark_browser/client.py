@@ -122,12 +122,6 @@ def unwrap(result: dict) -> Any:
     return value
 
 
-def tab_rows(result: Any) -> list:
-    if isinstance(result, dict):
-        return [row for key in ("mine", "otherAgents", "user") for row in result.get(key, [])]
-    return result
-
-
 class Client:
     def __init__(self, url: str | None = None, timeout: float = 120.0, headers: dict | None = None, stateless: bool = True,
                  client_name: str = "waymark-cli"):

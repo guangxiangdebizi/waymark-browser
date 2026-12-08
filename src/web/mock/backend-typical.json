@@ -70,7 +70,7 @@
       { "kind": "codex", "installed": true, "connected": true, "lastSeen": "2026-12-08T01:02:00.000Z", "setupCommand": "codex mcp add waymark --url http://127.0.0.1:9510/mcp" },
       { "kind": "cursor", "installed": true, "connected": false, "lastSeen": "2026-12-08T00:58:00.000Z", "setupCommand": "C:/Users/Example/.cursor/mcp.json" },
       { "kind": "vscode", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/AppData/Roaming/Code/User/mcp.json" },
-      { "kind": "workbuddy", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/.workbuddy/mcp.json" },
+      { "kind": "workbuddy", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "waymark mcp --url http://127.0.0.1:9510/mcp" },
       { "kind": "claude-desktop", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "waymark mcp --url http://127.0.0.1:9510/mcp" }
     ]
   },

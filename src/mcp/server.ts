@@ -96,7 +96,8 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
       };
       try {
         const m = tool === 'tabs' ? normalizeTabsAction(args.action, args.url) : args.action;
-        const writing = ['navigate', 'act', 'evaluate', 'download', 'name_session', 'request_human_help', 'report_usage'].includes(tool)
+        const writing = ['navigate', 'act', 'evaluate', 'name_session', 'request_human_help', 'report_usage'].includes(tool)
+          || tool === 'download' && m !== 'list' && m !== 'get'
           || tool === 'tabs' && m !== 'list' || tool === 'cookies' && m === 'import'
           || tool === 'challenge' && m !== 'list' && m !== 'status';
         let task = actor.taskId ? options.tasks?.get(actor.taskId) : undefined;
@@ -107,7 +108,8 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         }
         if (task && !activeTask(task) && writing) throw new WaymarkError('TASK_STOPPED', 'This task has ended; initialize a new session or reopen its group.');
         if (task && writing && runtime.isTaskTakenOver?.(task.id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this task.');
-        if (task && activeTask(task)) options.tasks?.touch(task.id);
+        const stepLabel = ({ snapshot: 'Inspecting', read: 'Reading', navigate: 'Navigating', tabs: m === 'new' ? 'Opening a tab' : 'Managing tabs', act: 'Operating on the page' } as Record<string, string>)[tool];
+        if (task && activeTask(task)) options.tasks?.touch(task.id, tool === 'tabs' && m === 'list' ? undefined : stepLabel);
         const value = await fn(args, actor, extra) as { base64?: string; page?: unknown; id?: unknown; pageId?: unknown; url?: string; title?: string; ok?: boolean; error?: string } | undefined;
         // Inline image bytes are counted apart: the CLI writes them to a file, a model would see an image instead.
         if (value && typeof value === 'object' && typeof value.base64 === 'string') binaryChars = value.base64.length;
@@ -150,7 +152,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   };
 
   server.registerTool('name_session', {
-    description: 'Name your agent session for traceability, and optionally say which agent you are (claude-code, codex, workbuddy, ...) and which of your windows or workers this is. Every later ledger entry of this session carries the name.',
+    description: 'Name your task for traceability and optionally label the window or worker. The legacy agent argument does not override the task client identity.',
     inputSchema: { name: z.string().min(1).max(80), category: z.string().optional(), summary: z.string().max(500).optional(), agent: z.string().max(60).optional(), window: z.string().max(80).optional() }
   }, wrap('name_session', async ({ name, category, summary, agent, window }, actor, extra) => {
     if (actor.taskId) options.tasks?.rename(actor.taskId, name);
@@ -165,7 +167,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }));
 
   server.registerTool('whoami', {
-    description: 'Show how Waymark identifies this caller (agent, identity source, session, window) for the trace.',
+    description: 'Show the identified client, task ID, group ID and isolation of this connection.',
     inputSchema: {}
   }, wrap('whoami', async (_args, actor) => ({ agent: actor.agent, label: agentLabel(actor.agent), identifiedBy: actor.source, session: actor.session, sessionLabel: runtime.audit.sessionLabel(sessionKey(actor)), window: actor.window, client: actor.client, transport: actor.transport,
     hint: options.actor ? undefined : identityHint(actor), isolation: actor.isolation, taskId: actor.taskId,
@@ -194,7 +196,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('screenshot', async args => runtime.screenshot(args.page as PageRef | undefined, args)));
 
   server.registerTool('tabs', {
-    description: 'List, open, activate, or close browser tabs. action defaults to list ("open" and "activate" also work). A tab opened with new becomes this session\'s current tab. Tabs an agent opened, directly or through an action, list it as openedBy. list with mine:true keeps only the tabs this caller (same agent and session) opened. profile (see the profiles tool): new opens the tab in that profile, with its own cookies, storage and proxy, for good; list keeps only that profile\'s tabs. Tabs of a profile other than default list it as profile.',
+    description: 'List tabs under mine, otherAgents and user. Use open/new to create a tab (groupId reconnects a previous task); a failed open closes its tab unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
     inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg,
       groupId: z.string().max(80).optional(), keepOnError: z.boolean().optional(),
       filter: z.object({ task: z.literal('mine').optional(), error: z.literal(true).optional(), idleMinutes: z.number().min(0).optional() }).optional(),
@@ -285,8 +287,9 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('request_human_help', async (args, actor) => {
     if (!options.desktop) throw new WaymarkError('HUMAN_TAKEOVER', 'Server mode has no takeover window.');
     if (!actor.taskId || !options.help) throw usage('Connect to a task first.');
-    const page = args.page ?? options.tasks?.page(actor.taskId);
-    if (page !== undefined) await runtime.getPage(page);
+    let page = args.page ?? options.tasks?.page(actor.taskId);
+    if (args.page !== undefined) await runtime.getPage(args.page);
+    else if (page !== undefined && !await runtime.getPage(page).catch(() => undefined)) page = undefined;
     return options.help.request(actor.taskId, { ...args, page });
   }));
   server.registerTool('await_human_help', {

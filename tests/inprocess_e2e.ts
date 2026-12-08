@@ -83,12 +83,30 @@ try {
   await call('navigate', { page: tab.id, action: 'url', url: site + 'webdriver' });
   assert.match((await call('read', { page: tab.id })).text, /webdriver=false/, 'pages driven over DevTools must not report navigator.webdriver');
   const tree = await (await fetch(base + '/api/agents?days=1')).json();
-  assert.deepEqual(tree.agents.map((a: any) => a.agent), ['waymark-cli']);
+  assert.deepEqual(tree.agents.map((a: any) => a.agent).sort(), ['human', 'waymark-cli']);
   const external = await call('tabs', { action: 'new', url: 'waymark-no-handler://cli-open' });
   assert.ok(external.id, 'an unregistered external target does not fail the CLI open operation');
   await call('navigate', { page: external.id, action: 'url', url: 'waymark-no-handler://cli-navigate' });
   const memory = await (await fetch(base + '/api/memory')).json();
   assert.equal(memory.pid, child.pid, 'the runtime runs inside the Electron main process');
+  await shell.evaluate(async (pageId: number) => {
+    const ui = (window as any).agentShell;
+    const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
+    await ui.activate(tab.id);
+  }, tab.id);
+  const detached = await call('tabs', { action: 'new', url: site });
+  await shell.evaluate(async (pageId: number) => {
+    const ui = (window as any).agentShell;
+    const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
+    await ui.detachTabGroup(tab.id);
+  }, detached.id);
+  const cleaned = await shell.evaluate(async (taskId: string) => await (window as any).agentShell.apiPost(`/api/tasks/${taskId}/stop`, { closeTabs: true }), tab.taskId);
+  assert.ok(cleaned.closed.includes(external.id));
+  assert.ok(!cleaned.closed.includes(tab.id) && !cleaned.closed.includes(detached.id));
+  const retained = (await call('tabs')).mine;
+  assert.ok(retained.some((item: any) => item.id === tab.id) && retained.some((item: any) => item.id === detached.id && item.groupId === null));
+  const taskDetail = await fetch(`${base}/api/tasks/${tab.taskId}`).then(r => r.json());
+  assert.ok(taskDetail.tabs.some((item: any) => item.id === external.id && item.closed === true));
   console.log(`IN-PROCESS E2E PASS: runtime in Electron main (pid ${memory.pid}, heap ${memory.heapUsedMB} MB), whole flow ${Date.now() - started} ms`);
 } finally {
   await cdp?.close().catch(() => undefined);

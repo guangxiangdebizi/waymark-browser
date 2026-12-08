@@ -171,6 +171,12 @@ export class ChallengeBroker {
     if (this.cockpit(page.url())) return closed ?? null;
     const detection = await this.detectSafely(page, { facts });
     if (!detection) return closed ?? null;
+    const concurrent = this.activeForPage(pageId);
+    if (concurrent && this.isOpen(concurrent)) return concurrent;
+    return this.attempt(this.registerJob(pageId, page, detection), detection);
+  }
+
+  private registerJob(pageId: number, page: Page, detection: Detection): ChallengeJob {
     const now = new Date().toISOString();
     const job: ChallengeJob = {
       id: randomUUID(), pageId, origin: new URL(page.url()).origin, kind: detection.kind,
@@ -180,7 +186,7 @@ export class ChallengeBroker {
     this.jobs.set(job.id, job);
     this.byPage.set(pageId, job.id);
     this.runtime.audit.record({ pageId, action: 'challenge.detected', status: 'info', detail: { jobId: job.id, kind: job.kind, origin: job.origin, checkpointActionId: job.checkpointActionId } });
-    return await this.attempt(job, detection);
+    return job;
   }
 
   /** Local attempt where one fits and the budget allows, else the job goes to the AI. */
@@ -273,18 +279,24 @@ export class ChallengeBroker {
 
   async waitPassed(pageId: number, timeout = 10_000, signal?: AbortSignal) {
     const start = Date.now();
+    let title = '';
     return this.runtime.waitOn(pageId, async page => {
       do {
         signal?.throwIfAborted();
-        const facts = await this.facts(page.mainFrame()).catch(() => undefined);
-        if (facts) {
+        const checked = await bounded((async () => {
+          const facts = await this.facts(page.mainFrame());
           const detection = this.cockpit(page.url()) ? null : await this.detectSafely(page, { facts });
+          return { facts, detection };
+        })(), Math.max(30, timeout - (Date.now() - start))).catch(() => undefined);
+        if (checked) {
+          const { facts, detection } = checked;
+          title = facts.title;
           const job = this.activeForPage(pageId);
           if (detection === null) {
             if (job && this.isOpen(job)) this.transition(job, 'resolved_unverified', 'Challenge signals disappeared; verify the business result');
             return { matched: true, page: pageId, waitedMs: Date.now() - start, url: page.url(), title: facts.title };
           }
-          if (detection?.kind === 'interstitial' && !this.isOpen(job)) await this.onSettled(pageId, facts);
+          if (detection?.kind === 'interstitial' && !this.isOpen(job)) this.registerJob(pageId, page, detection);
         }
         const remaining = timeout - (Date.now() - start);
         if (remaining <= 0) break;
@@ -292,7 +304,7 @@ export class ChallengeBroker {
       } while (!page.isClosed());
       const job = this.activeForPage(pageId);
       if (job && this.isOpen(job) && job.kind === 'interstitial' && job.status === 'detected') this.transition(job, 'human_required', 'An interstitial is still present and may need a person.');
-      return { matched: false, page: pageId, waitedMs: Date.now() - start, url: page.url(), title: await page.title().catch(() => ''), note: 'A person may need to complete this challenge once.', challenge: job ? challengeSummary(job) : undefined };
+      return { matched: false, page: pageId, waitedMs: Date.now() - start, url: page.url(), title, note: 'A person may need to complete this challenge once.', challenge: job ? challengeSummary(job) : undefined };
     });
   }
 
@@ -659,10 +671,15 @@ export class ChallengeBroker {
    * document is (nearly) empty, or a job is being checked again, the frames are looked into as well.
    */
   private async detect(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null> {
-    const facts = options.facts ?? await this.facts(page.mainFrame());
-    if (facts.interstitial || INTERSTITIAL_TITLE.test(facts.title)) return { kind: 'interstitial', hasImage: false, hasInput: false, hasSubmit: false, local: false, detail: 'Turnstile or Cloudflare interstitial detected' };
+    const interstitial = (facts?: PageFacts): Detection | undefined => facts && (facts.interstitial || INTERSTITIAL_TITLE.test(facts.title))
+      ? { kind: 'interstitial', hasImage: false, hasInput: false, hasSubmit: false, local: false, detail: 'Turnstile or Cloudflare interstitial detected' } : undefined;
+    const knownInterstitial = interstitial(options.facts);
+    if (knownInterstitial) return knownInterstitial;
     const found = await this.detectWidget(page);
     if (found) return found;
+    const facts = options.facts ?? await this.facts(page.mainFrame());
+    const discovered = interstitial(facts);
+    if (discovered) return discovered;
     const isChallenge = challengePage(facts);
     // The page is a challenge with frames (an overlay whose slider sits in a provider's frame), its document is (nearly)
     // empty, or a job is being checked again: look into the frames. A widget found there is more precise than

@@ -191,7 +191,11 @@ export class IdleController {
     let hitBudget = false;
     let clicked = false;
     // Where idle behaviour itself left the page: any other address at undo time means someone else navigated.
-    const settle = async () => { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })).catch(() => undefined); visited = page.url(); };
+    const settle = async () => {
+      try { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })); }
+      catch (error) { if (error instanceof IdleBudgetError) throw error; }
+      finally { visited = page.url(); }
+    };
     this.moving = true;
     try {
       const scene = await step(this.scene(id, page));

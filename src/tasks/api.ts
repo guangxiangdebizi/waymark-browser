@@ -8,6 +8,7 @@ import type { ServerHooks } from '../server.js';
 import { activeTask, type TaskStore } from './TaskStore.js';
 import type { HumanHelp } from './HumanHelp.js';
 import { clients, connectClient } from './clients.js';
+import { describeTab, type TaskTab } from './tabs.js';
 
 const helpInput = z.object({ taskId: z.string(), kind: z.enum(['login', 'captcha', 'approval', 'other']), reason: z.string().trim().min(1).max(1000), page: z.number().int().positive().optional() });
 const error = (res: Response, status: number, message: string) => res.status(status).json({ error: message });
@@ -60,9 +61,25 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     if (!task) return error(res, 404, 'Unknown task');
     const pinned = await runtime.taskTabs(task.id, undefined, true);
     const timeline = (await runtime.audit.read(task.startedAt)).filter(event => event.actor?.taskId === task.id && !event.action.startsWith('idle.') && event.action !== 'trace.screenshot');
-    res.json({ task, timeline, tabs: pinned.mine });
+    const live = new Set(pinned.mine.map(tab => tab.id));
+    const historical = new Map<string, TaskTab & { closed: true; run?: string }>();
+    for (const step of timeline) {
+      if (step.pageId === undefined || step.run === runtime.audit.run && live.has(step.pageId)) continue;
+      const key = `${step.run ?? ''}:${step.pageId}`;
+      const archived = historical.get(key);
+      const place = step.after ?? step.before;
+      if (archived) {
+        if (place) Object.assign(archived, place);
+      } else if (step.action === 'tabs.new' && place) {
+        const tab = describeTab({ id: step.pageId, ...place, active: false, profile: step.profile },
+          { taskId: task.id, groupId: task.groupId, lastUsed: Date.parse(step.timestamp) }, tasks);
+        historical.set(key, { ...tab, closed: true, run: step.run });
+      }
+    }
+    res.json({ task, timeline, tabs: [...pinned.mine, ...historical.values()] });
   });
   app.post('/api/tasks/:id/stop', async (req, res) => {
+    if (req.body?.closeTabs !== undefined && typeof req.body.closeTabs !== 'boolean') return error(res, 400, 'closeTabs must be boolean');
     const task = tasks.finish(req.params.id, 'stopped');
     if (!task) return error(res, 404, 'Unknown task');
     runtime.setTaskTakeover(task.id, false);

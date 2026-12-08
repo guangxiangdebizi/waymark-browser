@@ -39,6 +39,7 @@
     "test:ocr": "node scripts/run-ocr-tests.mjs",
     "app": "npm run build && node dist/app/launcher.js",
     "test:electron": "tsx tests/electron_mcp_e2e.ts",
+    "test:electron:isolated": "node scripts/test-electron-isolated.mjs",
     "test:i18n": "tsx tests/localization_e2e.ts",
     "test:provenance": "tsx tests/provenance_e2e.ts",
     "test:inprocess": "tsx tests/inprocess_e2e.ts",
@@ -63,6 +64,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "clipboardy": "^5.3.2",
     "express": "^5.3.0",
+    "jsonc-parser": "3.3.1",
     "playwright-core": "^1.65.0",
     "zod": "^4.6.7"
   },

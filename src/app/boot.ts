@@ -3,7 +3,7 @@ import { externalTarget } from './external-protocol.js';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../types.js';
 import { AuditLog } from '../audit/AuditLog.js';
-import { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import { BrowserRuntime, type WorkEvent } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { createCapabilities } from '../capabilities/local.js';
 import { startServer } from '../server.js';
@@ -27,7 +27,7 @@ export interface ShellBridge {
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
   focusWindow?(): void;
   publishHelp?(request: HelpRequest & { tabId?: number }): void;
-  publishWork?(event: { type: 'work:start' | 'work:end'; tabId: number; taskId: string; client: string; color: string }, lock: boolean): void;
+  publishWork?(event: WorkEvent, lock: boolean): void;
   publishGroup?(tabId: number, group: { pageId: number; taskId: string; groupId?: string; groupName: string; color: string; ownerLabel: string; error?: string }): void;
   notification?(title: string, body: string, pageId?: number): boolean;
   /** fetch() over the browser's network stack (src/app/netFetch.ts); without it Waymark's own requests use Node's fetch. */

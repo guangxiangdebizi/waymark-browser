@@ -101,6 +101,7 @@ try {
   assert.match((await b('navigate', { page: tabA.id, url: site + '/shared' })).warning, /Alice inventory/);
   await post('/api/settings', { forbidCrossTask: true, tidyOnFinish: false });
   assert.equal((await b('navigate', { page: tabA.id, url: site + '/refused' })).code, 'TAB_OWNED_BY_OTHER_TASK');
+  assert.equal((await b('read')).page, tabB.id);
   const detail = await fetch(`${api}/api/tasks/${alice.taskId}`).then(res => res.json());
   assert.ok(detail.timeline.length > 0 && detail.timeline.every((step: any) => step.actor.taskId === alice.taskId));
   assert.deepEqual(detail.tabs.map((tab: any) => tab.id), [tabA.id]);
@@ -163,7 +164,7 @@ try {
   const lost = await b('tabs', { action: 'open', url: site + '/after-loss' });
   const ms = performance.now() - start;
   assert.equal(lost.code, 'BROWSER_DEGRADED', JSON.stringify(lost));
-  assert.ok(ms < 15_250, `${ms} ms`);
+  assert.ok(ms < 15_000, `${ms} ms`);
   assert.equal((await b('tabs')).degraded, true);
   assert.equal((await fetch(api + '/api/status').then(r => r.json())).degraded, true);
   console.log(`PASS: actual Chromium disconnect -> BROWSER_DEGRADED in ${Math.round(ms)} ms`);

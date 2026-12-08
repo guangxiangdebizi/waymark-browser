@@ -54,7 +54,7 @@ export class TaskStore extends EventEmitter {
   private readonly named = new Set<string>();
   private readonly recentPage = new Map<string, number>();
 
-  constructor(private readonly directory: string, private readonly now = () => Date.now()) {
+  constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing') {
     super();
     mkdirSync(directory, { recursive: true });
     for (const file of readdirSync(directory)) {
@@ -82,7 +82,7 @@ export class TaskStore extends EventEmitter {
     do { id = randomUUID().slice(0, 8); } while (this.tasks.has(id));
     const now = this.iso();
     const task: Task = {
-      id, name: 'Browsing', client, groupId: randomUUID(), profile: 'default', status: 'working',
+      id, name: this.browsingLabel(), client, groupId: randomUUID(), profile: 'default', status: 'working',
       ...(mcp ? { mcpSession: session } : {}), startedAt: now, lastActivityAt: now,
       sites: [], stats: { actions: 0, failed: 0, tokensEst: 0, secondsSaved: 0 }, thumbnails: []
     };
@@ -118,9 +118,13 @@ export class TaskStore extends EventEmitter {
     this.touch(id);
   }
 
-  touch(id: string): void {
+  touch(id: string, step?: string): void {
     const task = this.get(id);
-    if (task) { task.lastActivityAt = this.iso(); this.save(task); }
+    if (task) {
+      task.lastActivityAt = this.iso();
+      if (step) task.currentStep = step;
+      this.save(task);
+    }
   }
 
   record(id: string, step: string, data: { page?: number; url?: string; profile?: string; failed?: boolean; chars: number; secondsSaved?: number; thumbnail?: string }): void {
@@ -132,7 +136,7 @@ export class TaskStore extends EventEmitter {
       try {
         const url = new URL(data.url);
         if (url.protocol === 'https:' || url.protocol === 'http:') {
-          if (!task.sites.length && !this.named.has(id)) task.name = `Browsing ${url.hostname}`;
+          if (!task.sites.length && !this.named.has(id)) task.name = `${this.browsingLabel()} ${url.hostname}`;
           if (!task.sites.includes(url.origin)) task.sites.push(url.origin);
         }
       } catch { /* not an origin */ }

@@ -156,7 +156,7 @@ try {
   assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
 
   // A proxy that is down: the error names it, the setting that chose it and the profile.
-  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead' });
+  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead', keepOnError: true });
   assert.equal(dead.code, 'NAVIGATION_FAILED');
   assert.equal(dead.profile, 'dead');
   assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);

@@ -46,7 +46,8 @@ try {
   let shell = await app.electronApp.firstWindow();
   await shell.waitForFunction(() => document.getElementById('mcp-state')?.textContent?.includes('MCP online'));
   const home = app.electronApp.context().pages().find(page => page.url() === base + '/home')!;
-  const auditTab = await app.runtime.tabs('new', undefined, base + '/audit') as { id: number };
+  assert.equal((await fetch(base + '/audit', { redirect: 'manual' })).headers.get('location'), '/home#history');
+  const auditTab = await app.runtime.tabs('new', undefined, base + '/legacy/audit') as { id: number };
   const audit = await app.runtime.getPage(auditTab.id);
   for (const locale of languageCodes) {
     await shell.locator('#panel-tabs [data-view=settings]').click();
@@ -130,7 +131,7 @@ try {
   await shell.locator('#challenges .card').first().waitFor();
   await shell.locator('#challenges').screenshot({ path: join(output, 'challenges.png') });
 
-  const auditPage = await app.runtime.tabs('new', undefined, base + '/audit') as { id: number };
+  const auditPage = await app.runtime.tabs('new', undefined, base + '/legacy/audit') as { id: number };
   const page = await app.runtime.getPage(auditPage.id);
   await page.locator('#events .row').first().waitFor();
   await page.screenshot({ path: join(output, 'audit.png'), fullPage: true });

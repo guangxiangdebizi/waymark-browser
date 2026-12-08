@@ -56,7 +56,7 @@ let shell: BrowserWindow;
 let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
-const inputLocks = new Map<number, number>();
+const inputLocks = new Map<number, Map<string, number>>();
 let inputShield: WebContentsView | undefined;
 let shieldTimer: ReturnType<typeof setTimeout> | undefined;
 let shieldTab: number | undefined;
@@ -93,7 +93,10 @@ function layout(): void {
 function refreshInputShield(): void {
   clearTimeout(shieldTimer);
   if (!inputShield || !shell || shell.isDestroyed()) return;
-  const remaining = (inputLocks.get(activeId) ?? 0) - Date.now();
+  const locks = inputLocks.get(activeId);
+  const now = Date.now();
+  if (locks) for (const [workId, until] of locks) if (until <= now) locks.delete(workId);
+  const remaining = Math.max(0, ...locks?.values() ?? []) - now;
   if (remaining > 0) {
     if (shieldTab === undefined || shieldTab !== activeId) {
       shell.contentView.addChildView(inputShield);
@@ -383,7 +386,7 @@ async function api(method: 'GET' | 'POST', path: string, body?: unknown): Promis
     setMenu();
     for (const { view } of tabs.values()) {
       const url = view.webContents.getURL();
-      if (url === HOME_URL || url === `${API}/audit`) view.webContents.reload();
+      if (url === HOME_URL || url === `${API}/audit` || url === `${API}/legacy/audit`) view.webContents.reload();
     }
     publish();
   }
@@ -663,8 +666,8 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
 ipcMain.handle('console:open', (_event, section?: string) => {
   const url = HOME_URL + (section && /^[a-z-]+$/.test(section) ? '#' + section : '');
-  const found = listTabs().find(tab => tab.url === url);
-  if (found) { activate(found.id); return found.id; }
+  const found = listTabs().find(tab => tab.owner === 'user' && tab.url.split('#')[0] === HOME_URL);
+  if (found) { if (found.url !== url) void navigate(found.id, url); activate(found.id); return found.id; }
   return createTab(randomUUID(), url, 'user');
 });
 ipcMain.handle('task:takeover', (_event, taskId: string, held: boolean) => runtimeHandle?.runtime.setTaskTakeover(taskId, held) ?? false);
@@ -701,9 +704,11 @@ function publishHelp(request: { tabId?: number }): void {
   if (shell && !shell.isDestroyed()) shell.webContents.send('human-help:changed', request);
 }
 
-function publishWork(event: { type: 'work:start' | 'work:end'; tabId: number }, lock: boolean): void {
-  if (event.type === 'work:start' && lock) inputLocks.set(event.tabId, Date.now() + 1500);
-  else inputLocks.delete(event.tabId);
+function publishWork(event: import('../browser/BrowserRuntime.js').WorkEvent, lock: boolean): void {
+  const locks = inputLocks.get(event.tabId) ?? new Map<string, number>();
+  if (event.type === 'work:start' && lock) locks.set(event.workId, Date.now() + 1500);
+  else locks.delete(event.workId);
+  if (locks.size) inputLocks.set(event.tabId, locks); else inputLocks.delete(event.tabId);
   refreshInputShield();
   if (shell && !shell.isDestroyed()) {
     shell.webContents.send(event.type, event);
