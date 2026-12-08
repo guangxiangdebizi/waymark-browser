@@ -2,6 +2,12 @@
 
 ## v0.9.0 — tasks, a new console, a Chrome-style tab strip, human help, and setup without GitHub
 
+### Everything on out of the box
+
+- **`npx waymark-browser`** installs and starts Waymark in one command: it creates a private Python environment in `~/.waymark/venv`, installs the CLI of the same version, sets up the app on first run (and after an upgrade) and starts it. Other CLI commands pass through (`npx waymark-browser doctor`). PyPI falls back to a mirror; on Windows a missing Python is installed for the user with winget.
+- **ddddocr is part of `pip install waymark-browser`.** `[ocr]` remains as an alias; `waymark setup` installs ddddocr if it is still missing and `waymark doctor` flags its absence.
+- **On by default:** autonomous pointer drift while the agent thinks, a screenshot after each step in the ledger, and page scripts for `evaluate`. Pointer drift has its switch in Settings; screenshots (`audit.captureScreenshots`) and page scripts (`browser.allowPageScripts`) are turned off in `config/local.json`. A value you already saved in `data/settings.json` is kept.
+
 ### Every AI connection is a task (#25)
 
 - **One MCP session, one task.** `initialize` always returns an `Mcp-Session-Id`; each session gets its own identity, its own tab group and its own task (name, client, sites, steps, screenshots). `name_session` no longer overwrites another session's name, `tabs list` answers `{mine, otherAgents, user, degraded}` per session, and a write to a tab owned by another task warns or is refused instead of silently succeeding. A stale session id gets HTTP 404 and the client re-initializes.

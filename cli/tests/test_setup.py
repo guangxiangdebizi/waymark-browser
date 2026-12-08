@@ -279,6 +279,24 @@ class AppDirTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "No permission to read"):
                 app.start(None, None, False, 1, None)
 
+    def test_ensure_ddddocr_installs_it_and_retries_through_the_mirror(self):
+        results = iter([False, True])
+        runs = []
+        def fake_run(command, **_):
+            runs.append(command)
+            return type("Done", (), {"returncode": 1 if len(runs) == 1 else 0})()
+        with patch.object(app, "has_ddddocr", side_effect=lambda *_: next(results)), \
+                patch.object(app.subprocess, "run", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(app.ensure_ddddocr())
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[0][1:5], ["-m", "pip", "install", "--disable-pip-version-check"])
+        self.assertEqual(runs[1][-2:], ["-i", app.PYPI_MIRROR])
+
+    def test_ensure_ddddocr_does_nothing_when_installed(self):
+        with patch.object(app, "has_ddddocr", return_value=True), patch.object(app.subprocess, "run") as run:
+            self.assertTrue(app.ensure_ddddocr())
+        run.assert_not_called()
+
     def test_doctor_shows_the_permission_problem(self):
         error = app.AppDirUnreadable("No permission to read X/package.json.")
         out = io.StringIO()

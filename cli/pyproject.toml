@@ -22,10 +22,11 @@ classifiers = [
   "Topic :: Internet :: WWW/HTTP :: Browsers",
   "Topic :: Software Development :: Testing",
 ]
-dependencies = []
+# ddddocr is required: local CAPTCHA solving is on out of the box. [ocr] stays as an alias for older install commands.
+dependencies = ["ddddocr>=1.5"]
 
 [project.optional-dependencies]
-ocr = ["ddddocr>=1.5"]
+ocr = []
 
 [project.scripts]
 waymark = "waymark_browser.cli:main"

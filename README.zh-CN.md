@@ -99,10 +99,16 @@ Waymark 的所有会话都成功提交了表单。0.5.0 没有一个会话的按
 
 从源码运行时，见[桌面应用与 Chromium 服务的命令和能力对照](docs/quickstart/README.zh-CN.md#桌面应用与-chromium-服务)。
 
-需要 **Node.js 22+** 和 Python 3.9+。
+需要 **Node.js 22+** 和 Python 3.9+。一条命令装好并启动：
 
 ```bash
-pip install waymark-browser        # 想用本地 ddddocr：pip install "waymark-browser[ocr]"
+npx waymark-browser                # 第一次运行自动装好命令行、ddddocr 和浏览器，然后启动
+```
+
+或者用 pip：
+
+```bash
+pip install waymark-browser        # 自带本地 ddddocr 验证码识别
 waymark setup                      # 用内置源码构建 App 到 ~/.waymark/app
 waymark start                      # 打开浏览器；MCP 地址 http://127.0.0.1:9510/mcp
 ```
@@ -126,7 +132,7 @@ npm ci && npm run app
 
 **Windows：** 如果智能应用控制拦截了 pip 生成的 `waymark.exe`，请使用安装该包的 Python，依次运行 `python -m waymark_browser setup` 和 `python -m waymark_browser start`。所有子命令都支持这种写法，无需关闭安全策略。若 Electron 下载受阻，可在 PowerShell 中将 `$env:ELECTRON_MIRROR` 设为可信的 Electron 镜像地址，再运行 setup。
 
-**macOS**（Apple 芯片和 Intel 均可）：先装 Node.js 22+，例如 `brew install node`。Homebrew 的 Python 不允许在虚拟环境之外 `pip install`，请用 `pipx install waymark-browser`（要 ddddocr 就 `pipx install "waymark-browser[ocr]"`）或装进 venv，然后照上面运行 `waymark setup`、`waymark start`。用 python.org 安装包装的 Python 时，如果 setup 报 `CERTIFICATE_VERIFY_FAILED`，先运行一次 `/Applications/Python 3.x/` 里的 `Install Certificates.command`。App 直接从构建目录运行，还不是打包好的 `.app`，所以程序坞里显示为 “Electron”。快捷键用 Command：⌘T / ⌘W 新建 / 关闭标签页，⌘L 地址栏，⌘R 刷新，⌘[ / ⌘] 后退 / 前进，⌃Tab 切换标签页，⇧⌘B AI 面板，⌘Q 退出；网页里 ⌘C / ⌘V / ⌘A / ⌘Z 正常可用。从程序坞启动的应用（如 Claude Desktop）读不到 shell 的 `PATH`，stdio 配置里请写 `which waymark` 输出的完整路径。Agent 用 `press` 全选时写 `ControlOrMeta+A`（macOS 上是 Command，其他系统是 Control）。
+**macOS**（Apple 芯片和 Intel 均可）：先装 Node.js 22+，例如 `brew install node`。Homebrew 的 Python 不允许在虚拟环境之外 `pip install`，请用 `pipx install waymark-browser`或装进 venv，然后照上面运行 `waymark setup`、`waymark start`。用 python.org 安装包装的 Python 时，如果 setup 报 `CERTIFICATE_VERIFY_FAILED`，先运行一次 `/Applications/Python 3.x/` 里的 `Install Certificates.command`。App 直接从构建目录运行，还不是打包好的 `.app`，所以程序坞里显示为 “Electron”。快捷键用 Command：⌘T / ⌘W 新建 / 关闭标签页，⌘L 地址栏，⌘R 刷新，⌘[ / ⌘] 后退 / 前进，⌃Tab 切换标签页，⇧⌘B AI 面板，⌘Q 退出；网页里 ⌘C / ⌘V / ⌘A / ⌘Z 正常可用。从程序坞启动的应用（如 Claude Desktop）读不到 shell 的 `PATH`，stdio 配置里请写 `which waymark` 输出的完整路径。Agent 用 `press` 全选时写 `ControlOrMeta+A`（macOS 上是 Command，其他系统是 Control）。
 
 ### 接入 AI
 

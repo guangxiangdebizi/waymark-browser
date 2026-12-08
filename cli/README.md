@@ -3,11 +3,10 @@
 
 Command-line companion for **[Waymark](https://github.com/guangxiangdebizi/waymark-browser)**, an open-source desktop browser that AI agents and people use together. Waymark gives agents an MCP endpoint, keeps their clipboard and pointer isolated from your desktop, routes CAPTCHAs through local OCR → AI → human hand-off, and records every action with the page snapshot it was based on.
 
-This package installs and runs the desktop app, drives it from your terminal, and bridges it to MCP clients that only speak stdio. It has no Python dependencies.
+This package installs and runs the desktop app, drives it from your terminal, and bridges it to MCP clients that only speak stdio. It brings ddddocr, so local CAPTCHA solving works out of the box.
 
 ```bash
-pip install waymark-browser            # CLI only
-pip install "waymark-browser[ocr]"     # plus local ddddocr for text CAPTCHAs
+pip install waymark-browser            # or, without pip: npx waymark-browser
 ```
 
 Waymark itself is an Electron app, so you also need **Node.js 22+**.
@@ -130,7 +129,7 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 
 ## 中文说明
 
-`waymark-browser` 是开源 AI 浏览器 Waymark 的命令行工具：一条命令安装并启动浏览器、在终端里打开网页/点击/填写/选择/截图/读取、查看每个 agent（Claude Code、Codex、WorkBuddy……）在哪些会话和标签页里做了什么（`waymark agents / sessions / session`）、查看统计与改进建议（`waymark stats`），并为只支持 stdio 的 MCP 客户端提供桥接。所有命令都支持 `--json`，方便 agent 调用。安装 `waymark-browser[ocr]` 可启用本地 ddddocr 识别文字验证码。需要 Node.js 22 及以上。
+`waymark-browser` 是开源 AI 浏览器 Waymark 的命令行工具：一条命令安装并启动浏览器、在终端里打开网页/点击/填写/选择/截图/读取、查看每个 agent（Claude Code、Codex、WorkBuddy……）在哪些会话和标签页里做了什么（`waymark agents / sessions / session`）、查看统计与改进建议（`waymark stats`），并为只支持 stdio 的 MCP 客户端提供桥接。所有命令都支持 `--json`，方便 agent 调用。自带本地 ddddocr 验证码识别，装好即可用。需要 Node.js 22 及以上。
 
 License: MIT
 ## 0.9 browser tools

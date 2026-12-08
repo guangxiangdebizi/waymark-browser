@@ -41,6 +41,7 @@ function setup() {
   const config = { ...loadConfig('desktop', { form: './config/electron.json', quiet: true }) };
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
+  config.audit.captureScreenshots = false; // the fake pages here cannot take screenshots
   config.browser.settleMs = 0;
   config.profiles = { 'xhs-a': { label: 'XHS A' }, 'xhs-b': { proxy: 'http://127.0.0.1:7890' } };
   config.proxy = { default: 'direct', rules: [{ match: '*.t.me', server: 'http://127.0.0.1:7890' }] };

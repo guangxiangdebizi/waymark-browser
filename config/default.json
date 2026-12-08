@@ -8,8 +8,9 @@
     "settleMs": 250,
     "readLimit": 30000,
     "systemPasteSettleMs": 150,
+    "allowPageScripts": true,
     "mouse": { "minSteps": 8, "maxSteps": 20, "minDelayMs": 4, "maxDelayMs": 14 },
-    "ambientMouse": { "enabled": false, "minPauseMs": 1200, "maxPauseMs": 3500, "marginPx": 40 }
+    "ambientMouse": { "enabled": true, "minPauseMs": 1200, "maxPauseMs": 3500, "marginPx": 40 }
   },
   "capabilities": {
     "pointer": "action.pointer.bezier",
@@ -17,7 +18,7 @@
     "challengeOcr": "challenge.ocr.ddddocr",
     "clipboard": "action.clipboard.virtual"
   },
-  "audit": { "directory": "./data/audit", "captureScreenshots": false },
+  "audit": { "directory": "./data/audit", "captureScreenshots": true },
   "challenge": {
     "pythonCommand": "./.venv/Scripts/python.exe",
     "pythonFallback": "python",

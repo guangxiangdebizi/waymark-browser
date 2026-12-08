@@ -105,10 +105,16 @@ Method, caveats and raw data: [docs/benchmark-agentshield.md](docs/benchmark-age
 
 ## Quick start
 
-You need **Node.js 22+** and Python 3.9+.
+You need **Node.js 22+** and Python 3.9+. One command installs and starts everything:
 
 ```bash
-pip install waymark-browser        # add [ocr] for local ddddocr: pip install "waymark-browser[ocr]"
+npx waymark-browser                # installs the CLI, ddddocr and the app on first run, then starts it
+```
+
+Or with pip:
+
+```bash
+pip install waymark-browser        # includes local ddddocr CAPTCHA solving
 waymark setup                      # builds the app from bundled source into ~/.waymark/app
 waymark start                      # opens the browser; MCP at http://127.0.0.1:9510/mcp
 ```
@@ -134,7 +140,7 @@ On a headless Linux box, wrap it: `xvfb-run -a waymark start --foreground`.
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without changing the security policy. If Electron downloads are blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 
-**macOS** (Apple silicon and Intel): install Node.js 22+ first, for example `brew install node`. Homebrew's Python refuses `pip install` outside a virtual environment, so install the CLI with `pipx install waymark-browser` (`pipx install "waymark-browser[ocr]"` for ddddocr) or into a venv; then `waymark setup` and `waymark start` as above. If setup stops with `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once (in `/Applications/Python 3.x/`). The app runs from its build folder rather than as a packaged `.app`, so the Dock shows it as "Electron". Shortcuts use Command: ⌘T / ⌘W new / close tab, ⌘L address bar, ⌘R reload, ⌘[ / ⌘] back / forward, ⌃Tab next tab, ⇧⌘B AI panel, ⌘Q quit; ⌘C / ⌘V / ⌘A / ⌘Z work in pages. Apps started from the Dock (Claude Desktop, for example) do not see your shell's `PATH`: in their stdio config give the full path that `which waymark` prints. An agent's `press` that should select all uses `ControlOrMeta+A` (Command on macOS, Control elsewhere).
+**macOS** (Apple silicon and Intel): install Node.js 22+ first, for example `brew install node`. Homebrew's Python refuses `pip install` outside a virtual environment, so install the CLI with `pipx install waymark-browser` or into a venv; then `waymark setup` and `waymark start` as above. If setup stops with `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once (in `/Applications/Python 3.x/`). The app runs from its build folder rather than as a packaged `.app`, so the Dock shows it as "Electron". Shortcuts use Command: ⌘T / ⌘W new / close tab, ⌘L address bar, ⌘R reload, ⌘[ / ⌘] back / forward, ⌃Tab next tab, ⇧⌘B AI panel, ⌘Q quit; ⌘C / ⌘V / ⌘A / ⌘Z work in pages. Apps started from the Dock (Claude Desktop, for example) do not see your shell's `PATH`: in their stdio config give the full path that `which waymark` prints. An agent's `press` that should select all uses `ControlOrMeta+A` (Command on macOS, Control elsewhere).
 
 ### Connect your agent
 

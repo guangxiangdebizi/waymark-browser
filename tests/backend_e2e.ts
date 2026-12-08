@@ -37,6 +37,7 @@ config.settingsFile = join(root, 'settings.json');
 config.taskDirectory = join(root, 'tasks');
 config.audit = { directory: join(root, 'audit'), captureScreenshots: false };
 config.challenge.ocrPrewarm = 'off';
+config.browser.allowPageScripts = false; // page scripts are on by default; this run checks the error when an owner turns them off
 process.env.CODEX_HOME = join(root, 'codex');
 const old = new TaskStore(config.taskDirectory, () => Date.now() - 3 * 86_400_000);
 const oldTask = old.connect('old-session', { kind: 'cli', label: 'Waymark CLI' });

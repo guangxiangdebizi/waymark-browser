@@ -28,6 +28,7 @@ REPO = "guangxiangdebizi/waymark-browser"
 IS_WINDOWS = os.name == "nt"
 INSTALL_IDLE_LIMIT = 60
 NPM_MIRROR = "https://registry.npmmirror.com"
+PYPI_MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
 ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 APP_ARCHIVE = Path(__file__).with_name("app-source.tar.gz")
 
@@ -117,6 +118,23 @@ def has_ddddocr(python: str = sys.executable) -> bool:
         return subprocess.run([python, "-c", "import ddddocr"], capture_output=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def ensure_ddddocr() -> bool:
+    """ddddocr is a dependency of this package; install it into this Python when it is still missing
+    (pip --no-deps, an old [ocr]-less install), retrying through a mirror when PyPI is unreachable."""
+    if has_ddddocr():
+        return True
+    base = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "ddddocr>=1.5"]
+    for extra in ([], ["-i", PYPI_MIRROR]):
+        print("$ " + " ".join(base + extra), flush=True)
+        try:
+            if subprocess.run(base + extra).returncode == 0 and has_ddddocr():
+                return True
+        except OSError:
+            break
+    print(f"Could not install ddddocr into {sys.executable}; CAPTCHAs go to the agent or to you until it is installed.", flush=True)
+    return False
 
 
 def run(command: list[str], cwd: Path, env: dict | None = None) -> None:
@@ -242,8 +260,7 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
         return target
     build(target)
     remember_app_dir(target)
-    if not has_ddddocr():
-        print('Local CAPTCHA OCR is optional. Enable it with: pip install "waymark-browser[ocr]"', flush=True)
+    ensure_ddddocr()
     print("Done. Start the browser with: waymark start", flush=True)
     return target
 
@@ -515,7 +532,7 @@ def doctor(app_dir: str | None, url: str | None) -> int:
         ("npm", tool("npm") or "missing", bool(tool("npm"))),
         ("App directory", str(directory) if directory else unreadable or "not installed - run `waymark setup`", bool(directory)),
         ("App built", "yes" if directory and (directory / "dist" / "app" / "launcher.js").exists() else "no", bool(directory and (directory / "dist" / "app" / "launcher.js").exists())),
-        ("ddddocr (optional)", "installed" if has_ddddocr() else 'not installed - pip install "waymark-browser[ocr]"', True),
+        ("ddddocr", "installed" if has_ddddocr() else "missing - run `waymark setup` or pip install -U waymark-browser", has_ddddocr()),
         ("Running", f"yes at {client.url}" if client.health() else "no", True),
     ]
     if sys.platform.startswith("linux"):
