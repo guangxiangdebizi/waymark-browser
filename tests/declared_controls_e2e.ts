@@ -111,8 +111,9 @@ try {
   const closing = await runtime.getPage(id);
   await runtime.tabs('close', id);
   assert.deepEqual({ ...(await readDeclaredControls(closing)), readAt: '' }, { available: false, readAt: '', reason: 'page_closed' });
-  // The takeover card (src/app/shell/renderer.js, in the shell's own page) with the preload bridge stubbed: it shows these
-  // counts only while the job is held by a person, and a read that fails changes the text, never the buttons.
+  // The challenge card in the side panel's "needs you" section (src/app/shell/renderer.js, in the shell's own page) with
+  // the preload bridge stubbed: it shows these counts only while the job is held by a person, and a read that fails
+  // changes the text, never the buttons.
   const job = { id: 'j1', pageId: 1, origin: 'https://shop.example', kind: 'slider', status: 'human_takeover', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ocrAttempts: 1, aiAttempts: 2, checkpointUrl: '', detail: 'Automation paused for human takeover' };
   const ui = async (lang: string, controls: unknown, status = 'human_takeover') => {
     const { id: tabId } = await runtime.tabs('new', undefined, 'about:blank') as { id: number };
@@ -120,7 +121,6 @@ try {
     // A script string: functions handed to addInitScript would carry tsx's helpers into the page.
     await shellPage.addInitScript(`(() => {
       const job = ${JSON.stringify({ ...job, status })}, controls = ${JSON.stringify(controls)}, calls = [];
-      localStorage.setItem('ab.view', JSON.stringify('challenges'));
       const none = () => () => undefined;
       window.controlCalls = calls;
       window.agentShell = {
@@ -136,9 +136,9 @@ try {
     })()`);
     await shellPage.goto(new URL(`../src/app/shell/index.html?lang=${lang}`, import.meta.url).href);
     await shellPage.waitForTimeout(600);
-    const card = await shellPage.locator('#challenges .card').innerText();
+    const card = await shellPage.locator('#p-needs .challenge').innerText();
     const calls = await shellPage.evaluate(() => (window as unknown as { controlCalls: string[] }).controlCalls);
-    const buttons = await shellPage.locator('#challenges .card button').allInnerTexts();
+    const buttons = (await shellPage.locator('#p-needs .challenge button').allInnerTexts()).map(text => text.trim());
     await runtime.tabs('close', tabId);
     return { card, calls, buttons };
   };

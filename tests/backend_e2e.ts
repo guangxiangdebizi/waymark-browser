@@ -67,11 +67,12 @@ async function connect(name: string) {
   assert.ok(transport.sessionId);
   clients.push(client);
   transports.push(transport);
-  return async (name: string, args: Record<string, unknown> = {}) => {
+  // The transport travels with the caller: sessions connected together finish connecting in any order.
+  return Object.assign(async (name: string, args: Record<string, unknown> = {}) => {
     const result = await client.callTool({ name, arguments: args });
     const text = (result.content as { text: string }[])[0].text;
     return { isError: !!result.isError, ...JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n[END_UNTRUSTED_PAGE_CONTENT'))) };
-  };
+  }, { transport });
 }
 const post = async (path: string, body: unknown) => {
   const response = await fetch(api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -295,9 +296,10 @@ try {
   assert.equal((await a('challenge', { action: 'status', id: String(blocked.challenge.id) })).status, 'resolved_unverified');
   console.log('PASS: passive interstitial detection and wait for local human clearance');
 
-  await transports[0].terminateSession();
+  await a.transport.terminateSession();
   const reconnect = await connect('claude-code');
-  await reconnect('tabs', { action: 'new', groupId: alice.groupId });
+  const rejoined = await reconnect('tabs', { action: 'new', groupId: alice.groupId });
+  assert.ok(!rejoined.isError, JSON.stringify(rejoined));
   assert.equal((await reconnect('whoami')).taskId, alice.taskId);
   await post(`/api/tasks/${alice.taskId}/stop`, { closeTabs: false });
   assert.equal((await reconnect('tabs', { action: 'new' })).code, 'TASK_STOPPED');

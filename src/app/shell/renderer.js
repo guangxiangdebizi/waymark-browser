@@ -28,11 +28,16 @@
 
   const state = {
     tabs: [], info: null, status: null, online: false, tasks: new Map(), helps: [], working: new Map(), settings: { showWorking: true, lockInputWhileWorking: true },
-    events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, insets: '', live: false, editing: false
+    events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, insets: '', live: false, editing: false,
+    controls: new Map()
   };
   const active = () => state.tabs.find(tab => tab.active);
   const live = task => task && (task.status === 'working' || task.status === 'waiting_human');
   const pendingHelps = () => state.helps.filter(help => help.status === 'pending' || help.status === 'claimed');
+  // CAPTCHA and bot-wall jobs from /api/status: what local OCR and the agent could not clear comes to the person here.
+  const OPEN_CHALLENGE = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
+  const openChallenges = () => (state.status?.challenges || []).filter(job => OPEN_CHALLENGE.includes(job.status));
+  const needsCount = () => pendingHelps().length + openChallenges().length;
 
   /* ---------------- toast / overlay / menus ---------------- */
   function toast(text) {
@@ -127,6 +132,7 @@
     const task = tab?.taskId ? state.tasks.get(tab.taskId) : undefined;
     const client = tab ? strip.clientOf(tab) : null;
     const helps = pendingHelps();
+    const needs = needsCount();
     pill.className = 'ai-pill';
     pill.style.removeProperty('--g');
     pill.querySelector('.cl-av')?.remove();
@@ -147,7 +153,7 @@
     let label;
     if (!state.online || !status) { pill.classList.add('alert'); label = t("MCP 未连接"); }
     else if (status.degraded) { pill.classList.add('alert'); label = t("浏览器内核降级中"); }
-    else if (helps.length) { pill.classList.add('alert'); label = (Number(helps.length) === 1 ? t("1 件事需要你处理") : t("{0} 件事需要你处理", [helps.length])); }
+    else if (needs) { pill.classList.add('alert'); label = (Number(needs) === 1 ? t("1 件事需要你处理") : t("{0} 件事需要你处理", [needs])); }
     else if (status.paused) { pill.classList.add('paused'); label = t("AI 已暂停"); }
     else if (status.busy > 0) { pill.classList.add('busy'); label = running ? (Number(running) === 1 ? t("1 个任务进行中") : t("{0} 个任务进行中", [running])) : t("AI 正在操作"); }
     else { pill.classList.add('ok'); label = running ? (Number(running) === 1 ? t("1 个任务进行中") : t("{0} 个任务进行中", [running])) : status.lastActionAt && Date.now() - Date.parse(status.lastActionAt) < 60000 ? t("AI 刚刚操作过") : t("AI 就绪"); }
@@ -155,7 +161,7 @@
     pill.title = label + '\n' + t("点击打开 AI 面板");
   }
   function renderCounts() {
-    const count = pendingHelps().length;
+    const count = needsCount();
     for (const id of ['#console-count', '#more-count']) { $(id).hidden = !count; $(id).textContent = String(count); }
   }
 
@@ -258,6 +264,12 @@
   document.addEventListener('click', event => {
     const help = event.target.closest('[data-help-cmd]');
     if (help) { helpCommand(help.dataset.help, help.dataset.helpCmd); return; }
+    const challenge = event.target.closest('[data-challenge-cmd]');
+    if (challenge) { challengeCommand(challenge.dataset.challenge, challenge.dataset.challengeCmd); return; }
+    const focusJob = event.target.closest('[data-challenge-focus]');
+    if (focusJob) { shell.focusOrigin(focusJob.dataset.challengeFocus).then(found => { if (!found) toast(t("没有找到对应的标签页")); }); return; }
+    const reread = event.target.closest('[data-controls]');
+    if (reread) { void loadControls(reread.dataset.controls); renderNeeds(); return; }
     const take = event.target.closest('[data-takeover]');
     if (take) { takeover(take.dataset.takeover === 'on'); return; }
     const locate = event.target.closest('[data-locate]');
@@ -318,12 +330,81 @@
     if (open) { renderPanel(); loadTimeline(true); }
   }
   shell.onPanel(applyPanel);
+  /* ---------------- challenges (CAPTCHA, bot walls) ---------------- */
+  function stepState(job) {
+    const order = ['ocr', 'ai', 'human'];
+    const now = { detected: 'ocr', ocr_running: 'ocr', ai_recovery_required: 'ai', human_required: 'human', human_takeover: 'human' }[job.status];
+    const index = order.indexOf(now);
+    return order.map(step => order.indexOf(step) < index ? 'done' : step === now ? 'now' : '');
+  }
+  // For the person who took over: the controls the page declares, as the browser reports them (GET
+  // /api/challenges/:id/controls). Counts of roles only, for the document and its frames; not a kind of challenge, and
+  // nothing to locate. A read that fails only changes this text, never the takeover buttons.
+  function controlsHtml(job) {
+    const got = state.controls.get(job.id);
+    let body;
+    if (!got || got.loading) body = `<div>${th("正在读取控件…")}</div>`;
+    else if (!got.available) body = `<div>${th("暂时无法读取控件信息")}</div>`;
+    else {
+      const roles = counts => Object.entries(counts.controls).map(([role, count]) => `${role} ${count}`).join(' · ') || t("无声明控件");
+      const line = (text, counts, unreadable) => {
+        const rest = [counts.canvas ? `canvas ${counts.canvas}` : '', counts.images ? `img ${counts.images}` : '',
+          counts.focusableWithoutRole ? t("可聚焦但无角色 {0}", [counts.focusableWithoutRole]) : '', unreadable ? t("无法读取 {0}", [unreadable]) : ''].filter(Boolean).join(' · ');
+        return `<div>${text}${rest ? th("；无控件语义：{0}", [rest]) : ''}</div>`;
+      };
+      const sub = got.subdocuments;
+      body = line(th("主文档：{0}", [roles(got.main)]), got.main, 0)
+        + (sub.found || sub.read ? line(th("子文档（已读取 {0}/{1}）：{2}", [sub.read, Math.max(sub.found, sub.read), roles(sub)]), sub, sub.unreadable) : '')
+        + `<div>${th("只列出浏览器提供的控件类别，不判断验证类型。")}</div>`;
+    }
+    return `<div class="controls"><b>${th("页面声明的控件")}</b> <button class="link" data-controls="${esc(job.id)}">${th("重新读取")}</button>${body}</div>`;
+  }
+  async function loadControls(id) {
+    const pending = { loading: true };
+    state.controls.set(id, pending);
+    let got;
+    try { got = await shell.apiGet('/api/challenges/' + encodeURIComponent(id) + '/controls'); }
+    catch { got = { available: false }; }
+    // The takeover ended, or a newer read started, meanwhile: this result is not shown.
+    if (state.controls.get(id) !== pending) return;
+    state.controls.set(id, got);
+    if (state.panelOpen) renderNeeds();
+  }
+  function challengeCard(job) {
+    const steps = stepState(job);
+    const actions = [
+      `<button class="btn sm" data-challenge-focus="${esc(job.origin)}">${icon('target')}${th("定位标签页")}</button>`,
+      ['detected', 'ai_recovery_required', 'human_required'].includes(job.status) ? `<button class="btn sm primary" data-challenge-cmd="human_start" data-challenge="${esc(job.id)}">${th("我来处理")}</button>` : '',
+      job.status === 'human_takeover' ? `<button class="btn sm primary" data-challenge-cmd="human_complete" data-challenge="${esc(job.id)}">${th("我已完成验证")}</button>` : '',
+      `<button class="btn sm ghost" data-challenge-cmd="cancel" data-challenge="${esc(job.id)}">${th("取消")}</button>`
+    ].join('');
+    return `<div class="need challenge" data-job="${esc(job.id)}">
+      <div class="top"><span class="ico">${icon('shield')}</span><b title="${esc(job.origin)}">${esc(C.host(job.origin) || job.origin)}</b><span class="pill ${esc(L.CHALLENGE_TONE[job.status] || '')}">${esc(L.CHALLENGE_LABEL[job.status] || job.status)}</span></div>
+      <div class="steps"><span class="${steps[0]}">${th("本地 OCR")}</span><span class="${steps[1]}">${th("AI 处理")}</span><span class="${steps[2]}">${th("人工")}</span></div>
+      <p>${esc(L.challengeDetail(job.detail))}</p>
+      <div class="meta">${esc(L.KIND_LABEL[job.kind] || job.kind)} · ${th('识别尝试：OCR {0} · AI {1}', [job.ocrAttempts, job.aiAttempts])} · ${esc(when(job.updatedAt))}</div>
+      ${job.status === 'human_takeover' ? controlsHtml(job) : ''}
+      <div class="acts">${actions}</div></div>`;
+  }
+  async function challengeCommand(id, command) {
+    const job = openChallenges().find(item => item.id === id);
+    if (command === 'human_start' && job) await shell.focusOrigin(job.origin);
+    const messages = { human_start: t("AI 已暂停这个页面，请在页面里完成验证"), human_complete: t("已交还 AI 继续任务"), cancel: t("已取消") };
+    await post(`/api/challenges/${encodeURIComponent(id)}/${command}`, {}, messages[command]);
+    renderAll();
+  }
+
   function renderNeeds() {
     const box = $('#p-needs');
     const helps = pendingHelps();
-    box.hidden = !helps.length;
-    if (!helps.length) { box.innerHTML = ''; return; }
-    box.innerHTML = `<div class="p-title"><b>${th("需要你处理")} · ${helps.length}</b></div>` + helps.map(help => `<div class="need">
+    const jobs = openChallenges();
+    const held = jobs.filter(job => job.status === 'human_takeover');
+    for (const id of [...state.controls.keys()]) if (!held.some(job => job.id === id)) state.controls.delete(id);
+    for (const job of held) if (!state.controls.has(job.id)) void loadControls(job.id);
+    const total = helps.length + jobs.length;
+    box.hidden = !total;
+    if (!total) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="p-title"><b>${th("需要你处理")} · ${total}</b></div>` + jobs.map(challengeCard).join('') + helps.map(help => `<div class="need">
       <div class="top">${C.avatar(help.client, 18)}<b title="${esc(help.taskName)}">${esc(help.taskName || C.label(help.client))}</b><span class="pill waiting_human">${esc({ login: t("需要登录"), captcha: t("人机验证"), approval: t("需要你确认"), other: t("需要你帮忙") }[help.kind] || help.kind)}</span></div>
       <p>${esc(help.reason)}${help.origin ? ' · ' + esc(C.host(help.origin)) : ''} · ${esc(when(help.createdAt))}</p>
       <div class="acts"><button class="btn sm" data-locate="${esc(help.id)}">${icon('target')}${th("定位标签")}</button>
