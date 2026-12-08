@@ -1,0 +1,980 @@
+[
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/HumanKeyboard.ts",
+    "unresolvedTo": "../browser/HumanKeyboard.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/IdlePlanners.ts",
+    "unresolvedTo": "../browser/IdlePlanners.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/InputActor.ts",
+    "unresolvedTo": "../browser/InputActor.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/Pacing.ts",
+    "unresolvedTo": "../browser/Pacing.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/IdleController.ts",
+    "unresolvedTo": "../browser/IdleController.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/InputActor.ts",
+    "unresolvedTo": "../browser/InputActor.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/Pacing.ts",
+    "unresolvedTo": "../browser/Pacing.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "capabilities-no-browser"
+    }
+  },
+  {
+    "type": "cycle",
+    "from": "src/audit/AuditLog.ts",
+    "to": "src/config.ts",
+    "unresolvedTo": "../config.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/config.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/profiles.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/browser/Downloads.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      },
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/audit/AuditLog.ts",
+    "to": "src/types.ts",
+    "unresolvedTo": "../types.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/browser/Downloads.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      },
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/browser/IdleController.ts",
+    "to": "src/audit/AuditLog.ts",
+    "unresolvedTo": "../audit/AuditLog.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/config.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/profiles.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/capabilities/plugins.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/browser/IdleController.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/config.ts",
+    "unresolvedTo": "../config.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/config.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/profiles.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/capabilities/plugins.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/types.ts",
+    "unresolvedTo": "../types.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/capabilities/plugins.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/config.ts",
+    "to": "src/types.ts",
+    "unresolvedTo": "./types.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/browser/Downloads.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      },
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/config.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/insights/Insights.ts",
+    "to": "src/audit/AuditLog.ts",
+    "unresolvedTo": "../audit/AuditLog.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/config.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/profiles.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/insights/Insights.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/profiles.ts",
+    "to": "src/types.ts",
+    "unresolvedTo": "./types.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/profiles.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/server.ts",
+    "to": "src/tasks/api.ts",
+    "unresolvedTo": "./tasks/api.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/tasks/api.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/server.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/types.ts",
+    "to": "src/insights/Insights.ts",
+    "unresolvedTo": "./insights/Insights.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/insights/Insights.ts",
+        "dependencyTypes": [
+          "local",
+          "type-import"
+        ]
+      },
+      {
+        "name": "src/audit/AuditLog.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/types.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "dependency",
+    "from": "src/browser/BrowserRuntime.ts",
+    "to": "src/mcp/normalize.ts",
+    "unresolvedTo": "../mcp/normalize.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/browser/BrowserRuntime.ts",
+    "to": "src/tasks/HumanHelp.ts",
+    "unresolvedTo": "../tasks/HumanHelp.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/browser/BrowserRuntime.ts",
+    "to": "src/tasks/settings.ts",
+    "unresolvedTo": "../tasks/settings.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/browser/BrowserRuntime.ts",
+    "to": "src/tasks/tabs.ts",
+    "unresolvedTo": "../tasks/tabs.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/browser/BrowserRuntime.ts",
+    "to": "src/tasks/TaskStore.ts",
+    "unresolvedTo": "../tasks/TaskStore.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-browser"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/HumanKeyboard.ts",
+    "unresolvedTo": "../browser/HumanKeyboard.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/IdlePlanners.ts",
+    "unresolvedTo": "../browser/IdlePlanners.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/InputActor.ts",
+    "unresolvedTo": "../browser/InputActor.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/browser/Pacing.ts",
+    "unresolvedTo": "../browser/Pacing.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/local.ts",
+    "to": "src/challenge/DdddOcrWorker.ts",
+    "unresolvedTo": "../challenge/DdddOcrWorker.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/IdleController.ts",
+    "unresolvedTo": "../browser/IdleController.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/InputActor.ts",
+    "unresolvedTo": "../browser/InputActor.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/capabilities/plugins.ts",
+    "to": "src/browser/Pacing.ts",
+    "unresolvedTo": "../browser/Pacing.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-capabilities"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/config.ts",
+    "to": "src/tasks/settings.ts",
+    "unresolvedTo": "./tasks/settings.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/browser/authRecipes.ts",
+    "unresolvedTo": "./browser/authRecipes.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/browser/Downloads.ts",
+    "unresolvedTo": "./browser/Downloads.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/browser/HumanKeyboard.ts",
+    "unresolvedTo": "./browser/HumanKeyboard.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/browser/Pacing.ts",
+    "unresolvedTo": "./browser/Pacing.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/capabilities/plugins.ts",
+    "unresolvedTo": "./capabilities/plugins.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/insights/Insights.ts",
+    "unresolvedTo": "./insights/Insights.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/types.ts",
+    "to": "src/tasks/settings.ts",
+    "unresolvedTo": "./tasks/settings.js",
+    "dependencyTypes": [
+      "local",
+      "type-import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-core"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/tasks/api.ts",
+    "to": "src/server.ts",
+    "unresolvedTo": "../server.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-domain"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/tasks/skills.ts",
+    "to": "src/web/consoleApi.ts",
+    "unresolvedTo": "../web/consoleApi.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-upward-from-domain"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/app/electron-main.ts",
+    "to": "src/web/consoleApi.ts",
+    "unresolvedTo": "../web/consoleApi.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/tasks/skills.ts",
+    "to": "src/web/consoleApi.ts",
+    "unresolvedTo": "../web/consoleApi.js",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/agents.ts",
+    "to": "src/web/viz.ts",
+    "unresolvedTo": "./viz.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/consoleRoutes.ts",
+    "to": "src/web/console.ts",
+    "unresolvedTo": "./console.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/dashboard.ts",
+    "to": "src/web/theme.ts",
+    "unresolvedTo": "./theme.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/home.ts",
+    "to": "src/web/theme.ts",
+    "unresolvedTo": "./theme.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/insights.ts",
+    "to": "src/web/viz.ts",
+    "unresolvedTo": "./viz.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "src/web/viz.ts",
+    "to": "src/web/theme.ts",
+    "unresolvedTo": "./theme.js",
+    "dependencyTypes": [
+      "local",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "web-only-from-http"
+    }
+  }
+]

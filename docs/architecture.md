@@ -2,29 +2,32 @@
 
 ## 1. 模块边界
 
-```text
-AI agent
-   │ MCP：name_session / tabs / snapshot / act / challenge / audit
-   ▼
-MCP API ─────────────── 不可信内容封装与参数校验
-   ▼
-BrowserRuntime ──────── 页面、引用、导航、动作账本、检查点
-   ├───────────────┐
-   ▼               ▼
-CapabilityRegistry  ChallengeBroker
-   │               ├─ Detector / Classifier
-   │               ├─ OCR provider
-   │               ├─ AI recovery budget
-   │               └─ Human takeover / origin revalidation
-   ▼
-本地或显式远程能力提供器
-   ▼
-Chromium / CDP / Playwright
-   ▼
-AuditLog ── events.jsonl + snapshots/*.json ── 本地审计界面
-```
+| 层 | 目标目录 | 职责 | 可依赖的下层 |
+|---|---|---|---|
+| L0 core | `src/core/` | 公用类型、错误、配置加载与归一化、选项类型、i18n、纯工具函数和跨层接口 | 无；可用 Node 标准库和第三方包 |
+| L1 audit | `src/audit/` | 审计日志与调用方身份 | core |
+| L2 capabilities | `src/capabilities/` | 能力提供器、注册表和插件 | core、audit |
+| L3 browser | `src/browser/` | 浏览器引擎：会话、标签页、动作、感知和下载 | L0–L2 |
+| L4 domain | `src/tasks/`、`src/challenge/`、`src/insights/` | 任务、人工协作、挑战状态机和统计 | L0–L3 |
+| L5 adapters | `src/mcp/`、`src/http/`、`src/web/` | MCP 工具、HTTP 路由和 HTML 渲染 | L0–L4 |
+| L6 entry | `src/index.ts`、`src/app/` | 启动装配和 Electron 主进程 | L0–L5；不得直接引用 `web` |
 
-首阶段不维护 Chromium fork。现有 Chromium、CDP、MCP SDK 和本地模型已能覆盖纵向闭环；内核改造必须由无法通过该结构满足的真实用例驱动。
+### 新代码放哪
+
+- 按职责选目录。选项类型、配置归一化和跨层接口放在 `core`。能力提供器需要页面时，通过 `core` 定义的窄接口接收所需操作。
+- 业务状态与规则放在 `domain`；MCP 或 HTTP 参数转换放在对应适配器；HTML 渲染放在 `web`；进程启动和装配放在 `entry`。
+- 迁移前，根目录的 `types.ts`、`errors.ts`、`config.ts`、`i18n.ts`、`profiles.ts`、`platform.ts` 归入 `core`；`server.ts` 归入 `http`。
+
+### 两条强制规则
+
+1. **依赖规则**（`npm run lint:arch`）：禁止向上依赖和循环依赖。同层可以引用，但只有 `http` 可以引用 `web`；`capabilities` 禁止引用 `browser`。纯类型引用同样受检查。修复旧违规后，用 `npx depcruise --config .dependency-cruiser.cjs --baseline --baseline-mode shrink-only src` 缩减基线。
+2. **体量规则**（`npm run lint:size`）：`src/` 中的 TypeScript 文件和 `cli/src/` 中的 Python 文件最多 600 行；TypeScript 函数体最多 80 行。现有超标项不得增加行数。超标项缩短后降低基线值；达标或删除后移除基线条目。
+
+### 现状（`ab84a6d`）
+
+在仓库根目录运行 `node scripts/archscan.mjs`。扫描统计 64 个 TypeScript 源文件、12,029 行，各层行数为 core 620、audit 596、capabilities 418、browser 4,854、domain 2,276、adapters 1,785、entry 1,480。最大文件为 `src/browser/BrowserRuntime.ts`（2,547 行）。
+
+5 个函数体达到 150 行：`startServer`（317）、`createMcpServer`（279）、`BrowserRuntime.capture`（209）、`attachTaskApi`（205）、`computeInsights`（153）。依赖图有两组环：由 `types.ts` 和 `config.ts` 等 8 个文件组成的一组，以及 `server.ts` 和 `tasks/api.ts` 组成的一组。`capabilities → browser` 有 7 条引用，`browser → capabilities` 有 8 条。
 
 ## 2. 动作数据流
 

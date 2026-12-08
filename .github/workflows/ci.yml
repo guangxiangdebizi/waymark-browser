@@ -24,6 +24,8 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: npm run build
+      - run: npm run lint:arch
+      - run: npm run lint:size
       - run: npm test
       - name: Use the runner's preinstalled Google Chrome for the Chrome e2e tests
         shell: pwsh

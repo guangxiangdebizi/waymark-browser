@@ -30,6 +30,8 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-app-assets.mjs",
     "start": "node -e \"console.warn('npm start is a compatibility alias; use npm run server for Chromium or npm run app for the desktop window.')\" && npm run server",
     "server": "node dist/index.js",
+    "lint:arch": "depcruise --config .dependency-cruiser.cjs --ignore-known .dependency-cruiser-known-violations.json src",
+    "lint:size": "node scripts/check-size.mjs",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
     "test:backend": "tsx tests/backend_e2e.ts",
@@ -71,6 +73,7 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^25.5.0",
+    "dependency-cruiser": "18.9.0",
     "electron": "^45.3.0",
     "electron-builder": "^26.18.0",
     "tsx": "^4.21.0",
