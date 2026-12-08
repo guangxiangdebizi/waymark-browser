@@ -27,6 +27,10 @@ import { recover, RECOVERY_BUDGET_MS, SELF_HEAL_MS } from './Recovery.js';
 import { closedMessage, parsePageRef, publicReason, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
 import { hasShellTargets, onShellTabEnd, shellIdForTarget, type ShellTabEvent } from './TabEvents.js';
 import type { WaitSpec } from '../mcp/normalize.js';
+import { DEFAULT_UPLOAD_BYTES, Uploads, validateFiles } from './media/Uploads.js';
+import { compareSnapshotLines, type SnapshotLines } from './perception/snapshotDiff.js';
+import { savePagePdf, type PdfOptions } from './media/Pdf.js';
+import { recordVisit } from './history.js';
 
 /** What the local automation layer did for one agent step, so the dashboard can count it. */
 export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: number; pastes: number; pacedMs: number }
@@ -72,6 +76,7 @@ export interface RuntimeDriver {
   windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
   /** Page.captureScreenshot through the tab's own DevTools client (base64), for tabs captured while the window is out of sight. */
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
+  printPdf?(targetId: string, options: PdfOptions): Promise<Buffer>;
   /**
    * Named profiles in the desktop app (docs/profiles.md): the profile of a tab, a profile's cookies, and fetch() over
    * its session. Pages of every profile reach the runtime through the one DevTools context; storage does not, so
@@ -96,6 +101,8 @@ const NOTICE_LIMIT = 10;
 export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
 
 export class BrowserRuntime {
+  private readonly uploads = new Uploads();
+  private readonly lastCapture = new Map<number, SnapshotLines>();
   tasks?: TaskStore;
   humanHelp?: HumanHelp;
   readonly tabOwnership = new Map<number, TabOwnership>();
@@ -163,6 +170,23 @@ export class BrowserRuntime {
     if (changed) this.onTakeover?.();
   }
   assertTaskTabWrite(id: number): void { this.writeGuard(id); this.assertNotPaused(); }
+
+  async setGroupMembership(page: PageRef | undefined, taskId: string, groupId?: string) {
+    if (page === undefined) throw usage('A tab id is required to change its group.');
+    await this.launch();
+    this.assertNotPaused();
+    const { id } = await this.resolvePage(page, 'write');
+    const tab = this.tabOwnership.get(id);
+    if (tab?.taskId !== taskId || tab.groupId && tab.groupId !== this.tasks?.get(taskId)?.groupId) {
+      throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', 'Only tabs belonging to your task can be moved.');
+    }
+    this.assertTaskTabWrite(id);
+    this.assertAllowed(id);
+    if (groupId === undefined) delete tab.groupId;
+    else tab.groupId = groupId;
+    this.onTaskTabChange?.(id, 'updated');
+    return id;
+  }
 
   async watchTask(taskId: string, page?: number): Promise<number | undefined> {
     const latest = page ?? this.tasks?.page(taskId);
@@ -1515,6 +1539,69 @@ export class BrowserRuntime {
     } finally { this.release(pageId, shownLines); }
   }
 
+  async grepSource(pageRef: PageRef | undefined, over: 'ax' | 'content') {
+    if (over === 'ax') return await this.snapshot(pageRef);
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const challenge = await this.recheckHook(target.id);
+      return { ...this.echo(target), ...await this.pageState(page), text: (await this.visibleText(page)).text, challenge };
+    } finally { this.release(target.id); }
+  }
+
+  async upload(pageRef: PageRef | undefined, ref: string | undefined, files: string[]) {
+    const target = await this.enter(pageRef, 'write');
+    const page = this.page(target.id);
+    const limit = this.config.uploads?.maxBytes;
+    const selected = await validateFiles(files, Number.isSafeInteger(limit) && limit! > 0 ? limit! : DEFAULT_UPLOAD_BYTES);
+    const guard = () => { this.assertTaskTabWrite(target.id); this.assertAllowed(target.id); };
+    await this.claim(target.id, true);
+    try {
+      await this.recheckHook(target.id);
+      guard();
+      const locator = ref ? await this.liveLocator(target.id, ref) : undefined;
+      await this.uploads.select(page, this.uploadOwner(), selected.map(file => file.path), locator, this.timeout(), guard);
+      const detail = { files: selected.map(({ name, bytes }) => ({ name, bytes })) };
+      const after = await this.pageState(page);
+      this.audit.record({ action: 'upload', status: 'success', pageId: target.id, after, detail });
+      return { ok: true, ...this.echo(target), ...after, ...detail };
+    } finally { this.release(target.id); }
+  }
+
+  private uploadOwner() { return this.keyOf(currentActor()) ?? 'unidentified'; }
+
+  async diff(pageRef: PageRef | undefined) {
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const challenge = await this.recheckHook(target.id);
+      const previous = this.lastCapture.get(target.id);
+      const { saved } = await this.capture(target.id, page);
+      const delta = previous ? compareSnapshotLines(previous, this.lastCapture.get(target.id)!) : undefined;
+      const place = { url: saved.url, title: saved.title };
+      const detail = delta ? { added: delta.added.length, removed: delta.removed.length, changed: delta.changed.length } : { baseline: false };
+      this.audit.record({ action: 'diff', pageId: target.id, status: 'success', after: place, detail });
+      return { ...this.echo(target), ...place, snapshotId: saved.id, baseline: !!delta, challenge,
+        ...(delta ?? { snapshot: saved.text, note: 'No previous snapshot for this tab.' }) };
+    } finally { this.release(target.id); }
+  }
+
+  async pdf(pageRef: PageRef | undefined, options: PdfOptions) {
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const print = this.driver?.printPdf;
+      const targetId = print ? await this.targetIdOf(page) : undefined;
+      const file = await savePagePdf(page, this.downloads.directory, options, print && targetId ? () => print(targetId, options) : undefined);
+      const after = await this.pageState(page);
+      this.audit.record({ action: 'pdf', pageId: target.id, status: 'success', after, detail: { bytes: file.bytes } });
+      return { ...this.echo(target), ...after, ...file };
+    } finally { this.release(target.id); }
+  }
+
   /**
    * Collect visible interactive elements. Refs are stamped on the element and kept while it exists, so a ref from an
    * earlier snapshot stays valid and a later capture can report exactly which elements appeared or disappeared.
@@ -1667,9 +1754,9 @@ export class BrowserRuntime {
       }
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
-      return { items, headings };
+      return { items, headings, document: window.__waymarkDocumentId ||= Math.random().toString(36).slice(2) };
     })()`;
-    type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[] };
+    type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[]; document: string };
     const data = await page.evaluate(script(this.frameSeq.get(pageId) ?? 0)) as Captured;
     // Frames too when the document itself has nothing to act on, or a challenge is open on the page: a verification
     // widget is often drawn in a frame. Frames of other origins are evaluated in their own context.
@@ -1726,7 +1813,9 @@ export class BrowserRuntime {
     // Only snapshots that a live ref still points at are needed as a trace basis; drop the rest (no growth over time).
     const live = new Set([...this.refs.values()].flatMap(map => [...map.values()].map(info => info.snapshotId)));
     for (const key of this.snapshotHashes.keys()) if (!live.has(key)) this.snapshotHashes.delete(key);
-    return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
+    const text = lines.join('\n');
+    this.lastCapture.set(pageId, { text, document: data.document });
+    return { saved: { ...persisted, text, refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
   }
 
   /** Wait until the DOM stops changing (quietMs without mutations) and finite CSS animations/transitions end, bounded by maxMs. */
@@ -1746,18 +1835,21 @@ export class BrowserRuntime {
   }
 
   /** After an action: what appeared, disappeared or changed state, so the agent rarely needs a separate snapshot. */
-  private async changes(pageId: number, page: Page, previous: Map<string, RefInfo> | undefined, beforeUrl: string): Promise<unknown> {
+  private async changes(pageId: number, page: Page, previous: Map<string, RefInfo> | undefined, baseline: SnapshotLines | undefined, beforeUrl: string) {
     const navigated = page.url() !== beforeUrl;
     const { saved, refs } = await this.capture(pageId, page, navigated ? undefined : previous);
     const full = () => { for (const info of refs.values()) info.snapshotId = saved.id; return saved.text; };
-    if (!previous || navigated) { this.fresh.delete(pageId); return { navigated, snapshot: full() }; }
+    const actual = this.lastCapture.get(pageId)!;
+    if (!baseline || !previous || navigated || baseline.document !== actual.document) {
+      this.fresh.delete(pageId);
+      return { navigated: navigated || !!baseline && baseline.document !== actual.document, snapshot: full() };
+    }
     const appeared = [...refs.values()].filter(r => !previous.has(r.ref));
     this.fresh.set(pageId, appeared.slice(0, 20).map(r => r.ref));
-    const added = appeared.map(r => r.line);
-    const removed = [...previous.keys()].filter(ref => !refs.has(ref));
-    const changed = [...refs.values()].filter(r => previous.has(r.ref) && previous.get(r.ref)!.line !== r.line).map(r => r.line);
-    if (added.length > 80) return { snapshotId: saved.id, note: `${added.length} elements appeared; full snapshot follows`, snapshot: full() };
-    return { snapshotId: saved.id, added, removed, changed };
+    const delta = compareSnapshotLines(baseline, actual);
+    if (delta.added.length > 80) return { snapshotId: saved.id, note: `${delta.added.length} lines appeared; full snapshot follows`, snapshot: full() };
+    return { snapshotId: saved.id, added: delta.added, changed: delta.changed,
+      removed: delta.removed.flatMap(line => /^\[ref=(e\d+)\]/.exec(line)?.[1] ?? []), removedLines: delta.removed };
   }
 
   /** Text of the page's frames (at most 10, 2 s each), each read in its own context, so frames of other origins too. */
@@ -1769,12 +1861,19 @@ export class BrowserRuntime {
     })));
   }
 
+  private async visibleText(page: Page) {
+    let text = await page.evaluate('document.body?.innerText ?? ""') as string;
+    const frames = !text.trim() ? await this.frameTexts(page) : undefined;
+    if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
+    return { text, frames };
+  }
+
   /**
    * Page text (or rendered HTML). `offset` starts that many characters in, so a long page can be read in parts:
    * `nextOffset` is where the next part starts. `grep` keeps only matching lines, as "LINE: text" (line numbers count
    * from 1 in the full text), and offset/limit then apply to those lines.
    */
-  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
+  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; totalLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const match = options.grep ? grepMatcher(options.grep) : undefined;
     const target = await this.enter(pageRef, 'read');
@@ -1784,13 +1883,11 @@ export class BrowserRuntime {
     let shownLines: number | undefined;
     try {
       const challenge = await this.recheckHook(pageId);
-      const expression = format === 'html' ? 'document.documentElement?.outerHTML ?? ""' : 'document.body?.innerText ?? ""';
-      let text = await page.evaluate(expression) as string;
+      const { text, frames } = format === 'html'
+        ? { text: await page.evaluate('document.documentElement?.outerHTML ?? ""') as string, frames: undefined }
+        : await this.visibleText(page);
       const title = await page.title();
       this.titles.set(pageId, title);
-      // A document without text (a verification page that moved into a frame, a frameset): read its frames instead.
-      const frames = format !== 'html' && !text.trim() ? await this.frameTexts(page) : undefined;
-      if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
       let source = text;
       let matches: number | undefined;
       if (match) {
@@ -1801,14 +1898,14 @@ export class BrowserRuntime {
       const end = offset + (limit ?? this.config.browser.readLimit);
       const clipped = source.slice(offset, end);
       const truncated = end < source.length;
-      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
+      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
       shownLines = Math.ceil(clipped.length / 120);
       // Markdown is not implemented: say that the text is plain text instead of passing it off as markdown.
       const echo = this.echo(target);
       const markdown = format === 'markdown' ? { format: 'text' as const } : {};
       const note = [echo.note, format === 'markdown' ? 'markdown is not implemented yet; this is the plain visible text.' : undefined, frames ? readNote(frames) : undefined].filter(Boolean).join(' ');
       const frameList = frames?.length ? { frames: frames.map(({ text: inner, ...frame }) => ({ ...frame, textLength: inner.length })) } : {};
-      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
+      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: clipped, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1834,6 +1931,7 @@ export class BrowserRuntime {
       this.assertAllowed(input.page);
       const before = await this.pageState(page);
       const previous = this.refs.get(input.page);
+      const baseline = this.lastCapture.get(input.page);
       const basis = this.basisFor(input);
       const target = this.safeTarget(input);
       const capabilities = this.actionCapabilities(input);
@@ -1847,10 +1945,19 @@ export class BrowserRuntime {
       const known = new Set(this.pages.keys());
       const started = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, status: 'started', detail: { pacedMs } });
       const start = Date.now();
+      let fileChooser: { fileChooserOpen: true; multiple: boolean } | undefined;
+      const withPicker = async (invoke: () => Promise<unknown>) => {
+        const settleMs = this.config.browser.settleMs;
+        const { chooser } = await this.uploads.intercept(page, this.uploadOwner(), async () => {
+          await invoke();
+          await page.waitForTimeout(settleMs);
+        }, Math.max(0, 150 - settleMs));
+        if (chooser) fileChooser = { fileChooserOpen: true, multiple: chooser.isMultiple() };
+      };
       try {
         if (input.kind === 'click' || input.kind === 'hover') {
           const point = await this.pointOf(input.page, required(input.ref, 'ref'));
-          if (input.kind === 'click') await this.pointerInvoke({ page, x: point.x, y: point.y });
+          if (input.kind === 'click') await withPicker(() => this.pointerInvoke({ page, x: point.x, y: point.y }));
           else await this.pointerMove({ page, x: point.x, y: point.y }, 'hover');
         } else if (input.kind === 'fill') {
           if (!input.fields?.length) throw new Error('fields is required for fill: [{ ref, value }]');
@@ -1881,7 +1988,7 @@ export class BrowserRuntime {
         } else if (input.kind === 'press') {
           const key = required(input.key, 'key');
           if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or ControlOrMeta+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
-          await page.keyboard.press(key);
+          await withPicker(() => page.keyboard.press(key));
         } else if (input.kind === 'scroll') {
           const amount = (input.amount ?? 3) * 160;
           const delta = input.direction === 'up' || input.direction === 'left' ? -amount : amount;
@@ -1889,7 +1996,7 @@ export class BrowserRuntime {
         } else if (input.kind === 'drag') {
           await this.drag(input.page, page, input);
         }
-        await page.waitForTimeout(this.config.browser.settleMs);
+        if (input.kind !== 'click' && input.kind !== 'press') await page.waitForTimeout(this.config.browser.settleMs);
         const readyState = await page.evaluate('document.readyState').catch(() => null);
         if (readyState === 'loading') await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
         await this.settle(page);
@@ -1899,8 +2006,8 @@ export class BrowserRuntime {
         if (input.kind === 'paste') { const meter = meters.getStore(); if (meter) meter.pastes++; }
         const event = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, after, durationMs: Date.now() - start, status: 'success', detail: { pacedMs, input: this.meter(), ...(opened.length ? { opened: opened.map(tab => tab.id) } : {}) } });
         await this.capturePage(page, event);
-        const changes = input.kind === 'copy' ? undefined : await this.changes(input.page, page, previous, before.url).catch(() => undefined) as { added?: string[]; changed?: string[]; snapshot?: string } | undefined;
-        shownLines = changes ? changes.snapshot ? changes.snapshot.split('\n').length : (changes.added?.length ?? 0) + (changes.changed?.length ?? 0) : 0;
+        const changes = input.kind === 'copy' ? undefined : await this.changes(input.page, page, previous, baseline, before.url).catch(() => undefined);
+        shownLines = changes?.snapshot ? changes.snapshot.split('\n').length : (changes?.added?.length ?? 0) + (changes?.changed?.length ?? 0);
         // A page reached by submitting something cannot always be returned to; idle behaviour stays on it.
         if (after.url !== before.url) {
           if (commit || input.kind === 'press' || info?.role === 'submit') this.pinnedPages.set(input.page, 'shows the result of a submission');
@@ -1911,7 +2018,7 @@ export class BrowserRuntime {
           opened,
           note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}; changes describe page ${input.page}. To continue in the new tab, use page ${opened[0].id}.`
         } : {};
-        return { ok: true, ...this.echo(resolved), traceId: event.id, before, after, changes, ...report, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
+        return { ok: true, ...this.echo(resolved), traceId: event.id, before, after, changes, ...report, ...fileChooser, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
       } catch (raw) {
         const error = this.unlessDisconnected(raw, epoch, input.page);
         const failed = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: { pacedMs, input: this.meter() } });
@@ -2279,6 +2386,14 @@ export class BrowserRuntime {
       if (this.driver?.reconnect) setImmediate(gone); else gone();
     });
     page.on('crash', () => { if (this.pages.get(id) === page) this.pageCrashed(id); });
+    page.on('framenavigated', frame => {
+      if (frame !== page.mainFrame() || this.pages.get(id) !== page) return;
+      this.uploads.forget(page);
+      const url = frame.url();
+      if (this.pageFilter(page) && url !== `http://${this.config.server.host}:${this.config.server.port}/home`) {
+        void recordVisit(this.audit, page, id, this.pageProfiles.get(id), url).catch(() => undefined);
+      }
+    });
     // The DevTools target id survives a reconnect, and maps the tab to the desktop shell's own tab (close reasons).
     if (this.driver?.reconnect || hasShellTargets()) void this.targetIdOf(page).then(target => {
       if (!target || this.pages.get(id) !== page) return;
@@ -2302,6 +2417,8 @@ export class BrowserRuntime {
     const order = [...this.pages.keys()];
     const index = order.indexOf(id);
     this.pages.delete(id);
+    if (page) this.uploads.forget(page);
+    this.lastCapture.delete(id);
     this.refs.delete(id);
     this.refFrames.delete(id);
     this.frameSeq.delete(id);

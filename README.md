@@ -233,7 +233,15 @@ Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.
 | `navigate` | url / back / forward / reload; returns any detected challenge; `profile` opens the address as that profile |
 | `profiles` | The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
 | `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
-| `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`). A document without text is read through its frames; on a verification page, `challenge` with the next step |
+| `read` | Visible text or rendered HTML. Page through long results with `offset` and `limit`; the response includes `totalLength` and, when truncated, `nextOffset`. With no main-document text, reads its frames |
+| `grep` | Find matching snapshot lines with refs (`over: "ax"`) or visible text (`over: "content"`). Supports regex, case, context and a match limit; returns the total before the limit |
+| `upload` | Select files from the server filesystem using an input/button ref or complete a pending picker. An empty list clears it; the default total limit is 25 MiB (`uploads.maxBytes`) |
+| `diff` | Compare this tab with its last capture; returns added, removed and changed lines with refs, or a full snapshot if there is no baseline |
+| `tab_groups` | List groups; rename, recolor, collapse or expand your task group; move your tabs into or out of it |
+| `save_skill`, `list_skills`, `mark_skill_run` | Save a task's reusable steps as `skills/<name>/SKILL.md`, look up saved skills and record their use |
+| `pdf` | Print a tab to a PDF in the server downloads directory; returns the path and byte size |
+| `windows` | List desktop browser windows; open a one-tab window and close windows created by your task. Returns `UNSUPPORTED` in Chromium server mode |
+| `history` | Search recorded HTTP(S) visits by title, URL or time range, newest first |
 | `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref, and drag (ref to ref, by `dx`/`dy`, or between viewport points; refs inside frames too); pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |

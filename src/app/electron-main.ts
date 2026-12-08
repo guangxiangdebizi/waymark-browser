@@ -16,6 +16,8 @@ import { DEFAULT_PROFILE, needsProxyLogin, pacUrl, profileDir, profileSettings, 
 import type { WorkEvent } from '../browser/BrowserRuntime.js';
 import type { ShellBridge } from './boot.js';
 import type { HumanHelp } from '../web/consoleApi.js';
+import { PageWindows } from './pageWindows.js';
+import type { PdfOptions } from '../browser/media/Pdf.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -66,6 +68,10 @@ let shell: BrowserWindow;
 let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
+const pageWindows = new PageWindows(() => shell, id => tabs.get(id)?.view, id => {
+  if (activeId === id) selectMainTab();
+  else publish();
+}, id => closeByUser(id));
 const inputLocks = new Map<number, Map<string, number>>();
 const workById = new Map<string, WorkEvent>();
 const openHelps = new Map<string, HumanHelp & { tabId?: number }>();
@@ -101,7 +107,7 @@ function layout(): void {
     // A minimized or transiently collapsed window must not shrink pages to zero; automation keeps the last real size.
     if (width >= 200 && height >= TOP + 100) contentSize = { width, height };
   }
-  for (const [id, { view }] of tabs) view.setBounds(pageBounds(id));
+  for (const [id, { view }] of tabs) if (!pageWindows.has(id)) view.setBounds(pageBounds(id));
   inputShield?.setBounds(pageBounds(activeId));
 }
 
@@ -170,7 +176,7 @@ function summary(id: number, state: TabState) {
   };
 }
 
-function listTabs() { return [...tabs.entries()].map(([id, state]) => summary(id, state)); }
+function listTabs() { return [...tabs.entries()].filter(([id]) => !pageWindows.has(id)).map(([id, state]) => summary(id, state)); }
 
 function replaceTabOrder(entries: [number, TabState][]): void {
   tabs.clear();
@@ -192,26 +198,35 @@ function publish(): void {
 function activate(id: number): void {
   const state = tabs.get(id);
   if (!state) return;
+  if (pageWindows.focus(id)) return;
   activeId = id;
   layout();
-  for (const [otherId, other] of tabs) other.view.setVisible(otherId === id && !overlayOpen);
+  for (const [otherId, other] of tabs) if (!pageWindows.has(otherId)) other.view.setVisible(otherId === id && !overlayOpen);
   if (!overlayOpen) state.view.webContents.focus();
   refreshInputShield();
   publish();
 }
 
+function selectMainTab(preferred?: number) {
+  if (shell.isDestroyed()) return;
+  const id = preferred !== undefined && tabs.has(preferred) && !pageWindows.has(preferred)
+    ? preferred : [...tabs.keys()].filter(id => !pageWindows.has(id)).at(-1);
+  if (id) activate(id);
+  else { activeId = 0; pageInsets = noInsets; refreshInputShield(); publish(); }
+}
+
 function close(id: number): void {
   const state = tabs.get(id);
   if (!state) return;
-  const order = [...tabs.keys()];
+  const order = [...tabs.keys()].filter(id => !pageWindows.has(id));
   const index = order.indexOf(id);
   tabs.delete(id);
   inputLocks.delete(id);
   for (const [key, work] of workById) if (work.tabId === id) workById.delete(key);
-  shell.contentView.removeChildView(state.view);
+  if (!pageWindows.detach(id, state.view) && !shell.isDestroyed()) shell.contentView.removeChildView(state.view);
   state.view.webContents.close();
   const next = activeId === id ? order[index + 1] ?? order[index - 1] ?? 0 : activeId;
-  if (next && tabs.has(next)) activate(next); else { activeId = 0; pageInsets = noInsets; refreshInputShield(); publish(); }
+  selectMainTab(next);
   publishWorkList();
 }
 
@@ -253,15 +268,22 @@ function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', b
   contents.on('did-navigate', () => { state.favicon = undefined; publish(); });
   contents.on('did-navigate-in-page', publish);
   contents.on('zoom-changed', (_event, direction) => zoom(id, direction === 'in' ? 1 : -1));
-  contents.on('before-input-event', (event, input) => { if (shortcut(input)) event.preventDefault(); });
+  contents.on('before-input-event', (event, input) => {
+    if (!pageWindows.has(id)) { if (shortcut(input)) event.preventDefault(); return; }
+    if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'w') {
+      event.preventDefault();
+      closeByUser(id);
+    }
+  });
   contents.on('context-menu', (_event, params) => pageMenu(id, contents, params));
   contents.on('render-process-gone', (_event, details) => { if (details.reason !== 'clean-exit') reportShellTabEnd(id, 'crash'); });
   // A tab that ends without close() was closed by its own page (window.close) or torn down by Electron.
   contents.on('destroyed', () => {
     if (!tabs.delete(id)) return;
+    pageWindows.detach(id, view);
     reportShellTabEnd(id, 'page');
-    if (activeId === id) activeId = [...tabs.keys()].at(-1) ?? 0;
-    if (activeId) activate(activeId); else publish();
+    if (activeId === id) selectMainTab();
+    else publish();
   });
   contents.setWindowOpenHandler(({ url: target, disposition }) => {
     if (externalTarget(target)) return { action: 'deny' };
@@ -607,6 +629,7 @@ app.whenReady().then(async () => {
   shell.on('show', layout);
   shell.on('maximize', layout);
   shell.on('unmaximize', layout);
+  shell.on('closed', () => { for (const id of pageWindows.ids()) closeByUser(id); });
   shell.once('ready-to-show', () => {
     if (shell.isMinimized()) shell.restore();
     shell.show();
@@ -691,7 +714,7 @@ ipcMain.handle('page:overlay', async (_event, open: boolean) => {
   finally { clearTimeout(timer); }
   if (version !== overlayVersion) return null;
   overlayOpen = true;
-  for (const { view } of tabs.values()) view.setVisible(false);
+  for (const [id, { view }] of tabs) if (!pageWindows.has(id)) view.setVisible(false);
   refreshInputShield();
   shell.webContents.focus();
   return still;
@@ -890,7 +913,13 @@ function anonymousSession(profile: string): Promise<Session> {
   return pending;
 }
 const netFetch = netFetchFor(DEFAULT_PROFILE);
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, publishApiEvent, publishTakeover: publishWorkList, settingsChanged, notify, ownerOf: (id: number) => tabs.get(id)?.owner };
+async function printPdf(targetId: string, options: PdfOptions) {
+  const contents = webContents.fromDevToolsTargetId(targetId);
+  if (!contents || !tabs.has(contents.id)) throw new Error('This target is not a browser tab.');
+  return await contents.printToPDF({ pageSize: options.pageSize ?? 'A4', landscape: options.landscape, printBackground: options.printBackground ?? true });
+}
+
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, printPdf, windowList: () => pageWindows.list(), windowAttach: (id: number, page: number) => pageWindows.attach(id, page), profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, publishApiEvent, publishTakeover: publishWorkList, settingsChanged, notify, ownerOf: (id: number) => tabs.get(id)?.owner };
 
 let runtimeHandle: { shutdown(): Promise<void>; runtime: import('../browser/BrowserRuntime.js').BrowserRuntime } | undefined;
 async function startRuntime(): Promise<void> {

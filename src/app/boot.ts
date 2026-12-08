@@ -8,12 +8,14 @@ import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { createCapabilities } from '../capabilities/local.js';
 import { startServer } from '../server.js';
 import { agentLabel } from '../audit/Actor.js';
-import { taskColor } from '../tasks/TaskStore.js';
+import { groupStyle } from '../tasks/groups.js';
 import type { HelpRequest } from '../tasks/HumanHelp.js';
 import type { TaskClient } from '../tasks/TaskStore.js';
 import { applyRetention } from '../audit/retention.js';
 import { runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
 import { shellTabs } from './shellTabs.js';
+import type { WindowPort } from '../browser/WindowPort.js';
+import type { PdfOptions } from '../browser/media/Pdf.js';
 
 /** What the runtime needs from the desktop shell (electron-main.ts's agentShell), however it reaches it. */
 export interface ShellBridge {
@@ -29,7 +31,7 @@ export interface ShellBridge {
   focusWindow?(): void;
   publishHelp?(request: HelpRequest & { tabId?: number }): void;
   publishWork?(event: WorkEvent, lock: boolean): void;
-  publishGroup?(tabId: number, group: { pageId: number; taskId?: string; groupId?: string; groupName?: string; color?: string; ownerLabel?: string; client?: TaskClient; error: 'NAVIGATION_FAILED' | null }): void;
+  publishGroup?(tabId: number, group: { pageId: number; taskId?: string; groupId?: string; groupName?: string; color?: string; groupCollapsed?: boolean; ownerLabel?: string; client?: TaskClient; error: 'NAVIGATION_FAILED' | null }): void;
   notification?(title: string, body: string, tabId?: number, helpId?: string): boolean;
   publishApiEvent?(event: { type: string; data: unknown }): void;
   publishTakeover?(): void;
@@ -40,6 +42,8 @@ export interface ShellBridge {
   windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
   /** Page.captureScreenshot through the tab's own DevTools client; base64 data (electron-main.ts capture). */
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
+  printPdf?(targetId: string, options: PdfOptions): Promise<Buffer>;
+  windows?: WindowPort;
   /** The native tab showing a DevTools target (webContents.fromDevToolsTargetId); see shellTabs.ts. */
   tabOf?(targetId: string): Promise<number | undefined>;
   /** The profile of the tab showing a DevTools target (electron-main.ts profileOfTarget). */
@@ -59,7 +63,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   const audit = new AuditLog(config.audit.directory);
   applyRetention(audit, config);
   const profiles = bridge.profileOf && bridge.profileCookies ? { profileOf: bridge.profileOf, cookies: bridge.profileCookies, ...(bridge.fetchFor ? { fetch: bridge.fetchFor } : {}) } : undefined;
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}), ...(profiles ? { profiles } : {}) });
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}), printPdf: bridge.printPdf, ...(profiles ? { profiles } : {}) });
   // Native tab id by DevTools target id, for every tab of the window, not only those the factory made (shellTabs.ts).
   const native = shellTabs(page => runtime.targetIdOf(page), bridge);
   const webContentsOf = native.of;
@@ -68,8 +72,8 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     const tab = runtime.tabOwnership.get(pageId);
     const task = tab?.taskId ? runtime.tasks?.get(tab.taskId) : undefined;
     bridge.publishGroup?.(id, { pageId, error: tab?.error ?? null, ...(task ? {
-      taskId: task.id, groupId: tab?.groupId, groupName: `${task.client.label}/${task.name}`,
-      color: taskColor(task.client.kind), ownerLabel: task.client.label, client: task.client
+      taskId: task.id, groupId: tab?.groupId, ...(tab?.groupId ? groupStyle(task) : {}),
+      ownerLabel: task.client.label, client: task.client
     } : {}) });
   };
   runtime.onTaskTabChange = (pageId, action) => {
@@ -129,6 +133,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   return await runAs(SYSTEM_ACTOR, async () => {
   await runtime.launch();
   const server = await startServer(config, runtime, challenges, {
+    windows: bridge.windows,
     openWindow: async (kind, query) => await bridge.openWindow(kind, query ?? ''),
     focusWindow: bridge.focusWindow,
     humanHelp: request => bridge.publishHelp?.({ ...request, tabId: request.page === undefined ? undefined : nativePages.get(request.page) }),

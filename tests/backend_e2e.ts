@@ -134,9 +134,12 @@ try {
   assert.equal((await get('/api/skills'))[0].description, 'Local sample');
   assert.match((await get('/api/skills/sample')).markdown, /# Sample/);
   assert.equal((await fetch(api + '/api/skills/missing')).status, 404);
-  assert.equal((await fetch(api + '/api/tasks/' + alice.taskId + '/skill', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
-  })).status, 404);
+  const savedSkill = await fetch(api + '/api/tasks/' + alice.taskId + '/skill', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ steps: ['Inspect the local fixture'] })
+  });
+  assert.equal(savedSkill.status, 201);
+  assert.equal((await savedSkill.json()).fromTask, alice.taskId);
+  assert.ok((await get('/api/skills')).some((skill: any) => skill.name === 'task-' + alice.taskId));
   const recording = join(config.audit.directory, 'recordings', 'expired.bin');
   mkdirSync(join(config.audit.directory, 'recordings'), { recursive: true });
   writeFileSync(recording, 'expired');

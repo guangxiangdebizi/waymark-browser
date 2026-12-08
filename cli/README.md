@@ -133,3 +133,25 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 `waymark-browser` 是开源 AI 浏览器 Waymark 的命令行工具：一条命令安装并启动浏览器、在终端里打开网页/点击/填写/选择/截图/读取、查看每个 agent（Claude Code、Codex、WorkBuddy……）在哪些会话和标签页里做了什么（`waymark agents / sessions / session`）、查看统计与改进建议（`waymark stats`），并为只支持 stdio 的 MCP 客户端提供桥接。所有命令都支持 `--json`，方便 agent 调用。安装 `waymark-browser[ocr]` 可启用本地 ddddocr 识别文字验证码。需要 Node.js 22 及以上。
 
 License: MIT
+## 0.9 browser tools
+
+```text
+waymark grep "Search" --over ax --context 1
+waymark grep "^chapter" --over content --regex --limit 20
+waymark upload --page 2 --ref e4 C:\fixtures\sample.txt
+waymark upload --page 2 --ref e4
+waymark diff --page 2
+waymark tab-groups update --name "Inventory" --color "#335588" --collapsed
+waymark tab-groups remove --page 2
+waymark tab-groups move --page 2
+waymark save-skill inventory "Check the inventory page" --step "Open the inventory view"
+waymark list-skills inventory
+waymark mark-skill-run inventory
+waymark read --page 2 --limit 1000 --offset 1000 --json
+waymark pdf --page 2 --page-size A4
+waymark windows create --site https://example.com
+waymark windows close --window-id 2
+waymark history example --since 2026-12-01T00:00:00Z
+```
+
+The upload and PDF paths refer to the Waymark server's filesystem. For a long read, use the returned `nextOffset` rather than calculating it from display text.

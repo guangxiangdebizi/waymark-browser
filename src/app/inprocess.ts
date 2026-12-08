@@ -53,6 +53,8 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     ...(shell.netFetch ? { fetch: shell.netFetch as typeof fetch } : {}),
     ...(shell.windowState ? { windowState: () => call('windowState') } : {}),
     ...(shell.capture ? { capture: (targetId: string, params: Record<string, unknown>) => call('capture', targetId, params) } : {}),
+    ...(shell.printPdf ? { printPdf: (targetId, options) => call('printPdf', targetId, options) } : {}),
+    ...(shell.windowList && shell.windowAttach ? { windows: { list: () => shell.windowList(), attach: (id, page) => shell.windowAttach(id, page) } } : {}),
     profileOf: targetId => call('profileOfTarget', targetId),
     profileCookies: (profile, op, arg) => call('profileCookies', profile, op, arg),
     ...(shell.netFetchFor ? { fetchFor: (profile: string) => shell.netFetchFor(profile) as typeof fetch } : {})

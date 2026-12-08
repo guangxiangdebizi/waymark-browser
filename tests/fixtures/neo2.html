@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Neo tool fixture</title>
+<h1>Neo fixture</h1>
+<p>before marker</p>
+<p>Needle alpha</p>
+<p>needle beta</p>
+<p>after marker</p>
+<button id="obsolete">Obsolete button</button>
+<button id="change" onclick="this.textContent='Changed control'; document.querySelector('#obsolete').remove(); document.body.append(Object.assign(document.createElement('button'), {textContent:'Added control'}));">Change controls</button>
+<label>Visible attachment <input type="file" id="visible"></label>
+<button onclick="document.querySelector('#hidden').click()">Choose attachment</button>
+<input type="file" id="hidden" hidden multiple>
+<p id="picked">selection: none</p>
+<pre id="long"></pre>
+<script>
+  for (const input of document.querySelectorAll('input[type=file]')) {
+    input.addEventListener('change', () => {
+      document.querySelector('#picked').textContent = 'selection: ' + (Array.from(input.files).map(file => file.name + ':' + file.size).join(', ') || 'none');
+    });
+  }
+  document.querySelector('#long').textContent = 'page content 0123456789\n'.repeat(40);
+</script>
+</html>

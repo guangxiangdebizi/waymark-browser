@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WaymarkError } from '../errors.js';
+import type { GroupStyle } from './groups.js';
 
 export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'stopped' | 'failed';
 export type LookKind = 'login' | 'captcha' | 'approval' | 'other' | 'error';
@@ -14,6 +15,7 @@ export interface Task {
   client: TaskClient;
   mcpSession?: string;
   groupId: string;
+  group?: GroupStyle;
   profile: string;
   status: TaskStatus;
   startedAt: string;
@@ -132,6 +134,11 @@ export class TaskStore extends EventEmitter {
     this.named.add(id);
     task.name = name;
     this.touch(id);
+  }
+
+  styleGroup(task: Task, style: GroupStyle): void {
+    task.group = { ...task.group, ...style };
+    this.touch(task.id);
   }
 
   touch(id: string, step?: string): void {

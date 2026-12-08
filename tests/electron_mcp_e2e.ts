@@ -29,7 +29,7 @@ try {
   assert.equal(audited.challenge, null, 'local cockpit pages must not be detected as CAPTCHA challenges');
   await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/home` } });
   const redirect = await fetch(`${BASE}/audit`, { redirect: 'manual' });
-  assert.equal(redirect.headers.get('location'), '/home#history');
+  assert.equal(redirect.headers.get('location'), '/home#/history');
   const refused = await fetch(`${BASE}/api/control`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.test' }, body: JSON.stringify({ paused: true }) });
   assert.equal(refused.status, 403, 'cross-origin cockpit write must be refused');
   const plain = await fetch(`${BASE}/api/control`, { method: 'POST', body: 'paused=true' });
