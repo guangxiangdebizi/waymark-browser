@@ -62,10 +62,12 @@
   /* ---------------- formatting ---------------- */
   const STATUS = {
     working: { label: () => t("进行中"), icon: 'spin' }, waiting_human: { label: () => t("等你处理"), icon: 'hand' },
-    done: { label: () => t("完成"), icon: 'check' }, stopped: { label: () => t("已停止"), icon: 'stop' }, failed: { label: () => t("失败"), icon: 'x' }
+    done: { label: () => t("完成"), icon: 'check' }, idle: { label: () => t("闲置结束"), icon: 'check' }, stopped: { label: () => t("已停止"), icon: 'stop' }, failed: { label: () => t("失败"), icon: 'x' }
   };
   const statusPill = status => `<span class="pill ${esc(status)}">${ic(STATUS[status]?.icon || 'check')}${esc(STATUS[status]?.label() || status)}</span>`;
   const isLive = task => task && (task.status === 'working' || task.status === 'waiting_human');
+  // A task that ran its course: done, or ended after going quiet (idle). Either can be saved as a skill.
+  const finished = task => task.status === 'done' || task.status === 'idle';
   function duration(seconds) {
     seconds = Math.max(0, Math.round(seconds));
     if (seconds < 60) return t("不到 1 分钟");
@@ -272,7 +274,7 @@
         <div class="meta"><span class="who">${esc(C.label(task.client))}</span><span class="sep"></span><span>${esc(showDate ? dateTime(task.startedAt) : clock(task.startedAt))}</span>
         ${isLive(task) ? `<span class="sep"></span><span data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span>` : task.endedAt ? `<span class="sep"></span><span>${esc(t("用时 {0}", [took(task)]))}</span>` : ''}
         ${sites.length ? `<span class="sep"></span><span class="ellipsis">${esc(sites.slice(0, 2).join(', '))}</span>` : ''}</div>${reason}</div>
-      <div class="side">${task.status === 'done' ? `<button class="btn soft sm" data-act="make-skill" data-task="${esc(task.id)}">${ic('bookmark')}${th("存成技能")}</button>` : ''}${statusPill(task.status)}</div></div>`;
+      <div class="side">${finished(task) ? `<button class="btn soft sm" data-act="make-skill" data-task="${esc(task.id)}">${ic('bookmark')}${th("存成技能")}</button>` : ''}${statusPill(task.status)}</div></div>`;
   }
   const HELP_ICON = { login: 'key', captcha: 'shield', approval: 'check', other: 'hand' };
   const HELP_KIND = { login: () => t("需要登录"), captcha: () => t("人机验证"), approval: () => t("需要你确认"), other: () => t("需要你帮忙") };
@@ -474,7 +476,7 @@
           ${sites.length ? `<div class="chips">${sites.map(site => `<span class="chip">${C.siteAvatar(site, 18)}${esc(site)}</span>`).join('')}</div>` : ''}
           <div class="detail-acts">
             ${isLive(task) ? `<button class="btn" data-act="watch" data-task="${esc(task.id)}">${ic('eye')}${th("查看")}</button><button class="btn ghost danger" data-act="stop" data-task="${esc(task.id)}">${ic('stop')}${th("停止任务")}</button>`
-              : task.status === 'done' ? `<button class="btn soft" data-act="make-skill" data-task="${esc(task.id)}">${ic('bookmark')}${th("存成技能")}</button>` : ''}
+              : finished(task) ? `<button class="btn soft" data-act="make-skill" data-task="${esc(task.id)}">${ic('bookmark')}${th("存成技能")}</button>` : ''}
             <button class="btn ghost" data-act="copy" data-text="${esc(task.id)}" data-msg="${th("已复制任务 ID")}">${ic('copy')}${th("复制任务 ID")}</button>
           </div>
         </div>

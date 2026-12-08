@@ -629,6 +629,8 @@
     ["操作", "Operate", "操作", "조작", "Operar", "Agir", "Bedienen", "Operar"],
     ["打开", "Open", "開く", "열기", "Abrir", "Ouvrir", "Öffnen", "Abrir"],
     ["{0} 失败", "{0} failed", "{0} に失敗", "{0} 실패", "{0} falló", "Échec de {0}", "{0} fehlgeschlagen", "{0} falhou"],
+    // Task status: ended after going quiet (tasks.idleEndMinutes)
+    ["闲置结束", "Ended when idle", "アイドルで終了", "유휴 상태로 종료", "Finalizada por inactividad", "Terminée (inactivité)", "Wegen Inaktivität beendet", "Encerrada por inatividade"],
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = rows;
   else root.WaymarkTranslations = rows;
