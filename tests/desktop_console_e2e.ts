@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -8,10 +8,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import electron from 'electron';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 
 const data = mkdtempSync(join(tmpdir(), 'waymark-console-'));
 const output = process.argv[2] ? resolve(process.argv[2]) : undefined;
+const release = process.argv.includes('--release');
 const fixture = createServer((req, res) => {
   if (req.url === '/favicon.svg') {
     res.setHeader('Content-Type', 'image/svg+xml');
@@ -41,17 +42,10 @@ writeFileSync(config, JSON.stringify({
   server: { host: '127.0.0.1', port }, audit: { directory: join(data, 'audit') },
   browser: { userDataDir: userData, ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
 }));
-const child = spawn(electron as unknown as string, [resolve('dist/app/electron-main.js')], {
-  env: { ...process.env, WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' },
-  stdio: ['ignore', 'pipe', 'pipe']
-});
-const closed = new Promise<void>(done => { child.once('exit', () => done()); child.once('error', () => done()); });
 let log = '';
-child.stdout?.on('data', chunk => { log += chunk; });
-child.stderr?.on('data', chunk => { log += chunk; });
 const clients: Client[] = [];
 const transports: StreamableHTTPClientTransport[] = [];
-let cdp: Browser | undefined;
+let app: ElectronApplication | undefined;
 async function client(name: string) {
   const instance = new Client({ name, version: '0.9-test' });
   const transport = new StreamableHTTPClientTransport(new URL(base + '/mcp'));
@@ -75,37 +69,63 @@ async function shot(page: Page, filename: string) {
     assert.equal(image.subarray(1, 4).toString(), 'PNG');
     assert.ok(image.length > 1000, 'screenshot must contain a rendered page');
     writeFileSync(join(output, filename), image);
+    console.log(`SCREENSHOT ${filename}: ${image.readUInt32BE(16)}x${image.readUInt32BE(20)} PNG`);
   } finally { await session.detach(); }
+}
+
+async function titleCheck(shell: Page, selector: string, count: number, errors: string[]) {
+  const items = await shell.locator(selector).evaluateAll(tabs => tabs.map(tab => {
+    const title = tab.querySelector('.title') as HTMLElement;
+    return { title: title.textContent, width: Math.round(title.getBoundingClientRect().width), visible: title.checkVisibility() };
+  }));
+  const visible = items.filter(item => item.visible && item.width >= 24 && item.title?.trim());
+  console.log(`TAB TITLES ${selector}: ${visible.length}/${count}, min=${Math.min(...items.map(item => item.width))} CSS px`);
+  if (items.length !== count || visible.length !== count) errors.push(`Tab titles: expected ${count}, got ${visible.length}/${items.length}`);
 }
 
 const timeout = { timeout: 15_000 };
 try {
+  app = await _electron.launch({ executablePath: electron as unknown as string, args: [resolve('dist/app/electron-main.js')],
+    env: { ...process.env, WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' } });
+  const child = app.process();
+  child.stdout?.on('data', chunk => { log += chunk; });
+  child.stderr?.on('data', chunk => { log += chunk; });
   const deadline = Date.now() + 60_000;
   while (!await fetch(base + '/health').then(r => r.ok, () => false)) {
     if (child.exitCode !== null || Date.now() > deadline) throw new Error('Electron did not start');
     await sleep(200);
   }
-  const [cdpPort] = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split(/\r?\n/);
-  cdp = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
-  const context = cdp.contexts()[0];
+  const context = app.context();
   const shell = context.pages().find(page => page.url().includes('agent-shell=1'));
-  assert.ok(shell);
+  assert.ok(shell, 'Shell CDP target is missing');
   await shell.waitForFunction(() => (window as any).WaymarkShell?.state.online, undefined, timeout);
+  console.log(`ISOLATED ELECTRON READY: port ${port}, pid ${child.pid}`);
   const errors: string[] = [];
+  const window = await app.browserWindow(shell);
   shell.on('pageerror', error => errors.push(error.message));
   const [a, b] = await Promise.all([client('codex'), client('claude-code')]);
   assert.equal(new Set(transports.map(transport => transport.sessionId)).size, 2);
   const [aId, bId] = await Promise.all([a('whoami'), b('whoami')]);
   assert.notEqual(aId.taskId, bId.taskId);
   await Promise.all([a('name_session', { name: 'Inventory workbook' }), b('name_session', { name: 'Document review' })]);
-  let lastA: any;
+  let lastA: any, lastB: any;
   for (let n = 1; n <= 20; n++) {
-    const [first, second] = await Promise.all([
-      a('tabs', { action: 'open', url: origin + '/a/' + n }),
-      b('tabs', { action: 'open', url: origin + '/b/' + n })
-    ]);
+    const openA = a('tabs', { action: 'open', url: origin + '/a/' + n });
+    if (release && n === 5) {
+      await openA;
+      const normal = await window.evaluate(win => win.getBounds());
+      await window.evaluate(win => win.setContentSize(1280, win.getContentSize()[1]));
+      await shell.waitForFunction(() => document.querySelectorAll('#tabs .tab').length === 10 && innerWidth === 1280, undefined, timeout);
+      const bounds = await window.evaluate(win => win.getBounds());
+      console.log(`NATIVE WINDOW ${bounds.width} DIP including frame, shell 1280 CSS px`);
+      await titleCheck(shell, '#tabs .tab', 10, errors);
+      await shot(shell, '02-10tabs-1280.png');
+      await window.evaluate((win, value) => win.setBounds(value), normal);
+    }
+    const [first, second] = await Promise.all([openA, b('tabs', { action: 'open', url: origin + '/b/' + n })]);
     assert.ok(first.id && second.id && !first.isError && !second.isError && first.ok !== false && second.ok !== false, JSON.stringify({ first, second }));
     lastA = first;
+    lastB = second;
   }
   const partition = await a('tabs', { action: 'list' });
   assert.equal(partition.mine.length, 20);
@@ -118,6 +138,19 @@ try {
   assert.ok(grouped.every(tab => tab.client?.kind && Number.isInteger(tab.pageId) && tab.error === null));
   assert.equal(grouped.filter((tab, index) => tab.groupId !== grouped[index - 1]?.groupId).length, 2, 'two contiguous groups');
   await shell.locator('#strip.overflow').waitFor(timeout);
+  if (release) {
+    await titleCheck(shell, '#tabs .tab.agent', 40, errors);
+    const nativeB = grouped.find(tab => tab.pageId === lastB.id);
+    assert.ok(nativeB);
+    assert.ok(!(await b('screenshot', { page: lastB.id })).isError);
+    assert.ok(!(await b('navigate', { page: lastB.id, url: origin + '/b/20' })).isError);
+    await shell.evaluate((id: number) => (window as any).agentShell.activate(id), nativeB.id);
+    const work = shell.locator('#workbar:not([hidden]) .txt');
+    await work.waitFor(timeout);
+    const text = await work.innerText();
+    console.log(`WORK CAPSULE: ${text}`);
+    if (!/\u6b63\u5728\u64cd\u4f5c.*\u6253\u5f00.*Fixture B-20/u.test(text)) errors.push(`Untranslated work capsule: ${text}`);
+  }
   await shot(shell, '01-40-agent-tabs.png');
 
   const native = tabs.find(tab => tab.pageId === lastA.id);
@@ -140,12 +173,12 @@ try {
   assert.equal((await fetch(base + '/api/human-help').then(r => r.json()))[0].tabId, native.id);
   const trace = await a('screenshot', { page: lastA.id });
   assert.ok(trace.file && trace.bytes > 1000);
-  await shot(shell, '02-human-help-bar.png');
+  await shot(shell, release ? '03-human-help-bar.png' : '02-human-help-bar.png');
   await shell.keyboard.press('Control+Shift+a');
   await shell.locator('#tab-pop:not([hidden])').waitFor(timeout);
   assert.equal(await shell.locator('#tab-pop [data-pop-tab]').count(), tabs.length);
   await shell.waitForFunction(() => (document.querySelector('#snapshot') as HTMLElement).style.backgroundImage.includes('data:image'), undefined, timeout);
-  await shot(shell, '03-all-tabs-overlay.png');
+  if (!release) await shot(shell, '03-all-tabs-overlay.png');
   await shell.keyboard.press('Escape');
   await shell.locator('#tab-pop').waitFor({ state: 'hidden', ...timeout });
 
@@ -154,19 +187,32 @@ try {
   assert.ok(consolePage);
   consolePage.on('pageerror', error => errors.push(error.message));
   await consolePage.locator('.home-head').waitFor(timeout);
-  await consolePage.getByText(reason, { exact: true }).first().waitFor(timeout);
+  await consolePage.getByText(reason).first().waitFor(timeout);
+  if (release) {
+    assert.equal(await consolePage.locator('html').getAttribute('lang'), 'zh-CN');
+    const current = await consolePage.locator(`.now[data-task="${bId.taskId}"] .cur .ellipsis`).innerText();
+    console.log(`HOME CURRENT STEP: ${current}`);
+    if (!/\u6253\u5f00.*Fixture B-20/u.test(current)) errors.push(`Untranslated home current step: ${current}`);
+  }
   await shot(consolePage, '04-console-home.png');
   await shell.evaluate(() => (window as any).agentShell.openConsole('history'));
   await consolePage.locator('.row[data-task]').first().waitFor(timeout);
-  await shot(consolePage, '05-console-history.png');
-  await shell.evaluate((id: string) => (window as any).agentShell.openConsole('history/' + id), aId.taskId);
+  if (!release) await shot(consolePage, '05-console-history.png');
+  await shell.evaluate((id: string) => (window as any).agentShell.openConsole('history/' + id), release ? bId.taskId : aId.taskId);
   await consolePage.locator('.step .what').first().waitFor(timeout);
   await consolePage.locator('.step img').first().waitFor(timeout);
+  if (release) {
+    const steps = await consolePage.locator('.step .what').allTextContents();
+    console.log(`DETAIL STEPS: ${steps.slice(0, 6).join(' | ')}`);
+    if (!steps.some(text => /^\u65b0\u5efa\u6807\u7b7e\u9875\s*\u00b7\s*Fixture B-20$/u.test(text)) || steps.some(text => /^Opened a tab\b/.test(text))) {
+      errors.push('Task detail did not localize the tab-opening steps');
+    }
+  }
   await shot(consolePage, '06-console-task-detail.png');
   await shell.evaluate(() => (window as any).agentShell.openConsole('settings'));
   await consolePage.locator('#set-storage').waitFor(timeout);
   assert.equal(await context.pages().filter(page => page.url().startsWith(base + '/home')).length, 1);
-  await shot(consolePage, '07-console-settings.png');
+  if (!release) await shot(consolePage, '07-console-settings.png');
 
   await shell.evaluate((id: number) => (window as any).agentShell.activate(id), native.id);
   await shell.locator('#takeover [data-help-cmd="claim"]').click();
@@ -186,12 +232,11 @@ try {
   throw error;
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
-  await cdp?.close().catch(() => undefined);
-  if (child.pid && child.exitCode === null) {
-    if (process.platform === 'win32') spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    else child.kill();
+  const child = app?.process();
+  if (child?.pid && child.exitCode === null && process.platform === 'win32') {
+    spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   }
-  await closed;
+  await app?.close().catch(() => undefined);
   fixture.closeAllConnections();
   await new Promise<void>(done => fixture.close(() => done()));
   rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
