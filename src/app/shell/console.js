@@ -714,6 +714,8 @@
         toast(t("已存成技能 {0}", [skill?.name || '']));
         location.hash = '#/skills';
       } catch (error) {
+        // A task saves under one name (task-<id>): a second click finds it already there.
+        if (error.status === 409) { toast(t("这个任务已经存成技能了")); location.hash = '#/skills'; return; }
         if (error.status !== 404) { failed(error); return; }
         const prompt = t("把刚才的任务“{0}”存成 Waymark 技能", [task?.name || el.dataset.task]);
         const { value } = await dialog({ title: t("存成技能"), body: `<p>${th("这个版本还不能直接在这里生成技能。把下面这句话发给做这个任务的 AI，它会帮你存好：")}</p><pre>${esc(prompt)}</pre>`, actions: [{ label: t("关闭"), value: false }, { label: t("复制这句话"), value: true, primary: true }] });

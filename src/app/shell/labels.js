@@ -178,6 +178,11 @@
     Clicked: t("点击"), 'Filled a field': t("填写输入框"), 'Typed into a field': t("输入文字"), 'Selected an option': t("选择下拉选项"),
     'Pressed a key': t("按键"), Scrolled: t("滚动"), Hovered: t("悬停"), Dragged: t("拖动"),
     'Requested human help': t("请你帮忙"), 'Waited for human help': t("等你处理"),
+    // 0.9 tools (src/tasks/stepLabels.ts)
+    'Searched the page': t("搜索页面"), 'Selected files for upload': t("选择上传文件"), 'Compared page snapshots': t("比较页面快照"),
+    'Managed tab groups': t("管理标签组"), 'Saved a skill': t("保存技能"), 'Looked up skills': t("查阅技能"),
+    'Recorded a skill run': t("记录技能使用"), 'Saved the page as PDF': t("页面存为 PDF"), 'Managed browser windows': t("管理浏览器窗口"),
+    'Searched browsing history': t("搜索浏览记录"),
     // MCP calls no browser event covers keep the tool's name
     tabs: t("管理标签页"), act: t("操作页面")
   };
