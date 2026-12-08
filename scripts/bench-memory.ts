@@ -17,6 +17,7 @@ type Sample = {
 const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=');
 const commit = arg('revision') ?? execFileSync('git', ['-c', `safe.directory=${process.cwd().replaceAll('\\', '/')}`, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
 assert.match(commit, /^[\w-]+$/);
+const verifyCleanup = process.env.WAYMARK_BENCH_VERIFY_CLEANUP === '1' || process.argv.includes('--verify-cleanup');
 const executable: string = (await import('electron')).default as unknown as string;
 const listen = async (server: Server) => {
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
@@ -130,11 +131,16 @@ try {
   await second.disconnect();
   await sample('40-disconnected');
   await sleep(60000);
-  await sample('40-disconnected+60s');
+  const disconnected60 = await sample('40-disconnected+60s');
   await waitUntil(async () => (await taskStatus(first)) === 'done' && (await taskStatus(second)) === 'done', 80000);
   await waitUntil(async () => (await json('/api/status')).tabs === idle.tables.pages);
   await sleep(2000);
   await sample('40-finished');
+  // Before reconnect grace, the 60 s disconnect sample was already taken after cleanup.
+  if (disconnected60.tables.pages > idle.tables.pages) {
+    await sleep(58000);
+    await sample('40-finished+60s');
+  }
   const next = await task(3);
   await open(next, 10);
   await operate(next);
@@ -154,7 +160,7 @@ try {
     const after = await sample(`leak-${i}-finished`);
     assert.equal(after.webContents, idle.webContents);
     for (const key of ['pages', 'ownership', 'refPages', 'refs', 'work', 'cdp', 'sessions']) assert.equal(after.tables[key], idle.tables[key], key);
-    if (process.argv.includes('--verify-cleanup')) {
+    if (verifyCleanup) {
       for (const key of ['tasks', 'groups', 'bindings', 'recentPages', 'notices', 'hashes']) assert.equal(after.tables[key], idle.tables[key], key);
     }
   }
