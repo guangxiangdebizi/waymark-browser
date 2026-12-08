@@ -28,9 +28,11 @@ async def main():
               const tb = [...document.querySelectorAll('.toolbar > *')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect().right);
               return { overflow: strip.classList.contains('overflow'), tabW: document.querySelector('.tab').getBoundingClientRect().width,
                 activeIn: act.left >= v.left - 1 && act.right <= v.right + 1, allRight: all.right, win: innerWidth, omniW: omni.width,
-                toolbarFits: Math.max(...tb) <= innerWidth, scrollWidth: vp.scrollWidth, clientWidth: vp.clientWidth };
+                toolbarFits: Math.max(...tb) <= innerWidth, scrollWidth: vp.scrollWidth, clientWidth: vp.clientWidth,
+                titleW: document.querySelector('.tab .title').getBoundingClientRect().width };
             }''')
-            check(f'{width}px: overflow mode with 72px tabs', geo['overflow'] and abs(geo['tabW'] - 72) < 0.5, json.dumps(geo))
+            check(f'{width}px: overflow mode with 96px tabs', geo['overflow'] and abs(geo['tabW'] - 96) < 0.5, json.dumps(geo))
+            check(f'{width}px: titles stay visible at the minimum width', geo['titleW'] >= 24, f"title {geo['titleW']:.0f}px")
             check(f'{width}px: active tab (45th) scrolled into view', geo['activeIn'])
             check(f'{width}px: all-tabs button inside window', geo['allRight'] <= geo['win'])
             check(f'{width}px: toolbar fits, omnibox >= 140px', geo['toolbarFits'] and geo['omniW'] >= 140, f"omnibox {geo['omniW']:.0f}px")
@@ -76,7 +78,13 @@ async def main():
         ctx = await b.new_context(viewport={'width': 1440, 'height': 800}); page = await ctx.new_page()
         await page.goto(f'file://{HTML}?tabs=10'); await page.wait_for_timeout(800)
         ov = await page.evaluate("[document.querySelector('#strip').classList.contains('overflow'), document.querySelector('.tab').getBoundingClientRect().width]")
-        check('1440px, 10 tabs: no scrolling, tabs share the width', not ov[0] and ov[1] > 72, f'tab width {ov[1]:.0f}px')
+        check('1440px, 10 tabs: no scrolling, tabs share the width', not ov[0] and ov[1] > 96, f'tab width {ov[1]:.0f}px')
+        await ctx.close()
+        # 10 tabs in a 1280px window: titles are shown (0.9 review: they were hidden below 104px)
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 800}); page = await ctx.new_page()
+        await page.goto(f'file://{HTML}?tabs=10'); await page.wait_for_timeout(800)
+        tw = await page.evaluate("document.querySelector('.tab .title').getBoundingClientRect().width")
+        check('1280px, 10 tabs: titles visible', tw >= 24, f'title {tw:.0f}px')
         await ctx.close(); await b.close()
     failed = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(failed)}/{len(results)} passed')

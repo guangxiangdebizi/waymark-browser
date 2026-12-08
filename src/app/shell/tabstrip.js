@@ -4,8 +4,10 @@
 (function (root) {
   'use strict';
   const IDEAL = 240;      // a tab's width when there is room
-  const MIN = 72;         // never narrower: favicon + close button
-  const NARROW = 104;     // below this the title is hidden
+  // AI tasks open many tabs of one site, all with the same favicon, so even the narrowest tab keeps a few characters
+  // of its title (96 - 65 px of favicon, gap and close button = 31 px); past that the strip scrolls.
+  const MIN = 96;         // never narrower: favicon + a short title + close button
+  const NARROW = 88;      // below this the title is hidden (only when the window cannot fit one MIN tab)
   const SCROLL_BTNS = 56; // the ‹ › buttons together, shown only when tabs overflow
   const MIN_FILL = 44;    // drag area kept free at the right of the "+" button
   const UNLOCK_DELAY = 320;

@@ -612,6 +612,23 @@
     ["用过 1 次", "1 run"],
     ["共 1 步", "1 step"],
     ["1 天", "1 day"],
+    // Task steps and the current step (labels.js stepText)
+    ["连接了 AI 客户端", "Connected the AI client", "AI クライアントを接続", "AI 클라이언트 연결", "Conectó el cliente de IA", "Client IA connecté", "KI-Client verbunden", "Cliente de IA conectado"],
+    ["给任务命名", "Named the task", "タスクに名前を付けた", "작업 이름 지정", "Nombró la tarea", "Tâche nommée", "Aufgabe benannt", "Tarefa nomeada"],
+    ["动了其他任务的标签", "Used a tab of another task", "他のタスクのタブを操作", "다른 작업의 탭 사용", "Usó una pestaña de otra tarea", "Onglet d’une autre tâche utilisé", "Tab einer anderen Aufgabe verwendet", "Usou uma aba de outra tarefa"],
+    ["打开页面", "Open the page", "ページを開く", "페이지 열기", "Abrir la página", "Ouvrir la page", "Seite öffnen", "Abrir a página"],
+    ["读取页面", "Read the page", "ページを読む", "페이지 읽기", "Leer la página", "Lire la page", "Seite lesen", "Ler a página"],
+    ["查看页面", "Inspect the page", "ページを確認", "페이지 확인", "Revisar la página", "Examiner la page", "Seite prüfen", "Inspecionar a página"],
+    ["填写输入框", "Fill a field", "入力欄に記入", "입력란 작성", "Rellenar un campo", "Remplir un champ", "Feld ausfüllen", "Preencher um campo"],
+    ["输入文字", "Type text", "文字を入力", "텍스트 입력", "Escribir texto", "Saisir du texte", "Text eingeben", "Digitar texto"],
+    ["按键", "Press a key", "キーを押す", "키 누르기", "Pulsar una tecla", "Appuyer sur une touche", "Taste drücken", "Pressionar uma tecla"],
+    ["拖动", "Drag", "ドラッグ", "드래그", "Arrastrar", "Glisser", "Ziehen", "Arrastar"],
+    ["请你帮忙", "Asked for your help", "あなたに助けを求めた", "도움 요청", "Pidió tu ayuda", "Vous a demandé de l’aide", "Um deine Hilfe gebeten", "Pediu sua ajuda"],
+    ["管理标签页", "Manage tabs", "タブを管理", "탭 관리", "Gestionar pestañas", "Gérer les onglets", "Tabs verwalten", "Gerenciar abas"],
+    ["操作页面", "Operate on the page", "ページを操作", "페이지 조작", "Operar en la página", "Agir sur la page", "Seite bedienen", "Operar na página"],
+    ["操作", "Operate", "操作", "조작", "Operar", "Agir", "Bedienen", "Operar"],
+    ["打开", "Open", "開く", "열기", "Abrir", "Ouvrir", "Öffnen", "Abrir"],
+    ["{0} 失败", "{0} failed", "{0} に失敗", "{0} 실패", "{0} falló", "Échec de {0}", "{0} fehlgeschlagen", "{0} falhou"],
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = rows;
   else root.WaymarkTranslations = rows;

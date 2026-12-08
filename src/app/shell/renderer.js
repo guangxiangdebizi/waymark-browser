@@ -227,7 +227,7 @@
     if (ring) {
       const taken = Boolean(work?.takenOver);
       const locked = Boolean(work?.locked && state.settings.lockInputWhileWorking !== false && !taken);
-      const step = work?.step || task?.currentStep || '';
+      const step = L.stepText(work?.step || task?.currentStep);
       bar.innerHTML = `<div class="capsule${taken ? ' taken' : ''}">${client ? C.avatar(client, 16) : ''}<span class="beat${work?.acting ? ' on' : ''}"></span>
         <span class="txt">${taken ? th("你已接管，AI 在这个页面上暂停") : task?.status === 'waiting_human' ? `<b>${esc(C.label(client))}</b> ${th("在等你处理")}` : `<b>${esc(C.label(client))}</b> ${th("正在操作")}${step ? ' · ' + esc(step) : ''}`}</span>
         ${locked ? `<span class="lock" title="${th("AI 动作进行时会挡住你的点击和输入")}">${icon('lock')}</span>` : ''}
@@ -339,7 +339,7 @@
     const client = tab ? strip.clientOf(tab) : null;
     if (tab && client && task) {
       const work = state.working.get(tab.id);
-      const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : work?.step || task.currentStep || '';
+      const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(work?.step || task.currentStep);
       box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}">
         <div class="head">${C.avatar(client, 20)}<b title="${esc(task.name)}">${esc(task.name)}</b><span class="pill ${esc(task.status)}">${esc(STATUS_TEXT[task.status]?.() || task.status)}</span></div>
         <div class="now"><span title="${esc(step)}">${esc(step || C.label(client))}</span>${live(task) ? `<span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsedText(task.startedAt))}</span>` : ''}</div>
@@ -393,7 +393,7 @@
     if (tab?.taskId) {
       // The whole task's steps: an agent often reads in one tab and acts in another.
       rows = (state.steps.get(tab.taskId) || [])
-        .map(step => ({ id: step.id, at: step.at, icon: STEP_ICON[step.action] || (step.action?.startsWith('challenge') ? 'shield' : 'globe'), what: step.text, where: step.url ? C.host(step.url) : '', status: step.status, error: step.error, action: step.action }));
+        .map(step => ({ id: step.id, at: step.at, icon: STEP_ICON[step.action] || (step.action?.startsWith('challenge') ? 'shield' : 'globe'), what: L.stepText(step.text), where: step.url ? C.host(step.url) : '', status: step.status, error: step.error, action: step.action }));
     } else {
       const host = tab ? C.host(tab.url) : '';
       rows = L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list' && (!tab || tab.pageId != null ? event.pageId === tab?.pageId : [event.before?.url, event.after?.url, event.target?.url].some(url => url && C.host(url) === host)))

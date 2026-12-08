@@ -249,7 +249,7 @@
   }
   function nowCard(task) {
     const waiting = task.status === 'waiting_human';
-    const step = waiting && task.needsLook ? task.needsLook.reason : task.currentStep || t("正在准备…");
+    const step = waiting && task.needsLook ? task.needsLook.reason : L.stepText(task.currentStep) || t("正在准备…");
     const sites = hosts(task.sites);
     return `<article class="now${waiting ? ' wait' : ''}" data-task="${esc(task.id)}">
       ${thumb(task, { pill: true })}
@@ -500,7 +500,7 @@
   function stepHtml(step) {
     return `<div class="step ${esc(step.status)}">
       <span class="ico">${stepIcon(step.action)}</span>
-      <div><div class="what">${esc(step.text)}${step.status === 'started' ? ' …' : ''}</div>
+      <div><div class="what">${esc(L.stepText(step.text))}${step.status === 'started' ? ' …' : ''}</div>
         ${step.url ? `<div class="url">${esc(step.url)}</div>` : ''}
         ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}
         ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy"></button>` : ''}</div>
@@ -870,7 +870,7 @@
         if (card && known && known.status === task.status && Boolean(known.needsLook) === Boolean(task.needsLook)) {
           Object.assign(known, task);
           const step = card.querySelector('.cur .ellipsis');
-          const text = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : task.currentStep || '';
+          const text = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(task.currentStep);
           if (step && text) { step.textContent = text; step.title = text; }
           const img = card.querySelector('.thumb img');
           if (img && latestShot(task) && img.getAttribute('src') !== shotUrl(latestShot(task))) img.src = shotUrl(latestShot(task));

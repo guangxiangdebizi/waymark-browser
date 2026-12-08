@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.9.0 — tasks, a new console, a Chrome-style tab strip, human help, and setup without GitHub
+
+### Every AI connection is a task (#25)
+
+- **One MCP session, one task.** `initialize` always returns an `Mcp-Session-Id`; each session gets its own identity, its own tab group and its own task (name, client, sites, steps, screenshots). `name_session` no longer overwrites another session's name, `tabs list` answers `{mine, otherAgents, user, degraded}` per session, and a write to a tab owned by another task warns or is refused instead of silently succeeding. A stale session id gets HTTP 404 and the client re-initializes.
+- **Tabs belong to their task.** When a task ends, Waymark closes the tabs it opened; tabs you activated or dragged out of the group stay. On the CLI: `waymark tasks`, `waymark task <id>`, `waymark stop <id>` and `waymark help-request`.
+- **Human help is one flow.** `request_human_help` / `await_human_help` (login, captcha, approval) raise a desktop notification, a bar on the page and a card on the console home; when you press **Done** the AI continues within a second. While the AI acts, a page shows a coloured border and, if enabled, your clicks and keys are held back for the length of the action; **Take over** pauses the AI on that page.
+- **Cloudflare-style interstitials** ("Just a moment…", Turnstile) are recognized passively and reported as a pending challenge with a state, instead of an empty `read` (#31).
+
+### Console: the new tab page
+
+- Home (what your AI is doing now, what needs you, recent tasks), History (every task step by step with screenshots), Skills, Connected AI (one-click setup for Claude Code, Codex, Cursor, VS Code, Claude Desktop, WorkBuddy; existing config is backed up and never overwritten) and Settings, in one page that replaces the dashboard, the audit window and most of the side panel. Light and dark, Chinese and English. The 0.8 pages stay at `?classic=1` for this release.
+
+### Tab strip
+
+- Tabs shrink evenly like Chrome's down to 96 px, then the strip scrolls; the active tab is always scrolled into view, and an **all tabs** list (Ctrl+Shift+A) searches, groups by task and closes a group or the failed tabs at once.
+- The close button sits at a fixed place on the right of each tab, and widths do not change while the pointer is in the strip, so closing tab after tab hits the next close button at the same spot.
+- AI tabs keep their titles (even at the minimum width); the client shows as a small coloured dot, the task as a group chip and a coloured line under its tabs. Steps and the "now doing" line follow the UI language.
+
+### Reliability
+
+- **A lost browser is reported in seconds** (`BROWSER_DEGRADED` in about 15 s instead of hanging 5–8 minutes) and recovered in the background; no restart needed (#30).
+- **A failed open leaves no `chrome-error` tab behind**, and failed tabs can be closed in one go (#32).
+- **One configuration for both modes**: the desktop app and the server read the same `config/local.json` and settings, so switches turned on in one take effect in the other (#29).
+- **Idle steps** have their own time budgets and report which step was cut off (#26). `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
+- Agent identity no longer guesses "Claude Code" for unknown clients such as a Python CLI.
+
+### Setup works without GitHub
+
+- The PyPI package carries the app source (about 360 KB more), so `waymark setup` no longer downloads it from GitHub; `--ref` and `--archive` still work. npm and the Electron download fall back to mainland mirrors (npmmirror) when the default registry stalls or fails. A machine in mainland China without a proxy now installs end to end.
+
 ## v0.8.0 — profiles (several accounts side by side), proxy routing, drag
 
 ### Profiles: several accounts of one site at once (#24)
