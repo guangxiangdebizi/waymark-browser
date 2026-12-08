@@ -59,6 +59,8 @@ export class TaskStore extends EventEmitter {
   private readonly recentPage = new Map<string, number>();
   private readonly disconnected = new Map<string, number>();
   private readonly inFlight = new Map<string, number>();
+  /** Whether an idle task keeps its tabs and resumes for its session (tidyOnIdle off); set by the server. */
+  keepIdle = () => false;
 
   constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing') {
     super();
@@ -101,6 +103,8 @@ export class TaskStore extends EventEmitter {
 
   connect(session: string, client: TaskClient, mcp = false, renew = false): Task {
     const old = this.forSession(session);
+    // A task that only went quiet and kept its tabs is picked up again by the session that ran it.
+    if (old?.status === 'idle' && this.keepIdle()) return this.resume(old);
     if (old && old.status !== 'idle' && !(renew && old.status === 'done')) return old;
     let id: string;
     do { id = randomUUID().slice(0, 8); } while (this.get(id));
@@ -138,6 +142,17 @@ export class TaskStore extends EventEmitter {
     }
     this.touch(target.id);
     return target;
+  }
+
+  private resume(task: Task): Task {
+    if (this.read(`${task.id}.json`)?.named) this.named.add(task.id);
+    task.status = 'working';
+    delete task.endedAt;
+    this.tasks.set(task.id, task);
+    this.groups.set(task.groupId, task.id);
+    this.emit('resumed', task);
+    this.touch(task.id);
+    return task;
   }
 
   rename(id: string, name: string): void {
@@ -228,7 +243,7 @@ export class TaskStore extends EventEmitter {
     task.status = status;
     task.endedAt = this.iso();
     this.disconnected.delete(id);
-    this.recentPage.delete(id);
+    if (status !== 'idle' || !this.keepIdle()) this.recentPage.delete(id);
     delete task.needsLook;
     this.save(task, this.named.has(id) || !!this.read(`${id}.json`)?.named);
     this.tasks.delete(id);

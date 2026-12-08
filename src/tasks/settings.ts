@@ -1,12 +1,12 @@
 export const taskDefaults = {
-  notifyWhenStuck: true, tidyOnFinish: true, showWorking: true, lockInputWhileWorking: true, forbidCrossTask: false,
+  notifyWhenStuck: true, tidyOnFinish: true, tidyOnIdle: true, showWorking: true, lockInputWhileWorking: true, forbidCrossTask: false,
   historyDays: 30, idleEndMinutes: 15, theme: 'system' as 'system' | 'light' | 'dark'
 };
 export type TaskSettings = typeof taskDefaults;
 
 export function taskSettings(input?: Record<string, unknown>, defaults = taskDefaults, strict = false): TaskSettings {
   const next = { ...defaults };
-  for (const key of ['notifyWhenStuck', 'tidyOnFinish', 'showWorking', 'lockInputWhileWorking', 'forbidCrossTask'] as const) {
+  for (const key of ['notifyWhenStuck', 'tidyOnFinish', 'tidyOnIdle', 'showWorking', 'lockInputWhileWorking', 'forbidCrossTask'] as const) {
     if (typeof input?.[key] === 'boolean') next[key] = input[key];
     else if (strict && input?.[key] !== undefined) throw new Error(`${key} must be boolean`);
   }

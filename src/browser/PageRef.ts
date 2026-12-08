@@ -1,4 +1,4 @@
-import { usage } from '../errors.js';
+import { usage, WaymarkError } from '../errors.js';
 
 /**
  * Which tab a call is about. A number is a tab id; the words name a tab relative to the caller (one agent session):
@@ -51,6 +51,8 @@ export interface Tombstone {
   lastUrl?: string;
   lastTitle?: string;
   openedBy?: { agent: string; session?: string; window?: string };
+  /** Profile the tab was in, so a replacement opens in the same one. */
+  profile?: string;
   shellId?: number;
 }
 
@@ -89,4 +91,19 @@ export function closedMessage(tomb: Tombstone, now = Date.now()): string {
     : '';
   const shown = tomb.lastTitle ? `; it showed ${JSON.stringify(tomb.lastTitle)}${tomb.lastUrl ? ` (${tomb.lastUrl})` : ''}` : tomb.lastUrl ? `; it showed ${tomb.lastUrl}` : '';
   return `Unknown or closed page: ${tomb.page}. Tab ${tomb.page} was closed${who} ${ago(tomb.closedAt, now)} ago${shown}.`;
+}
+
+/** Closed by this caller itself (its own tabs close): never swapped for another tab behind its back. */
+export const closedByCaller = (tomb: Tombstone | undefined, key: string | undefined) => tomb?.closedBy.key !== undefined && tomb.closedBy.key === key;
+
+/** The note on a call that got a new tab because the one it named had gone. */
+export function replacedNote(tomb: Tombstone | undefined, gone: number, opened: number): string {
+  return `${tomb ? closedMessage(tomb).replace(/^Unknown or closed page: \d+\. /, '') : `Tab ${gone} is gone.`} Opened tab ${opened} for this address instead.`;
+}
+
+/** PAGE_CLOSED for a tab that went away (closing: the address of a tab closed a moment ago), else PAGE_UNKNOWN. */
+export function missingPageError(id: number, tomb: Tombstone | undefined, closing: { url: string; reason: CloseReason } | undefined, knownIds: number[]): WaymarkError {
+  if (tomb) return new WaymarkError('PAGE_CLOSED', closedMessage(tomb), { page: id, closedBy: publicReason(tomb.closedBy), closedAt: tomb.closedAt, lastUrl: tomb.lastUrl, lastTitle: tomb.lastTitle });
+  if (closing) return new WaymarkError('PAGE_CLOSED', `Unknown or closed page: ${id}. Tab ${id} has just been closed.`, { page: id, closedBy: publicReason(closing.reason), lastUrl: closing.url });
+  return new WaymarkError('PAGE_UNKNOWN', `Unknown or closed page: ${id}. No tab has had this id since Waymark started; open tabs: ${knownIds.join(', ') || 'none'}.`, { page: id, knownIds });
 }

@@ -9,6 +9,8 @@ import json
 import os
 import ipaddress
 import re
+import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -68,6 +70,26 @@ def exit_code(code: str | None) -> int:
 
 class NotRunningError(WaymarkError):
     pass
+
+
+def read_until(response, deadline: float) -> bytes:
+    """Read a whole response body, giving up (TimeoutError) once the deadline passes."""
+    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    chunks = []
+    while not response.isclosed():   # http.client closes the response once the whole body is in
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("deadline passed while reading the response")
+        if sock is not None:
+            try:
+                sock.settimeout(remaining)
+            except OSError:   # the connection is already gone; read1 reports what is left
+                sock = None
+        chunk = response.read1(65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def base_url(url: str | None = None) -> str:
@@ -146,13 +168,16 @@ class Client:
             request.add_header("Content-Type", "application/json")
         for key, value in {**self.headers, **(headers or {})}.items():
             request.add_header(key, value)
+        # self.timeout bounds the whole call. urlopen's timeout alone applies to each socket operation, so a response
+        # that kept trickling in could hold a call (and the thread making it) for hours.
+        deadline = time.monotonic() + self.timeout
         try:
             opener = DIRECT if is_loopback(self.url) else urllib.request.build_opener()
             with opener.open(request, timeout=self.timeout) as response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session and not self.stateless:
                     self.session_id = session
-                return response.status, response.headers.get("Content-Type", ""), response.read().decode("utf-8")
+                return response.status, response.headers.get("Content-Type", ""), read_until(response, deadline).decode("utf-8")
         except urllib.error.HTTPError as error:
             text = error.read().decode("utf-8", "replace")
             try:
@@ -160,7 +185,10 @@ class Client:
             except (json.JSONDecodeError, AttributeError):
                 message = text
             raise WaymarkError(f"HTTP {error.code}: {message}") from None
-        except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+        except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout) as error:
+            if isinstance(error, (TimeoutError, socket.timeout)) or isinstance(getattr(error, "reason", None), (TimeoutError, socket.timeout)):
+                raise WaymarkError(f"No complete answer from Waymark within {self.timeout:g} s ({path}).", code="TIMEOUT",
+                                   data={"timeout": self.timeout}) from None
             raise NotRunningError(f"Waymark is not reachable at {self.url} ({getattr(error, 'reason', error)}). Start it with `waymark start`.") from None
 
     def post_rpc(self, message: dict) -> list[dict]:

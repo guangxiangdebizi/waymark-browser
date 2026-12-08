@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`tidyOnIdle`: an idle task can keep its tabs.** By default a task that goes quiet for `idleEndMinutes` is still released as before. With `tidyOnIdle: false` its tabs, its group and the session's current tab stay, and the next call from the same session resumes the same task, so scripted readers that pause like people (rests longer than 15 minutes) no longer come back to `PAGE_CLOSED` on every tab.
+- **navigate to a tab that went away opens a replacement.** `navigate {"page": N, "url": ...}` on a tab this session opened that the user, a crash or the page closed opens a new tab in the same profile and says so in `note`; reads and actions on it still get `PAGE_CLOSED`, and a tab the session closed itself is never replaced.
+- **The Python client's `timeout` bounds the whole call.** It applied to each socket read, so a reply that kept trickling in could hold a call for hours. A call that runs out of time raises `WaymarkError` with `code="TIMEOUT"`; `NotRunningError` is left for a Waymark that is not there.
+
 ## v0.9.0 — tasks, a new console, a Chrome-style tab strip, human help, and setup without GitHub
 
 ### Everything on out of the box

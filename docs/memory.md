@@ -20,6 +20,8 @@ Set the following in `config/local.json`:
 
 `closeTabsOnEnd` is the existing **Tidy on finish** setting (`tidyOnFinish` in the settings API). Set it to `false` to leave tabs and their groups open. Set `idleEndMinutes` to `0` to disable idle expiry. This does not turn off explicit stop or reconnect-grace expiry.
 
+Scripts that pause on purpose (a reader resting like a person for longer than `idleEndMinutes`) can set `tidyOnIdle` to `false` in the settings API or `data/settings.json`. An idle task then keeps its tabs, its group and the session's current tab, and the next call from the same session resumes the same task instead of starting a new one. Stop and done still follow `tidyOnFinish`.
+
 The console API returns `Task.status: "idle"` as a terminal state. Retained tabs have no `groupId` after tidying, but keep `taskId` for History. Idle expiry leaves the MCP connection available for a new task.
 
 ### Measurement and limits
