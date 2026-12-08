@@ -13,10 +13,15 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 const data = mkdtempSync(join(tmpdir(), 'waymark-console-'));
 const output = process.argv[2] ? resolve(process.argv[2]) : undefined;
 const fixture = createServer((req, res) => {
+  if (req.url === '/favicon.svg') {
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#5b5bd6"/><path d="M7 7h10M7 12h10M7 17h6" stroke="white" stroke-width="2"/></svg>');
+    return;
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   const name = /^\/([ab])\/(\d+)$/.exec(req.url ?? '');
   const title = name ? `Fixture ${name[1].toUpperCase()}-${name[2]}` : 'Local fixture';
-  res.end(`<!doctype html><title>${title}</title><style>body{background:#f2f5ff;color:#14223b;font:18px system-ui;margin:70px}main{max-width:680px;background:white;padding:38px;border-radius:14px}button{padding:8px 18px}</style><main><p>WAYMARK / LOCAL ACCEPTANCE</p><h1>${title}</h1><p>Isolated fixture for the desktop console and handoff workflow.</p><button>Review item</button></main>`);
+  res.end(`<!doctype html><title>${title}</title><link rel="icon" href="/favicon.svg"><style>body{background:#f2f5ff;color:#14223b;font:18px system-ui;margin:70px}main{max-width:680px;background:white;padding:38px;border-radius:14px}button{padding:8px 18px}</style><main><p>WAYMARK / LOCAL ACCEPTANCE</p><h1>${title}</h1><p>Isolated fixture for the desktop console and handoff workflow.</p><button>Review item</button></main>`);
 });
 const portOf = (server: ReturnType<typeof createServer>) => (server.address() as { port: number }).port;
 const start = (server: ReturnType<typeof createServer>) => new Promise<void>(done => server.listen(0, '127.0.0.1', done));
@@ -136,7 +141,7 @@ try {
   const trace = await a('screenshot', { page: lastA.id });
   assert.ok(trace.file && trace.bytes > 1000);
   await shot(shell, '02-human-help-bar.png');
-  await page.keyboard.press('Control+Shift+A');
+  await shell.keyboard.press('Control+Shift+a');
   await shell.locator('#tab-pop:not([hidden])').waitFor(timeout);
   assert.equal(await shell.locator('#tab-pop [data-pop-tab]').count(), tabs.length);
   await shell.waitForFunction(() => (document.querySelector('#snapshot') as HTMLElement).style.backgroundImage.includes('data:image'), undefined, timeout);
