@@ -12,7 +12,7 @@ from datetime import datetime
 from itertools import zip_longest
 from typing import Any, Callable, Optional
 
-from . import __version__, app, bridge, identity, neo_tools
+from . import __version__, app, bridge, identity, neo_tools, trace_commands
 from .client import Client, WaymarkError, exit_code
 
 # --ascii (or WAYMARK_ASCII=1, or an output stream that cannot hold Unicode): JSON with \uXXXX escapes, text with
@@ -849,36 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("expression", nargs="?")
     p.add_argument("--file", help="read the expression from this file (- for stdin)")
     p.add_argument("--timeout", type=int, default=10000, help="milliseconds (max 30000)")
-    sub.add_parser("whoami", help="show how Waymark identifies this CLI (agent, source, session)")
-    p = sub.add_parser("name", help="name your session in the trace (optionally declare the agent)")
-    p.add_argument("label")
-    p.add_argument("--summary")
-    p = sub.add_parser("agents", help="agents that used Waymark, with their sessions")
-    p.add_argument("--days", type=int, default=30)
-    p = sub.add_parser("sessions", help="agent sessions, newest first")
-    p.add_argument("--days", type=int, default=30)
-    p.add_argument("--of", dest="of_agent", metavar="AGENT", help="only this agent")
-    p.add_argument("-q", "--query", help="search URLs, titles, errors")
-    p = sub.add_parser("session", help="one session: its tabs and every step")
-    p.add_argument("key", help="session key from `waymark sessions`")
-    p.add_argument("--idle", action="store_true", help="include idle behaviour on its tabs")
-    p = sub.add_parser("stats", help="statistics: work per agent, automation counts, token estimates, suggestions")
-    p.add_argument("--days", type=int, default=7)
-    p.add_argument("--of", dest="of_agent", metavar="AGENT", help="only this agent")
-    p = sub.add_parser("insights", help="only the improvement suggestions")
-    p.add_argument("--days", type=int, default=30)
-    p = sub.add_parser("usage", help="report model tokens your session spent (shown next to the estimates)")
-    p.add_argument("--input", type=int, default=0, help="input tokens")
-    p.add_argument("--output", type=int, default=0, help="output tokens")
-    p.add_argument("--cost", type=float, help="cost in USD")
-    p.add_argument("--model")
-    p.add_argument("--task")
-    for name, kind in (("manager", "agents"), ("dashboard", "insights")):
-        p = sub.add_parser(name, help=f"open the {'agent manager' if kind == 'agents' else 'insights dashboard'} window")
-        p.set_defaults(window_kind=kind)
-    p = sub.add_parser("prune", help="delete trace entries older than N days (dry run unless --yes)")
-    p.add_argument("--days", type=int, required=True)
-    p.add_argument("--yes", action="store_true", help="really delete")
+    trace_commands.add_parsers(sub)
     p = sub.add_parser("cookies", help="export or import cookies (carry logins over from Chrome or another browser)")
     p.add_argument("action", choices=["export", "import"])
     p.add_argument("file", nargs="?", help="export: write JSON here (default stdout); import: read a JSON cookie array from here")

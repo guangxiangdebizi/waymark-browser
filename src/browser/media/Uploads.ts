@@ -1,28 +1,34 @@
-import { open, realpath, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FileChooser, Locator, Page } from 'playwright-core';
 import { usage, WaymarkError } from '../../errors.js';
+import type { AppConfig } from '../../types.js';
+import { uploadPaths } from './uploadPaths.js';
 
 export const DEFAULT_UPLOAD_BYTES = 25 * 1024 * 1024;
 type Pending = { chooser: FileChooser; owner: string; expires: number };
 type UploadFile = { path: string; name: string; bytes: number };
 
-export async function validateFiles(files: string[], limit: number): Promise<UploadFile[]> {
+export async function validateFiles(files: string[], config: AppConfig): Promise<UploadFile[]> {
+  if (!files.length) return [];
+  const maxBytes = config.uploads?.maxBytes;
+  const limit = maxBytes !== undefined && Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_UPLOAD_BYTES;
+  const allowedPath = await uploadPaths(config);
   const checked: UploadFile[] = [];
   let bytes = 0;
   for (const [index, file] of files.entries()) {
-    const name = basename(file);
+    const path = await allowedPath(file, index);
+    const name = basename(path);
     let entry: UploadFile;
     try {
-      const path = await realpath(resolve(file));
       if (!(await stat(path)).isFile()) throw new Error('not a regular file');
       const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
         if (!stat.isFile()) throw new Error('not a regular file');
-        entry = { path: resolve(file), name, bytes: stat.size };
+        entry = { path, name, bytes: stat.size };
       } finally { await handle.close(); }
     } catch { throw usage(`Upload file ${index + 1} does not exist or is not a readable regular file.`); }
     bytes += entry.bytes;

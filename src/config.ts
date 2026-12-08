@@ -33,15 +33,20 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   const config = merged as unknown as AppConfig;
   config.mode = mode;
   config.taskSettings = taskSettings(merged, taskSettings(config.taskSettings));
+  if (record(merged.tasks)) config.taskSettings = taskSettings(merged.tasks, config.taskSettings);
   // Where each layer came from, for startup diagnostics: sources as supplied, local and settingsFile resolved.
   // config.settingsFile may still be replaced after loading (test fixtures), so errors that name it read the live value.
   const settingsFound = existsSync(resolve(config.settingsFile));
   config.configProvenance = { sources, local: resolve(localPath), localFound, settingsFile: resolve(config.settingsFile), settingsFound };
   if (settingsFound) {
     sources.push(config.settingsFile);
-    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
+    const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { tasks?: unknown; uploads?: unknown; uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
+    if (record(local.tasks)) config.taskSettings = taskSettings(local.tasks, config.taskSettings);
     config.taskSettings = taskSettings(local, config.taskSettings);
+    if (record(local.uploads) && local.uploads.allowedRoots !== undefined) {
+      config.uploads = { ...config.uploads, allowedRoots: uploadRoots(local.uploads.allowedRoots) };
+    }
     const selected = local.capabilities?.clipboard;
     // Provider ids are validated once plugins are loaded (createCapabilities); unknown ids fall back to the defaults.
     if (typeof selected === 'string') config.capabilities.clipboard = selected;
@@ -87,12 +92,20 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   config.capabilities.keyboard ??= 'action.keyboard.human';
   config.capabilities.pacing ??= 'action.pacing.human';
   config.capabilities.idle ??= 'idle.adaptive';
+  if (config.uploads?.allowedRoots !== undefined) config.uploads.allowedRoots = uploadRoots(config.uploads.allowedRoots);
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
   // A mistake in profiles or proxy stops Waymark here, naming the setting, instead of sending traffic the wrong way.
   profileSettings(config);
   if (!paths.quiet) console.log(`Waymark config (${mode}): ${sources.join(' -> ')}${['PORT', 'EXECUTABLE', 'HEADLESS', 'PYTHON'].filter(key => env(key) !== undefined).map(key => ` -> WAYMARK_${key}`).join('')}`);
   if (!paths.quiet && !settingsFound) console.log(`Waymark runtime settings: ${resolve(config.settingsFile)} not found. The files above apply; you can create it (JSON) to change settings. Waymark does not create it at startup.`);
   return config;
+}
+
+function uploadRoots(input: unknown): string[] {
+  if (!Array.isArray(input) || !input.every(path => typeof path === 'string' && path.trim() && !path.includes('\0'))) {
+    throw new Error('uploads.allowedRoots must be an array of nonempty directory paths.');
+  }
+  return input;
 }
 
 export function fromRoot(path: string): string {

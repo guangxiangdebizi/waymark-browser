@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
-import { IdentityRegistry, agentLabel, identityHint, normalizeAgent, openedByCaller, runAs, withCall, type Actor } from '../audit/Actor.js';
+import { IdentityRegistry, agentLabel, identityHint, normalizeAgent, runAs, withCall, type Actor } from '../audit/Actor.js';
 import { sessionKey } from '../audit/AuditLog.js';
 import { computeInsights, DEFAULT_ASSUMPTIONS, serializeReport, type EstimateAssumptions } from '../insights/Insights.js';
 import { errorPayload, usage, WaymarkError } from '../errors.js';
@@ -23,6 +23,8 @@ import { registerPdf } from './tools/pdf.js';
 import { registerWindows } from './tools/windows.js';
 import { registerHistory } from './tools/history.js';
 import { neoStepLabels } from '../tasks/stepLabels.js';
+import { registerTabs } from './tools/tabs.js';
+import { registerAudit } from './tools/audit.js';
 
 function result(value: unknown, origin?: string) {
   const nonce = randomUUID();
@@ -214,33 +216,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     inputSchema: { page: pageArg, fullPage: z.boolean().optional(), format: z.enum(['png', 'jpeg']).optional(), inline: z.boolean().optional(), maxWidth: z.number().int().min(100).max(10000).optional() }
   }, wrap('screenshot', async args => runtime.screenshot(args.page as PageRef | undefined, args)));
 
-  server.registerTool('tabs', {
-    description: 'List tabs under mine, otherAgents and user. Use open/new to create a tab (groupId reconnects a previous task); a failed open closes its tab unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
-    inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg,
-      groupId: z.string().max(80).optional(), keepOnError: z.boolean().optional(),
-      filter: z.object({ task: z.literal('mine').optional(), error: z.literal(true).optional(), idleMinutes: z.number().min(0).optional() }).optional(),
-      exceptPage: z.number().int().positive().optional() }
-  }, wrap('tabs', async (args, actor) => {
-    const action = normalizeTabsAction(args.action, args.url);
-    if (args.filter && (action !== 'close' || args.page !== undefined || Object.keys(args.filter).length === 0)) throw usage('Batch close needs a nonempty filter and no page.');
-    if (options.tasks && action === 'list') {
-      const listed = await runtime.taskTabs(actor.taskId, args.profile, args.mine);
-      if (!listed || typeof listed !== 'object' || Array.isArray(listed)) return listed;
-      // The isolation facts whoami reports ride along, so a caller can tell whose task "mine" is without a second call.
-      // Each tab keeps taskName; sessionLabel is the same name under the field whoami uses.
-      const task = actor.taskId ? options.tasks?.get(actor.taskId) : undefined;
-      // Only the explicit shared-stateless mode (CLI or HTTP calls sending the same X-Waymark-Session) shares a task.
-      const shared = actor.isolation === 'shared-stateless';
-      return {
-        ...listed, isolation: actor.isolation, taskId: actor.taskId, groupId: task?.groupId, taskName: task?.name,
-        sessionLabel: runtime.audit.sessionLabel(sessionKey(actor)),
-        ...(shared ? { sharedTask: true, isolationNote: 'Shared stateless mode: CLI or HTTP calls that send this same explicit session identifier (X-Waymark-Session) share this task. Initialize an MCP session for a task of your own.' } : {})
-      };
-    }
-    const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url, args);
-    if (action !== 'list' || !args.mine) return result;
-    return openedByCaller(result as Array<{ openedBy?: { agent: string; session?: string } }>, actor);
-  }));
+  registerTabs({ server, runtime, wrap, tasks: options.tasks });
 
   server.registerTool('navigate', {
     description: 'Open an address in a tab ({url}), or go back, forward or reload ({action}). page is optional: left out, the tab this session used last; with url and no tab of its own yet, a new tab is opened for it (newTab:true always opens one). profile: the address is opened as that profile (see the profiles tool): in this session\'s current tab when it is in that profile, else in a new tab of it; a tab given by page must be in it. The result says which tab (page, and pageFrom when it was not given).',
@@ -374,10 +350,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     return challenges.command(args.action, args.id, args.detail);
   }));
 
-  server.registerTool('audit', {
-    description: 'Read the local action ledger and the snapshot basis for a traced action.',
-    inputSchema: { action: z.enum(['list', 'get']), id: z.string().optional(), limit: z.number().int().min(1).max(500).optional() }
-  }, wrap('audit', async args => args.action === 'list' ? runtime.audit.list(args.limit) : runtime.audit.get(args.id ?? '') ?? { error: 'Audit event not found' }));
+  registerAudit({ server, runtime, wrap });
 
   return server;
 }

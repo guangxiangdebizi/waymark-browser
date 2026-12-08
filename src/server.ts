@@ -48,6 +48,14 @@ export interface ServerHooks {
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 const initMessage = (body: unknown) => (Array.isArray(body) ? body : [body]).find(message => (message as { method?: string })?.method === 'initialize') as { params?: { clientInfo?: { name?: string; version?: string } } } | undefined;
 
+function attachWindowApi(app: express.Express, { host, port }: AppConfig['server'], openWindow: ServerHooks['openWindow']) {
+  app.post('/api/windows', async (req, res) => {
+    const kind = req.body?.kind === 'insights' ? 'insights' : 'agents';
+    const opened = openWindow ? await openWindow(kind, typeof req.body?.query === 'string' ? req.body.query : undefined) : false;
+    res.json({ ok: true, opened, url: `http://${host}:${port}/${kind}` });
+  });
+}
+
 export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
   const app = express();
   if (!['127.0.0.1', 'localhost', '::1'].includes(config.server.host)) throw new Error('Waymark HTTP must bind to loopback.');
@@ -242,11 +250,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     try { res.json(runAs(LOCAL_UI_ACTOR, () => runtime.audit.prune(Number(req.body?.days), req.body?.dryRun !== false))); }
     catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
   });
-  app.post('/api/windows', async (req, res) => {
-    const kind = req.body?.kind === 'insights' ? 'insights' : 'agents';
-    const opened = hooks.openWindow ? await hooks.openWindow(kind, typeof req.body?.query === 'string' ? req.body.query : undefined) : false;
-    res.json({ ok: true, opened, url: `http://${config.server.host}:${config.server.port}/${kind}` });
-  });
+  attachWindowApi(app, config.server, hooks.openWindow);
   app.get('/api/audit/events', (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 100, 500);
     const includeAmbient = req.query.ambient !== '0';

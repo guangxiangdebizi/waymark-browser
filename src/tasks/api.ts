@@ -11,7 +11,7 @@ import { openHelp, type HelpRequest, type HumanHelp } from './HumanHelp.js';
 import { clients, connectClient } from './clients.js';
 import { describeTab, type TaskTab } from './tabs.js';
 import { skillFields, type SkillStore } from './skills.js';
-import type { AuditEvent } from '../audit/AuditLog.js';
+import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
 import { neoStepLabels } from './stepLabels.js';
 import { WaymarkError } from '../errors.js';
 
@@ -47,6 +47,29 @@ function inventory(path: string): Array<{ path: string; bytes: number; modifiedA
     if (stats.isDirectory()) return readdirSync(path).flatMap(name => inventory(join(path, name)));
     return stats.isFile() ? [{ path, bytes: stats.size, modifiedAt: stats.mtimeMs }] : [];
   } catch { return []; }
+}
+
+function attachSkillApi(app: Express, tasks: TaskStore, skills: SkillStore, audit: AuditLog) {
+  app.get('/api/skills', (_req, res) => res.json(skills.list()));
+  app.get('/api/skills/:name', (req, res) => {
+    const skill = skills.get(req.params.name);
+    if (!skill) return error(res, 404, 'Unknown skill');
+    res.json(skill);
+  });
+  app.post('/api/tasks/:id/skill', async (req, res) => {
+    const task = tasks.get(req.params.id);
+    if (!task) return error(res, 404, 'Unknown task');
+    const input = skillFields.safeParse({ name: `task-${task.id}`, description: task.name, ...req.body });
+    if (!input.success) return error(res, 400, input.error.issues[0].message);
+    try {
+      const skill = await skills.save(task, input.data);
+      audit.record({ action: 'save_skill', status: 'success', detail: { name: skill.name, fromTask: task.id } });
+      res.status(201).json(skill);
+    } catch (failure) {
+      if (!(failure instanceof WaymarkError)) throw failure;
+      return error(res, skills.get(input.data.name) ? 409 : 400, failure.message);
+    }
+  });
 }
 
 export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks; skills: SkillStore }) {
@@ -111,7 +134,8 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     const task = tasks.get(req.params.id);
     if (!task) return error(res, 404, 'Unknown task');
     const pinned = await runtime.taskTabs(task.id, undefined, true);
-    const timeline = (await runtime.audit.read(task.startedAt)).filter(event => event.actor?.taskId === task.id && !event.action.startsWith('idle.') && event.action !== 'trace.screenshot');
+    const timeline = (await runtime.audit.read(task.startedAt)).filter(event => event.actor?.taskId === task.id &&
+      !event.action.startsWith('idle.') && event.action !== 'trace.screenshot' && event.action !== 'history.visit');
     const live = new Set(pinned.mine.map(tab => tab.id));
     const historical = new Map<string, TaskTab & { closed: true; run?: string }>();
     for (const step of timeline) {
@@ -182,26 +206,7 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
       res.status(400).json({ ok: false, message, error: message });
     }
   });
-  app.get('/api/skills', (_req, res) => res.json(skills.list()));
-  app.get('/api/skills/:name', (req, res) => {
-    const skill = skills.get(req.params.name);
-    if (!skill) return error(res, 404, 'Unknown skill');
-    res.json(skill);
-  });
-  app.post('/api/tasks/:id/skill', async (req, res) => {
-    const task = tasks.get(req.params.id);
-    if (!task) return error(res, 404, 'Unknown task');
-    const input = skillFields.safeParse({ name: `task-${task.id}`, description: task.name, ...req.body });
-    if (!input.success) return error(res, 400, input.error.issues[0].message);
-    try {
-      const skill = await skills.save(task, input.data);
-      runtime.audit.record({ action: 'save_skill', status: 'success', detail: { name: skill.name, fromTask: task.id } });
-      res.status(201).json(skill);
-    } catch (failure) {
-      if (!(failure instanceof WaymarkError)) throw failure;
-      return error(res, skills.get(input.data.name) ? 409 : 400, failure.message);
-    }
-  });
+  attachSkillApi(app, tasks, skills, runtime.audit);
   app.get('/api/human-help', (_req, res) => res.json(help.list().filter(openHelp).map(decorateHelp)));
   app.post('/api/human-help', async (req, res) => {
     if (req.body?.test === true) {

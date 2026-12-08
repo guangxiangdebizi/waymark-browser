@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { loadConfig } from '../src/config.js';
@@ -37,9 +37,11 @@ config.browser.settleMs = 40;
 config.browser.readLimit = 200;
 config.audit.directory = join(root, 'audit');
 config.downloads = { directory: join(root, 'downloads') };
-config.uploads = { maxBytes: 12 };
+const allowed = join(root, 'shared');
+config.uploads = { maxBytes: 12, allowedRoots: [allowed] };
 config.challenge.ocrPrewarm = 'off';
-const attachment = join(root, 'evidence.txt');
+const attachment = join(allowed, 'evidence.txt');
+await mkdir(allowed);
 await writeFile(attachment, 'file bytes');
 
 let callId = 0;
@@ -102,8 +104,13 @@ async function checkPage(page: number) {
   await call('upload', { page, files: [attachment] });
   await call('upload', { page, ref: ref('Choose attachment'), files: [attachment] });
   await fails('upload', { page, ref: ref('Visible attachment'), files: [attachment, attachment] }, 'USAGE');
-  const missing = await fails('upload', { page, ref: ref('Visible attachment'), files: [join(root, 'missing')] }, 'USAGE');
+  const missing = await fails('upload', { page, ref: ref('Visible attachment'), files: [join(allowed, 'missing')] }, 'USAGE');
   assert.ok(!missing.error.includes(root));
+  const unshared = join(root, 'unshared.txt');
+  await writeFile(unshared, 'fixture');
+  const denied = await fails('upload', { page, ref: ref('Visible attachment'), files: [unshared] }, 'UPLOAD_PATH_DENIED');
+  assert.deepEqual(denied.allowedRoots, [allowed]);
+  assert.ok(!denied.error.includes(unshared));
   const start = await call('read', { page, limit: 150 });
   const end = await call('read', { page, offset: start.nextOffset, limit: start.totalLength });
   assert.equal(start.nextOffset, 150);
@@ -111,8 +118,12 @@ async function checkPage(page: number) {
   assert.equal(end.truncated, false);
   const printed = await call('pdf', { page, pageSize: 'Letter' });
   assert.equal(printed.bytes, (await readFile(printed.path)).length);
-  assert.match(printed.path, /downloads/);
+  assert.equal(dirname(printed.path), config.downloads!.directory);
   assert.equal((await readFile(printed.path)).toString('utf8', 0, 5), '%PDF-');
+  const otherPath = join(root, 'unrequested.pdf');
+  const invalidPdf = await request('tools/call', { name: 'pdf', arguments: { page, path: otherPath } });
+  assert.equal(invalidPdf.isError, true);
+  await assert.rejects(readFile(otherPath), { code: 'ENOENT' });
   await call('navigate', { page, url: site + '?token=never-return&phase=2' });
   const changed = await call('diff', { page });
   assert.equal(changed.baseline, true);
@@ -121,6 +132,27 @@ async function checkPage(page: number) {
   assert.equal(history.total, 1);
   assert.match(history.visits[0].url, /token=\*\*\*/);
   assert.equal((await call('history', { until: '2000-01-01T00:00:00Z' })).total, 0);
+}
+
+async function checkHistoryIsolation() {
+  const second = await call('tabs', { action: 'new', url: site + '?owner=second' }, 'other');
+  await call('tabs', { action: 'close', page: second.id }, 'other');
+  assert.equal((await call('history', { query: 'owner=second' })).total, 0);
+  assert.equal((await call('history', { query: 'phase=2' }, 'other')).total, 0);
+  assert.equal((await call('history', { scope: 'mine', query: 'owner=second' }, 'other')).total, 1);
+  assert.equal((await call('history', { scope: 'all', query: 'owner=second' })).total, 1);
+  const ledger = await call('audit', { action: 'list', limit: 500 });
+  const visit = ledger.find((item: any) => item.action === 'history.visit' && item.after?.url.includes('owner=second'));
+  assert.equal(visit.actor.taskId, second.taskId);
+  const settings = (forbidCrossTask: boolean) => fetch(base + '/api/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ forbidCrossTask })
+  });
+  assert.ok((await settings(true)).ok);
+  await fails('history', { scope: 'all' }, 'TAB_OWNED_BY_OTHER_TASK');
+  assert.equal((await call('history', { scope: 'mine', query: 'owner=second' }, 'other')).total, 1);
+  assert.ok(!(await call('audit', { action: 'list', limit: 500 })).some((item: any) => item.id === visit.id));
+  assert.equal((await call('audit', { action: 'get', id: visit.id })).error, 'Audit event not found');
+  assert.ok((await settings(false)).ok);
 }
 
 async function checkTask(page: number, groupId: string, taskId: string) {
@@ -205,6 +237,7 @@ try {
   for (const name of ['grep', 'upload', 'diff', 'tab_groups', 'save_skill', 'list_skills', 'mark_skill_run', 'read', 'pdf', 'windows', 'history']) assert.ok(listed.includes(name), name);
   const tab = await call('tabs', { action: 'new', url: site });
   await checkPage(tab.id);
+  await checkHistoryIsolation();
   await checkTask(tab.id, tab.groupId, tab.taskId);
   if (desktop) await checkDesktop(tab.id, tab.groupId);
   else await fails('windows', { action: 'list' }, 'UNSUPPORTED');

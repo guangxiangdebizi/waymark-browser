@@ -58,6 +58,16 @@ export interface ShellBridge {
  * Wire the runtime, the challenge broker and the local server to the desktop shell. Used both when Playwright drives
  * Electron from a separate Node process (tests) and when the runtime lives inside Electron's own main process.
  */
+async function openHome(runtime: BrowserRuntime, config: AppConfig, webContentsOf: ReturnType<typeof shellTabs>['of'], bridge: ShellBridge) {
+  // Reuse the blank page created at launch for the home page, and hand it to the user rather than labelling it as an AI tab.
+  const homeUrl = `http://${config.server.host}:${config.server.port}/home`;
+  const startup = await runtime.tabs('list') as Array<{ id: number; url: string }>;
+  const blank = startup.length === 1 && startup[0].url.startsWith('about:blank') ? startup[0] : undefined;
+  const home = blank ? (await runtime.navigateAction(blank.id, 'url', homeUrl), blank) : await runtime.tabs('new', undefined, homeUrl) as { id: number };
+  const homeWebContents = await webContentsOf(await runtime.getPage(home.id));
+  if (homeWebContents) await bridge.setOwner(homeWebContents, 'user');
+}
+
 export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>, reconnect?: () => Promise<BrowserContext>) {
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
@@ -145,13 +155,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   runtime.tasks?.on('task', task => {
     for (const [pageId, id] of nativePages) if (runtime.tabOwnership.get(pageId)?.taskId === task.id) sendGroup(pageId, id);
   });
-  // Reuse the blank page created at launch for the home page, and hand it to the user rather than labelling it as an AI tab.
-  const homeUrl = `http://${config.server.host}:${config.server.port}/home`;
-  const startup = await runtime.tabs('list') as Array<{ id: number; url: string }>;
-  const blank = startup.length === 1 && startup[0].url.startsWith('about:blank') ? startup[0] : undefined;
-  const home = blank ? (await runtime.navigateAction(blank.id, 'url', homeUrl), blank) : await runtime.tabs('new', undefined, homeUrl) as { id: number };
-  const homeWebContents = await webContentsOf(await runtime.getPage(home.id));
-  if (homeWebContents) await bridge.setOwner(homeWebContents, 'user');
+  await openHome(runtime, config, webContentsOf, bridge);
   console.log('Waymark is running with native WebContentsView tabs.');
   // Warm the OCR model once the window is up and idle, so the first CAPTCHA is not a cold start.
   setTimeout(() => challenges.prepare('startup'), 3000).unref();

@@ -3,12 +3,12 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WaymarkError } from '../errors.js';
-import type { GroupStyle } from './groups.js';
 
 export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'stopped' | 'failed';
 export type LookKind = 'login' | 'captcha' | 'approval' | 'other' | 'error';
 export type TaskClientKind = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'cli' | 'unknown';
 export interface TaskClient { kind: TaskClientKind; label: string; version?: string }
+export interface GroupStyle { name?: string; color?: string; collapsed?: boolean }
 export interface Task {
   id: string;
   name: string;

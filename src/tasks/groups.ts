@@ -1,8 +1,6 @@
 import { usage, WaymarkError } from '../errors.js';
 import { taskColor, type Task, type TaskStore } from './TaskStore.js';
 
-export interface GroupStyle { name?: string; color?: string; collapsed?: boolean }
-
 export function groupStyle(task: Task) {
   return {
     groupName: task.group?.name ?? `${task.client.label}/${task.name}`,

@@ -22,9 +22,9 @@
 ### New tools
 
 - `grep` searches snapshot lines or visible text; `diff` compares a tab with its last capture. `read` reports the total length and the next offset for long results.
-- `upload` selects or clears files on an input or pending picker; `pdf` prints into the downloads directory. Both work in the desktop app and Chromium server.
+- `upload` selects or clears files on an input or pending picker. It only accepts files under configured upload roots and excludes sensitive files. `pdf` prints into the downloads directory without a caller-supplied path. Both work in the desktop app and Chromium server.
 - `tab_groups` updates your task's group metadata and membership. `windows` lists desktop windows and opens or closes task-owned one-tab windows.
-- `save_skill`, `list_skills` and `mark_skill_run` persist reusable steps and run counts. `history` filters recorded visits by text and time.
+- `save_skill`, `list_skills` and `mark_skill_run` persist reusable steps and run counts. `history` filters recorded visits by text and time, scoped to your task by default. See [local file and history controls](docs/security.md).
 - The tools are available through MCP and dedicated CLI commands, with audit and task-step records.
 
 ### Reliability

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions, type Session, type Cookie } from 'electron';
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as schedule } from 'node:timers';
 import v8 from 'node:v8';
@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, fromRoot } from '../config.js';
 import { createTranslator } from '../i18n.js';
 import { ExternalNavigation, externalTarget } from './external-protocol.js';
-import { cookieUrl, noteCookieRestore, restorable, toPlaywright, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
+import { cookieUrl, noteCookieRestore, toPlaywright, type CookieRecord } from '../browser/Cookies.js';
+import { keepCookies, restoreSessionCookies } from './sessionCookies.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 import { sessionFetch } from './netFetch.js';
 import { applicationMenu, historyShortcut, occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
@@ -443,50 +444,6 @@ async function api(method: 'GET' | 'POST', path: string, body?: unknown): Promis
 }
 
 
-// Session cookies (no expiry) live only in memory in Chromium, so a restart would log every site out. Like a normal
-// browser's "continue where you left off", Waymark snapshots them on every change and restores them on startup.
-// Persistent cookies are flushed to disk promptly as well, so a killed process loses nothing. Each profile keeps its
-// own snapshot in its own folder; the default profile's stays where it always was.
-const SESSION_COOKIE_NAME = 'waymark-session-cookies.json';
-const sessionCookieFile = (profile: string) => join(profile === DEFAULT_PROFILE ? app.getPath('userData') : profileDir(config, profile, app.getPath('userData')), SESSION_COOKIE_NAME);
-
-async function restoreSessionCookies(store: Electron.Cookies, profile: string): Promise<void> {
-  let file: SessionCookieFile | undefined;
-  // auth_status reports what happened here once (cookieRestore), so an agent knows whether sessions came back.
-  try { file = JSON.parse(readFileSync(sessionCookieFile(profile), 'utf8')) as SessionCookieFile; } catch { noteCookieRestore({ restored: 0, snapshot: 'none' }, undefined, profile); return; }
-  const existing = new Set((await store.get({})).map(c => `${c.domain}|${c.path}|${c.name}`));
-  const usable = restorable(file);
-  let restored = 0;
-  for (const cookie of usable) {
-    if (existing.has(`${cookie.domain}|${cookie.path ?? '/'}|${cookie.name}`)) continue;
-    await store.set({
-      url: cookieUrl(cookie), name: cookie.name, value: cookie.value, path: cookie.path ?? '/',
-      domain: cookie.hostOnly ? undefined : cookie.domain, secure: cookie.secure, httpOnly: cookie.httpOnly,
-      sameSite: (cookie.sameSite as 'unspecified' | 'no_restriction' | 'lax' | 'strict' | undefined) ?? 'lax'
-    }).then(() => { restored++; }, () => undefined);
-  }
-  const stale = !usable.length && Array.isArray(file?.cookies) && file.cookies.length > 0;
-  noteCookieRestore({ savedAt: typeof file?.savedAt === 'number' ? file.savedAt : undefined, restored, snapshot: stale ? 'stale' : 'restored' }, undefined, profile);
-}
-
-function keepCookies(store: Electron.Cookies, profile: string): void {
-  let timer: NodeJS.Timeout | undefined;
-  const save = async (): Promise<void> => {
-    timer = undefined;
-    const sessionCookies: CookieRecord[] = (await store.get({})).filter(c => c.session).map(c => ({
-      name: c.name, value: c.value, domain: c.domain ?? '', path: c.path, secure: c.secure, httpOnly: c.httpOnly,
-      sameSite: c.sameSite, hostOnly: c.hostOnly, session: true
-    }));
-    const target = sessionCookieFile(profile);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(`${target}.tmp`, JSON.stringify({ savedAt: Date.now(), cookies: sessionCookies } satisfies SessionCookieFile));
-    renameSync(`${target}.tmp`, target);
-    await store.flushStore().catch(() => undefined);
-  };
-  store.on('changed', () => { timer ??= setTimeout(() => { void save().catch(() => undefined); }, 1500); });
-  app.on('before-quit', () => { if (timer) { clearTimeout(timer); void save().catch(() => undefined); } });
-}
-
 /**
  * The browser session of each profile, made on first use (an unused profile costs nothing). Every session gets the
  * same treatment the default one always had: the permission gate (external protocols need the user's own click), the
@@ -515,8 +472,8 @@ async function prepareSession(store: Session, profile: string): Promise<void> {
   });
   await applyProxy(store, profile);
   if (config.browser.persistSessionCookies !== false) {
-    await restoreSessionCookies(store.cookies, profile).catch(() => undefined);
-    keepCookies(store.cookies, profile);
+    await restoreSessionCookies(config, store.cookies, profile).catch(() => undefined);
+    keepCookies(config, store.cookies, profile);
   } else noteCookieRestore({ restored: 0, snapshot: 'disabled' }, undefined, profile);
 }
 

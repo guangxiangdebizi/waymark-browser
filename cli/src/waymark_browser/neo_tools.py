@@ -48,10 +48,11 @@ def add_commands(sub, page_arg, check_ref):
     p.add_argument("--window-id", type=int)
     p.add_argument("--site", dest="site_url", help="address for the new window")
     p.add_argument("--profile")
-    p = sub.add_parser("history", help="search this instance's browsing history")
+    p = sub.add_parser("history", help="search recorded browsing history (your task by default)")
     p.add_argument("query", nargs="?")
     p.add_argument("--since", help="inclusive ISO 8601 date-time with timezone")
     p.add_argument("--until", help="inclusive ISO 8601 date-time with timezone")
+    p.add_argument("--scope", choices=["mine", "all"])
     p.add_argument("--limit", type=int)
 
 
@@ -65,7 +66,7 @@ _FIELDS = {
     "mark-skill-run": "name",
     "pdf": "page landscape print_background page_size",
     "windows": "action window_id site_url profile",
-    "history": "query since until limit",
+    "history": "query since until limit scope",
 }
 _MCP_FIELDS = {
     "case_sensitive": "caseSensitive", "group_id": "groupId", "print_background": "printBackground",
