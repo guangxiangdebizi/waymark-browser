@@ -109,9 +109,19 @@ You need **Node.js 22+** and Python 3.9+.
 
 ```bash
 pip install waymark-browser        # add [ocr] for local ddddocr: pip install "waymark-browser[ocr]"
-waymark setup                      # downloads and builds the app into ~/.waymark/app
+waymark setup                      # builds the app from bundled source into ~/.waymark/app
 waymark start                      # opens the browser; MCP at http://127.0.0.1:9510/mcp
 ```
+
+**Mainland China:** Install the CLI from the Tsinghua PyPI mirror, then run the same setup and start commands:
+
+```bash
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
+python -m waymark_browser setup
+python -m waymark_browser start
+```
+
+The wheel bundles the app source, so setup does not download it from GitHub unless you pass `--ref` or the bundle is absent. `--archive FILE` uses a local source archive. Setup still downloads npm packages and the Electron binary. If either download fails or stalls for 60 seconds, setup retries that step with npmmirror and reports the switch.
 
 From source instead:
 

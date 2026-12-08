@@ -643,11 +643,11 @@ def build_parser() -> argparse.ArgumentParser:
     original_add_parser = sub.add_parser
     sub.add_parser = lambda *a, **k: original_add_parser(*a, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter, **k)  # type: ignore[method-assign]
 
-    p = sub.add_parser("setup", help="download and build the Waymark desktop app")
+    p = sub.add_parser("setup", help="install and build the Waymark desktop app")
     p.add_argument("--dir", help="install directory (default ~/.waymark/app)")
-    p.add_argument("--ref", help="git tag, branch or commit (default: the tag matching this CLI)")
-    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD) instead of downloading")
-    p.add_argument("--no-build", action="store_true", help="only download the source")
+    p.add_argument("--ref", help="download a git tag, branch or commit instead of using the bundled source")
+    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD)")
+    p.add_argument("--no-build", action="store_true", help="only install the app source")
 
     p = sub.add_parser("start", help="start the desktop app")
     p.add_argument("--app-dir")

@@ -101,9 +101,19 @@ Waymark 的所有会话都成功提交了表单。0.5.0 没有一个会话的按
 
 ```bash
 pip install waymark-browser        # 想用本地 ddddocr：pip install "waymark-browser[ocr]"
-waymark setup                      # 下载并构建 App 到 ~/.waymark/app
+waymark setup                      # 用内置源码构建 App 到 ~/.waymark/app
 waymark start                      # 打开浏览器；MCP 地址 http://127.0.0.1:9510/mcp
 ```
+
+**中国大陆网络：** 可用清华 PyPI 镜像安装 CLI，再运行安装和启动命令：
+
+```bash
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
+python -m waymark_browser setup
+python -m waymark_browser start
+```
+
+wheel 内置 App 源码。只有指定 `--ref` 或缺少内置包时，才从 GitHub 下载源码；也可用 `--archive FILE` 指定本地源码包。安装仍需下载 npm 依赖和 Electron 二进制；任一阶段失败或连续 60 秒无进展时，安装程序会提示并切换到 npmmirror 重试该阶段。
 
 或者从源码运行：
 

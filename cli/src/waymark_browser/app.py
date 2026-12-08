@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 import os
+import queue
+import re
 import shutil
 import signal
 import ssl
@@ -12,9 +14,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from . import __version__
@@ -22,6 +26,10 @@ from .client import Client
 
 REPO = "guangxiangdebizi/waymark-browser"
 IS_WINDOWS = os.name == "nt"
+INSTALL_IDLE_LIMIT = 60
+NPM_MIRROR = "https://registry.npmmirror.com"
+ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+APP_ARCHIVE = Path(__file__).with_name("app-source.tar.gz")
 
 
 def home() -> Path:
@@ -123,6 +131,10 @@ class Unreachable(SystemExit):
     """GitHub could not be reached at all (network, proxy, TLS), as opposed to a ref that does not exist."""
 
 
+class RefNotFound(SystemExit):
+    """GitHub returned 404 for a source ref."""
+
+
 def certificate_hint(error: urllib.error.URLError) -> str:
     # python.org's macOS installer leaves Python without CA certificates until its "Install Certificates" command runs.
     if sys.platform == "darwin" and isinstance(error.reason, ssl.SSLCertVerificationError):
@@ -133,17 +145,14 @@ def certificate_hint(error: urllib.error.URLError) -> str:
 
 
 def download(ref: str) -> bytes:
-    urls = [f"https://codeload.github.com/{REPO}/tar.gz/{ref}"]
-    last = None
-    for url in urls:
-        try:
-            with urllib.request.urlopen(url, timeout=120) as response:
-                return response.read()
-        except urllib.error.HTTPError as error:
-            last = error
-        except urllib.error.URLError as error:
-            raise Unreachable(f"Could not download {REPO}@{ref}: {error.reason}{certificate_hint(error)}") from error
-    raise SystemExit(f"Could not download {REPO}@{ref}: {last}")
+    try:
+        with urllib.request.urlopen(f"https://codeload.github.com/{REPO}/tar.gz/{ref}", timeout=120) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        failure = RefNotFound if error.code == 404 else SystemExit
+        raise failure(f"Could not download {REPO}@{ref}: {error}") from error
+    except urllib.error.URLError as error:
+        raise Unreachable(f"Could not download {REPO}@{ref}: {error.reason}{certificate_hint(error)}") from error
 
 
 def safe_extract(archive: bytes, target: Path) -> None:
@@ -176,6 +185,32 @@ def read_archive(path: str) -> bytes:
         raise SystemExit(f"Cannot read source archive {path}: {error.strerror or error}") from None
 
 
+def setup_source(ref: str | None, archive_path: str | None) -> tuple[bytes, dict]:
+    if archive_path:
+        print(f"Using local source archive {archive_path} ...", flush=True)
+        return read_archive(archive_path), {"archive": str(Path(archive_path).expanduser().resolve())}
+    if not ref:
+        try:
+            archive = APP_ARCHIVE.read_bytes()
+        except FileNotFoundError:
+            print("No bundled app source; using GitHub.", flush=True)
+        except OSError as error:
+            raise SystemExit(f"Cannot read bundled app source: {error}") from error
+        else:
+            print(f"Using bundled Waymark app source (wheel v{__version__}) ...", flush=True)
+            return archive, {"bundled": True, "version": __version__}
+    requested = ref or f"v{__version__}"
+    print(f"Downloading {REPO}@{requested} ...", flush=True)
+    try:
+        archive = download(requested)
+    except RefNotFound:
+        if ref:
+            raise
+        print(f"Tag {requested} not found; falling back to main.", flush=True)
+        requested, archive = "main", download("main")
+    return archive, {"repo": REPO, "ref": requested}
+
+
 def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None) -> Path:
     target = (Path(app_dir).expanduser() if app_dir else home() / "app").resolve()
     if archive_path and ref:
@@ -184,33 +219,15 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
                             (any(target.iterdir()) and not is_app_dir(target)) or
                             (target / ".git").exists()):
         raise SystemExit(f"Refusing to replace {target}: choose an empty directory or a Waymark installation without .git.")
-    if archive_path:
-        # A local tarball (git archive --format=tar.gz --prefix=waymark-browser/ HEAD): the exact source under test, no
-        # download and no fallback to another ref.
-        print(f"Using local source archive {archive_path} ...", flush=True)
-        archive = read_archive(archive_path)
-        source = {"archive": str(Path(archive_path).expanduser().resolve()), "sha256": hashlib.sha256(archive).hexdigest()}
-    else:
-        ref = ref or f"v{__version__}"
-        print(f"Downloading {REPO}@{ref} ...", flush=True)
-        try:
-            archive = download(ref)
-        except Unreachable:
-            raise
-        except SystemExit:
-            if ref.startswith("v") and ref == f"v{__version__}":
-                print(f"Tag {ref} not found; falling back to main.", flush=True)
-                ref, archive = "main", download("main")
-            else:
-                raise
-        source = {"repo": REPO, "ref": ref, "sha256": hashlib.sha256(archive).hexdigest()}
+    archive, source = setup_source(ref, archive_path)
+    source["sha256"] = hashlib.sha256(archive).hexdigest()
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         staging = Path(temp) / "src"
         staging.mkdir()
         safe_extract(archive, staging)
         if not is_app_dir(staging):
-            raise SystemExit("Downloaded archive is not a Waymark app checkout")
+            raise SystemExit("Source archive is not a Waymark app checkout")
         # Replace code but keep user data (profile, audit ledger, settings) and node_modules.
         for item in target.iterdir():
             if item.name not in {"data", "node_modules", ".venv"}:
@@ -231,6 +248,84 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
     return target
 
 
+def stop_install(process: subprocess.Popen) -> None:
+    # A stalled npm.cmd on Windows also owns a node.exe child holding node_modules open.
+    if IS_WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+        if process.poll() is None:
+            process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
+def temp_bytes(directory: Path) -> int:
+    size = 0
+    for root, _, files in os.walk(directory):
+        for name in files:
+            try:
+                size += (Path(root) / name).stat().st_size
+            except FileNotFoundError:
+                pass
+    return size
+
+
+def run_install(command: list[str], cwd: Path, env: dict, *, download_dir: Path | None = None,
+                progress_line: Callable[[str], bool] = bool) -> None:
+    print("$ " + " ".join(command), flush=True)
+    updates: queue.Queue = queue.Queue()
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace", start_new_session=not IS_WINDOWS) as process:
+        def read_output() -> None:
+            try:
+                for line in process.stdout:
+                    updates.put(line)
+            finally:
+                updates.put(None)
+
+        threading.Thread(target=read_output, daemon=True).start()
+        last_progress = time.monotonic()
+        size = 0
+        output_closed = False
+        try:
+            while not output_closed or process.poll() is None:
+                if output_closed:
+                    time.sleep(0.2)
+                else:
+                    try:
+                        line = updates.get(timeout=0.2)
+                    except queue.Empty:
+                        pass
+                    else:
+                        if line is None:
+                            output_closed = True
+                        else:
+                            print(line, end="", flush=True)
+                            if progress_line(line.strip()):
+                                last_progress = time.monotonic()
+                if download_dir is not None:
+                    # Electron only renders its progress bar in a terminal. Watch actual download bytes instead.
+                    current_size = temp_bytes(download_dir)
+                    if current_size != size:
+                        size, last_progress = current_size, time.monotonic()
+                if time.monotonic() - last_progress >= INSTALL_IDLE_LIMIT:
+                    raise SystemExit(f"No progress for {INSTALL_IDLE_LIMIT} s: {' '.join(command)}")
+        finally:
+            if process.poll() is None:
+                stop_install(process)
+        if process.returncode:
+            raise SystemExit(f"Command failed with exit code {process.returncode}: {' '.join(command)}")
+
+
+def npm_progress(line: str) -> bool:
+    # Failed fetch attempts can keep producing logs while no packages are being installed.
+    return line.startswith(("npm http cache ", "npm info run ")) or bool(
+        re.match(r"npm http fetch (?:GET|HEAD) [23]\d\d ", line))
+
+
 def build(app_dir: Path) -> None:
     version = node_version()
     if not version:
@@ -242,9 +337,19 @@ def build(app_dir: Path) -> None:
         raise SystemExit("npm was not found next to Node.js")
     env = dict(os.environ)
     env.pop("NODE_ENV", None)
-    run([npm, "ci", "--include=dev", "--no-audit", "--no-fund"], app_dir, env)
-    run([npm, "run", "build"], app_dir, env)
+    # Older Electron versions download in npm postinstall. Keep the two retries independent there too.
+    npm_env = {**env, "ELECTRON_SKIP_BINARY_DOWNLOAD": "1"}
+    ci = [npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--loglevel=http"]
+    try:
+        run_install([*ci, "--fetch-retries=0"], app_dir, npm_env, progress_line=npm_progress)
+    except SystemExit as error:
+        print(f"npm install failed ({error}). Retrying with {NPM_MIRROR} ...", flush=True)
+        # npm rewrites the default registry host in package-lock.json, keeping the locked integrity hashes.
+        run_install([*ci, f"--registry={NPM_MIRROR}", "--replace-registry-host=npmjs", "--fetch-retries=2",
+                     "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000"], app_dir, npm_env,
+                    progress_line=npm_progress)
     ensure_electron(app_dir, env)
+    run([npm, "run", "build"], app_dir, env)
 
 
 def ensure_electron(directory: Path, env: dict) -> None:
@@ -257,12 +362,23 @@ def ensure_electron(directory: Path, env: dict) -> None:
             "set ELECTRON_MIRROR to a trusted mirror and retry python -m waymark_browser setup.")
     if not node or not (package / "install.js").is_file():
         raise SystemExit(f"Cannot run the local Electron installer. {hint}")
+    def install(settings: dict) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run_install([node, "install.js"], package, {**settings, "TMPDIR": temp, "TMP": temp, "TEMP": temp},
+                        download_dir=Path(temp))
+        if not electron_binary(directory):
+            raise SystemExit("Electron installer did not produce an executable.")
+
     try:
-        run([node, "install.js"], package, env)
+        try:
+            install(env)
+        except SystemExit as error:
+            print(f"Electron install failed ({error}). Retrying with {ELECTRON_MIRROR} ...", flush=True)
+            mirror_env = {k: v for k, v in env.items() if k.lower() not in {
+                "npm_config_electron_mirror", "npm_package_config_electron_mirror"}}
+            install({**mirror_env, "ELECTRON_MIRROR": ELECTRON_MIRROR})
     except (OSError, SystemExit) as error:
         raise SystemExit(f"{error}\n{hint}") from error
-    if not electron_binary(directory):
-        raise SystemExit(hint)
 
 
 # ---------------------------------------------------------------- start / stop

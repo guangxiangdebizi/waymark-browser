@@ -3,12 +3,13 @@ import io
 import json
 import os
 import ssl
+import sys
 import tarfile
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from waymark_browser import app
 
@@ -53,16 +54,17 @@ class SetupTests(unittest.TestCase):
             (pkg / "install.js").touch()
             env = {"ELECTRON_MIRROR": "https://mirror.example/"}
 
-            def install(command, cwd, inherited):
+            def install(command, cwd, inherited, download_dir):
                 self.assertEqual(command, ["node", "install.js"])
                 self.assertEqual(cwd, pkg)
-                self.assertEqual(inherited, env)
+                self.assertEqual(inherited["ELECTRON_MIRROR"], env["ELECTRON_MIRROR"])
+                self.assertEqual(inherited["TEMP"], str(download_dir))
                 (pkg / "path.txt").write_text("electron.exe")
                 binary = pkg / "dist" / "electron.exe"
                 binary.touch()
                 binary.chmod(0o755)
 
-            with patch.object(app, "tool", return_value="node"), patch.object(app, "run", side_effect=install) as run:
+            with patch.object(app, "tool", return_value="node"), patch.object(app, "run_install", side_effect=install) as run:
                 app.ensure_electron(target, env)
                 app.ensure_electron(target, env)
                 run.assert_called_once()
@@ -74,9 +76,86 @@ class SetupTests(unittest.TestCase):
             pkg.mkdir(parents=True)
             (pkg / "install.js").touch()
             for failure in (None, SystemExit("exit 1"), OSError("node unavailable")):
-                with self.subTest(failure=failure), patch.object(app, "tool", return_value="node"), patch.object(app, "run", side_effect=failure):
+                with self.subTest(failure=failure), patch.object(app, "tool", return_value="node"), patch.object(app, "run_install", side_effect=failure):
                     with self.assertRaisesRegex(SystemExit, "ELECTRON_MIRROR"):
                         app.ensure_electron(target, {})
+
+    def test_electron_retries_with_mirror_after_failure(self):
+        target = self.home / "app"
+        pkg = target / "node_modules" / "electron"
+        pkg.mkdir(parents=True)
+        (pkg / "install.js").touch()
+        env = {"npm_config_electron_mirror": "https://primary.example/"}
+        with patch.object(app, "tool", return_value="node"), \
+                patch.object(app, "run_install", side_effect=(SystemExit("timeout"), None)) as runner, \
+                patch.object(app, "electron_binary", side_effect=(None, pkg / "dist/electron")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            app.ensure_electron(target, env)
+        self.assertEqual(runner.call_count, 2)
+        first, second = (c.args[2] for c in runner.call_args_list)
+        self.assertEqual(first["npm_config_electron_mirror"], env["npm_config_electron_mirror"])
+        self.assertNotIn("npm_config_electron_mirror", second)
+        self.assertEqual(second["ELECTRON_MIRROR"], app.ELECTRON_MIRROR)
+        self.assertIn(f"Retrying with {app.ELECTRON_MIRROR}", output.getvalue())
+
+    def test_npm_registry_retry_does_not_repeat_electron_or_build(self):
+        with patch.object(app, "node_version", return_value=(22, 0, 0)), \
+                patch.object(app, "tool", return_value="npm"), \
+                patch.object(app, "run_install", side_effect=(SystemExit("timeout"), None)) as runner, \
+                patch.object(app, "ensure_electron") as electron, patch.object(app, "run") as build, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            app.build(self.home)
+        first, second = (c.args for c in runner.call_args_list)
+        self.assertFalse(any(arg.startswith("--registry=") for arg in first[0]))
+        self.assertEqual(first[0][-1], "--fetch-retries=0")
+        self.assertEqual(second[0][1], "ci")
+        self.assertIn(f"--registry={app.NPM_MIRROR}", second[0])
+        self.assertIn("--replace-registry-host=npmjs", second[0])
+        self.assertIn("--fetch-retries=2", second[0])
+        self.assertEqual(first[2]["ELECTRON_SKIP_BINARY_DOWNLOAD"], "1")
+        self.assertIn(f"Retrying with {app.NPM_MIRROR}", output.getvalue())
+        self.assertEqual(electron.call_count, 1)
+        self.assertEqual(build.call_count, 1)
+
+    def test_quiet_install_is_killed_at_idle_limit(self):
+        with patch.object(app, "INSTALL_IDLE_LIMIT", 0.3), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "No progress for 0.3 s"):
+                app.run_install([sys.executable, "-c", "import time; time.sleep(60)"], self.home, dict(os.environ))
+
+    def test_npm_failed_fetches_do_not_count_as_progress(self):
+        self.assertTrue(app.npm_progress("npm http fetch GET 200 https://example.com/package.tgz 10ms"))
+        self.assertTrue(app.npm_progress("npm http cache package@1.0.0 0ms (cache hit)"))
+        self.assertFalse(app.npm_progress("npm http fetch GET https://example.com/package.tgz attempt 1 failed with 503"))
+        self.assertFalse(app.npm_progress("npm http fetch GET 503 https://example.com/package.tgz 10ms"))
+
+    def test_bundled_source_is_used_without_github(self):
+        bundled = self.home / "bundle.tar.gz"
+        bundled.write_bytes(release_archive())
+        with patch.object(app, "APP_ARCHIVE", bundled), patch.object(app, "download") as download:
+            target = app.setup(None, None, skip_install=True)
+        download.assert_not_called()
+        self.assertTrue((target / "package.json").is_file())
+        marker = json.loads((target / app.SOURCE_MARKER).read_text(encoding="utf-8"))
+        self.assertTrue(marker["bundled"])
+        self.assertEqual(marker["version"], app.__version__)
+        self.assertEqual(len(marker["sha256"]), 64)
+
+    def test_explicit_ref_bypasses_bundled_source_and_must_exist(self):
+        with patch.object(app, "APP_ARCHIVE") as bundled, \
+                patch.object(app, "download", side_effect=app.RefNotFound("missing tag")) as download:
+            ref = f"v{app.__version__}"
+            with self.assertRaisesRegex(SystemExit, "missing tag"):
+                app.setup(None, ref, skip_install=True)
+        bundled.read_bytes.assert_not_called()
+        download.assert_called_once_with(ref)
+
+    def test_absent_bundle_falls_back_to_default_tag_then_main(self):
+        with patch.object(app, "APP_ARCHIVE", self.home / "missing.tar.gz"), \
+                patch.object(app, "download", side_effect=(app.RefNotFound("missing tag"), release_archive())) as download:
+            target = app.setup(None, None, skip_install=True)
+        self.assertEqual(download.call_args_list, [call(f"v{app.__version__}"), call("main")])
+        marker = json.loads((target / app.SOURCE_MARKER).read_text(encoding="utf-8"))
+        self.assertEqual(marker["ref"], "main")
 
     def test_unrelated_directory_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -127,6 +206,7 @@ class SetupTests(unittest.TestCase):
 
     def test_unreachable_github_is_not_mistaken_for_a_missing_tag(self):
         with tempfile.TemporaryDirectory() as temp, \
+                patch.object(app, "APP_ARCHIVE", self.home / "missing.tar.gz"), \
                 patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.URLError("network is unreachable")) as urlopen:
             with self.assertRaisesRegex(SystemExit, "network is unreachable"):
                 app.setup(str(Path(temp) / "app"), None, skip_install=True)

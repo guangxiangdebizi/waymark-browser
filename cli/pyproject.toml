@@ -38,8 +38,10 @@ Issues = "https://github.com/guangxiangdebizi/waymark-browser/issues"
 [tool.hatch.version]
 path = "src/waymark_browser/__init__.py"
 
+[tool.hatch.build.hooks.custom]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/waymark_browser"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/waymark_browser", "tests", "README.md", "LICENSE"]
+include = ["src/waymark_browser", "tests", "README.md", "LICENSE", "hatch_build.py"]

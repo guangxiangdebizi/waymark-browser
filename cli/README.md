@@ -17,10 +17,12 @@ The desktop interface supports English (default), Simplified Chinese, Japanese, 
 ## Quick start
 
 ```bash
-waymark setup        # download and build the app into ~/.waymark/app
+waymark setup        # build the app from bundled source into ~/.waymark/app
 waymark start        # open the browser window; MCP at http://127.0.0.1:9510/mcp
 waymark doctor       # check Node.js, the install and the connection
 ```
+
+In mainland China, install the CLI with `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser`. Setup uses the app source bundled in the wheel. The npm and Electron steps still require a network connection and retry on npmmirror after failure or 60 seconds without progress.
 
 On a Linux server without a display, use `xvfb-run -a waymark start --foreground`.
 
@@ -35,7 +37,7 @@ waymark demo --auto           # unattended: fill, pause, refused write, restore,
 
 The demo never starts Waymark and does not run while it is paused. Walkthroughs per system and agent: [docs/quickstart](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/quickstart/README.md). What Waymark stores locally: [docs/local-data.md](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/local-data.md).
 
-`waymark setup --archive FILE` installs the app from a local source `.tar.gz` (for example `git archive --format=tar.gz --prefix=waymark-browser/ HEAD`) instead of downloading a tag, and `waymark setup --ref COMMIT` downloads a given commit; either way `.waymark-source.json` in the app folder records the source and its SHA-256.
+`waymark setup --archive FILE` installs the app from a local source `.tar.gz` (for example `git archive --format=tar.gz --prefix=waymark-browser/ HEAD`). `waymark setup --ref COMMIT` downloads a specific commit from GitHub. `.waymark-source.json` in the app folder records the source and its SHA-256.
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without disabling the policy. If the Electron download is blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 
@@ -105,7 +107,7 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 
 | Command | What it does |
 |---|---|
-| `setup [--dir] [--ref]` | Download the app source for this CLI's version and build it |
+| `setup [--dir] [--ref \| --archive]` | Install and build the app, using bundled source by default |
 | `start [--port] [--foreground]` / `stop` | Run the desktop app in the background or attached |
 | `status`, `doctor` | Automation state, pending challenges; environment checks |
 | `tabs [--mine]`, `tabs close PAGE`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
