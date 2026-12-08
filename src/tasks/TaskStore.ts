@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WaymarkError } from '../errors.js';
 
@@ -22,7 +22,7 @@ export interface Task {
   currentStep?: string;
   sites: string[];
   stats: { actions: number; failed: number; tokensEst: number; secondsSaved: number };
-  needsLook?: { kind: LookKind; reason: string; pageId?: number; since: string };
+  needsLook?: { kind: LookKind; reason: string; pageId?: number; since: string; helpId?: string };
   thumbnails: string[];
 }
 
@@ -72,8 +72,24 @@ export class TaskStore extends EventEmitter {
 
   get(id: string): Task | undefined { return this.tasks.get(id); }
   forSession(session?: string): Task | undefined { const id = session && this.bindings.get(session); return id ? this.get(id) : undefined; }
-  ordered(): Task[] { return [...this.tasks.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt)); }
+  ordered(): Task[] { return [...this.tasks.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id)); }
   page(id: string): number | undefined { return this.recentPage.get(id); }
+
+  prune(cutoff: string, withTabs: ReadonlySet<string>): number {
+    const bound = new Set(this.bindings.values());
+    let removed = 0;
+    for (const task of this.tasks.values()) {
+      if (activeTask(task) || !task.endedAt || task.endedAt >= cutoff || bound.has(task.id) || withTabs.has(task.id)) continue;
+      unlinkSync(join(this.directory, task.id + '.json'));
+      this.tasks.delete(task.id);
+      this.groups.delete(task.groupId);
+      this.named.delete(task.id);
+      this.recentPage.delete(task.id);
+      this.emit('removed', task.id);
+      removed++;
+    }
+    return removed;
+  }
 
   connect(session: string, client: TaskClient, mcp = false, renew = false): Task {
     const old = this.forSession(session);

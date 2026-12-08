@@ -11,6 +11,8 @@ function fakeRuntime(audit: AuditLog) {
   let next = 1;
   return {
     audit,
+    tabOwnership: new Map(),
+    clearTaskTakeovers: () => undefined,
     taskTabs: async () => ({ mine: [], otherAgents: [], user: [], degraded: false }),
     tidyTask: async () => [],
     capabilities: { list: () => [] },
@@ -88,7 +90,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     assert.equal(typeof insights.metric, 'undefined');
     const identity = await fetch(base + '/api/identity', { headers: { 'x-waymark-agent': 'codex' } }).then(r => r.json());
     assert.equal(identity.agent, 'codex');
-    for (const [page, destination] of [['/agents', '/home#clients'], ['/insights', '/home#history'], ['/audit', '/home#history']]) {
+    for (const [page, destination] of [['/agents', '/home#/history'], ['/insights', '/home#/'], ['/audit', '/home#/history']]) {
       const response = await fetch(base + page, { redirect: 'manual' });
       assert.equal(response.status, 302);
       assert.equal(response.headers.get('location'), destination);

@@ -25,7 +25,8 @@ export function clients(tasks: TaskStore, mcp: string) {
     const command = kind === 'codex' ? `codex mcp add waymark --url ${mcp}`
       : kind === 'claude-code' ? `claude mcp add --transport http --scope user waymark ${mcp}`
         : kind === 'claude-desktop' || kind === 'workbuddy' ? `waymark mcp --url ${mcp}` : path;
-    return { kind, installed: seen.length > 0 || existsSync(path) || existsSync(root), connected: seen.some(activeTask),
+    const label = ({ 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', vscode: 'VS Code', workbuddy: 'WorkBuddy', 'claude-desktop': 'Claude Desktop' } as Record<string, string>)[kind];
+    return { kind, label, configPath: path, installed: seen.length > 0 || existsSync(path) || existsSync(root), connected: seen.some(activeTask),
       lastSeen: seen.map(task => task.lastActivityAt).sort().at(-1) ?? null, setupCommand: command };
   });
 }

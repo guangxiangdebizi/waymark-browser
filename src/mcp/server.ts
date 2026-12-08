@@ -297,7 +297,8 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     inputSchema: { id: z.string(), timeoutMs: z.number().int().min(0).max(60000).optional() }
   }, wrap('await_human_help', async ({ id, timeoutMs }, actor, extra) => {
     if (!options.help) throw usage('No human help service.');
-    return options.help.wait(id, actor.taskId, timeoutMs, extra?.signal);
+    const request = await options.help.wait(id, actor.taskId, timeoutMs, extra?.signal);
+    return request.status === 'claimed' ? { ...request, status: 'pending' } : request;
   }));
 
   server.registerTool('cookies', {

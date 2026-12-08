@@ -310,7 +310,7 @@ export class ChallengeBroker {
 
   bindHumanHelp(): void {
     this.runtime.humanHelp?.on('change', request => {
-      if (!request.challengeId || request.status === 'pending') return;
+      if (!request.challengeId || (request.status !== 'resolved' && request.status !== 'cancelled')) return;
       const job = this.jobs.get(request.challengeId);
       if (job && this.isOpen(job)) this.transition(job, request.status === 'resolved' ? 'resolved_unverified' : 'cancelled', request.note ?? 'Human help ended');
     });

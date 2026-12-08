@@ -100,12 +100,24 @@ export class BrowserRuntime {
   humanHelp?: HumanHelp;
   readonly tabOwnership = new Map<number, TabOwnership>();
   private readonly takeover = new Set<string>();
+  private readonly tabTakeovers = new Set<number>();
   onTaskTabChange?: (pageId: number, action: 'updated' | 'closed') => void;
   onWork?: (event: WorkEvent, page: Page) => void;
+  onStatus?: () => void;
+  onTakeover?: () => void;
   private readonly work = new Map<string, { page: Page; tabId: number; taskId: string; client: string; color: string }>();
 
   get taskSettings() { return this.config.taskSettings ?? taskDefaults; }
   isDegraded(): boolean { return Boolean(this.connectionFailed); }
+  shellTabOf(pageId: number): number | undefined { return this.shellIds.get(pageId); }
+  pageLocation(pageId: number): { origin?: string; title?: string } {
+    let origin: string | undefined;
+    try {
+      const url = new URL(this.pages.get(pageId)?.url() ?? '');
+      if (url.protocol === 'http:' || url.protocol === 'https:') origin = url.origin;
+    } catch { /* no committed URL */ }
+    return { origin, title: this.titles.get(pageId) };
+  }
 
   markUserTab(shellId: number, detach = false): void {
     for (const [id, native] of this.shellIds) {
@@ -126,10 +138,30 @@ export class BrowserRuntime {
       this.takeover.add(taskId);
       for (const [key, event] of this.work) if (event.taskId === taskId) this.endWork(key);
     } else this.takeover.delete(taskId);
+    this.onTakeover?.();
     return true;
   }
 
   isTaskTakenOver(taskId: string): boolean { return this.takeover.has(taskId); }
+  setTabTakeover(pageId: number, held: boolean): boolean {
+    const taskId = this.tabOwnership.get(pageId)?.taskId;
+    const task = taskId ? this.tasks?.get(taskId) : undefined;
+    if (!this.alive(pageId) || !task || !activeTask(task)) return false;
+    if (held) {
+      this.tabTakeovers.add(pageId);
+      for (const [key, event] of this.work) if (event.tabId === pageId) this.endWork(key);
+    } else this.tabTakeovers.delete(pageId);
+    this.onTakeover?.();
+    return true;
+  }
+
+  isTabTakenOver(pageId: number): boolean { return this.tabTakeovers.has(pageId); }
+
+  clearTaskTakeovers(taskId: string): void {
+    let changed = this.takeover.delete(taskId);
+    for (const [id, tab] of this.tabOwnership) if (tab.taskId === taskId) changed = this.tabTakeovers.delete(id) || changed;
+    if (changed) this.onTakeover?.();
+  }
   assertTaskTabWrite(id: number): void { this.writeGuard(id); this.assertNotPaused(); }
 
   async watchTask(taskId: string, page?: number): Promise<number | undefined> {
@@ -174,6 +206,7 @@ export class BrowserRuntime {
     if (actor?.source === 'local-ui' || actor?.source === 'system') return;
     const help = this.humanHelp?.pending(id);
     if (help) throw new WaymarkError('HUMAN_TAKEOVER', help.reason, { page: id, helpId: help.id });
+    if (this.tabTakeovers.has(id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this tab.', { page: id });
     if (!actor?.taskId) return;
     const task = this.tasks?.get(actor.taskId);
     if (task && (!activeTask(task) || this.takeover.has(task.id))) throw new WaymarkError(task.status === 'stopped' ? 'TASK_STOPPED' : 'HUMAN_TAKEOVER', 'Task writes are paused.', { page: id });
@@ -542,7 +575,9 @@ export class BrowserRuntime {
   private async claim(pageId: number, writing = false): Promise<void> {
     await this.ambient.yield();
     if (writing) this.startWork(pageId);
+    const size = this.busyPages.size;
     this.busyPages.add(pageId);
+    if (this.busyPages.size !== size) this.onStatus?.();
     const notice = this.ambient.takeNotice(pageId);
     if (notice) this.idleNotices.set(pageId, notice);
   }
@@ -559,7 +594,7 @@ export class BrowserRuntime {
   private release(pageId: number, shownLines?: number): void {
     const call = currentActor()?.call;
     if (call) this.endWork(call);
-    this.busyPages.delete(pageId);
+    if (this.busyPages.delete(pageId)) this.onStatus?.();
     this.observedAt.set(pageId, Date.now());
     if (shownLines !== undefined) this.shown.set(pageId, shownLines);
   }
@@ -1131,6 +1166,7 @@ export class BrowserRuntime {
     const reconnect = this.driver?.reconnect?.bind(this.driver);
     if (!reconnect && this.driver) {
       this.connectionFailed = 'The browser driver disconnected and does not support reconnect';
+      this.onStatus?.();
       return;
     }
     this.reconnecting = recover(async signal => {
@@ -1141,10 +1177,15 @@ export class BrowserRuntime {
         throw signal.reason ?? new Error('Runtime closed');
       }
       await this.reattach(context, signal);
-    }, budget).then(() => { this.connectionFailed = undefined; }, error => {
+    }, budget).then(() => {
+      const wasDegraded = this.isDegraded();
+      this.connectionFailed = undefined;
+      if (wasDegraded) this.onStatus?.();
+    }, error => {
       if (this.closing) return;
       this.connectionFailed = `The browser connection was lost (${message(error).split('\n')[0]})`;
       this.audit.record({ action: 'browser.reconnect', status: 'failure', error: this.connectionFailed });
+      this.onStatus?.();
       this.healTimer = setTimeout(() => this.recoverBrowser(), SELF_HEAL_MS).unref();
     }).finally(() => { this.reconnecting = undefined; });
   }
@@ -2067,6 +2108,7 @@ export class BrowserRuntime {
     if (this.paused === paused) return;
     this.paused = paused;
     this.audit.record({ action: 'settings.control', status: 'info', detail: { paused } });
+    this.onStatus?.();
   }
   busyCount(): number { return this.busyPages.size; }
   pageCount(): number { return [...this.pages.values()].filter(page => !page.isClosed()).length; }
@@ -2263,7 +2305,9 @@ export class BrowserRuntime {
     this.refs.delete(id);
     this.refFrames.delete(id);
     this.frameSeq.delete(id);
-    this.busyPages.delete(id);
+    this.tabTakeovers.delete(id);
+    for (const [key, event] of this.work) if (event.tabId === id) this.endWork(key);
+    if (this.busyPages.delete(id)) this.onStatus?.();
     this.observedAt.delete(id);
     this.shown.delete(id);
     this.fresh.delete(id);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,6 +13,7 @@ import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
+import { TaskStore } from '../src/tasks/TaskStore.js';
 
 const root = mkdtempSync(join(tmpdir(), 'waymark-09-e2e-'));
 const probe = createServer();
@@ -28,12 +29,18 @@ const fixture = createServer((req, res) => {
 await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
 const site = `http://127.0.0.1:${(fixture.address() as { port: number }).port}`;
 const api = `http://127.0.0.1:${port}`;
-const config = loadConfig('server', { quiet: true });
+const local = join(root, 'local.json');
+writeFileSync(local, JSON.stringify({ profiles: { qa: { label: 'QA', proxy: 'http://fixture-user:fixture-pass@127.0.0.1:7890' } } }));
+const config = loadConfig('server', { quiet: true, local });
 config.server.port = port;
 config.settingsFile = join(root, 'settings.json');
 config.taskDirectory = join(root, 'tasks');
 config.audit = { directory: join(root, 'audit'), captureScreenshots: false };
 config.challenge.ocrPrewarm = 'off';
+process.env.CODEX_HOME = join(root, 'codex');
+const old = new TaskStore(config.taskDirectory, () => Date.now() - 3 * 86_400_000);
+const oldTask = old.connect('old-session', { kind: 'cli', label: 'Waymark CLI' });
+old.disconnect('old-session');
 let browser: Browser;
 const openBrowser = async () => {
   browser = await chromium.launch({ channel: process.env.WAYMARK_CHROME ? undefined : 'chrome', executablePath: process.env.WAYMARK_CHROME, headless: true });
@@ -71,19 +78,26 @@ const post = async (path: string, body: unknown) => {
   assert.ok(response.ok, `${path}: ${response.status} ${response.ok ? '' : await response.text()}`);
   return response.json();
 };
+const get = async (path: string) => {
+  const response = await fetch(api + path, { redirect: 'manual' });
+  assert.ok(response.ok, path + ': ' + response.status);
+  return response.json();
+};
+let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+let streamError: unknown;
 try {
   const stream = await fetch(api + '/api/events');
   assert.match(stream.headers.get('content-type') ?? '', /text\/event-stream/);
-  const reader = stream.body!.getReader();
+  const streamReader = reader = stream.body!.getReader();
   const chunks: string[] = [];
   const streamed = (async () => {
     const decoder = new TextDecoder();
     while (true) {
-      const chunk = await reader.read();
+      const chunk = await streamReader.read();
       if (chunk.done) return;
       chunks.push(decoder.decode(chunk.value, { stream: true }));
     }
-  })();
+  })().catch(error => { streamError = error; });
   const [a, b] = await Promise.all([connect('claude-code'), connect('codex-mcp-client')]);
   const [alice, bob] = await Promise.all([a('whoami'), b('whoami')]);
   assert.equal(alice.agent, 'claude-code');
@@ -91,6 +105,50 @@ try {
   assert.notEqual(alice.taskId, bob.taskId);
   assert.notEqual(alice.groupId, bob.groupId);
   assert.equal(alice.isolation, 'per-connection');
+  const first = await get('/api/tasks?status=working,waiting_human&limit=1');
+  assert.equal(first.tasks.length, 1);
+  assert.ok(first.nextBefore);
+  const second = await get('/api/tasks?status=working,waiting_human&limit=1&before=' + encodeURIComponent(first.nextBefore));
+  assert.equal(second.tasks.length, 1);
+  assert.notEqual(first.tasks[0].id, second.tasks[0].id);
+  assert.equal(second.nextBefore, null);
+  const connected = await get('/api/clients');
+  assert.equal(connected.mcp, api + '/mcp');
+  assert.ok(connected.clients.some((client: any) => client.label === 'Codex' && client.connected && client.configPath));
+  assert.match((await post('/api/clients/codex/connect', {})).message, /Configured Waymark/);
+  assert.match(readFileSync(join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), /\[mcp_servers.waymark\]/);
+  assert.match((await post('/api/clients/codex/connect', {})).message, /already configured/);
+  const settings = await post('/api/settings', { showWorking: false, profiles: [] });
+  assert.equal(settings.showWorking, false);
+  assert.ok(settings.profiles.some((profile: any) => profile.name === 'qa' && profile.proxy === 'http://127.0.0.1:7890'));
+  assert.doesNotMatch(JSON.stringify(settings), /fixture-user|fixture-pass/);
+  assert.equal((await get('/api/status')).version, JSON.parse(readFileSync('package.json', 'utf8')).version);
+  for (const [route, hash] of [['audit', '#/history'], ['agents', '#/history'], ['insights', '#/']]) {
+    assert.equal((await fetch(api + '/' + route, { redirect: 'manual' })).headers.get('location'), '/home' + hash);
+    assert.equal((await fetch(api + '/' + route + '?classic=1')).status, 200);
+    assert.equal((await fetch(api + '/legacy/' + route)).status, 200);
+  }
+  assert.deepEqual(await get('/api/skills'), []);
+  mkdirSync(join(root, 'skills', 'sample'), { recursive: true });
+  writeFileSync(join(root, 'skills', 'sample', 'SKILL.md'), '---\nname: sample\ndescription: Local sample\n---\n# Sample\n');
+  assert.equal((await get('/api/skills'))[0].description, 'Local sample');
+  assert.match((await get('/api/skills/sample')).markdown, /# Sample/);
+  assert.equal((await fetch(api + '/api/skills/missing')).status, 404);
+  assert.equal((await fetch(api + '/api/tasks/' + alice.taskId + '/skill', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  })).status, 404);
+  const recording = join(config.audit.directory, 'recordings', 'expired.bin');
+  mkdirSync(join(config.audit.directory, 'recordings'), { recursive: true });
+  writeFileSync(recording, 'expired');
+  const expired = new Date(Date.now() - 3 * 86_400_000);
+  utimesSync(recording, expired, expired);
+  assert.equal((await get('/api/storage')).recordingsBytes, 7);
+  const cleanup = await post('/api/storage/cleanup', { olderThanDays: 2 });
+  assert.equal(cleanup.tasksRemoved, 1);
+  assert.ok(cleanup.freedBytes > 7);
+  assert.equal((await fetch(api + '/api/tasks/' + oldTask.id)).status, 404);
+  assert.equal((await get('/api/storage')).recordingsBytes, 0);
+  console.log('PASS: pagination, client setup, console routes, settings, skills and storage');
   await a('name_session', { name: 'Alice inventory' });
   const [tabA, tabB] = await Promise.all([a('tabs', { action: 'open', url: site + '/a' }), b('tabs', { action: 'open', url: site + '/b' })]);
   assert.ok(!tabA.isError && !tabB.isError, JSON.stringify({ tabA, tabB }));
@@ -105,6 +163,9 @@ try {
   const detail = await fetch(`${api}/api/tasks/${alice.taskId}`).then(res => res.json());
   assert.ok(detail.timeline.length > 0 && detail.timeline.every((step: any) => step.actor.taskId === alice.taskId));
   assert.deepEqual(detail.tabs.map((tab: any) => tab.id), [tabA.id]);
+  assert.equal(detail.tabs[0].pageId, tabA.id);
+  assert.equal(detail.tabs[0].open, true);
+  assert.ok(detail.steps.length && detail.steps.every((step: any, i: number) => step.text && (!i || step.at <= detail.steps[i - 1].at)));
   console.log('PASS: independent MCP identities, three sections, cross-task policy and task audit');
 
   const count = runtime.pageCount();
@@ -122,19 +183,34 @@ try {
   const w = a('await_human_help', { id: requested.id, timeoutMs: 5_000 });
   assert.equal((await a('navigate', { page: tabA.id, url: site })).code, 'HUMAN_TAKEOVER');
   assert.ok(!(await a('read', { page: tabA.id })).isError);
-  assert.equal((await fetch(api + '/api/summary').then(r => r.json())).needsLook[0].id, alice.taskId);
+  const summary = await get('/api/summary');
+  assert.equal(summary.needsLook[0].id, requested.id);
+  assert.equal(summary.needsLook[0].taskId, alice.taskId);
+  assert.equal(summary.needsLook[0].origin, site);
+  assert.ok(summary.connected.some((client: any) => client.kind === 'codex'));
+  assert.equal(typeof summary.savedSeconds, 'number');
+  assert.equal((await post('/api/human-help/' + requested.id + '/claim', {})).status, 'claimed');
+  assert.equal((await get('/api/human-help'))[0].status, 'claimed');
+  assert.equal((await a('navigate', { page: tabA.id, url: site })).code, 'HUMAN_TAKEOVER');
   const resolvedAt = performance.now();
   await post(`/api/human-help/${requested.id}/resolve`, { note: 'Reviewed' });
   assert.equal((await w).status, 'resolved');
   assert.ok(performance.now() - resolvedAt < 1000);
-  assert.deepEqual(events, ['pending', 'notification', 'resolved']);
+  assert.deepEqual(events, ['pending', 'notification', 'claimed', 'resolved']);
+  assert.equal((await post('/api/human-help', { kind: 'other', reason: 'Test notification', test: true })).status, 'resolved');
+  assert.deepEqual(await get('/api/human-help'), []);
+  assert.equal(events.at(-1), 'notification');
   await sleep(50);
   assert.match(chunks.join(''), /event: ready/);
   assert.match(chunks.join(''), /event: task/);
   assert.match(chunks.join(''), /event: tab/);
-  assert.match(chunks.join(''), /event: human-help/);
-  await reader.cancel();
+  assert.match(chunks.join(''), /event: help\n/);
+  assert.match(chunks.join(''), /event: status\n/);
+  assert.match(chunks.join(''), /event: summary\n/);
+  assert.match(chunks.join(''), /event: task-removed\n/);
+  await streamReader.cancel();
   await streamed;
+  assert.equal(streamError, undefined);
   console.log('PASS: human request, write freeze, readable tab and immediate handback');
 
   const interstitial = await a('tabs', { action: 'open', url: site + '/interstitial' });
@@ -175,6 +251,7 @@ try {
   assert.ok((await b('tabs', { action: 'open', url: site + '/healed' })).id);
   console.log('PASS: scheduled browser self-heal and next open');
 } finally {
+  await reader?.cancel().catch(() => undefined);
   await Promise.allSettled(clients.map(client => client.close()));
   await server.close();
   await runtime.close();

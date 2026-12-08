@@ -6,22 +6,36 @@ import { activeTask, type TaskStore } from './TaskStore.js';
 export type HelpKind = 'login' | 'captcha' | 'approval' | 'other';
 export interface HelpInput { kind: HelpKind; reason: string; page?: number }
 export interface HelpRequest extends HelpInput {
-  id: string; taskId: string; status: 'pending' | 'resolved' | 'cancelled';
-  createdAt: string; endedAt?: string; note?: string; challengeId?: string;
+  id: string; taskId: string; status: 'pending' | 'claimed' | 'resolved' | 'cancelled';
+  createdAt: string; endedAt?: string; note?: string; challengeId?: string; test?: true;
 }
+
+export const openHelp = (item: HelpRequest) => item.status === 'pending' || item.status === 'claimed';
 
 export class HumanHelp extends EventEmitter {
   private readonly items = new Map<string, HelpRequest>();
   constructor(private readonly tasks: TaskStore) {
     super();
     tasks.on('finished', task => {
-      for (const item of this.list()) if (item.taskId === task.id && item.status === 'pending') this.finish(item.id, 'cancelled', 'Task ended');
+      for (const item of this.list()) if (item.taskId === task.id && openHelp(item)) this.finish(item.id, 'cancelled', 'Task ended');
+    });
+    tasks.on('removed', id => {
+      for (const [key, item] of this.items) if (item.taskId === id) this.items.delete(key);
     });
   }
 
   list(): HelpRequest[] { return [...this.items.values()].reverse(); }
-  pending(page: number): HelpRequest | undefined { return this.list().find(item => item.page === page && item.status === 'pending'); }
+  pending(page: number): HelpRequest | undefined { return this.list().find(item => item.page === page && openHelp(item)); }
   byChallenge(id: string): HelpRequest | undefined { return this.list().find(item => item.challengeId === id); }
+
+  claim(id: string): HelpRequest | undefined {
+    const item = this.items.get(id);
+    if (item?.status === 'pending') {
+      item.status = 'claimed';
+      this.emit('change', item);
+    }
+    return item;
+  }
 
   request(taskId: string, input: HelpInput, challengeId?: string): HelpRequest {
     const task = this.tasks.get(taskId);
@@ -37,7 +51,7 @@ export class HumanHelp extends EventEmitter {
 
   finish(id: string, status: 'resolved' | 'cancelled', note?: string): HelpRequest | undefined {
     const item = this.items.get(id);
-    if (!item || item.status !== 'pending') return item;
+    if (!item || !openHelp(item)) return item;
     item.status = status;
     item.note = note;
     item.endedAt = new Date().toISOString();
@@ -50,7 +64,7 @@ export class HumanHelp extends EventEmitter {
   async wait(id: string, taskId: string | undefined, timeoutMs = 60_000, signal?: AbortSignal): Promise<HelpRequest> {
     const item = this.items.get(id);
     if (!item || item.taskId !== taskId) throw new WaymarkError('USAGE', 'Unknown help request for this task.');
-    if (item.status !== 'pending' || signal?.aborted) return item;
+    if (!openHelp(item) || signal?.aborted) return item;
     return new Promise(resolve => {
       const finish = () => {
         clearTimeout(timer);
@@ -65,7 +79,7 @@ export class HumanHelp extends EventEmitter {
   }
 
   private refresh(taskId: string): void {
-    const item = this.list().find(help => help.taskId === taskId && help.status === 'pending');
-    this.tasks.look(taskId, item && { kind: item.kind, reason: item.reason, pageId: item.page, since: item.createdAt });
+    const item = this.list().find(help => help.taskId === taskId && openHelp(help));
+    this.tasks.look(taskId, item && { kind: item.kind, reason: item.reason, pageId: item.page, since: item.createdAt, helpId: item.id });
   }
 }

@@ -14,6 +14,7 @@ import { fromRoot } from './config.js';
 import { languageCodes, normalizeLanguage } from './i18n.js';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from './capabilities/slots.js';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import v8 from 'node:v8';
 import { IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, KNOWN_AGENTS } from './audit/Actor.js';
 import { computeInsights, serializeReport, agentOf } from './insights/Insights.js';
@@ -28,15 +29,20 @@ import { HumanHelp, type HelpRequest } from './tasks/HumanHelp.js';
 import { attachTaskApi } from './tasks/api.js';
 import { taskSettings } from './tasks/settings.js';
 import type { Actor } from './audit/Actor.js';
+import { profileSettings } from './profiles.js';
 
 export interface ServerHooks {
   /** Open a local page in its own desktop window (the Electron shell provides this). */
   openWindow?: (kind: 'agents' | 'insights', query?: string) => Promise<boolean> | boolean;
   focusWindow?: () => void;
   humanHelp?: (request: HelpRequest, tabId?: number) => void;
-  notification?: (title: string, body: string, focus?: () => void, page?: number) => boolean;
+  notification?: (title: string, body: string, focus?: () => void, page?: number, helpId?: string) => boolean;
+  tabOfPage?: (pageId: number) => number | undefined;
+  event?: (event: { type: string; data: unknown }) => void;
+  settingsChanged?: () => void;
 }
 
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 const initMessage = (body: unknown) => (Array.isArray(body) ? body : [body]).find(message => (message as { method?: string })?.method === 'initialize') as { params?: { clientInfo?: { name?: string; version?: string } } } | undefined;
 
 export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
@@ -60,6 +66,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   });
   const taskCleanup = new Map<string, Promise<number[]>>();
   tasks.on('finished', task => {
+    runtime.clearTaskTakeovers(task.id);
     if (!config.taskSettings?.tidyOnFinish || task.status === 'stopped') return;
     const pending = runtime.tidyTask(task.id).finally(() => taskCleanup.delete(task.id));
     taskCleanup.set(task.id, pending);
@@ -260,7 +267,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const recentAgents = new Map<string, string>();
     for (const event of runtime.audit.list(2000, item => item.action === 'mcp.call' && Date.now() - Date.parse(item.timestamp) < 10 * 60000)) if (!recentAgents.has(agentOf(event))) recentAgents.set(agentOf(event), event.timestamp);
     res.json({
-      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(), degraded: runtime.isDegraded(),
+      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(), degraded: runtime.isDegraded(), version,
       uiLanguage: config.uiLanguage,
       clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(),
       slots: runtime.slots(),
@@ -282,7 +289,19 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const item = runtime.audit.get(req.params.id);
     if (!item) res.status(404).json({ error: 'not found' }); else res.json(item);
   });
-  app.get('/api/settings', (_req, res) => res.json({ uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots: runtime.slots(), ...config.taskSettings }));
+  const settings = () => {
+    const ambientMouse = runtime.getAmbientMouseState();
+    const profiles = profileSettings(config);
+    return {
+      uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse,
+      ambientMouseEnabled: ambientMouse.enabled, slots: runtime.slots(), ...config.taskSettings,
+      profiles: [...profiles.profiles.values()].map(({ name, label, color, proxy }) => {
+        const route = proxy ?? profiles.fallback;
+        return { name, label, color, proxy: route.kind === 'proxy' ? route.scheme + '://' + route.host + ':' + route.port : route.kind };
+      })
+    };
+  };
+  app.get('/api/settings', (_req, res) => res.json(settings()));
   app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
     try {
       const uiLanguage = req.body?.uiLanguage;
@@ -306,7 +325,8 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       writeFileSync(path, JSON.stringify(current, null, 2));
       config.uiLanguage = current.uiLanguage;
       config.taskSettings = nextSettings;
-      res.json({ ok: true, uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(), slots, ...nextSettings });
+      hooks.settingsChanged?.();
+      res.json({ ok: true, ...settings() });
     } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
   }));
   app.get('/api/challenges', (_req, res) => res.json(challenges.list()));
