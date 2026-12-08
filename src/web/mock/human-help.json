@@ -1,0 +1,36 @@
+[
+  {
+    "id": "h1",
+    "taskId": "w5lg8n2b",
+    "taskName": "linux.do 签到与通知整理",
+    "client": {
+      "kind": "cursor",
+      "label": "Cursor",
+      "version": "2.6"
+    },
+    "kind": "captcha",
+    "reason": "Cloudflare 人机验证，需要你点一下",
+    "pageId": 31,
+    "origin": "https://linux.do",
+    "title": "请稍候… | linux.do",
+    "status": "pending",
+    "createdAt": "2026-12-08T02:29:20Z"
+  },
+  {
+    "id": "h2",
+    "taskId": "a9v3hq0r",
+    "taskName": "活动报名表填写",
+    "client": {
+      "kind": "vscode",
+      "label": "VS Code",
+      "version": "1.112"
+    },
+    "kind": "approval",
+    "reason": "提交报名信息前需要你确认",
+    "pageId": 27,
+    "origin": "https://forms.example.org",
+    "title": "2026 开发者大会报名",
+    "status": "pending",
+    "createdAt": "2026-12-08T02:28:00Z"
+  }
+]

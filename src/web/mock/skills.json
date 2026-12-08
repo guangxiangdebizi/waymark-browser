@@ -1,0 +1,35 @@
+[
+  {
+    "name": "waymark-jobhunt-followup",
+    "description": "核对既有求职及合作线索的回复，并更新本地台账",
+    "sites": [
+      "https://mail.google.com"
+    ],
+    "runs": 7,
+    "lastRunAt": "2026-12-07T04:30:00Z",
+    "createdAt": "2026-12-03T02:30:00Z",
+    "fromTask": "y3h9d1ra",
+    "markdown": "---\nname: waymark-jobhunt-followup\ndescription: 核对既有求职及合作线索的回复，并更新本地台账\n---\n\n# 站点\n- mail.google.com\n\n# 步骤\n1. 打开收件箱，搜索 label:求职\n2. 逐封读取未读回复\n3. 更新 tracker.csv 中对应行的状态\n\n# 注意\n- 只读，不自动回复\n"
+  },
+  {
+    "name": "waymark-hn-ai-digest",
+    "description": "Collect today's AI stories from Hacker News into a short digest.",
+    "sites": [
+      "https://news.ycombinator.com"
+    ],
+    "runs": 3,
+    "lastRunAt": "2026-12-08T01:38:00Z",
+    "createdAt": "2026-12-06T02:30:00Z",
+    "fromTask": "r2p8z1kd"
+  },
+  {
+    "name": "waymark-issue-triage",
+    "description": "按标签整理 waymark-browser 的新 issue，标出需要复现的",
+    "sites": [
+      "https://github.com"
+    ],
+    "runs": 0,
+    "createdAt": "2026-12-07T07:30:00Z",
+    "fromTask": "y8u2k5lc"
+  }
+]

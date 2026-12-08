@@ -1,0 +1,22 @@
+{
+  "session": "default",
+  "paused": false,
+  "busy": 1,
+  "tabs": 8,
+  "uiLanguage": "zh-CN",
+  "degraded": false,
+  "lastActionAt": "2026-12-08T02:29:55Z",
+  "sequence": 1200,
+  "agentSequence": 1180,
+  "todayActions": 214,
+  "version": "0.9.0",
+  "mcp": "http://127.0.0.1:9520/mcp",
+  "activeAgents": [
+    {
+      "agent": "claude-code",
+      "label": "Claude Code",
+      "lastCallAt": "2026-12-08T02:29:55Z"
+    }
+  ],
+  "challenges": []
+}

@@ -1,0 +1,125 @@
+{
+  "uiLanguage": "zh-CN",
+  "notifyWhenStuck": true,
+  "tidyOnFinish": true,
+  "showWorking": true,
+  "lockInputWhileWorking": true,
+  "forbidCrossTask": false,
+  "historyDays": 7,
+  "theme": "system",
+  "clipboardProvider": "action.clipboard.virtual",
+  "ambientMouse": {
+    "enabled": false
+  },
+  "profiles": [
+    {
+      "name": "default",
+      "label": "默认",
+      "color": "#868e96"
+    },
+    {
+      "name": "work",
+      "label": "工作",
+      "color": "#2f80ed",
+      "proxy": "http://127.0.0.1:7890"
+    },
+    {
+      "name": "xhs",
+      "label": "小红书号",
+      "color": "#c2417a",
+      "proxy": "socks5://127.0.0.1:1080"
+    }
+  ],
+  "slots": {
+    "pointer": {
+      "active": "action.pointer.bezier",
+      "providers": [
+        {
+          "id": "action.pointer.bezier",
+          "version": "1.0.0",
+          "description": "Built-in Bezier path",
+          "runtime": "builtin"
+        }
+      ]
+    },
+    "keyboard": {
+      "active": "action.keyboard.human",
+      "providers": [
+        {
+          "id": "action.keyboard.human",
+          "version": "1.0.0",
+          "description": "Human typing",
+          "runtime": "builtin"
+        },
+        {
+          "id": "action.keyboard.fast",
+          "version": "1.0.0",
+          "description": "Fast input",
+          "runtime": "builtin"
+        }
+      ]
+    },
+    "pacing": {
+      "active": "action.pacing.human",
+      "providers": [
+        {
+          "id": "action.pacing.human",
+          "version": "1.0.0",
+          "description": "Human pacing",
+          "runtime": "builtin"
+        },
+        {
+          "id": "action.pacing.off",
+          "version": "1.0.0",
+          "description": "Immediate",
+          "runtime": "builtin"
+        }
+      ]
+    },
+    "idle": {
+      "active": "idle.adaptive",
+      "providers": [
+        {
+          "id": "idle.adaptive",
+          "version": "1.0.0",
+          "description": "Adaptive",
+          "runtime": "builtin"
+        },
+        {
+          "id": "idle.drift",
+          "version": "1.0.0",
+          "description": "Hover only",
+          "runtime": "builtin"
+        }
+      ]
+    },
+    "ocr": {
+      "active": "challenge.ocr.ddddocr",
+      "providers": [
+        {
+          "id": "challenge.ocr.ddddocr",
+          "version": "1.5.6",
+          "description": "Local ddddocr",
+          "runtime": "external-process"
+        }
+      ]
+    },
+    "clipboard": {
+      "active": "action.clipboard.virtual",
+      "providers": [
+        {
+          "id": "action.clipboard.virtual",
+          "version": "1.0.0",
+          "description": "Isolated",
+          "runtime": "builtin"
+        },
+        {
+          "id": "action.clipboard.system",
+          "version": "1.0.0",
+          "description": "System clipboard",
+          "runtime": "builtin"
+        }
+      ]
+    }
+  }
+}

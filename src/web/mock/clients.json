@@ -1,0 +1,55 @@
+{
+  "mcp": "http://127.0.0.1:9520/mcp",
+  "clients": [
+    {
+      "kind": "claude-code",
+      "label": "Claude Code",
+      "installed": true,
+      "connected": true,
+      "lastSeen": "2026-12-08T02:29:52Z",
+      "configPath": "~/.claude.json",
+      "setupCommand": "claude mcp add --transport http waymark http://127.0.0.1:9520/mcp"
+    },
+    {
+      "kind": "codex",
+      "label": "Codex",
+      "installed": true,
+      "connected": true,
+      "lastSeen": "2026-12-08T02:29:40Z",
+      "configPath": "~/.codex/config.toml",
+      "setupCommand": "[mcp_servers.waymark]\nurl = \"http://127.0.0.1:9520/mcp\""
+    },
+    {
+      "kind": "cursor",
+      "label": "Cursor",
+      "installed": true,
+      "connected": true,
+      "lastSeen": "2026-12-08T02:27:00Z",
+      "configPath": "~/.cursor/mcp.json",
+      "setupCommand": "{ \"mcpServers\": { \"waymark\": { \"url\": \"http://127.0.0.1:9520/mcp\" } } }"
+    },
+    {
+      "kind": "vscode",
+      "label": "VS Code",
+      "installed": true,
+      "connected": false,
+      "lastSeen": "2026-12-06T02:30:00Z",
+      "configPath": ".vscode/mcp.json",
+      "setupCommand": "{ \"servers\": { \"waymark\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:9520/mcp\" } } }"
+    },
+    {
+      "kind": "workbuddy",
+      "label": "WorkBuddy",
+      "installed": false,
+      "connected": false,
+      "setupCommand": "{ \"mcpServers\": { \"waymark\": { \"url\": \"http://127.0.0.1:9520/mcp\" } } }"
+    },
+    {
+      "kind": "claude-desktop",
+      "label": "Claude Desktop",
+      "installed": false,
+      "connected": false,
+      "setupCommand": "{ \"mcpServers\": { \"waymark\": { \"url\": \"http://127.0.0.1:9520/mcp\" } } }"
+    }
+  ]
+}
