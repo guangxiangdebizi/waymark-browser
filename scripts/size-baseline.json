@@ -1,16 +1,13 @@
 {
-  "src/app/boot.ts#bootRuntime": 99,
-  "src/app/electron-main.ts": 916,
-  "src/browser/BrowserRuntime.ts": 2547,
-  "src/browser/BrowserRuntime.ts#BrowserRuntime::capture": 209,
-  "src/browser/BrowserRuntime.ts#BrowserRuntime::capture::script": 148,
-  "src/browser/BrowserRuntime.ts#BrowserRuntime::actMetered": 102,
-  "src/browser/IdleController.ts#IdleController::tick": 120,
+  "src/app/boot.ts#bootRuntime": 97,
+  "src/app/electron-main.ts": 902,
+  "src/browser/BrowserRuntime.ts": 2541,
+  "src/browser/IdleController.ts#IdleController::tick": 119,
   "src/challenge/ChallengeBroker.ts": 795,
   "src/insights/Insights.ts#computeInsights": 153,
-  "src/mcp/server.ts#createMcpServer": 279,
-  "src/server.ts#startServer": 317,
-  "src/tasks/api.ts#attachTaskApi": 205,
+  "src/mcp/server.ts#createMcpServer": 270,
+  "src/server.ts#startServer": 311,
+  "src/tasks/api.ts#attachTaskApi": 198,
   "src/web/dashboard.ts#dashboardHtml": 96,
-  "cli/src/waymark_browser/cli.py": 1263
+  "cli/src/waymark_browser/cli.py": 1251
 }

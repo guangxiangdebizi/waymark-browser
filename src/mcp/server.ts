@@ -26,6 +26,15 @@ import { neoStepLabels } from '../tasks/stepLabels.js';
 import { registerTabs } from './tools/tabs.js';
 import { registerAudit } from './tools/audit.js';
 
+// What happened to this session's tabs since its last call (closed, crashed) rides along once, on any object result.
+function withNotices(runtime: BrowserRuntime, actor: Actor, value: unknown) {
+  if (!isPlainObject(value)) return value;
+  // Optional like challenges.prepare: runtimes built for tests may not keep notices.
+  const notices = (runtime as { takeNotices?: BrowserRuntime['takeNotices'] }).takeNotices?.(actor) ?? [];
+  const warnings = actor.warnings ?? [];
+  return { ...value, ...(notices.length ? { notices } : {}), ...(warnings.length ? { warning: warnings.join(' '), warnings } : {}) };
+}
+
 function result(value: unknown, origin?: string) {
   const nonce = randomUUID();
   const text = JSON.stringify(value, null, 2);
@@ -103,14 +112,6 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
       let page: number | undefined = typeof args?.page === 'number' ? args.page : undefined;
       let binaryChars = 0;
       let endCall: (() => void) | undefined;
-      // What happened to this session's tabs since its last call (closed, crashed) rides along once, on any object result.
-      const withNotices = (value: unknown) => {
-        if (!isPlainObject(value)) return value;
-        // Optional like challenges.prepare: runtimes built for tests may not keep notices.
-        const notices = (runtime as { takeNotices?: BrowserRuntime['takeNotices'] }).takeNotices?.(actor) ?? [];
-        const warnings = actor.warnings ?? [];
-        return { ...value, ...(notices.length ? { notices } : {}), ...(warnings.length ? { warning: warnings.join(' '), warnings } : {}) };
-      };
       try {
         const m = tool === 'tabs' ? normalizeTabsAction(args.action, args.url) : args.action;
         const writing = ['navigate', 'act', 'evaluate', 'name_session', 'request_human_help', 'report_usage', 'upload', 'save_skill', 'mark_skill_run'].includes(tool)
@@ -147,7 +148,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
             chars: JSON.stringify(args ?? {}).length + (value?.base64 ? 0 : JSON.stringify(value ?? null).length), thumbnail: step?.screenshot, secondsSaved
           });
         }
-        output = result(withNotices(value));
+        output = result(withNotices(runtime, actor, value));
       }
       catch (failure) {
         // `error` stays the message string it always was; `code` and the code's data (tabs to use, an example) sit beside it.
@@ -157,7 +158,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         if (actor.taskId && code !== 'TASK_STOPPED') options.tasks?.record(actor.taskId, `${tool} failed`, { page: actor.pageUsed ?? page, failed: true, chars: payload.error.length });
         // A failure that names a tab the call opened (a new tab that could not load) is recorded on that tab.
         page ??= actor.pageUsed ?? (typeof payload.page === 'number' ? payload.page : undefined);
-        output = { ...result(withNotices(payload)), isError: true };
+        output = { ...result(withNotices(runtime, actor, payload)), isError: true };
       } finally { endCall?.(); }
       try {
         // name_session may have just declared who the caller is; its own bookkeeping entry already counts as theirs.

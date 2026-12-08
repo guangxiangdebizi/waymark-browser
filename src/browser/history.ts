@@ -31,8 +31,7 @@ export async function searchHistory(audit: AuditLog, options: HistoryQuery, task
   const end = until ? new Date(until).toISOString() : undefined;
   if (end && end < start) throw usage('until must be on or after since.');
   const needle = query.toLowerCase();
-  const events = await audit.read(start);
-  const visits = events.filter(event => event.action === 'history.visit' && event.after &&
+  const visits = await audit.read(start, event => event.action === 'history.visit' && !!event.after &&
     (scope === 'all' || ownedVisit(event, taskId)) &&
     (!end || event.timestamp <= end) && [event.after.title, event.after.url].some(value => value.toLowerCase().includes(needle)));
   return {

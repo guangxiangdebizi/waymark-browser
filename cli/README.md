@@ -154,4 +154,4 @@ waymark windows close --window-id 2
 waymark history example --since 2026-12-01T00:00:00Z
 ```
 
-The upload and PDF paths refer to the Waymark server's filesystem. For a long read, use the returned `nextOffset` rather than calculating it from display text.
+Upload paths must be under the Waymark server's allowed roots (`uploads.allowedRoots`). PDF output goes to the server's downloads directory. `history` defaults to the current task; use `--scope all` only when the owner allows cross-task access. For a long read, use the returned `nextOffset` rather than calculating it from display text.

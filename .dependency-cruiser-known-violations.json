@@ -850,37 +850,7 @@
   },
   {
     "type": "dependency",
-    "from": "src/tasks/skills.ts",
-    "to": "src/web/consoleApi.ts",
-    "unresolvedTo": "../web/consoleApi.js",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-upward-from-domain"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/app/electron-main.ts",
-    "to": "src/web/consoleApi.ts",
-    "unresolvedTo": "../web/consoleApi.js",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "web-only-from-http"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/tasks/skills.ts",
     "to": "src/web/consoleApi.ts",
     "unresolvedTo": "../web/consoleApi.js",
     "dependencyTypes": [

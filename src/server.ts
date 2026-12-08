@@ -15,7 +15,7 @@ import { languageCodes, normalizeLanguage } from './i18n.js';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from './capabilities/slots.js';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import v8 from 'node:v8';
+import { attachMemoryApi } from './http/memory.js';
 import { IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, KNOWN_AGENTS } from './audit/Actor.js';
 import { computeInsights, serializeReport, agentOf } from './insights/Insights.js';
 import { buildProvenance, sessionDetail } from './insights/Provenance.js';
@@ -56,6 +56,17 @@ function attachWindowApi(app: express.Express, { host, port }: AppConfig['server
   });
 }
 
+function trackTaskCleanup(config: AppConfig, tasks: TaskStore, runtime: BrowserRuntime) {
+  const taskCleanup = new Map<string, Promise<number[]>>();
+  tasks.prependListener('finished', (task, closeTabs?: boolean) => {
+    // Capture held/help tabs before the task's help listener cancels its requests.
+    const cleanup = (closeTabs ?? config.taskSettings?.tidyOnFinish) ? runtime.tidyTask(task.id) : Promise.resolve([]);
+    const pending = cleanup.finally(() => { runtime.releaseTask(task.id); taskCleanup.delete(task.id); });
+    taskCleanup.set(task.id, pending);
+  });
+  return taskCleanup;
+}
+
 export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
   const app = express();
   if (!['127.0.0.1', 'localhost', '::1'].includes(config.server.host)) throw new Error('Waymark HTTP must bind to loopback.');
@@ -75,13 +86,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     }
     next();
   });
-  const taskCleanup = new Map<string, Promise<number[]>>();
-  tasks.prependListener('finished', (task, closeTabs?: boolean) => {
-    // Capture held/help tabs before the task's help listener cancels its requests.
-    const cleanup = (closeTabs ?? config.taskSettings?.tidyOnFinish) ? runtime.tidyTask(task.id) : Promise.resolve([]);
-    const pending = cleanup.finally(() => { runtime.releaseTask(task.id); taskCleanup.delete(task.id); });
-    taskCleanup.set(task.id, pending);
-  });
+  const taskCleanup = trackTaskCleanup(config, tasks, runtime);
   app.use(express.json({ limit: '1mb' }));
   // Pages in other tabs can fire simple cross-origin POSTs at localhost; cockpit writes require JSON and a local origin.
   app.use('/api', (req, res, next) => {
@@ -238,32 +243,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   app.get('/api/insights', async (req, res) => {
     res.json(serializeReport(computeInsights(await runtime.audit.read(since(days(req.query.days))), { days: days(req.query.days), agent: text(req.query.agent), session: text(req.query.session), assumptions: config.insights })));
   });
-  // Memory of the runtime process itself, for diagnostics and the memory benchmark.
-  if (process.env.WAYMARK_MEMORY_BENCH === '1' && process.versions.electron) {
-    const { app: electron, webContents } = await import('electron');
-    app.get('/api/memory/benchmark', (_req, res) => {
-      const processes = electron.getAppMetrics().map(({ type, memory }) => ({
-        type, workingSetKiB: memory.workingSetSize, privateKiB: memory.privateBytes ?? null
-      }));
-      res.json({ processes, main: process.memoryUsage(), webContents: webContents.getAllWebContents().length, tables: {
-        pages: runtime.pageCount(), ownership: runtime.tabOwnership.size, refPages: runtime['refs'].size,
-        refs: [...runtime['refs'].values()].reduce((n, refs) => n + refs.size, 0), hashes: runtime['snapshotHashes'].size,
-        notices: runtime['notices'].size, idleNotices: runtime['idleNotices'].size, work: runtime['work'].size,
-        cdp: runtime['fittedPages'].size, tombstones: runtime['tombstones'].size, sessions: sessions.size,
-        tasks: tasks['tasks'].size, bindings: tasks['bindings'].size, groups: tasks['groups'].size,
-        recentPages: tasks['recentPage'].size, recentEvents: runtime.audit['recent'].length, auditWindows: runtime.audit['cache'].size
-      } });
-    });
-  }
-  app.get('/api/memory', (_req, res) => {
-    const usage = process.memoryUsage();
-    const toMB = (bytes: number) => Math.round(bytes / 104857.6) / 10;
-    res.json({
-      pid: process.pid, rssMB: toMB(usage.rss), heapUsedMB: toMB(usage.heapUsed), heapTotalMB: toMB(usage.heapTotal), externalMB: toMB(usage.external), arrayBuffersMB: toMB(usage.arrayBuffers),
-      spaces: Object.fromEntries(v8.getHeapSpaceStatistics().map(space => [space.space_name, { sizeMB: toMB(space.space_size), usedMB: toMB(space.space_used_size) }])),
-      pages: runtime.pageCount()
-    });
-  });
+  await attachMemoryApi(app, runtime, tasks, sessions);
   app.get('/api/identity', (req, res) => {
     const actor = identities.resolve({ headers: req.headers as Record<string, string>, url: new URL(req.originalUrl, 'http://local') });
     res.json({ ...actor, label: agentLabel(actor.agent) });

@@ -192,14 +192,14 @@ waymark type --ref e4 --text-file message.txt        # 长文本、带引号或�
 | 工具 | 用途 |
 |---|---|
 | `grep` | 在快照（`ax`，保留 ref）或可见文字（`content`）里查找；支持正则、大小写、上下文和命中上限 |
-| `upload` | 用文件控件 ref 或待完成的选择器选取服务端本地文件；空数组清空，`uploads.maxBytes` 设置总大小上限 |
+| `upload` | 用文件控件 ref 或待完成的选择器从服务端[允许目录](docs/security.md)选取文件；空数组清空，`uploads.maxBytes` 设置总大小上限 |
 | `diff` | 按标签比较当前与上一次快照，返回新增、删除和变化行；没有基线时返回整份快照 |
 | `tab_groups` | 列出组，修改本任务组的名称、颜色、折叠状态，将本任务标签移入或移出组 |
 | `save_skill`、`list_skills`、`mark_skill_run` | 把任务步骤保存为 `skills/<name>/SKILL.md`、查看技能和记录使用次数 |
 | `read` | 使用 `offset`、`limit` 分段读取；结果给出 `totalLength`，截断时给出 `nextOffset` |
 | `pdf` | 在服务端下载目录生成页面 PDF，返回路径和字节数 |
 | `windows` | 列出桌面浏览窗口、新建单标签窗口和关闭本任务窗口；Chromium 服务模式返回 `UNSUPPORTED` |
-| `history` | 按标题、URL 和时间范围搜索本实例记录的 HTTP(S) 访问 |
+| `history` | 按标题、URL 和时间范围搜索记录的 HTTP(S) 访问；默认仅本任务，允许跨任务时可传 `scope: "all"` |
 
 ## 一起构建
 

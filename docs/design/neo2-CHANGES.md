@@ -18,10 +18,10 @@
 
 ## 页面工具
 
-- `act` 捕获文件选择器时返回 `fileChooserOpen: true` 和 `multiple`；同一会话用不带 ref 的 `upload` 完成它。文件在 Waymark 主机上解析。总大小上限通过 `config/local.json` 的 `uploads.maxBytes` 配置，默认 25 MiB。审计保存文件名和大小。
+- `act` 捕获文件选择器时返回 `fileChooserOpen: true` 和 `multiple`；同一会话用不带 ref 的 `upload` 完成它。文件在 Waymark 主机上按[上传目录白名单](../security.md)解析。总大小上限通过 `config/local.json` 的 `uploads.maxBytes` 配置，默认 25 MiB。审计保存文件名和大小。
 - `diff` 对比同一标签的上一次快照。`snapshot`、`grep over=ax`、`diff` 和带回读的 `act` 都更新该基线；删除行上的 ref 属于旧快照。
 - `read` 保留已有 `offset/limit`，CLI 和 MCP 调用方式不变。它返回可分页文本的 `totalLength` 和下一段的 `nextOffset`，两者均以 UTF-16 代码单元计数。复用现有接口无需额外的结果缓存和输出 ID；过滤后，偏移和总长度都针对过滤文本。
-- `pdf` 返回服务器本地 `path` 和 `bytes`。`history` 查询本实例记录的 HTTP(S) 导航，`since`、`until` 都含边界。
+- `pdf` 在下载目录保存文件，返回服务器本地 `path` 和 `bytes`。`history` 默认仅查询本任务标签上的 HTTP(S) 导航，`since`、`until` 都含边界。只有允许跨任务访问时，`scope: "all"` 才能查询本实例的所有记录。
 
 ## 局限
 

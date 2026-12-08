@@ -5,7 +5,7 @@
 ### Every AI connection is a task (#25)
 
 - **One MCP session, one task.** `initialize` always returns an `Mcp-Session-Id`; each session gets its own identity, its own tab group and its own task (name, client, sites, steps, screenshots). `name_session` no longer overwrites another session's name, `tabs list` answers `{mine, otherAgents, user, degraded}` per session, and a write to a tab owned by another task warns or is refused instead of silently succeeding. A stale session id gets HTTP 404 and the client re-initializes.
-- **Tabs belong to their task.** When a task ends, Waymark closes the tabs it opened; tabs you activated or dragged out of the group stay. On the CLI: `waymark tasks`, `waymark task <id>`, `waymark stop <id>` and `waymark help-request`.
+- **Tabs belong to their task.** The console and the CLI can inspect or stop a task and manage human help: `waymark tasks`, `waymark task <id>`, `waymark stop <id>` and `waymark help-request`. See Memory below for what happens to the tabs at task end.
 - **Human help is one flow.** `request_human_help` / `await_human_help` (login, captcha, approval) raise a desktop notification, a bar on the page and a card on the console home; when you press **Done** the AI continues within a second. While the AI acts, a page shows a coloured border and, if enabled, your clicks and keys are held back for the length of the action; **Take over** pauses the AI on that page.
 - **Cloudflare-style interstitials** ("Just a moment…", Turnstile) are recognized passively and reported as a pending challenge with a state, instead of an empty `read` (#31).
 
@@ -32,13 +32,13 @@
 - **A lost browser is reported in seconds** (`BROWSER_DEGRADED` in about 15 s instead of hanging 5–8 minutes) and recovered in the background; no restart needed (#30).
 - **A failed open leaves no `chrome-error` tab behind**, and failed tabs can be closed in one go (#32).
 - **One configuration for both modes**: the desktop app and the server read the same `config/local.json` and settings, so switches turned on in one take effect in the other (#29).
-- **Idle steps** have their own time budgets and report which step was cut off (#26). `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
-- Idle skips documents that are still loading and records started steps, completed steps, and whether a visit left the page and restored it.
+- **Idle steps** skip loading documents, have their own time budgets, and record which steps started, completed, or were cut off. The ledger also says whether a visit left the page and restored it (#26).
+- `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
 - Agent identity no longer guesses "Claude Code" for unknown clients such as a Python CLI.
 
 ### Memory
 
-- An MCP disconnect leaves the original task and tabs available for two minutes. Reconnect with the original `groupId`. A connected task with no calls for 15 minutes ends as `idle`. Configure `tasks.idleEndMinutes` and `tasks.closeTabsOnEnd`; activated, detached, held and help tabs stay open when the task is tidied.
+- An MCP disconnect leaves the original task and tabs available for two minutes. Reconnect with the original `groupId` in `tabs list`. A connected task with no calls for 15 minutes ends as `idle`. Configure `tasks.idleEndMinutes` and `tasks.closeTabsOnEnd`; tidying closes task-owned tabs except those activated, detached, held, or awaiting human help.
 - In the Windows 40-tab desktop benchmark, task cleanup reclaimed 1,936.2 MiB of private memory and the process count returned from 45 to 5. Sixty seconds after cleanup, private memory was 433.8 MiB (baseline: 442.8 MiB). The reconnect window intentionally retains the tabs until it expires.
 - Closed tabs release their refs and snapshot hashes. Finished tasks release their in-memory records, group indexes and notices. The ledger keeps history and screenshots on disk. See [memory settings](docs/memory.md) and the [benchmark comparison](bench/comparison.md).
 
