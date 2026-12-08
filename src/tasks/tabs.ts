@@ -1,6 +1,6 @@
 import type { PageSummary } from '../types.js';
 import type { TaskStore } from './TaskStore.js';
-import { taskColor } from './TaskStore.js';
+import { groupStyle } from './groups.js';
 
 export interface TabOwnership {
   taskId?: string;
@@ -12,7 +12,7 @@ export interface TabOwnership {
 export interface TaskTab extends PageSummary {
   taskId: string | null; groupId: string | null; error: 'NAVIGATION_FAILED' | null; ownerLabel: string;
   /** sessionLabel repeats taskName under the field name whoami uses. */
-  taskName?: string; sessionLabel?: string; groupName?: string; color?: string;
+  taskName?: string; sessionLabel?: string; groupName?: string; color?: string; groupCollapsed?: boolean;
 }
 export interface CloseFilter { task?: 'mine'; error?: true; idleMinutes?: number }
 
@@ -21,7 +21,8 @@ export function describeTab(page: PageSummary, ownership: TabOwnership | undefin
   return {
     ...page, taskId: ownership?.taskId ?? null, groupId: ownership?.groupId ?? null,
     error: ownership?.error ?? null, ownerLabel: task?.client.label ?? 'User',
-    ...(task ? { taskName: task.name, sessionLabel: task.name, groupName: `${task.client.label}/${task.name}`, color: taskColor(task.client.kind) } : {})
+    ...(task ? { taskName: task.name, sessionLabel: task.name } : {}),
+    ...(task && ownership?.groupId ? groupStyle(task) : {})
   };
 }
 

@@ -12,7 +12,7 @@ from datetime import datetime
 from itertools import zip_longest
 from typing import Any, Callable, Optional
 
-from . import __version__, app, bridge, identity
+from . import __version__, app, bridge, identity, neo_tools
 from .client import Client, WaymarkError, exit_code
 
 # --ascii (or WAYMARK_ASCII=1, or an output stream that cannot hold Unicode): JSON with \uXXXX escapes, text with
@@ -326,7 +326,8 @@ def show_read(page: dict, args: argparse.Namespace) -> str:
         return f"No lines match {args.grep!r}."
     if page.get("truncated"):
         hint = f"waymark read {str(args.page) + ' ' if args.page is not None else ''}--offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
-        text += f"\n[truncated: {page.get('nextOffset')} of {page.get('sourceLength') if not args.grep else 'the matching'} characters shown so far; continue with `{hint}`]"
+        total = page.get("totalLength", page.get("sourceLength") if not args.grep else "the matching")
+        text += f"\n[truncated: {page.get('nextOffset')} of {total} characters shown so far; continue with `{hint}`]"
     if page.get("idle"):
         text += f"\n[note: idle behaviour left this page at {page['idle'].get('url')} ({page['idle'].get('restored')})]"
     return text
@@ -896,6 +897,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--refresh", action="store_true", help="ask the sites again instead of reusing answers from the last 60 s")
     p.add_argument("--account", action="store_true", help="also show the account name, where the site's recipe can read it")
     p.add_argument("--profile", metavar="NAME", help="check the sign-ins of this profile (default when left out)")
+    neo_tools.add_commands(sub, page_arg, check_ref)
     sub.add_parser("tools", help="list MCP tools exposed by the app")
     p = sub.add_parser("call", help="call any MCP tool: JSON, @FILE, - (stdin) or key=value arguments", epilog=examples(
         "waymark call wait page=2 ms=6000                  # key=value, typed by the tool's schema (page and ms are numbers)",
@@ -978,7 +980,10 @@ def run(args: argparse.Namespace) -> int:
     headers = who.headers()
     headers.setdefault("X-Waymark-Session", f"terminal-{os.getppid()}")
     client = Client(args.url, headers=headers)
-    if command == "status":
+    if command in neo_tools.TOOLS:
+        tool, arguments = neo_tools.request(command, args)
+        emit(client.call(tool, arguments), True)
+    elif command == "status":
         status = client.api("status")
         emit(status if as_json else show_status(status), as_json)
     elif command in ("pause", "resume"):

@@ -30,6 +30,8 @@ import { attachTaskApi } from './tasks/api.js';
 import { taskSettings } from './tasks/settings.js';
 import type { Actor } from './audit/Actor.js';
 import { profileSettings } from './profiles.js';
+import { SkillStore, skillDirectory } from './tasks/skills.js';
+import type { WindowPort } from './browser/WindowPort.js';
 
 export interface ServerHooks {
   /** Open a local page in its own desktop window (the Electron shell provides this). */
@@ -40,6 +42,7 @@ export interface ServerHooks {
   tabOfPage?: (pageId: number) => number | undefined;
   event?: (event: { type: string; data: unknown }) => void;
   settingsChanged?: () => void;
+  windows?: WindowPort;
 }
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
@@ -80,10 +83,11 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     if (!req.is('application/json')) { res.status(415).json({ error: 'Use application/json' }); return; }
     next();
   });
-  attachTaskApi(app, { config, tasks, help, runtime, hooks });
+  const skills = new SkillStore(skillDirectory(runtime.audit.root, config.taskDirectory), runtime.audit);
+  attachTaskApi(app, { config, tasks, help, runtime, hooks, skills });
 
   const identities = new IdentityRegistry();
-  const mcpOptions = { identities, assumptions: config.insights, tasks, help, desktop: !!hooks.humanHelp };
+  const mcpOptions = { identities, assumptions: config.insights, tasks, help, skills, windows: hooks.windows, desktop: !!hooks.humanHelp };
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; key: string }>();
   const sockets = new WeakMap<Socket, Map<string, string>>();
   const legacyClientInfo = new WeakMap<Socket, Map<string, { name?: string; version?: string }>>();

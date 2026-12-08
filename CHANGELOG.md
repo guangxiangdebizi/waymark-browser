@@ -19,6 +19,14 @@
 - The close button sits at a fixed place on the right of each tab, and widths do not change while the pointer is in the strip, so closing tab after tab hits the next close button at the same spot.
 - AI tabs keep their titles (even at the minimum width); the client shows as a small coloured dot, the task as a group chip and a coloured line under its tabs. Steps and the "now doing" line follow the UI language.
 
+### New tools
+
+- `grep` searches snapshot lines or visible text; `diff` compares a tab with its last capture. `read` reports the total length and the next offset for long results.
+- `upload` selects or clears files on an input or pending picker; `pdf` prints into the downloads directory. Both work in the desktop app and Chromium server.
+- `tab_groups` updates your task's group metadata and membership. `windows` lists desktop windows and opens or closes task-owned one-tab windows.
+- `save_skill`, `list_skills` and `mark_skill_run` persist reusable steps and run counts. `history` filters recorded visits by text and time.
+- The tools are available through MCP and dedicated CLI commands, with audit and task-step records.
+
 ### Reliability
 
 - **A lost browser is reported in seconds** (`BROWSER_DEGRADED` in about 15 s instead of hanging 5–8 minutes) and recovered in the background; no restart needed (#30).

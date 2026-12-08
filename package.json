@@ -32,6 +32,8 @@
     "server": "node dist/index.js",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
+    "test:neo2": "tsx tests/neo2_e2e.ts",
+    "test:neo2:desktop": "tsx tests/neo2_e2e.ts --desktop",
     "test:backend": "tsx tests/backend_e2e.ts",
     "test:challenge": "tsx tests/challenge_recheck_e2e.ts",
     "test:drag": "tsx tests/drag_e2e.ts",

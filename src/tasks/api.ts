@@ -10,14 +10,17 @@ import { activeTask, type Task, type TaskStore } from './TaskStore.js';
 import { openHelp, type HelpRequest, type HumanHelp } from './HumanHelp.js';
 import { clients, connectClient } from './clients.js';
 import { describeTab, type TaskTab } from './tabs.js';
-import { listSkills, readSkill } from './skills.js';
+import { skillFields, type SkillStore } from './skills.js';
 import type { AuditEvent } from '../audit/AuditLog.js';
+import { neoStepLabels } from './stepLabels.js';
+import { WaymarkError } from '../errors.js';
 
 const helpFields = z.object({ kind: z.enum(['login', 'captcha', 'approval', 'other']), reason: z.string().trim().min(1).max(1000) });
 const helpInput = helpFields.extend({ taskId: z.string(), page: z.number().int().positive().optional() });
 const error = (res: Response, status: number, message: string) => res.status(status).json({ error: message });
 
 const verbs: Record<string, string> = {
+  ...neoStepLabels,
   'agent.connected': 'Connected the AI client', 'session.named': 'Named the task', 'tabs.new': 'Opened a tab',
   'tabs.close': 'Closed a tab', 'tabs.active': 'Switched tabs', 'tabs.cross_task': 'Accessed a tab owned by another task',
   navigate: 'Opened the page', read: 'Read the page', snapshot: 'Inspected the page', screenshot: 'Captured a screenshot',
@@ -46,11 +49,10 @@ function inventory(path: string): Array<{ path: string; bytes: number; modifiedA
   } catch { return []; }
 }
 
-export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks }) {
-  const { config, tasks, help, runtime, hooks } = services;
+export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks; skills: SkillStore }) {
+  const { config, tasks, help, runtime, hooks, skills } = services;
   const mcp = `http://${config.server.host}:${config.server.port}/mcp`;
   const taskRoot = resolve(config.taskDirectory ?? join(dirname(runtime.audit.root), 'tasks'));
-  const skillsRoot = join(dirname(taskRoot), 'skills');
   const decorateTask = (task: Task) => ({
     ...task, tabs: [...runtime.tabOwnership.values()].filter(tab => tab.taskId === task.id).length
   });
@@ -180,13 +182,26 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
       res.status(400).json({ ok: false, message, error: message });
     }
   });
-  app.get('/api/skills', (_req, res) => res.json(listSkills(skillsRoot)));
+  app.get('/api/skills', (_req, res) => res.json(skills.list()));
   app.get('/api/skills/:name', (req, res) => {
-    const skill = readSkill(skillsRoot, req.params.name);
+    const skill = skills.get(req.params.name);
     if (!skill) return error(res, 404, 'Unknown skill');
     res.json(skill);
   });
-  app.post('/api/tasks/:id/skill', (_req, res) => error(res, 404, 'Skill creation is not available in this version.'));
+  app.post('/api/tasks/:id/skill', async (req, res) => {
+    const task = tasks.get(req.params.id);
+    if (!task) return error(res, 404, 'Unknown task');
+    const input = skillFields.safeParse({ name: `task-${task.id}`, description: task.name, ...req.body });
+    if (!input.success) return error(res, 400, input.error.issues[0].message);
+    try {
+      const skill = await skills.save(task, input.data);
+      runtime.audit.record({ action: 'save_skill', status: 'success', detail: { name: skill.name, fromTask: task.id } });
+      res.status(201).json(skill);
+    } catch (failure) {
+      if (!(failure instanceof WaymarkError)) throw failure;
+      return error(res, skills.get(input.data.name) ? 409 : 400, failure.message);
+    }
+  });
   app.get('/api/human-help', (_req, res) => res.json(help.list().filter(openHelp).map(decorateHelp)));
   app.post('/api/human-help', async (req, res) => {
     if (req.body?.test === true) {
