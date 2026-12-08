@@ -1,6 +1,7 @@
 import { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, clipboard, nativeTheme, session, webContents, type WebContents, type Input, type MenuItemConstructorOptions, type Session, type Cookie } from 'electron';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as schedule } from 'node:timers';
 import v8 from 'node:v8';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,9 @@ import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.
 import { sessionFetch } from './netFetch.js';
 import { applicationMenu, historyShortcut, occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
 import { DEFAULT_PROFILE, needsProxyLogin, pacUrl, profileDir, profileSettings, proxyCredentials, proxyPlan, usesProxy } from '../profiles.js';
+import type { WorkEvent } from '../browser/BrowserRuntime.js';
+import type { ShellBridge } from './boot.js';
+import type { HumanHelp } from '../web/consoleApi.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -50,13 +54,21 @@ const TOP = 84;
 const PANEL_WIDTH = 380;
 
 type Owner = 'agent' | 'user';
-interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string; profile: string; group?: { pageId: number; taskId: string; groupId?: string; groupName: string; color: string; ownerLabel: string; error?: string } }
+type TabMetadata = Parameters<NonNullable<ShellBridge['publishGroup']>>[1];
+interface TabState { view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean; agent?: string; profile: string; group?: TabMetadata }
+type Insets = Record<'top' | 'right' | 'bottom' | 'left', number>;
+const noInsets: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+let pageInsets = noInsets;
+let overlayOpen = false;
+let overlayVersion = 0;
 
 let shell: BrowserWindow;
 let activeId = 0;
 let panelOpen = true;
 const tabs = new Map<number, TabState>();
 const inputLocks = new Map<number, Map<string, number>>();
+const workById = new Map<string, WorkEvent>();
+const openHelps = new Map<string, HumanHelp & { tabId?: number }>();
 let inputShield: WebContentsView | undefined;
 let shieldTimer: ReturnType<typeof setTimeout> | undefined;
 let shieldTab: number | undefined;
@@ -77,15 +89,20 @@ function pageSize(): { width: number; height: number } {
   return { width: Math.max(320, contentSize.width - (panelOpen ? PANEL_WIDTH : 0)), height: contentSize.height - TOP };
 }
 
+function pageBounds(id: number) {
+  const { width, height } = pageSize();
+  const i = id === activeId ? pageInsets : noInsets;
+  return { x: i.left, y: TOP + i.top, width: Math.max(1, width - i.left - i.right), height: Math.max(1, height - i.top - i.bottom) };
+}
+
 function layout(): void {
   if (windowShown()) {
     const [width, height] = shell.getContentSize();
     // A minimized or transiently collapsed window must not shrink pages to zero; automation keeps the last real size.
     if (width >= 200 && height >= TOP + 100) contentSize = { width, height };
   }
-  const { width, height } = pageSize();
-  for (const { view } of tabs.values()) view.setBounds({ x: 0, y: TOP, width, height });
-  inputShield?.setBounds({ x: 0, y: TOP, width, height });
+  for (const [id, { view }] of tabs) view.setBounds(pageBounds(id));
+  inputShield?.setBounds(pageBounds(activeId));
 }
 
 // CDP input also reaches Electron's before-input/before-mouse events. A transparent sibling
@@ -97,18 +114,18 @@ function refreshInputShield(): void {
   const now = Date.now();
   if (locks) for (const [workId, until] of locks) if (until <= now) locks.delete(workId);
   const remaining = Math.max(0, ...locks?.values() ?? []) - now;
-  if (remaining > 0) {
+  if (!overlayOpen && config.taskSettings?.showWorking !== false && config.taskSettings?.lockInputWhileWorking !== false && remaining > 0) {
     if (shieldTab === undefined || shieldTab !== activeId) {
       shell.contentView.addChildView(inputShield);
       inputShield.webContents.focus();
     }
     shieldTab = activeId;
-    shieldTimer = setTimeout(refreshInputShield, remaining).unref();
+    shieldTimer = setTimeout(() => { refreshInputShield(); publishWorkList(); }, remaining).unref();
   } else if (shieldTab !== undefined) {
     shell.contentView.removeChildView(inputShield);
     const focused = inputShield.webContents.isFocused();
     shieldTab = undefined;
-    if (focused) tabs.get(activeId)?.view.webContents.focus();
+    if (focused && !overlayOpen) tabs.get(activeId)?.view.webContents.focus();
   }
 }
 
@@ -144,7 +161,7 @@ function summary(id: number, state: TabState) {
   const contents = state.view.webContents;
   const url = contents.getURL();
   return {
-    id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId, ...state.group,
+    id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId, error: null, ...state.group,
     title: !url || url.startsWith('about:blank') ? t("新标签页") : contents.getTitle() || (url.startsWith(HOME_URL) ? t("新标签页") : url),
     canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward(),
     isHome: url.startsWith(HOME_URL), zoom: Math.round(contents.getZoomFactor() * 100),
@@ -154,6 +171,11 @@ function summary(id: number, state: TabState) {
 }
 
 function listTabs() { return [...tabs.entries()].map(([id, state]) => summary(id, state)); }
+
+function replaceTabOrder(entries: [number, TabState][]): void {
+  tabs.clear();
+  for (const [id, state] of entries) tabs.set(id, state);
+}
 
 let publishTimer: NodeJS.Timeout | undefined;
 function publish(): void {
@@ -171,8 +193,9 @@ function activate(id: number): void {
   const state = tabs.get(id);
   if (!state) return;
   activeId = id;
-  for (const [otherId, other] of tabs) other.view.setVisible(otherId === id);
-  state.view.webContents.focus();
+  layout();
+  for (const [otherId, other] of tabs) other.view.setVisible(otherId === id && !overlayOpen);
+  if (!overlayOpen) state.view.webContents.focus();
   refreshInputShield();
   publish();
 }
@@ -184,10 +207,12 @@ function close(id: number): void {
   const index = order.indexOf(id);
   tabs.delete(id);
   inputLocks.delete(id);
+  for (const [key, work] of workById) if (work.tabId === id) workById.delete(key);
   shell.contentView.removeChildView(state.view);
   state.view.webContents.close();
-  if (activeId === id) activeId = order[index + 1] ?? order[index - 1] ?? 0;
-  if (activeId && tabs.has(activeId)) activate(activeId); else { activeId = 0; publish(); }
+  const next = activeId === id ? order[index + 1] ?? order[index - 1] ?? 0 : activeId;
+  if (next && tabs.has(next)) activate(next); else { activeId = 0; pageInsets = noInsets; refreshInputShield(); publish(); }
+  publishWorkList();
 }
 
 /** A close the user asked for (tab strip, Ctrl+W, tab menu): said before the tab goes, so the runtime can pass it on. */
@@ -304,6 +329,8 @@ function shortcut(input: Input): boolean {
   const ctrl = input.control || input.meta;
   const key = input.key.toLowerCase();
   const order = [...tabs.keys()];
+  if (ctrl && input.shift && key === 'a') { shellCommand('all-tabs'); return true; }
+  if (ctrl && input.shift && key === 'h') { shellCommand('open-console'); return true; }
   if (ctrl && key === 't') { createTab(randomUUID(), HOME_URL, 'user'); shellCommand('focus-address'); return true; }
   if (ctrl && key === 'w') { if (activeId) closeByUser(activeId); return true; }
   if (ctrl && key === 'l' || input.key === 'F6') { shellCommand('focus-address'); return true; }
@@ -561,6 +588,7 @@ app.whenReady().then(async () => {
   }
   await profileSession(DEFAULT_PROFILE).ready;
   setMenu();
+  nativeTheme.themeSource = config.taskSettings?.theme ?? 'system';
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'Waymark', applicationVersion: app.getVersion() });
   const dark = nativeTheme.shouldUseDarkColors;
   shell = new BrowserWindow({
@@ -588,11 +616,14 @@ app.whenReady().then(async () => {
     layout();
   });
   void shell.loadFile(join(__dirname, 'shell', 'index.html'), { query: { 'agent-shell': '1', lang: config.uiLanguage || 'en', platform: process.platform } });
-  shell.webContents.on('did-finish-load', publish);
+  shell.webContents.on('did-finish-load', () => { publish(); publishWorkList(); publishHelpList(); });
   if (inProcess) {
     inputShield = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     inputShield.setBackgroundColor('#00000000');
-    inputShield.webContents.on('before-input-event', event => event.preventDefault());
+    inputShield.webContents.on('before-input-event', (event, input) => {
+      if ((input.control || input.meta) && input.shift && /^[ah]$/i.test(input.key)) shortcut(input);
+      event.preventDefault();
+    });
     inputShield.webContents.on('before-mouse-event', event => event.preventDefault());
     const shieldReady = inputShield.webContents.loadURL('data:text/html,%3Ctitle%3EWaymark%20input%20shield%3C%2Ftitle%3E#waymark-input-shield=1').catch(() => undefined);
     shell.once('closed', () => { clearTimeout(shieldTimer); if (!inputShield?.webContents.isDestroyed()) inputShield?.webContents.close(); });
@@ -605,6 +636,9 @@ ipcMain.handle('tabs:list', () => listTabs());
 ipcMain.handle('tabs:new', (_event, url?: string) => createTab(randomUUID(), url ? normalize(url) : HOME_URL, 'user'));
 ipcMain.handle('tabs:active', (_event, id: number) => { runtimeHandle?.runtime.markUserTab(id); activate(id); });
 ipcMain.handle('tabs:close', (_event, id: number) => closeByUser(id));
+ipcMain.handle('tabs:closeMany', (_event, ids: number[]) => {
+  for (const id of new Set(Array.isArray(ids) ? ids : [])) if (Number.isInteger(id)) closeByUser(id);
+});
 ipcMain.handle('tabs:navigate', (_event, id: number, url: string) => { runtimeHandle?.runtime.markUserTab(id); return navigate(id, url); });
 ipcMain.handle('tabs:history', (_event, id: number, action: 'back' | 'forward' | 'reload' | 'stop' | 'home') => { runtimeHandle?.runtime.markUserTab(id); return history(id, action); });
 ipcMain.handle('tabs:zoom', (_event, id: number, step: number) => zoom(id, step));
@@ -613,10 +647,12 @@ ipcMain.handle('tabs:move', (_event, id: number, beforeId: number | null) => {
   const state = tabs.get(id);
   if (!state || id === beforeId) return;
   const entries = [...tabs.entries()].filter(([other]) => other !== id);
-  const index = beforeId === null ? entries.length : entries.findIndex(([other]) => other === beforeId);
+  const targetGroup = beforeId === null ? undefined : tabs.get(beforeId)?.group?.groupId;
+  if (state.group?.groupId && state.group.groupId !== targetGroup) runtimeHandle?.runtime.markUserTab(id, true);
+  const index = beforeId === null ? entries.length : entries.findIndex(([other, tab]) =>
+    targetGroup && targetGroup !== state.group?.groupId ? tab.group?.groupId === targetGroup : other === beforeId);
   entries.splice(index < 0 ? entries.length : index, 0, [id, state]);
-  tabs.clear();
-  for (const [key, value] of entries) tabs.set(key, value);
+  replaceTabOrder(entries);
   publish();
 });
 ipcMain.handle('tabs:focusOrigin', (_event, origin: string) => {
@@ -631,6 +667,35 @@ ipcMain.handle('clipboard:write', (_event, text: string) => clipboard.writeText(
 ipcMain.handle('api:get', (_event, path: string) => api('GET', path));
 ipcMain.handle('api:post', (_event, path: string, body?: unknown) => api('POST', path, body ?? {}));
 ipcMain.handle('app:info', () => ({ api: API, home: HOME_URL, mcp: `${API}/mcp`, platform: process.platform, version: app.getVersion() }));
+ipcMain.handle('page:insets', (_event, next: Insets) => {
+  const clamp = (value: number) => Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+  pageInsets = { top: clamp(next?.top), right: clamp(next?.right), bottom: clamp(next?.bottom), left: clamp(next?.left) };
+  layout();
+});
+ipcMain.handle('page:overlay', async (_event, open: boolean) => {
+  const version = ++overlayVersion;
+  const current = tabs.get(activeId)?.view;
+  if (!open) {
+    overlayOpen = false;
+    if (current) activate(activeId);
+    return null;
+  }
+  let still: string | null = null;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    if (current) still = await Promise.race([
+      current.webContents.capturePage().then(image => image.isEmpty() ? null : image.toDataURL()),
+      new Promise<null>(resolve => { timer = schedule(resolve, 1000, null); })
+    ]);
+  } catch { /* a tab can close during capture */ }
+  finally { clearTimeout(timer); }
+  if (version !== overlayVersion) return null;
+  overlayOpen = true;
+  for (const { view } of tabs.values()) view.setVisible(false);
+  refreshInputShield();
+  shell.webContents.focus();
+  return still;
+});
 
 function setOwner(id: number, owner: Owner): void {
   const state = tabs.get(id);
@@ -665,12 +730,34 @@ function openWindow(kind: 'agents' | 'insights', query = ''): boolean {
 
 ipcMain.handle('window:open', (_event, kind: string) => openWindow(kind === 'insights' ? 'insights' : 'agents'));
 ipcMain.handle('console:open', (_event, section?: string) => {
-  const url = HOME_URL + (section && /^[a-z-]+$/.test(section) ? '#' + section : '');
-  const found = listTabs().find(tab => tab.owner === 'user' && tab.url.split('#')[0] === HOME_URL);
+  const route = section === 'clients' ? 'agents' : section === 'home' ? '' : section;
+  const url = HOME_URL + '#/' + (route && /^(?:history(?:\/[a-f0-9]{8})?|skills|agents|settings)$/.test(route) ? route : '');
+  const found = listTabs().find(tab => tab.owner === 'user' && (tab.url.split('#')[0] === HOME_URL || consolePending.has(tab.id)));
+  if (found && consolePending.has(found.id)) {
+    consolePending.set(found.id, url);
+    activate(found.id);
+    return found.id;
+  }
   if (found) { if (found.url !== url) void navigate(found.id, url); activate(found.id); return found.id; }
-  return createTab(randomUUID(), url, 'user');
+  const id = createTab(randomUUID(), url, 'user');
+  const contents = tabs.get(id)!.view.webContents;
+  consolePending.set(id, url);
+  contents.once('did-stop-loading', () => {
+    const destination = consolePending.get(id);
+    consolePending.delete(id);
+    if (destination && destination !== url) navigate(id, destination);
+  });
+  contents.once('destroyed', () => consolePending.delete(id));
+  return id;
 });
-ipcMain.handle('task:takeover', (_event, taskId: string, held: boolean) => runtimeHandle?.runtime.setTaskTakeover(taskId, held) ?? false);
+const consolePending = new Map<number, string>();
+ipcMain.handle('task:takeover', (_event, tabOrTask: number | string, held: boolean) => {
+  const runtime = runtimeHandle?.runtime;
+  if (!runtime || typeof held !== 'boolean') return false;
+  if (typeof tabOrTask === 'string') return runtime.setTaskTakeover(tabOrTask, held);
+  const pageId = tabs.get(tabOrTask)?.group?.pageId;
+  return pageId !== undefined && runtime.setTabTakeover(pageId, held);
+});
 ipcMain.handle('task:detachTab', (_event, id: number) => runtimeHandle?.runtime.markUserTab(id, true));
 ipcMain.handle('notification:test', () => notify('Waymark', 'Test notification'));
 
@@ -681,21 +768,32 @@ function focusWindow(): void {
   shell.focus();
 }
 
-function notify(title: string, body: string, tabId?: number): boolean {
+function notify(title: string, body: string, tabId?: number, helpId?: string): boolean {
   if (!Notification.isSupported()) return false;
   const notification = new Notification({ title, body });
   notices.add(notification);
   const forget = () => notices.delete(notification);
   notification.once('close', forget);
   notification.once('failed', forget);
-  notification.once('click', () => { if (tabId !== undefined) activate(tabId); focusWindow(); forget(); });
+  notification.once('click', () => { if (tabId !== undefined) activate(tabId); focusWindow(); if (helpId) shellCommand('focus-help:' + helpId); forget(); });
   notification.show();
   return true;
 }
 
 function publishGroup(id: number, group: NonNullable<TabState['group']>): void {
   const tab = tabs.get(id);
-  if (tab) { tab.group = group; publish(); }
+  if (!tab) return;
+  const previous = tab.group?.groupId;
+  tab.group = group;
+  if (group.groupId && group.groupId !== previous) {
+    const entries = [...tabs.entries()].filter(([other]) => other !== id);
+    const last = entries.findLastIndex(([, state]) => state.group?.groupId === group.groupId);
+    if (last >= 0) {
+      entries.splice(last + 1, 0, [id, tab]);
+      replaceTabOrder(entries);
+    }
+  }
+  publish();
 }
 
 function publishHelp(request: { tabId?: number }): void {
@@ -704,12 +802,56 @@ function publishHelp(request: { tabId?: number }): void {
   if (shell && !shell.isDestroyed()) shell.webContents.send('human-help:changed', request);
 }
 
-function publishWork(event: import('../browser/BrowserRuntime.js').WorkEvent, lock: boolean): void {
+function publishHelpList(): void {
+  if (shell && !shell.isDestroyed()) shell.webContents.send('shell:human-help', [...openHelps.values()].reverse());
+}
+
+function publishApiEvent(event: { type: string; data: unknown }): void {
+  if (event.type === 'help') {
+    const item = event.data as HumanHelp & { tabId?: number };
+    if (item.status === 'pending' || item.status === 'claimed') openHelps.set(item.id, item);
+    else openHelps.delete(item.id);
+  }
+  if (shell && !shell.isDestroyed()) shell.webContents.send('api:event', event);
+  if (event.type === 'help') publishHelpList();
+}
+
+function publishWorkList(): void {
+  if (!shell || shell.isDestroyed()) return;
+  const runtime = runtimeHandle?.runtime;
+  const working = new Map([...workById.values()].map(event => [event.tabId, event]));
+  const now = Date.now();
+  const list = [...tabs].flatMap(([tabId, tab]) => {
+    const work = working.get(tabId);
+    const taskId = work?.taskId ?? tab.group?.taskId;
+    if (!taskId) return [];
+    const pageId = tab.group?.pageId;
+    const takenOver = Boolean(runtime?.isTaskTakenOver(taskId) || pageId !== undefined && runtime?.isTabTakenOver(pageId));
+    if (!work && !takenOver) return [];
+    return [{ tabId, taskId, acting: Boolean(work), takenOver, step: runtime?.tasks?.get(taskId)?.currentStep,
+      locked: !takenOver && !overlayOpen && config.taskSettings?.showWorking !== false &&
+        config.taskSettings?.lockInputWhileWorking !== false && [...inputLocks.get(tabId)?.values() ?? []].some(until => until > now) }];
+  });
+  shell.webContents.send('shell:work', list);
+}
+
+function settingsChanged(): void {
+  nativeTheme.themeSource = config.taskSettings?.theme ?? 'system';
+  setMenu();
+  if (!config.taskSettings?.showWorking || !config.taskSettings.lockInputWhileWorking) inputLocks.clear();
+  refreshInputShield();
+  publishWorkList();
+}
+
+function publishWork(event: WorkEvent, lock: boolean): void {
+  if (event.type === 'work:start') workById.set(event.workId, event);
+  else workById.delete(event.workId);
   const locks = inputLocks.get(event.tabId) ?? new Map<string, number>();
   if (event.type === 'work:start' && lock) locks.set(event.workId, Date.now() + 1500);
   else locks.delete(event.workId);
   if (locks.size) inputLocks.set(event.tabId, locks); else inputLocks.delete(event.tabId);
   refreshInputShield();
+  publishWorkList();
   if (shell && !shell.isDestroyed()) {
     shell.webContents.send(event.type, event);
     shell.webContents.send('work:changed', event);
@@ -748,13 +890,14 @@ function anonymousSession(profile: string): Promise<Session> {
   return pending;
 }
 const netFetch = netFetchFor(DEFAULT_PROFILE);
-(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, notify, ownerOf: (id: number) => tabs.get(id)?.owner };
+(globalThis as any).agentShell = { createTab, activate, close, navigate, openDirectExternal, setOwner, setAgent, openWindow, netFetch, netFetchFor, windowState, capture, profileCookies, profileOfTarget, focusWindow, publishGroup, publishHelp, publishWork, publishApiEvent, publishTakeover: publishWorkList, settingsChanged, notify, ownerOf: (id: number) => tabs.get(id)?.owner };
 
 let runtimeHandle: { shutdown(): Promise<void>; runtime: import('../browser/BrowserRuntime.js').BrowserRuntime } | undefined;
 async function startRuntime(): Promise<void> {
   try {
     const { startInProcess } = await import('./inprocess.js');
     runtimeHandle = await startInProcess(config, app.getPath('userData'), (globalThis as any).agentShell, () => app.quit());
+    publishApiEvent({ type: 'status', data: { paused: runtimeHandle.runtime.isPaused(), degraded: runtimeHandle.runtime.isDegraded(), busy: runtimeHandle.runtime.busyCount() } });
   } catch (error) {
     console.error('Waymark runtime failed to start:', error);
     app.exit(1);
@@ -764,6 +907,7 @@ let shuttingDown = false;
 app.on('before-quit', event => {
   if (!runtimeHandle || shuttingDown) return;
   shuttingDown = true;
+  publishApiEvent({ type: 'disconnected', data: {} });
   event.preventDefault();
   void runtimeHandle.shutdown().finally(() => app.quit());
 });

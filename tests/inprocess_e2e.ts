@@ -68,14 +68,14 @@ try {
   await call('act', { page: tab.id, kind: 'click', ref: refs.find(r => r.name === 'Run search')!.ref });
   assert.match((await call('read', { page: tab.id })).text, /hello in process/);
   const work = await shell.evaluate(() => (window as any).testWork);
-  assert.ok(work.some((event: any) => event.type === 'work:start' && event.taskId === tab.taskId && event.client === 'Waymark CLI'));
-  assert.ok(work.some((event: any) => event.type === 'work:end' && event.taskId === tab.taskId));
+  assert.ok(work.some((list: any[]) => list.some(event => event.acting && event.taskId === tab.taskId)));
+  assert.deepEqual(work.at(-1), [], 'the end of the last operation clears the full list');
   const help = await call('request_human_help', { page: tab.id, kind: 'approval', reason: 'Review the local Electron fixture' });
-  await shell.waitForFunction(() => (window as any).testHelp.some((event: any) => event.status === 'pending' && Number.isInteger(event.tabId)));
+  await shell.waitForFunction(() => (window as any).testHelp.some((list: any[]) => list.some(event => event.status === 'pending' && Number.isInteger(event.tabId))));
   const pending = call('await_human_help', { id: help.id, timeoutMs: 5000 });
   await shell.evaluate((id: string) => (window as any).agentShell.apiPost(`/api/human-help/${id}/resolve`, { note: 'Checked' }), help.id);
   assert.equal((await pending).note, 'Checked');
-  await shell.waitForFunction(() => (window as any).testHelp.some((event: any) => event.status === 'resolved'));
+  await shell.waitForFunction(() => (window as any).testHelp.at(-1)?.length === 0);
   const shot = await call('screenshot', { page: tab.id });
   assert.ok(shot.bytes > 1000);
   const tabs = await call('tabs', { action: 'list' });
