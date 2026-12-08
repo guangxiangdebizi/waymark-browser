@@ -12,9 +12,11 @@
 ### Console: the new tab page
 
 - Home (what your AI is doing now, what needs you, recent tasks), History (every task step by step with screenshots), Skills, Connected AI (one-click setup for Claude Code, Codex, Cursor, VS Code, Claude Desktop, WorkBuddy; existing config is backed up and never overwritten) and Settings, in one page that replaces the dashboard, the audit window and most of the side panel. Light and dark, Chinese and English. The 0.8 pages stay at `?classic=1` for this release.
+- History marks a task that ends after its idle timeout as **Ended idle**, separate from **Done**.
 
 ### Tab strip
 
+- The tab strip shows the name, colour and collapsed state your AI sets for its group. It applies only changes from the AI and never collapses the group you are currently viewing.
 - Tabs shrink evenly like Chrome's down to 96 px, then the strip scrolls; the active tab is always scrolled into view, and an **all tabs** list (Ctrl+Shift+A) searches, groups by task and closes a group or the failed tabs at once.
 - The close button sits at a fixed place on the right of each tab, and widths do not change while the pointer is in the strip, so closing tab after tab hits the next close button at the same spot.
 - AI tabs keep their titles (even at the minimum width); the client shows as a small coloured dot, the task as a group chip and a coloured line under its tabs. Steps and the "now doing" line follow the UI language.
@@ -25,7 +27,7 @@
 - `upload` selects or clears files on an input or pending picker. It only accepts files under configured upload roots and excludes sensitive files. `pdf` prints into the downloads directory without a caller-supplied path. Both work in the desktop app and Chromium server.
 - `tab_groups` updates your task's group metadata and membership. `windows` lists desktop windows and opens or closes task-owned one-tab windows.
 - `save_skill`, `list_skills` and `mark_skill_run` persist reusable steps and run counts. `history` filters recorded visits by text and time, scoped to your task by default. See [local file and history controls](docs/security.md).
-- The tools are available through MCP and dedicated CLI commands, with audit and task-step records.
+- The tools are available through MCP and dedicated CLI commands, with audit and task-step records. New tool steps follow the console's UI language.
 
 ### Reliability
 
@@ -41,6 +43,10 @@
 - An MCP disconnect leaves the original task and tabs available for two minutes. Reconnect with the original `groupId` in `tabs list`. A connected task with no calls for 15 minutes ends as `idle`. Configure `tasks.idleEndMinutes` and `tasks.closeTabsOnEnd`; tidying closes task-owned tabs except those activated, detached, held, or awaiting human help.
 - In the Windows 40-tab desktop benchmark, task cleanup reclaimed 1,936.2 MiB of private memory and the process count returned from 45 to 5. Sixty seconds after cleanup, private memory was 433.8 MiB (baseline: 442.8 MiB). The reconnect window intentionally retains the tabs until it expires.
 - Closed tabs release their refs and snapshot hashes. Finished tasks release their in-memory records, group indexes and notices. The ledger keeps history and screenshots on disk. See [memory settings](docs/memory.md) and the [benchmark comparison](bench/comparison.md).
+
+### Security
+
+- Pin the transitive `cross-spawn` dependency to 7.1.1, which fixes three Windows command and argument injection advisories (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f).
 
 ### Setup works without GitHub
 
