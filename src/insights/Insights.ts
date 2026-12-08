@@ -72,6 +72,8 @@ export interface SessionSummary {
 }
 
 export const isIdle = (action: string) => action === 'mouse.ambient' || action.startsWith('idle.');
+/** Idle behaviour that ran. Debug lines (a tick skipped on a loading page, a budget cut-off already in its own line) are diagnostics, not behaviour. */
+const idleRan = (event: AuditEvent) => isIdle(event.action) && event.status !== 'debug';
 const ACTIONS = new Set(['navigate', 'click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']);
 export const isAction = (event: AuditEvent) => ACTIONS.has(event.action) && (event.status === 'success' || event.status === 'failure');
 
@@ -179,7 +181,7 @@ const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const countWhere = (ctx: Context, test: (event: AuditEvent) => boolean) => ctx.events.filter(test).length;
 const inputTotal = (ctx: Context, key: 'pointerPaths' | 'clicks' | 'keystrokes' | 'pastes' | 'pacedMs') =>
   sum(ctx.events.filter(isAction).filter(e => e.status === 'success' || e.status === 'failure').map(e => Number((e.detail as { input?: Record<string, number> })?.input?.[key] ?? 0)));
-const idleSteps = (ctx: Context, type?: string) => sum(ctx.events.filter(e => isIdle(e.action)).map(e => {
+const idleSteps = (ctx: Context, type?: string) => sum(ctx.events.filter(idleRan).map(e => {
   const steps = ((e.detail as { steps?: string[] })?.steps ?? []);
   return type ? steps.filter(step => step === type).length : steps.length || 1;
 }));
@@ -207,7 +209,7 @@ export const METRICS: MetricDefinition[] = [
   { id: 'pointerClicks', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'clicks') },
   { id: 'humanKeystrokes', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'keystrokes') },
   { id: 'isolatedPastes', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'pastes') },
-  { id: 'idleBehaviours', group: 'automation', unit: 'count', compute: ctx => countWhere(ctx, e => isIdle(e.action)) },
+  { id: 'idleBehaviours', group: 'automation', unit: 'count', compute: ctx => countWhere(ctx, idleRan) },
   { id: 'idleMoves', group: 'automation', unit: 'count', compute: ctx => idleSteps(ctx) },
   { id: 'idleScrolls', group: 'automation', unit: 'count', compute: ctx => idleSteps(ctx, 'scroll') },
   { id: 'idleVisits', group: 'automation', unit: 'count', compute: ctx => idleSteps(ctx, 'visit') },
@@ -483,7 +485,7 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
   ].sort((a, b) => b.count * b.steps.length - a.count * a.steps.length).slice(0, 10);
 
   const idleSteps: Record<string, number> = {};
-  for (const event of events) if (isIdle(event.action)) for (const step of (event.detail as { steps?: string[] })?.steps ?? []) idleSteps[step] = (idleSteps[step] ?? 0) + 1;
+  for (const event of events) if (idleRan(event)) for (const step of (event.detail as { steps?: string[] })?.steps ?? []) idleSteps[step] = (idleSteps[step] ?? 0) + 1;
 
   const report: InsightReport = {
     generatedAt: new Date(now).toISOString(), range: { from, to: new Date(now).toISOString(), days }, filter: { agent: options.agent, session: options.session },

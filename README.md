@@ -255,16 +255,18 @@ AI agent ──MCP──▶ Waymark runtime ────────────
 
 The Electron shell owns the window, tabs and side panel. The runtime drives tabs through Playwright's Electron channel. The same runtime can also drive a stock Chrome profile (`npm run dev`) as a reference adapter. Design notes are in [`docs/`](docs) (Chinese): [architecture](docs/architecture.md), [requirements](docs/requirements.md), [desktop app](docs/desktop-app.md), [BrowserOS neo compatibility](docs/neo-compatibility.md) and the [design review](docs/design-review.md).
 
+For the desktop and Chromium server commands and capabilities, see [Quickstart: Desktop app and Chromium server](docs/quickstart/README.md#desktop-app-and-chromium-server).
+
 ## Configuration
 
 | Setting | Where |
 |---|---|
-| Port, profile and audit directory, OCR budget, plugins | `config/electron.json` |
-| Clipboard mode, pointer and keyboard models, ambient pointer, plugins, start-page shortcuts | `data/electron-settings.json`, also written by the side panel |
-| Fast typing on chosen sites (`browser.fastInputSites`), page scripts (`browser.allowPageScripts`) | `data/electron-settings.json` (edit the file) |
+| Port, default profile, and audit directory | `config/electron.json` for the desktop app, `config/development.json` for the Chromium server |
+| Owner overrides shared by both modes, such as OCR budget, pacing, and audit screenshots | `config/local.json` |
+| Runtime settings, including current providers, site exceptions, page scripts, and start-page shortcuts | The configured `settingsFile`, `data/settings.json` by default; values here take precedence |
 | `WAYMARK_PORT`, `WAYMARK_PYTHON`, `WAYMARK_CONFIG`, `WAYMARK_ELECTRON_ARGS` | Environment |
 
-Example start-page shortcuts in `data/electron-settings.json`:
+Example start-page shortcuts in `data/settings.json`:
 
 ```json
 { "home": { "quickLinks": [ { "name": "Docs", "url": "https://docs.example.com", "color": "#0c8484" } ] } }

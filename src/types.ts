@@ -3,6 +3,8 @@ import type { PluginEntry } from './capabilities/plugins.js';
 export interface AppConfig {
   uiLanguage?: string;
   settingsFile: string;
+  /** Set by loadConfig (internal, for diagnostics): sources as supplied (relative stays relative); local and settingsFile resolved to absolute paths, with whether they were found. */
+  configProvenance?: { sources: string[]; local: string; localFound: boolean; settingsFile: string; settingsFound: boolean };
   taskDirectory?: string;
   taskSettings?: import('./tasks/settings.js').TaskSettings;
   mode?: 'server' | 'desktop';

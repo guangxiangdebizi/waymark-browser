@@ -25,6 +25,7 @@
 - **A failed open leaves no `chrome-error` tab behind**, and failed tabs can be closed in one go (#32).
 - **One configuration for both modes**: the desktop app and the server read the same `config/local.json` and settings, so switches turned on in one take effect in the other (#29).
 - **Idle steps** have their own time budgets and report which step was cut off (#26). `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
+- Idle skips documents that are still loading and records started steps, completed steps, and whether a visit left the page and restored it.
 - Agent identity no longer guesses "Claude Code" for unknown clients such as a Python CLI.
 
 ### Setup works without GitHub

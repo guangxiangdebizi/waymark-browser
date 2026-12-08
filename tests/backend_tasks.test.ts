@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { loadConfig } from '../src/config.js';
 import { recover } from '../src/browser/Recovery.js';
+import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { HumanHelp } from '../src/tasks/HumanHelp.js';
 import { describeTab, matchesCloseFilter, partitionTabs } from '../src/tasks/tabs.js';
 import { identifyTaskClient, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
@@ -64,6 +65,9 @@ test('tabs partition by task ID; batch filters intersect and empty filters match
   ], a.id);
   assert.deepEqual([tabs.mine[0].id, tabs.otherAgents[0].id, tabs.user[0].id], [1, 2, 3]);
   assert.equal(tabs.mine[0].error, 'NAVIGATION_FAILED');
+  assert.equal(tabs.mine[0].sessionLabel, a.name);
+  assert.equal(tabs.mine[0].sessionLabel, tabs.mine[0].taskName);
+  assert.equal(tabs.user[0].sessionLabel, undefined);
   assert.equal(matchesCloseFilter(entry, a.id, {}, 60_000), false);
   assert.equal(matchesCloseFilter(entry, b.id, { task: 'mine', error: true }, 60_000), false);
   assert.equal(matchesCloseFilter(entry, a.id, { task: 'mine', error: true, idleMinutes: 2 }, 60_000), false);
@@ -112,6 +116,52 @@ test('configuration merges form, local file and runtime settings in order', t =>
   assert.equal(config.taskSettings?.forbidCrossTask, true);
   assert.equal(config.taskSettings?.lockInputWhileWorking, false);
   assert.equal(config.browser.mouse.minSteps, 8);
+});
+
+test('configuration provenance: both modes merge default -> form -> shared local -> runtime settings, report a missing settings file, and PAGE_SCRIPTS_OFF names the real paths', async t => {
+  const root = temp(t);
+  const form = join(root, 'form.json'), local = join(root, 'shared-local.json'), settings = join(root, 'runtime-settings.json');
+  writeFileSync(form, JSON.stringify({ settingsFile: settings, browser: { allowPageScripts: false, settleMs: 7 } }));
+  writeFileSync(local, JSON.stringify({ browser: { allowPageScripts: true, settleMs: 8 } }));
+  const load = (mode: 'server' | 'desktop') => {
+    const logs: string[] = [];
+    const log = t.mock.method(console, 'log', (...args: unknown[]) => { logs.push(args.map(String).join(' ')); });
+    try { return { config: loadConfig(mode, { form, local }), logs }; } finally { log.mock.restore(); }
+  };
+  for (const mode of ['server', 'desktop'] as const) {
+    const { config, logs } = load(mode);
+    assert.equal(config.mode, mode);
+    assert.equal(config.browser.settleMs, 8);
+    assert.equal(config.browser.allowPageScripts, true);
+    assert.equal(config.configProvenance?.local, resolve(local));
+    assert.equal(config.configProvenance?.localFound, true);
+    assert.equal(config.configProvenance?.settingsFile, resolve(settings));
+    assert.equal(config.configProvenance?.settingsFound, false);
+    assert.ok(logs.some(line => line.includes(resolve(settings)) && /not found/.test(line) && /create/.test(line)), logs.join('\n'));
+    assert.equal(existsSync(settings), false, 'loading never creates the runtime settings file');
+  }
+  writeFileSync(settings, JSON.stringify({ browser: { allowPageScripts: false } }));
+  for (const mode of ['server', 'desktop'] as const) {
+    const { config, logs } = load(mode);
+    assert.equal(config.browser.allowPageScripts, false, 'runtime settings are read last');
+    assert.equal(config.configProvenance?.settingsFound, true);
+    assert.deepEqual(config.configProvenance?.sources.slice(1), [form, local, settings]);
+    assert.ok(!logs.some(line => /not found/.test(line)), logs.join('\n'));
+  }
+  assert.equal(loadConfig('server', { form, local: join(root, 'absent-local.json'), quiet: true }).configProvenance?.localFound, false);
+
+  const config = loadConfig('desktop', { form, local, quiet: true });
+  config.settingsFile = join(root, 'fixture', 'settings.json'); // a fixture moving the file after loading
+  await assert.rejects(BrowserRuntime.prototype.evaluate.call({ config } as never, undefined, 'document.title'), (error: any) => {
+    assert.equal(error.code, 'PAGE_SCRIPTS_OFF');
+    assert.ok(error.message.includes(resolve(local)), error.message);
+    assert.ok(error.message.includes(resolve(config.settingsFile)), error.message);
+    assert.doesNotMatch(error.message, /in config\/local\.json/);
+    assert.deepEqual(error.data.howToEnable, { browser: { allowPageScripts: true } });
+    assert.equal(error.data.localFile, resolve(local));
+    assert.equal(error.data.settingsFile, resolve(config.settingsFile));
+    return true;
+  });
 });
 
 test('client setup backs up original contents and never replaces a Waymark entry', t => {

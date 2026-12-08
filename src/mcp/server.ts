@@ -204,7 +204,20 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   }, wrap('tabs', async (args, actor) => {
     const action = normalizeTabsAction(args.action, args.url);
     if (args.filter && (action !== 'close' || args.page !== undefined || Object.keys(args.filter).length === 0)) throw usage('Batch close needs a nonempty filter and no page.');
-    if (options.tasks && action === 'list') return runtime.taskTabs(actor.taskId, args.profile, args.mine);
+    if (options.tasks && action === 'list') {
+      const listed = await runtime.taskTabs(actor.taskId, args.profile, args.mine);
+      if (!listed || typeof listed !== 'object' || Array.isArray(listed)) return listed;
+      // The isolation facts whoami reports ride along, so a caller can tell whose task "mine" is without a second call.
+      // Each tab keeps taskName; sessionLabel is the same name under the field whoami uses.
+      const task = actor.taskId ? options.tasks?.get(actor.taskId) : undefined;
+      // Only the explicit shared-stateless mode (CLI or HTTP calls sending the same X-Waymark-Session) shares a task.
+      const shared = actor.isolation === 'shared-stateless';
+      return {
+        ...listed, isolation: actor.isolation, taskId: actor.taskId, groupId: task?.groupId, taskName: task?.name,
+        sessionLabel: runtime.audit.sessionLabel(sessionKey(actor)),
+        ...(shared ? { sharedTask: true, isolationNote: 'Shared stateless mode: CLI or HTTP calls that send this same explicit session identifier (X-Waymark-Session) share this task. Initialize an MCP session for a task of your own.' } : {})
+      };
+    }
     const result = await runtime.tabs(action, args.page as PageRef | undefined, args.url, args);
     if (action !== 'list' || !args.mine) return result;
     return openedByCaller(result as Array<{ openedBy?: { agent: string; session?: string } }>, actor);
@@ -332,6 +345,12 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
     description: 'Inspect or advance an asynchronous OCR -> AI recovery -> human recovery challenge job. Jobs are found after navigate and act, and before read, snapshot and act when the page changed. For ai_recovery_required: snapshot, solve the challenge with act, then ai_resolved (or ai_failed). A job closes by itself (resolved_unverified) when its signals leave the page or the tab leaves its origin.',
     inputSchema: { action: z.enum(['list', 'status', 'ai_failed', 'ai_resolved', 'human_start', 'cancel']), id: z.string().optional(), detail: z.string().max(1000).optional() }
   }, wrap('challenge', async args => {
+    // Server mode has no window for a person to take over in: refuse before the job is looked up or changed.
+    // The HTTP server always sets desktop (!!hooks.humanHelp); only an explicit false refuses, so direct
+    // createMcpServer callers that never set it keep working.
+    if (args.action === 'human_start' && options.desktop === false) {
+      throw new WaymarkError('HUMAN_TAKEOVER', 'Server mode has no takeover window, so human_start cannot hand this challenge to a person. Start the desktop app with npm run app (or open the installed Waymark app), open this page there and call human_start again.', { mode: 'server', howToFix: 'npm run app', ...(args.id ? { id: args.id } : {}) });
+    }
     if (options.tasks && args.action !== 'list' && args.action !== 'status') runtime.assertTaskTabWrite(challenges.get(args.id).pageId);
     return challenges.command(args.action, args.id, args.detail);
   }));

@@ -4,6 +4,18 @@
 
 跟着做完，你会得到：一个在本机运行的 Waymark Browser；你的编码 Agent 通过 MCP 连上它；看着一个 Agent 填一张本地模拟 QA 工单，你按暂停，在同一个标签页里自己改一个字段，再在管理中心里找到 Agent 的填写步骤和它依据的页面快照。本地工单不需要网站登录。脚本 Demo 不需要模型账号；自己的编码 Agent 使用客户端原有鉴权。
 
+## 桌面应用与 Chromium 服务
+
+下列教程和 Demo 使用桌面应用。在源码目录运行 `npm run app` 可打开 Waymark 窗口。`npm run server` 启动 Chromium 和 MCP 服务，Chromium 使用独立 Profile。`npm start` 是 Chromium 服务的兼容入口，启动时会列出桌面命令。
+
+| 能力 | 桌面应用（`waymark start` / `npm run app`） | Chromium 服务（`npm run server`） |
+|---|---|---|
+| MCP 工具、鼠标和键盘提供器、本地 OCR | 有 | 有 |
+| Waymark 接管卡片和桌面求助通知 | 有 | 无 |
+| 桌面 Agent 管理中心 | 有 | 无；在网页控制台查看历史 |
+| 在桌面窗口暂停 AI | 有 | 无；可对服务端运行 `waymark pause` |
+| 重启后由 Waymark 恢复会话 Cookie | 有 | 无；持久 Cookie 仍保存在 Chromium Profile |
+
 ## 选一条路径
 
 | 系统 | Agent | 教程 | 这条路径的验证情况 |

@@ -531,7 +531,12 @@ export class BrowserRuntime {
    * The script is not stored in the ledger (only its length and hash), nor is the result.
    */
   async evaluate(pageRef: PageRef | undefined, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
-    if (!this.config.browser.allowPageScripts) throw new WaymarkError('PAGE_SCRIPTS_OFF', `Page scripts are off. Set browser.allowPageScripts to true in config/local.json and check that ${this.config.settingsFile} does not override it; then restart Waymark. Without scripts, use read and snapshot.`, { howToEnable: { browser: { allowPageScripts: true } } });
+    if (!this.config.browser.allowPageScripts) {
+      // Name the files this instance really reads: a loadConfig override or a fixture may have moved both.
+      const localFile = this.config.configProvenance?.local ?? fromRoot('config/local.json');
+      const settingsFile = fromRoot(this.config.settingsFile);
+      throw new WaymarkError('PAGE_SCRIPTS_OFF', `Page scripts are off. Set browser.allowPageScripts to true in ${localFile} (shared overrides) and check that ${settingsFile} (runtime settings, read last) does not override it; then restart Waymark. Without scripts, use read and snapshot.`, { howToEnable: { browser: { allowPageScripts: true } }, localFile, settingsFile });
+    }
     if (!expression.trim()) throw usage('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()', { expression: 'document.title' });
     const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
     const target = await this.enter(pageRef, 'write');
