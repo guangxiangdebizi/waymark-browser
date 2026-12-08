@@ -9,7 +9,7 @@ import { recover } from '../src/browser/Recovery.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { HumanHelp } from '../src/tasks/HumanHelp.js';
 import { describeTab, matchesCloseFilter, partitionTabs } from '../src/tasks/tabs.js';
-import { identifyTaskClient, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
+import { identifyTaskClient, TASK_DISCONNECT_MS, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
 import { connectClient } from '../src/tasks/clients.js';
 
 function temp(t: { after(fn: () => void): void }) {
@@ -34,15 +34,37 @@ test('TaskStore isolates bindings, restores groups, persists state and expires i
   assert.deepEqual(a.sites, ['https://local.test']);
   store.rename(a.id, 'Inventory');
   store.disconnect('a');
-  assert.equal(a.status, 'done');
+  assert.equal(a.status, 'working');
+  now += TASK_DISCONNECT_MS - 1;
+  store.touch(b.id);
+  store.expire(1);
+  assert.equal(a.status, 'working', 'idle expiry cannot shorten disconnect grace');
   assert.equal(store.rebind('b', a.groupId, true).id, a.id);
   assert.equal(b.status, 'done');
   now += TASK_IDLE_MS;
   store.expire();
-  assert.equal(a.status, 'done');
+  assert.equal(a.status, 'idle');
+  assert.equal(store.active().length, 0);
   assert.equal(new TaskStore(directory, () => now).get(a.id)?.name, 'Inventory');
   store.finish(a.id, 'stopped');
   assert.throws(() => store.rebind('c', a.groupId, true), { code: 'TASK_STOPPED' });
+});
+
+test('expiry defers in-flight calls and finishes disconnected tasks at the deadline even with idle disabled', t => {
+  let now = 0;
+  const store = new TaskStore(temp(t), () => now);
+  const client = identifyTaskClient({ name: 'codex' });
+  const task = store.connect('original', client, true);
+  const finishCall = store.beginCall(task.id);
+  store.disconnect('original');
+  now = TASK_DISCONNECT_MS;
+  store.expire(0);
+  assert.equal(task.status, 'working');
+  finishCall();
+  store.expire(0);
+  assert.equal(task.status, 'done');
+  assert.equal(store.active().length, 0);
+  assert.equal(store.get(task.id)?.status, 'done');
 });
 
 test('client identity uses clientInfo or versioned CLI self-report, not User-Agent', () => {

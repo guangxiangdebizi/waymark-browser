@@ -6,6 +6,7 @@ export interface AppConfig {
   /** Set by loadConfig (internal, for diagnostics): sources as supplied (relative stays relative); local and settingsFile resolved to absolute paths, with whether they were found. */
   configProvenance?: { sources: string[]; local: string; localFound: boolean; settingsFile: string; settingsFound: boolean };
   taskDirectory?: string;
+  tasks?: { closeTabsOnEnd?: boolean; idleEndMinutes?: number; forbidCrossTask?: boolean };
   taskSettings?: import('./tasks/settings.js').TaskSettings;
   mode?: 'server' | 'desktop';
   server: { host: string; port: number };

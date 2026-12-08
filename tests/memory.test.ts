@@ -26,6 +26,12 @@ test('ledger keeps only a bounded tail in memory, counts today without scanning,
     assert.equal(audit.all(since).length, 4);
     assert.equal((await audit.read()).length, 3004);
     assert.equal(audit.get('old-5')?.event.id, 'old-5', 'entries outside the resident tail are found on disk');
+    for (let i = 1; i <= 10; i++) await audit.read(new Date(Date.now() - i * 60_000).toISOString());
+    assert.equal(audit['cache'].size, 4);
+    assert.ok([...audit['cache'].values()].every(entry => entry.events.length === 4));
+    const filtered = await audit.read('', event => event.id === 'old-5');
+    assert.deepEqual(filtered.map(event => event.id), ['old-5']);
+    assert.equal(audit['cache'].size, 4, 'task-specific and full-ledger reads do not add cache windows');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

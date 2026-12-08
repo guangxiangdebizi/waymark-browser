@@ -24,7 +24,7 @@ import { insightsHtml } from './web/insights.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { type Socket } from 'node:net';
 import { resolve } from 'node:path';
-import { identifyTaskClient, TaskStore } from './tasks/TaskStore.js';
+import { activeTask, identifyTaskClient, TaskStore } from './tasks/TaskStore.js';
 import { HumanHelp, type HelpRequest } from './tasks/HumanHelp.js';
 import { attachTaskApi } from './tasks/api.js';
 import { taskSettings } from './tasks/settings.js';
@@ -76,10 +76,10 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     next();
   });
   const taskCleanup = new Map<string, Promise<number[]>>();
-  tasks.on('finished', task => {
-    runtime.clearTaskTakeovers(task.id);
-    if (!config.taskSettings?.tidyOnFinish || task.status === 'stopped') return;
-    const pending = runtime.tidyTask(task.id).finally(() => taskCleanup.delete(task.id));
+  tasks.prependListener('finished', (task, closeTabs?: boolean) => {
+    // Capture held/help tabs before the task's help listener cancels its requests.
+    const cleanup = (closeTabs ?? config.taskSettings?.tidyOnFinish) ? runtime.tidyTask(task.id) : Promise.resolve([]);
+    const pending = cleanup.finally(() => { runtime.releaseTask(task.id); taskCleanup.delete(task.id); });
     taskCleanup.set(task.id, pending);
   });
   app.use(express.json({ limit: '1mb' }));
@@ -92,7 +92,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     next();
   });
   const skills = new SkillStore(skillDirectory(runtime.audit.root, config.taskDirectory), runtime.audit);
-  attachTaskApi(app, { config, tasks, help, runtime, hooks, skills });
+  attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) });
 
   const identities = new IdentityRegistry();
   const mcpOptions = { identities, assumptions: config.insights, tasks, help, skills, windows: hooks.windows, desktop: !!hooks.humanHelp };
@@ -123,7 +123,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     void entry.server.close().catch(() => undefined);
   };
   const sweeper = setInterval(() => {
-    tasks.expire();
+    tasks.expire((config.taskSettings?.idleEndMinutes ?? 15) * 60_000);
     for (const id of identities.expire()) closeSession(id);
   }, 5_000);
   sweeper.unref();
@@ -132,7 +132,12 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     (challenges as { prepare?: (reason?: 'agent') => void }).prepare?.('agent');
     const sessionId = req.get('mcp-session-id');
     const known = sessionId ? sessions.get(sessionId) : undefined;
-    if (known) { identities.noteSession(sessionId!); await known.transport.handleRequest(req, res, req.body); return; }
+    if (known) {
+      identities.noteSession(sessionId!);
+      const task = tasks.forSession(known.key);
+      if (task && activeTask(task)) tasks.touch(task.id);
+      await known.transport.handleRequest(req, res, req.body); return;
+    }
     if (sessionId) {
       res.status(404).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32001, message: 'Unknown MCP session; initialize again.' } });
       return;
@@ -146,7 +151,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       if (!connection) {
         connection = new Map();
         sockets.set(req.socket, connection);
-        req.socket.once('close', () => { for (const key of connection!.values()) { identities.forgetSession(key); tasks.disconnect(key); } });
+        req.socket.once('close', () => { for (const key of connection!.values()) { identities.forgetSession(key); tasks.disconnect(key, 0); } });
       }
       const info = req.get('x-waymark-stateless') === '1' ? legacyClientInfo.get(req.socket)?.get(req.get('user-agent') ?? '') : undefined;
       const fingerprint = JSON.stringify([req.get('user-agent'), cli, info?.name, info?.version]);
@@ -189,8 +194,14 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     await transport.handleRequest(req, res, req.body);
   });
   app.get('/mcp', async (req, res) => {
-    const known = sessions.get(req.get('mcp-session-id') ?? '');
-    if (known) { await known.transport.handleRequest(req, res); return; }
+    const id = req.get('mcp-session-id') ?? '';
+    const known = sessions.get(id);
+    if (known) {
+      // The SDK allows one standalone stream per session; listen before it starts piping the response.
+      res.once('close', () => { if (res.headersSent && res.statusCode === 200 && !res.writableEnded) closeSession(id); });
+      await known.transport.handleRequest(req, res);
+      return;
+    }
     res.status(405).json({ error: 'Use POST for MCP requests' });
   });
   app.delete('/mcp', async (req, res) => {
@@ -228,6 +239,22 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     res.json(serializeReport(computeInsights(await runtime.audit.read(since(days(req.query.days))), { days: days(req.query.days), agent: text(req.query.agent), session: text(req.query.session), assumptions: config.insights })));
   });
   // Memory of the runtime process itself, for diagnostics and the memory benchmark.
+  if (process.env.WAYMARK_MEMORY_BENCH === '1' && process.versions.electron) {
+    const { app: electron, webContents } = await import('electron');
+    app.get('/api/memory/benchmark', (_req, res) => {
+      const processes = electron.getAppMetrics().map(({ type, memory }) => ({
+        type, workingSetKiB: memory.workingSetSize, privateKiB: memory.privateBytes ?? null
+      }));
+      res.json({ processes, main: process.memoryUsage(), webContents: webContents.getAllWebContents().length, tables: {
+        pages: runtime.pageCount(), ownership: runtime.tabOwnership.size, refPages: runtime['refs'].size,
+        refs: [...runtime['refs'].values()].reduce((n, refs) => n + refs.size, 0), hashes: runtime['snapshotHashes'].size,
+        notices: runtime['notices'].size, idleNotices: runtime['idleNotices'].size, work: runtime['work'].size,
+        cdp: runtime['fittedPages'].size, tombstones: runtime['tombstones'].size, sessions: sessions.size,
+        tasks: tasks['tasks'].size, bindings: tasks['bindings'].size, groups: tasks['groups'].size,
+        recentPages: tasks['recentPage'].size, recentEvents: runtime.audit['recent'].length, auditWindows: runtime.audit['cache'].size
+      } });
+    });
+  }
   app.get('/api/memory', (_req, res) => {
     const usage = process.memoryUsage();
     const toMB = (bytes: number) => Math.round(bytes / 104857.6) / 10;
@@ -326,6 +353,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       mkdirSync(dirname(path), { recursive: true });
       const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
       Object.assign(current, nextSettings);
+      if (current.tasks) Object.assign(current.tasks, { closeTabsOnEnd: nextSettings.tidyOnFinish, idleEndMinutes: nextSettings.idleEndMinutes, forbidCrossTask: nextSettings.forbidCrossTask });
       current.uiLanguage = uiLanguage ?? config.uiLanguage;
       const slots = runtime.slots();
       current.capabilities = { ...current.capabilities, clipboard: slots.clipboard.active, pointer: slots.pointer.active, keyboard: slots.keyboard.active, pacing: slots.pacing.active, idle: slots.idle.active, challengeOcr: slots.ocr.active };
@@ -362,7 +390,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
       resolvePromise({ close: async () => {
         clearInterval(sweeper);
         for (const id of [...sessions.keys()]) closeSession(id);
-        for (const task of tasks.ordered()) tasks.finish(task.id, 'done');
+        for (const task of tasks.active()) tasks.finish(task.id, 'done');
         await Promise.allSettled(taskCleanup.values());
         await new Promise<void>(resolveClose => { http.close(() => resolveClose()); http.closeAllConnections(); });
       } });

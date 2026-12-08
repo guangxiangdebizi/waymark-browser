@@ -44,6 +44,7 @@
     "app": "npm run build && node dist/app/launcher.js",
     "test:electron": "tsx tests/electron_mcp_e2e.ts",
     "test:electron:isolated": "node scripts/test-electron-isolated.mjs",
+    "test:task-memory": "node scripts/test-electron-isolated.mjs tests/task_memory_e2e.ts",
     "test:i18n": "tsx tests/localization_e2e.ts",
     "test:provenance": "tsx tests/provenance_e2e.ts",
     "test:inprocess": "tsx tests/inprocess_e2e.ts",
@@ -59,7 +60,8 @@
     "test:controls": "tsx tests/declared_controls_e2e.ts",
     "test:demo": "tsx tests/demo_e2e.ts",
     "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_chrome_e2e.ts",
-    "bench:memory": "node benchmarks/memory/bench.mjs"
+    "bench:memory": "tsx scripts/bench-memory.ts",
+    "bench:memory:browser": "node benchmarks/memory/bench.mjs"
   },
   "engines": {
     "node": ">=22"

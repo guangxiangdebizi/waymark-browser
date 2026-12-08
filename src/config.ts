@@ -42,8 +42,8 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
     sources.push(config.settingsFile);
     const local = JSON.parse(readFileSync(resolve(config.settingsFile), 'utf8').replace(/^\uFEFF/, '')) as { tasks?: unknown; uploads?: unknown; uiLanguage?: string; capabilities?: { clipboard?: string; pointer?: string; keyboard?: string; pacing?: string; idle?: string; challengeOcr?: string; plugins?: AppConfig['capabilities']['plugins'] }; browser?: { ambientMouse?: { enabled?: boolean; protectedSites?: string[] }; fastInputSites?: string[]; allowPageScripts?: boolean }; downloads?: { directory?: unknown; maxBytes?: unknown; timeoutMs?: unknown; scanCommand?: unknown; scanTimeoutMs?: unknown }; auth?: { sites?: unknown; recipes?: unknown }; home?: AppConfig['home']; profiles?: unknown; proxy?: unknown };
     if (typeof local.uiLanguage === 'string') config.uiLanguage = local.uiLanguage;
-    if (record(local.tasks)) config.taskSettings = taskSettings(local.tasks, config.taskSettings);
     config.taskSettings = taskSettings(local, config.taskSettings);
+    if (record(local.tasks)) config.taskSettings = taskSettings(local.tasks, config.taskSettings);
     if (record(local.uploads) && local.uploads.allowedRoots !== undefined) {
       config.uploads = { ...config.uploads, allowedRoots: uploadRoots(local.uploads.allowedRoots) };
     }

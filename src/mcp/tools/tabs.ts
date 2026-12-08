@@ -10,7 +10,7 @@ const profileArg = z.string().min(1).max(32).optional();
 
 export function registerTabs({ server, runtime, wrap, tasks }: ToolContext) {
   server.registerTool('tabs', {
-    description: 'List tabs under mine, otherAgents and user. Use open/new to create a tab (groupId reconnects a previous task); a failed open closes its tab unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
+    description: 'List tabs under mine, otherAgents and user. With groupId, list reconnects a previous task without opening a tab. Use open/new to create a tab; a failed open closes it unless keepOnError is true. Use close with page for one tab or filter for a batch. Use active/activate to show a specific tab. profile selects a profile when opening or listing tabs.',
     inputSchema: { action: z.enum(['list', 'new', 'close', 'active', 'open', 'activate']).optional(), page: pageArg, url: z.string().optional(), mine: z.boolean().optional(), profile: profileArg,
       groupId: z.string().max(80).optional(), keepOnError: z.boolean().optional(),
       filter: z.object({ task: z.literal('mine').optional(), error: z.literal(true).optional(), idleMinutes: z.number().min(0).optional() }).optional(),

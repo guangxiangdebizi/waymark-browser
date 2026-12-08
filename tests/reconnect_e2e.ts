@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
@@ -44,6 +44,7 @@ const site = `http://127.0.0.1:${(fixture.address() as { port: number }).port}/`
 const directory = mkdtempSync(join(tmpdir(), 'waymark-reconnect-'));
 const profile = join(directory, 'chrome');
 const chrome = spawn(executable, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+const chromeExited = new Promise<void>(done => { chrome.once('exit', () => done()); chrome.once('error', () => done()); });
 let devtools = '';
 for (let i = 0; i < 200 && !devtools; i++) {
   const file = join(profile, 'DevToolsActivePort');
@@ -176,7 +177,10 @@ try {
   cut();
   relay.close();
   fixture.close();
-  chrome.kill();
-  await new Promise(r => setTimeout(r, 300));
-  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  if (chrome.pid && chrome.exitCode === null) {
+    if (process.platform === 'win32') spawnSync('taskkill.exe', ['/PID', String(chrome.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    else chrome.kill();
+  }
+  await chromeExited;
+  rmSync(directory, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
 }
