@@ -6,6 +6,7 @@ import io
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import ssl
@@ -17,6 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 from . import __version__
@@ -271,7 +273,8 @@ def temp_bytes(directory: Path) -> int:
     return size
 
 
-def run_install(command: list[str], cwd: Path, env: dict, download_dir: Path | None = None) -> None:
+def run_install(command: list[str], cwd: Path, env: dict, *, download_dir: Path | None = None,
+                progress_line: Callable[[str], bool] = bool) -> None:
     print("$ " + " ".join(command), flush=True)
     updates: queue.Queue = queue.Queue()
     with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -301,7 +304,8 @@ def run_install(command: list[str], cwd: Path, env: dict, download_dir: Path | N
                             output_closed = True
                         else:
                             print(line, end="", flush=True)
-                            last_progress = time.monotonic()
+                            if progress_line(line.strip()):
+                                last_progress = time.monotonic()
                 if download_dir is not None:
                     # Electron only renders its progress bar in a terminal. Watch actual download bytes instead.
                     current_size = temp_bytes(download_dir)
@@ -314,6 +318,12 @@ def run_install(command: list[str], cwd: Path, env: dict, download_dir: Path | N
                 stop_install(process)
         if process.returncode:
             raise SystemExit(f"Command failed with exit code {process.returncode}: {' '.join(command)}")
+
+
+def npm_progress(line: str) -> bool:
+    # Failed fetch attempts can keep producing logs while no packages are being installed.
+    return line.startswith(("npm http cache ", "npm info run ")) or bool(
+        re.match(r"npm http fetch (?:GET|HEAD) [23]\d\d ", line))
 
 
 def build(app_dir: Path) -> None:
@@ -331,11 +341,12 @@ def build(app_dir: Path) -> None:
     npm_env = {**env, "ELECTRON_SKIP_BINARY_DOWNLOAD": "1"}
     ci = [npm, "ci", "--include=dev", "--no-audit", "--no-fund", "--loglevel=http", "--fetch-retries=0"]
     try:
-        run_install(ci, app_dir, npm_env)
+        run_install(ci, app_dir, npm_env, progress_line=npm_progress)
     except SystemExit as error:
         print(f"npm install failed ({error}). Retrying with {NPM_MIRROR} ...", flush=True)
         # npm rewrites the default registry host in package-lock.json, keeping the locked integrity hashes.
-        run_install([*ci, f"--registry={NPM_MIRROR}", "--replace-registry-host=npmjs"], app_dir, npm_env)
+        run_install([*ci, f"--registry={NPM_MIRROR}", "--replace-registry-host=npmjs"], app_dir, npm_env,
+                    progress_line=npm_progress)
     ensure_electron(app_dir, env)
     run([npm, "run", "build"], app_dir, env)
 

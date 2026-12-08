@@ -118,6 +118,12 @@ class SetupTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "No progress for 0.3 s"):
                 app.run_install([sys.executable, "-c", "import time; time.sleep(60)"], self.home, dict(os.environ))
 
+    def test_npm_failed_fetches_do_not_count_as_progress(self):
+        self.assertTrue(app.npm_progress("npm http fetch GET 200 https://example.com/package.tgz 10ms"))
+        self.assertTrue(app.npm_progress("npm http cache package@1.0.0 0ms (cache hit)"))
+        self.assertFalse(app.npm_progress("npm http fetch GET https://example.com/package.tgz attempt 1 failed with 503"))
+        self.assertFalse(app.npm_progress("npm http fetch GET 503 https://example.com/package.tgz 10ms"))
+
     def test_bundled_source_is_used_without_github(self):
         bundled = self.home / "bundle.tar.gz"
         bundled.write_bytes(release_archive())
