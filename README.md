@@ -105,13 +105,29 @@ Method, caveats and raw data: [docs/benchmark-agentshield.md](docs/benchmark-age
 
 ## Quick start
 
-You need **Node.js 22+** and Python 3.9+.
+You need **Node.js 22+** and Python 3.9+. One command installs and starts everything:
 
 ```bash
-pip install waymark-browser        # add [ocr] for local ddddocr: pip install "waymark-browser[ocr]"
-waymark setup                      # downloads and builds the app into ~/.waymark/app
+npx waymark-browser                # installs the CLI, ddddocr and the app on first run, then starts it
+```
+
+Or with pip:
+
+```bash
+pip install waymark-browser        # includes local ddddocr CAPTCHA solving
+waymark setup                      # builds the app from bundled source into ~/.waymark/app
 waymark start                      # opens the browser; MCP at http://127.0.0.1:9510/mcp
 ```
+
+**Mainland China:** Install the CLI from the Tsinghua PyPI mirror, then run the same setup and start commands:
+
+```bash
+pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
+python -m waymark_browser setup
+python -m waymark_browser start
+```
+
+The wheel bundles the app source, so setup does not download it from GitHub unless you pass `--ref` or the bundle is absent. `--archive FILE` uses a local source archive. Setup still downloads npm packages and the Electron binary. If either download fails or stalls for 60 seconds, setup retries that step with npmmirror and reports the switch.
 
 From source instead:
 
@@ -124,7 +140,7 @@ On a headless Linux box, wrap it: `xvfb-run -a waymark start --foreground`.
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without changing the security policy. If Electron downloads are blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 
-**macOS** (Apple silicon and Intel): install Node.js 22+ first, for example `brew install node`. Homebrew's Python refuses `pip install` outside a virtual environment, so install the CLI with `pipx install waymark-browser` (`pipx install "waymark-browser[ocr]"` for ddddocr) or into a venv; then `waymark setup` and `waymark start` as above. If setup stops with `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once (in `/Applications/Python 3.x/`). The app runs from its build folder rather than as a packaged `.app`, so the Dock shows it as "Electron". Shortcuts use Command: ⌘T / ⌘W new / close tab, ⌘L address bar, ⌘R reload, ⌘[ / ⌘] back / forward, ⌃Tab next tab, ⇧⌘B AI panel, ⌘Q quit; ⌘C / ⌘V / ⌘A / ⌘Z work in pages. Apps started from the Dock (Claude Desktop, for example) do not see your shell's `PATH`: in their stdio config give the full path that `which waymark` prints. An agent's `press` that should select all uses `ControlOrMeta+A` (Command on macOS, Control elsewhere).
+**macOS** (Apple silicon and Intel): install Node.js 22+ first, for example `brew install node`. Homebrew's Python refuses `pip install` outside a virtual environment, so install the CLI with `pipx install waymark-browser` or into a venv; then `waymark setup` and `waymark start` as above. If setup stops with `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once (in `/Applications/Python 3.x/`). The app runs from its build folder rather than as a packaged `.app`, so the Dock shows it as "Electron". Shortcuts use Command: ⌘T / ⌘W new / close tab, ⌘L address bar, ⌘R reload, ⌘[ / ⌘] back / forward, ⌃Tab next tab, ⇧⌘B AI panel, ⌘Q quit; ⌘C / ⌘V / ⌘A / ⌘Z work in pages. Apps started from the Dock (Claude Desktop, for example) do not see your shell's `PATH`: in their stdio config give the full path that `which waymark` prints. An agent's `press` that should select all uses `ControlOrMeta+A` (Command on macOS, Control elsewhere).
 
 ### Connect your agent
 
@@ -223,7 +239,15 @@ Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.
 | `navigate` | url / back / forward / reload; returns any detected challenge; `profile` opens the address as that profile |
 | `profiles` | The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
 | `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
-| `read` | Visible text, or the rendered DOM with `format: "html"`; long pages in parts (`offset`, `nextOffset`), or only matching lines (`grep`). A document without text is read through its frames; on a verification page, `challenge` with the next step |
+| `read` | Visible text or rendered HTML. Page through long results with `offset` and `limit`; the response includes `totalLength` and, when truncated, `nextOffset`. With no main-document text, reads its frames |
+| `grep` | Find matching snapshot lines with refs (`over: "ax"`) or visible text (`over: "content"`). Supports regex, case, context and a match limit; returns the total before the limit |
+| `upload` | Select files from the server's [allowed upload roots](docs/security.md) using an input/button ref or complete a pending picker. An empty list clears it; the default total limit is 25 MiB (`uploads.maxBytes`) |
+| `diff` | Compare this tab with its last capture; returns added, removed and changed lines with refs, or a full snapshot if there is no baseline |
+| `tab_groups` | List groups; rename, recolor, collapse or expand your task group; move your tabs into or out of it |
+| `save_skill`, `list_skills`, `mark_skill_run` | Save a task's reusable steps as `skills/<name>/SKILL.md`, look up saved skills and record their use |
+| `pdf` | Print a tab to a PDF in the server downloads directory; returns the path and byte size |
+| `windows` | List desktop browser windows; open a one-tab window and close windows created by your task. Returns `UNSUPPORTED` in Chromium server mode |
+| `history` | Search recorded HTTP(S) visits by title, URL or time range, newest first. Defaults to this task; `scope: "all"` requires cross-task access |
 | `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref, and drag (ref to ref, by `dx`/`dy`, or between viewport points; refs inside frames too); pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
 | `wait` | Text, CSS selector or duration (max 30 s) |
 | `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
@@ -245,16 +269,18 @@ AI agent ──MCP──▶ Waymark runtime ────────────
 
 The Electron shell owns the window, tabs and side panel. The runtime drives tabs through Playwright's Electron channel. The same runtime can also drive a stock Chrome profile (`npm run dev`) as a reference adapter. Design notes are in [`docs/`](docs) (Chinese): [architecture](docs/architecture.md), [requirements](docs/requirements.md), [desktop app](docs/desktop-app.md), [BrowserOS neo compatibility](docs/neo-compatibility.md) and the [design review](docs/design-review.md).
 
+For the desktop and Chromium server commands and capabilities, see [Quickstart: Desktop app and Chromium server](docs/quickstart/README.md#desktop-app-and-chromium-server).
+
 ## Configuration
 
 | Setting | Where |
 |---|---|
-| Port, profile and audit directory, OCR budget, plugins | `config/electron.json` |
-| Clipboard mode, pointer and keyboard models, ambient pointer, plugins, start-page shortcuts | `data/electron-settings.json`, also written by the side panel |
-| Fast typing on chosen sites (`browser.fastInputSites`), page scripts (`browser.allowPageScripts`) | `data/electron-settings.json` (edit the file) |
+| Port, default profile, and audit directory | `config/electron.json` for the desktop app, `config/development.json` for the Chromium server |
+| Owner overrides shared by both modes, such as OCR budget, pacing, and audit screenshots | `config/local.json` |
+| Runtime settings, including current providers, site exceptions, page scripts, and start-page shortcuts | The configured `settingsFile`, `data/settings.json` by default; values here take precedence |
 | `WAYMARK_PORT`, `WAYMARK_PYTHON`, `WAYMARK_CONFIG`, `WAYMARK_ELECTRON_ARGS` | Environment |
 
-Example start-page shortcuts in `data/electron-settings.json`:
+Example start-page shortcuts in `data/settings.json`:
 
 ```json
 { "home": { "quickLinks": [ { "name": "Docs", "url": "https://docs.example.com", "color": "#0c8484" } ] } }

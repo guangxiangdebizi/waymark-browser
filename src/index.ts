@@ -7,6 +7,7 @@ import { createCapabilities } from './capabilities/local.js';
 import { applyRetention } from './audit/retention.js';
 
 const config = loadConfig();
+console.log('Waymark server mode: launches Chromium, with no Waymark takeover window. Use npm run app for the desktop shell.');
 const audit = new AuditLog(config.audit.directory);
 applyRetention(audit, config);
 const capabilities = await createCapabilities(config);

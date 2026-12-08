@@ -1,5 +1,63 @@
 # Changelog
 
+## v0.9.0 — tasks, a new console, a Chrome-style tab strip, human help, and setup without GitHub
+
+### Everything on out of the box
+
+- **`npx waymark-browser`** installs and starts Waymark in one command: it creates a private Python environment in `~/.waymark/venv`, installs the CLI of the same version, sets up the app on first run (and after an upgrade) and starts it. Other CLI commands pass through (`npx waymark-browser doctor`). PyPI falls back to a mirror; on Windows a missing Python is installed for the user with winget.
+- **ddddocr is part of `pip install waymark-browser`.** `[ocr]` remains as an alias; `waymark setup` installs ddddocr if it is still missing and `waymark doctor` flags its absence.
+- **On by default:** autonomous pointer drift while the agent thinks, a screenshot after each step in the ledger, and page scripts for `evaluate`. Pointer drift has its switch in Settings; screenshots (`audit.captureScreenshots`) and page scripts (`browser.allowPageScripts`) are turned off in `config/local.json`. A value you already saved in `data/settings.json` is kept.
+
+### Every AI connection is a task (#25)
+
+- **One MCP session, one task.** `initialize` always returns an `Mcp-Session-Id`; each session gets its own identity, its own tab group and its own task (name, client, sites, steps, screenshots). `name_session` no longer overwrites another session's name, `tabs list` answers `{mine, otherAgents, user, degraded}` per session, and a write to a tab owned by another task warns or is refused instead of silently succeeding. A stale session id gets HTTP 404 and the client re-initializes.
+- **Tabs belong to their task.** The console and the CLI can inspect or stop a task and manage human help: `waymark tasks`, `waymark task <id>`, `waymark stop <id>` and `waymark help-request`. See Memory below for what happens to the tabs at task end.
+- **Human help is one flow.** `request_human_help` / `await_human_help` (login, captcha, approval) raise a desktop notification, a bar on the page and a card on the console home; when you press **Done** the AI continues within a second. While the AI acts, a page shows a coloured border and, if enabled, your clicks and keys are held back for the length of the action; **Take over** pauses the AI on that page.
+- **Cloudflare-style interstitials** ("Just a moment…", Turnstile) are recognized passively and reported as a pending challenge with a state, instead of an empty `read` (#31).
+
+### Console: the new tab page
+
+- Home (what your AI is doing now, what needs you, recent tasks), History (every task step by step with screenshots), Skills, Connected AI (one-click setup for Claude Code, Codex, Cursor, VS Code, Claude Desktop, WorkBuddy; existing config is backed up and never overwritten) and Settings, in one page that replaces the dashboard, the audit window and most of the side panel. Light and dark, Chinese and English. The 0.8 pages stay at `?classic=1` for this release.
+- History marks a task that ends after its idle timeout as **Ended idle**, separate from **Done**.
+
+### Tab strip
+
+- The tab strip shows the name, colour and collapsed state your AI sets for its group. It applies only changes from the AI and never collapses the group you are currently viewing.
+- Tabs shrink evenly like Chrome's down to 96 px, then the strip scrolls; the active tab is always scrolled into view, and an **all tabs** list (Ctrl+Shift+A) searches, groups by task and closes a group or the failed tabs at once.
+- The close button sits at a fixed place on the right of each tab, and widths do not change while the pointer is in the strip, so closing tab after tab hits the next close button at the same spot.
+- AI tabs keep their titles (even at the minimum width); the client shows as a small coloured dot, the task as a group chip and a coloured line under its tabs. Steps and the "now doing" line follow the UI language.
+
+### New tools
+
+- `grep` searches snapshot lines or visible text; `diff` compares a tab with its last capture. `read` reports the total length and the next offset for long results.
+- `upload` selects or clears files on an input or pending picker. It only accepts files under configured upload roots and excludes sensitive files. `pdf` prints into the downloads directory without a caller-supplied path. Both work in the desktop app and Chromium server.
+- `tab_groups` updates your task's group metadata and membership. `windows` lists desktop windows and opens or closes task-owned one-tab windows.
+- `save_skill`, `list_skills` and `mark_skill_run` persist reusable steps and run counts. `history` filters recorded visits by text and time, scoped to your task by default. See [local file and history controls](docs/security.md).
+- The tools are available through MCP and dedicated CLI commands, with audit and task-step records. New tool steps follow the console's UI language.
+
+### Reliability
+
+- **A lost browser is reported in seconds** (`BROWSER_DEGRADED` in about 15 s instead of hanging 5–8 minutes) and recovered in the background; no restart needed (#30).
+- **A failed open leaves no `chrome-error` tab behind**, and failed tabs can be closed in one go (#32).
+- **One configuration for both modes**: the desktop app and the server read the same `config/local.json` and settings, so switches turned on in one take effect in the other (#29).
+- **Idle steps** skip loading documents, have their own time budgets, and record which steps started, completed, or were cut off. The ledger also says whether a visit left the page and restored it (#26).
+- `npm start` says it starts the Chromium server mode and points to `npm run app` for the desktop window (#27).
+- Agent identity no longer guesses "Claude Code" for unknown clients such as a Python CLI.
+
+### Memory
+
+- An MCP disconnect leaves the original task and tabs available for two minutes. Reconnect with the original `groupId` in `tabs list`. A connected task with no calls for 15 minutes ends as `idle`. Configure `tasks.idleEndMinutes` and `tasks.closeTabsOnEnd`; tidying closes task-owned tabs except those activated, detached, held, or awaiting human help.
+- In the Windows 40-tab desktop benchmark, task cleanup reclaimed 1,936.2 MiB of private memory and the process count returned from 45 to 5. Sixty seconds after cleanup, private memory was 433.8 MiB (baseline: 442.8 MiB). The reconnect window intentionally retains the tabs until it expires.
+- Closed tabs release their refs and snapshot hashes. Finished tasks release their in-memory records, group indexes and notices. The ledger keeps history and screenshots on disk. See [memory settings](docs/memory.md) and the [benchmark comparison](bench/comparison.md).
+
+### Security
+
+- Pin the transitive `cross-spawn` dependency to 7.1.1, which fixes three Windows command and argument injection advisories (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f).
+
+### Setup works without GitHub
+
+- The PyPI package carries the app source (about 360 KB more), so `waymark setup` no longer downloads it from GitHub; `--ref` and `--archive` still work. npm and the Electron download fall back to mainland mirrors (npmmirror) when the default registry stalls or fails. A machine in mainland China without a proxy now installs end to end.
+
 ## v0.8.0 — profiles (several accounts side by side), proxy routing, drag
 
 ### Profiles: several accounts of one site at once (#24)

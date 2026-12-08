@@ -2,15 +2,15 @@
 
 Waymark drives pages the way a person does: snapshots, refs and input through the pointer and keyboard slots. Running
 JavaScript in a page is a different kind of power: a script can read anything the page can (form values, tokens in
-storage, other frames of the same origin) and change anything, without going through input at all. So the `evaluate`
-tool and `waymark eval` are **off by default**, and only the owner of the browser turns them on.
+storage, other frames of the same origin) and change anything, without going through input at all. The `evaluate`
+tool and `waymark eval` are **on by default** since 0.9.0, and every script is recorded in the ledger (length and hash).
 
-## Turning it on
+## Turning it off
 
-Add this to the settings file (`data/electron-settings.json` for the app) and restart Waymark:
+Add this to `config/local.json` to disable page scripts in both the desktop app and the Chromium server. If the active runtime settings file (`data/settings.json` by default) sets `browser.allowPageScripts`, it takes precedence. Restart Waymark after changing either file:
 
 ```json
-{ "browser": { "allowPageScripts": true } }
+{ "browser": { "allowPageScripts": false } }
 ```
 
 While it is off, `evaluate` fails with a message that says so; nothing runs.

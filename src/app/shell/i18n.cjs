@@ -68,7 +68,8 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
     const query = new URLSearchParams(root.location.search);
-    const locale = root.location.protocol === 'file:' ? query.get('lang') : root.document.documentElement.lang;
+    // file: pages are told the language in ?lang= (the shell by electron-main.ts); a file: preview without it uses <html lang>.
+    const locale = (root.location.protocol === 'file:' && query.get('lang')) || root.document.documentElement.lang;
     // Only the desktop shell (a file: page) is told the platform, by electron-main.ts; served pages keep the text as written.
     Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined));
     root.WaymarkI18n = api;

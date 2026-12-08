@@ -77,7 +77,8 @@ try {
   await challenges.command('ai_failed', job.id, 'AI could not classify the image');
   const exhausted = await challenges.command('ai_failed', job.id, 'AI recovery failed again') as { status: string };
   assert.equal(exhausted.status, 'human_required');
-  await assert.rejects(() => runtime.read(created.id), /paused for human/);
+  await assert.rejects(() => runtime.navigateAction(created.id, 'reload'), /paused for human/);
+  assert.ok(await runtime.read(created.id));
   await challenges.command('human_start', job.id);
   const completed = await challenges.command('human_complete', job.id) as { status: string };
   assert.equal(completed.status, 'resolved_unverified');

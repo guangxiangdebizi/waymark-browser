@@ -2,6 +2,7 @@
 // directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
 // its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
 // proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -46,7 +47,7 @@ const locked = await listen((req, res) => {
 const deadPort = await freePort();
 
 const port = await freePort();
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
@@ -86,7 +87,7 @@ async function stop(): Promise<void> {
 
 let id = 0;
 async function call(name: string, args: unknown = {}): Promise<any> {
-  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'codex', 'x-waymark-session': 'profiles' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/0.9-test', 'x-waymark-session': 'profiles' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
   const text = await response.text();
   const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
   const body: string = reply.result.content[0].text;
@@ -124,10 +125,10 @@ try {
   assert.ok(popup, 'the click opened a tab');
   await call('wait', { page: popup, text: 'me=' });
   assert.match(await text(popup), /me=alice/, 'the popup of a profile tab is in that profile');
-  const tabs = await call('tabs', { action: 'list' });
+  const tabs = (await call('tabs', { action: 'list' })).mine;
   assert.equal(tabs.find((t: { id: number }) => t.id === popup).profile, 'a');
   assert.equal(tabs.find((t: { id: number }) => t.id === plain).profile, undefined);
-  assert.deepEqual((await call('tabs', { action: 'list', profile: 'b' })).map((t: { id: number }) => t.id), [tabB]);
+  assert.deepEqual((await call('tabs', { action: 'list', profile: 'b' })).mine.map((t: { id: number }) => t.id), [tabB]);
 
   const exported = await call('cookies', { action: 'export', profile: 'b', domains: ['127.0.0.1'] });
   assert.deepEqual(exported.cookies.map((c: { name: string; value: string }) => `${c.name}=${c.value}`), ['who=bob']);
@@ -137,7 +138,8 @@ try {
   // Proxy rules: *.wm-proxied.test goes through the proxy, everything else (default "direct") does not.
   const proxied = (await call('tabs', { action: 'new', url: 'http://one.wm-proxied.test/hello' })).id;
   assert.match(await text(proxied), /via proxy one\.wm-proxied\.test/);
-  await failure('tabs', { action: 'new', url: 'http://two.wm-direct.test/' });
+  const directFailure = await call('tabs', { action: 'new', url: 'http://two.wm-direct.test/' });
+  assert.equal(directFailure.closed, true);
   assert.ok(seen.includes('open http://one.wm-proxied.test/hello'));
   assert.ok(!seen.some(line => line.includes('wm-direct')), 'a host no rule matches went direct');
 
@@ -154,7 +156,7 @@ try {
   assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
 
   // A proxy that is down: the error names it, the setting that chose it and the profile.
-  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead' });
+  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead', keepOnError: true });
   assert.equal(dead.code, 'NAVIGATION_FAILED');
   assert.equal(dead.profile, 'dead');
   assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);

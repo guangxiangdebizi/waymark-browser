@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -36,7 +37,7 @@ const codex: Actor = { agent: 'codex', source: 'declared', session: 'c1', transp
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-tab-close-'));
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   let targets = 0;
@@ -166,7 +167,7 @@ test('a new tab whose page fails to load stays open, belongs to its caller, and 
 
 test('executablePath "auto" takes the Chrome named in WAYMARK_CHROME first (#15)', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-chrome-'));
-  const config = JSON.parse(readFileSync('config/electron.json', 'utf8')) as AppConfig;
+  const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
   config.browser.ambientMouse.enabled = false;
   config.browser.executablePath = 'auto';
   const runtime = new BrowserRuntime(config, new AuditLog(directory), createLocalCapabilities(config));

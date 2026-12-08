@@ -1,58 +1,121 @@
+// The 0.9 desktop shell: tab strip (tabstrip.js), toolbar, the page-zone pieces of DESIGN 1.3/1.4 (takeover bar,
+// working ring, "AI is working" capsule) and the side panel (activity of the current tab + "needs you").
+// Data: window.agentShell (preload.cts) for tabs and window state, DESIGN 2 APIs through agentShell.apiGet/apiPost,
+// live changes through agentShell.onApiEvent (main relays /api/events) with polling as the fallback.
 (() => {
   const I = window.WaymarkI18n;
   const { t, th } = I;
   const shell = window.agentShell;
+  const L = window.AgentLabels;
+  const C = window.WaymarkClients;
+  const { esc, when, dayLabel } = L;
   const $ = selector => document.querySelector(selector);
-  // macOS: room for the traffic lights at the left of the tab strip (shell.css).
   document.documentElement.classList.toggle('mac', I.platform === 'darwin');
   const store = {
     get: (key, fallback) => { try { const value = localStorage.getItem('ab.' + key); return value === null ? fallback : JSON.parse(value); } catch { return fallback; } },
     set: (key, value) => { try { localStorage.setItem('ab.' + key, JSON.stringify(value)); } catch { /* storage unavailable */ } }
   };
-
-  const L = window.AgentLabels;
-  const { esc, icon, when, dayLabel, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL } = L;
+  const EXTRA = {
+    chevron: '<path d="m4 6 4 4 4-4"/>', alert: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.3v.1"/>', search: '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>',
+    trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>', stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>',
+    hand: '<path d="M5.5 8V3.8a1 1 0 0 1 2 0V7.5M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7.2V4a1 1 0 0 1 2 0v5.5c0 2.3-1.6 4-3.8 4-1.6 0-2.5-.7-3.4-2L2.7 8.9a1 1 0 0 1 1.5-1.3l1.3 1.2"/>',
+    key: '<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 5.3-5.3M11 5l1.5 1.5"/>', lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+    console: '<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M5.5 2.5v11M8 6h3.5M8 9h2.5"/>', panel: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>',
+    tabs: '<rect x="2.5" y="4" width="11" height="9" rx="1.5"/><path d="M2.5 7h11M6 4v3"/>', eye: '<path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8z"/><circle cx="8" cy="8" r="1.8"/>',
+    pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>', play: '<path d="M5 3.5v9l7-4.5z"/>', target: '<circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.5"/>'
+  };
+  const icon = name => EXTRA[name] ? `<svg viewBox="0 0 16 16" aria-hidden="true">${EXTRA[name]}</svg>` : L.icon(name);
 
   const state = {
-    tabs: [], info: null, status: null, online: false, events: [], challenges: [],
-    view: store.get('view', 'activity'), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false),
-    open: new Set(), details: new Map(), editing: false, dragId: null, controls: new Map()
+    tabs: [], info: null, status: null, online: false, tasks: new Map(), helps: [], working: new Map(), settings: { showWorking: true, lockInputWhileWorking: true },
+    events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, insets: '', live: false, editing: false,
+    controls: new Map()
   };
   const active = () => state.tabs.find(tab => tab.active);
+  const live = task => task && (task.status === 'working' || task.status === 'waiting_human');
+  const pendingHelps = () => state.helps.filter(help => help.status === 'pending' || help.status === 'claimed');
+  // CAPTCHA and bot-wall jobs from /api/status: what local OCR and the agent could not clear comes to the person here.
+  const OPEN_CHALLENGE = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
+  const openChallenges = () => (state.status?.challenges || []).filter(job => OPEN_CHALLENGE.includes(job.status));
+  const needsCount = () => pendingHelps().length + openChallenges().length;
 
-  /* ---------------- tabs ---------------- */
-  function renderTabs() {
-    const box = $('#tabs');
-    const width = Math.max(64, Math.min(220, (box.parentElement.clientWidth - 230) / Math.max(1, state.tabs.length)));
-    box.innerHTML = state.tabs.map(tab => {
-      const fav = tab.loading ? '<span class="spinner"></span>'
-        : tab.isHome ? '<span class="logo" style="width:16px;height:16px;font-size:9px;border-radius:5px">W</span>'
-        : tab.favicon ? `<img src="${esc(tab.favicon)}" alt="" draggable="false">`
-        : `<span class="globe">${icon('globe')}</span>`;
-      return `<div class="tab${tab.active ? ' active' : ''}${width < 96 ? ' narrow' : ''}${tab.profile ? ' in-profile' : ''}"${tab.profile ? ` style="--profile:${esc(tab.profileColor || '#868e96')}"` : ''} role="tab" draggable="true" data-id="${tab.id}" title="${esc(tab.title)}
-${esc(tab.url)}" style="flex-basis:${width}px">
-        ${tab.profile ? `<span class="profile" style="--profile:${esc(tab.profileColor || '#868e96')}" title="${th("配置“{0}”中的标签页：独立的 Cookie、存储和代理", [tab.profileLabel || tab.profile])}">${esc(tab.profileLabel || tab.profile)}</span>` : ''}<span class="fav">${fav}</span><span class="title">${esc(tab.title)}</span>${tab.owner === 'agent' ? `<span class="badge" title="${th("此标签页由 AI 打开")}">${esc(tab.agent || 'AI')}</span>` : ''}
-        <button class="x" data-close="${tab.id}" title="${th("关闭标签页 (Ctrl+W)")}">${icon('close')}</button></div>`;
-    }).join('');
-    box.querySelectorAll('.fav img').forEach(img => img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'globe', innerHTML: icon('globe') })); }, { once: true }));
+  /* ---------------- toast / overlay / menus ---------------- */
+  function toast(text) {
+    const box = $('#toast');
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { box.hidden = true; }, 2200);
+  }
+  // Popovers need the page view out of the way (it is drawn above this document). overlay(true) asks main for a still
+  // of the page, shows it dimmed under the popover and hides the live view; overlay(false) puts the page back.
+  let overlayDepth = 0;
+  async function overlay(open) {
+    const snap = $('#snapshot');
+    if (open) {
+      if (overlayDepth++ > 0) return;
+      let still = null;
+      try { still = shell.overlay ? await shell.overlay(true) : null; } catch { still = null; }
+      snap.style.backgroundImage = still ? `url("${String(still).replace(/"/g, '%22')}")` : '';
+      snap.hidden = false;
+    } else if (overlayDepth > 0 && --overlayDepth === 0) {
+      snap.hidden = true;
+      snap.style.backgroundImage = '';
+      try { await shell.overlay?.(false); } catch { /* the page comes back on the next layout anyway */ }
+    }
+  }
+  $('#snapshot').addEventListener('mousedown', () => { strip.closePop(); closeMenu(); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { strip.closePop(); closeMenu(); }
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (ctrl && event.shiftKey && event.key.toLowerCase() === 'a') { event.preventDefault(); strip.openPop(); }
+    if (ctrl && event.shiftKey && event.key.toLowerCase() === 'h') { event.preventDefault(); openConsole(); }
+  });
+  let menuOpen = false;
+  async function openMenu(anchor, items) {
+    if (menuOpen) { closeMenu(); return; }
+    menuOpen = true;
+    await overlay(true);
+    const box = $('#menu-pop');
+    box.innerHTML = items.map((item, index) => `<button role="menuitem" data-menu="${index}">${icon(item.icon)}${esc(item.label)}${item.count ? `<span class="count">${item.count}</span>` : ''}</button>`).join('');
+    box.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    box.style.top = rect.bottom + 6 + 'px';
+    box.style.right = Math.max(8, innerWidth - rect.right) + 'px';
+    box.querySelector('button')?.focus();
+    box.onclick = event => {
+      const button = event.target.closest('[data-menu]');
+      if (!button) return;
+      closeMenu();
+      items[Number(button.dataset.menu)].run();
+    };
+  }
+  function closeMenu() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    $('#menu-pop').hidden = true;
+    overlay(false);
   }
 
+  /* ---------------- tab strip ---------------- */
+  const strip = window.WaymarkTabStrip.create({ shell, t, th, esc, icon, clients: C, overlay, toast, store });
+  function pushMeta() { strip.setMeta({ tasks: state.tasks, helps: pendingHelps(), working: state.working, showWorking: state.settings.showWorking !== false }); }
+
+  /* ---------------- toolbar ---------------- */
   function renderToolbar() {
     const tab = active();
     $('#back').disabled = !tab?.canGoBack;
     $('#forward').disabled = !tab?.canGoForward;
     $('#reload').classList.toggle('loading', Boolean(tab?.loading));
     $('#reload').title = tab?.loading ? t("停止加载") : t("重新加载 (Ctrl+R)");
-    $('#agent-tag').hidden = tab?.owner !== 'agent';
-    $('#agent-tag').textContent = tab?.agent ? tab.agent : t("AI 标签页");
     $('#zoom-tag').hidden = !tab || tab.zoom === 100;
     $('#zoom-tag').textContent = (tab?.zoom ?? 100) + '%';
     if (!state.editing) {
       $('#address').value = !tab || tab.isHome || tab.url.startsWith('about:blank') ? '' : prettyUrl(tab.url);
       setSiteKind(tab);
     }
+    renderPill();
   }
-
   function prettyUrl(url) { try { return decodeURI(url); } catch { return url; } }
   function setSiteKind(tab) {
     const site = $('#site-icon');
@@ -61,45 +124,46 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
     site.dataset.kind = secure ? 'secure' : 'info';
     site.title = secure ? t("连接是安全的") : t("此连接不是 HTTPS");
   }
-
-  $('#tabs').addEventListener('mousedown', event => {
-    const tab = event.target.closest('.tab');
-    if (!tab || event.target.closest('.x')) return;
-    if (event.button === 1) { event.preventDefault(); shell.close(Number(tab.dataset.id)); }
-    else if (event.button === 0) shell.activate(Number(tab.dataset.id));
-  });
-  $('#tabs').addEventListener('click', event => {
-    const button = event.target.closest('[data-close]');
-    if (button) { event.stopPropagation(); shell.close(Number(button.dataset.close)); }
-  });
-  $('#tabs').addEventListener('auxclick', event => { if (event.button === 1) event.preventDefault(); });
-  $('#tabs').addEventListener('contextmenu', event => {
-    const tab = event.target.closest('.tab');
-    if (tab) { event.preventDefault(); shell.tabMenu(Number(tab.dataset.id)); }
-  });
-  $('#tabs').addEventListener('dragstart', event => {
-    const tab = event.target.closest('.tab');
-    if (!tab) return;
-    state.dragId = Number(tab.dataset.id);
-    tab.classList.add('dragging');
-    event.dataTransfer.effectAllowed = 'move';
-  });
-  $('#tabs').addEventListener('dragover', event => { if (state.dragId) event.preventDefault(); });
-  $('#tabs').addEventListener('drop', event => {
-    event.preventDefault();
-    if (!state.dragId) return;
-    const target = event.target.closest('.tab');
-    let before = null;
-    if (target) {
-      const rect = target.getBoundingClientRect();
-      const id = Number(target.dataset.id);
-      if (event.clientX < rect.left + rect.width / 2) before = id;
-      else { const index = state.tabs.findIndex(tab => tab.id === id); before = state.tabs[index + 1]?.id ?? null; }
+  const STATUS_TEXT = { working: () => t("进行中"), waiting_human: () => t("等你处理"), done: () => t("已完成"), idle: () => t("闲置结束"), stopped: () => t("已停止"), failed: () => t("失败") };
+  function renderPill() {
+    const pill = $('#ai-pill');
+    const text = $('#ai-pill-text');
+    const tab = active();
+    const task = tab?.taskId ? state.tasks.get(tab.taskId) : undefined;
+    const client = tab ? strip.clientOf(tab) : null;
+    const helps = pendingHelps();
+    const needs = needsCount();
+    pill.className = 'ai-pill';
+    pill.style.removeProperty('--g');
+    pill.querySelector('.cl-av')?.remove();
+    if (tab && client && (task || tab.owner === 'agent')) {
+      pill.classList.add('task');
+      pill.style.setProperty('--g', C.color(client));
+      const status = task ? task.status : 'working';
+      pill.classList.add(status === 'waiting_human' ? 'alert' : status === 'working' ? (state.working.get(tab.id)?.acting ? 'busy' : 'ok') : 'idle');
+      pill.querySelector('.dot').insertAdjacentHTML('afterend', C.avatar(client, 18));
+      pill.querySelector('.dot').hidden = true;
+      text.innerHTML = task ? `<b>${esc(task.name)}</b> · ${esc(STATUS_TEXT[task.status]?.() || task.status)}` : `<b>${esc(C.label(client))}</b> · ${th("打开的标签")}`;
+      pill.title = (task ? t("{0} 的任务“{1}”", [C.label(client), task.name]) + ' · ' + (STATUS_TEXT[task.status]?.() || '') : t("由 {0} 打开", [C.label(client)])) + '\n' + t("点击打开 AI 面板");
+      return;
     }
-    shell.move(state.dragId, before);
-  });
-  $('#tabs').addEventListener('dragend', () => { state.dragId = null; renderTabs(); });
-  $('#strip').addEventListener('dblclick', event => { if (event.target === $('#strip') || event.target.classList.contains('strip-fill')) shell.newTab(); });
+    pill.querySelector('.dot').hidden = false;
+    const status = state.status;
+    const running = [...state.tasks.values()].filter(live).length;
+    let label;
+    if (!state.online || !status) { pill.classList.add('alert'); label = t("MCP 未连接"); }
+    else if (status.degraded) { pill.classList.add('alert'); label = t("浏览器内核降级中"); }
+    else if (needs) { pill.classList.add('alert'); label = (Number(needs) === 1 ? t("1 件事需要你处理") : t("{0} 件事需要你处理", [needs])); }
+    else if (status.paused) { pill.classList.add('paused'); label = t("AI 已暂停"); }
+    else if (status.busy > 0) { pill.classList.add('busy'); label = running ? (Number(running) === 1 ? t("1 个任务进行中") : t("{0} 个任务进行中", [running])) : t("AI 正在操作"); }
+    else { pill.classList.add('ok'); label = running ? (Number(running) === 1 ? t("1 个任务进行中") : t("{0} 个任务进行中", [running])) : status.lastActionAt && Date.now() - Date.parse(status.lastActionAt) < 60000 ? t("AI 刚刚操作过") : t("AI 就绪"); }
+    text.textContent = label;
+    pill.title = label + '\n' + t("点击打开 AI 面板");
+  }
+  function renderCounts() {
+    const count = needsCount();
+    for (const id of ['#console-count', '#more-count']) { $(id).hidden = !count; $(id).textContent = String(count); }
+  }
 
   $('#new-tab').addEventListener('click', () => { shell.newTab(); setTimeout(focusAddress, 60); });
   $('#back').addEventListener('click', () => active() && shell.history(active().id, 'back'));
@@ -107,7 +171,6 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
   $('#reload').addEventListener('click', () => active() && shell.history(active().id, active().loading ? 'stop' : 'reload'));
   $('#home').addEventListener('click', () => active() ? shell.history(active().id, 'home') : shell.newTab());
   $('#zoom-tag').addEventListener('click', () => active() && shell.zoom(active().id, 0));
-
   const address = $('#address');
   function focusAddress() { address.focus(); address.select(); }
   address.addEventListener('focus', () => { state.editing = true; $('#omnibox').classList.add('focus'); setSiteKind(active()); setTimeout(() => address.select(), 0); });
@@ -123,253 +186,157 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
     address.blur();
   });
 
-  shell.onTabs(next => { state.tabs = next; renderTabs(); renderToolbar(); });
-  shell.onCommand(command => { if (command === 'focus-address') focusAddress(); });
-  window.addEventListener('resize', renderTabs);
-
-  /* ---------------- panel ---------------- */
-  function applyPanel(open) {
-    document.body.classList.toggle('panel-closed', !open);
-    $('#panel-toggle').classList.toggle('on', open);
-    if (open) refreshPanel();
+  function openConsole(route = '') {
+    if (shell.openConsole) shell.openConsole(route);
+    else shell.newTab((state.info?.home || '') + (route ? '#/' + route : ''));
   }
+  $('#logo').addEventListener('click', () => openConsole());
+  $('#open-console').addEventListener('click', () => openConsole(pendingHelps().length ? '' : ''));
+  $('#panel-console').addEventListener('click', () => { const task = active()?.taskId; openConsole(task ? 'history/' + encodeURIComponent(task) : ''); });
   $('#panel-toggle').addEventListener('click', async () => shell.setPanel(!(await shell.getPanel())));
-  $('#open-agents').addEventListener('click', () => shell.openWindow('agents'));
-  $('#open-insights').addEventListener('click', () => shell.openWindow('insights'));
-  shell.onPanel(applyPanel);
+  $('#ai-pill').addEventListener('click', async () => { if (!(await shell.getPanel())) await shell.setPanel(true); });
+  $('#more').addEventListener('click', event => openMenu(event.currentTarget, [
+    { icon: 'console', label: t("打开控制台"), count: pendingHelps().length, run: () => openConsole() },
+    { icon: 'panel', label: state.panelOpen ? t("隐藏 AI 面板") : t("显示 AI 面板"), run: () => shell.setPanel(!state.panelOpen) },
+    { icon: 'tabs', label: t("所有标签"), run: () => strip.openPop() }
+  ]));
 
-  function setView(view) {
-    state.view = view;
-    store.set('view', view);
-    document.querySelectorAll('#panel-tabs button').forEach(button => button.classList.toggle('on', button.dataset.view === view));
-    document.querySelectorAll('.view').forEach(section => section.classList.toggle('on', section.dataset.view === view));
-    refreshPanel();
-  }
-  $('#panel-tabs').addEventListener('click', event => { const button = event.target.closest('button'); if (button) setView(button.dataset.view); });
-  $('#ai-pill').addEventListener('click', async () => {
-    if (!(await shell.getPanel())) await shell.setPanel(true);
-    setView(needsHuman().length ? 'challenges' : 'activity');
-  });
+  /* ---------------- page zone: takeover bar, ring, capsule ---------------- */
+  const HELP_ICON = { login: 'key', captcha: 'shield', approval: 'check', other: 'hand' };
+  function renderPageZone() {
+    const tab = active();
+    const zone = $('#pagezone');
+    const task = tab?.taskId ? state.tasks.get(tab.taskId) : undefined;
+    const client = tab ? strip.clientOf(tab) : null;
+    const work = tab ? state.working.get(tab.id) : undefined;
+    const help = tab ? strip.helpFor(tab) : undefined;
+    const color = client ? C.color(client) : 'var(--warn)';
+    zone.style.setProperty('--g', color);
+    const showWorking = state.settings.showWorking !== false;
+    const ring = Boolean(tab && showWorking && (live(task) || work?.acting || work?.takenOver));
 
-  $('#filter-chips').addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button) return;
-    state.filter = button.dataset.filter;
-    store.set('filter', state.filter);
-    renderFilters();
-    renderTimeline();
-  });
-  $('#show-ambient').addEventListener('change', event => { state.showAmbient = event.target.checked; store.set('showAmbient', state.showAmbient); loadEvents(); });
-  function renderFilters() {
-    document.querySelectorAll('#filter-chips button').forEach(button => button.classList.toggle('on', button.dataset.filter === state.filter));
-    $('#show-ambient').checked = state.showAmbient;
-  }
-
-  function toast(text) {
-    const box = $('#toast');
-    box.textContent = text;
-    box.hidden = false;
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { box.hidden = true; }, 1800);
-  }
-
-  /* ---------------- status & control ---------------- */
-  const needsHuman = () => state.challenges.filter(job => ['human_required', 'ai_recovery_required', 'detected'].includes(job.status));
-
-  async function loadStatus() {
-    try {
-      state.status = await shell.apiGet('/api/status');
-      if (state.status.uiLanguage && state.status.uiLanguage !== I.locale) {
-        const url = new URL(location.href);
-        url.searchParams.set('lang', state.status.uiLanguage);
-        location.replace(url.href);
-        return;
-      }
-      state.challenges = state.status.challenges || [];
-      state.online = true;
-    } catch {
-      state.online = false;
+    const takeover = $('#takeover');
+    takeover.hidden = !help;
+    if (help) {
+      const claimed = help.status === 'claimed';
+      takeover.innerHTML = `<span class="ico">${icon(HELP_ICON[help.kind] || 'hand')}</span>
+        <span class="txt"><b>${esc(t("{0} 需要你：", [help.taskName || C.label(help.client)]))}</b>${esc(help.reason)}<span class="muted">${esc(claimed ? t("处理好后点“完成”，AI 会接着做") : C.label(help.client) + (help.origin ? ' · ' + C.host(help.origin) : ''))}</span></span>
+        ${claimed ? '' : `<button class="btn primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>`}
+        <button class="btn${claimed ? ' primary' : ''}" data-help-cmd="resolve" data-help="${esc(help.id)}">${icon('check')}${th("完成")}</button>
+        <button class="btn ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button>`;
     }
-    renderStatus();
+
+    $('#ring').hidden = !ring;
+    $('#ring').classList.toggle('acting', Boolean(work?.acting));
+    const bar = $('#workbar');
+    bar.hidden = !ring;
+    if (ring) {
+      const taken = Boolean(work?.takenOver);
+      const locked = Boolean(work?.locked && state.settings.lockInputWhileWorking !== false && !taken);
+      const step = L.stepText(work?.step || task?.currentStep);
+      bar.innerHTML = `<div class="capsule${taken ? ' taken' : ''}">${client ? C.avatar(client, 16) : ''}<span class="beat${work?.acting ? ' on' : ''}"></span>
+        <span class="txt">${taken ? th("你已接管，AI 在这个页面上暂停") : task?.status === 'waiting_human' ? `<b>${esc(C.label(client))}</b> ${th("在等你处理")}` : `<b>${esc(C.label(client))}</b> ${th("正在操作")}${step ? ' · ' + esc(step) : ''}`}</span>
+        ${locked ? `<span class="lock" title="${th("AI 动作进行时会挡住你的点击和输入")}">${icon('lock')}</span>` : ''}
+        <button data-takeover="${taken ? 'off' : 'on'}" title="${taken ? th("把页面交还给 AI") : th("暂停 AI 在这个页面上的操作，由你来")}">${taken ? th("交还") : th("接管")}</button></div>`;
+    }
+    const insets = { top: help ? 44 : ring ? 2 : 0, right: ring ? 2 : 0, bottom: ring ? 30 : 0, left: ring ? 2 : 0 };
+    const key = JSON.stringify(insets);
+    if (key !== state.insets) { state.insets = key; shell.setPageInsets?.(insets); }
   }
-
-  function renderStatus() {
-    const pill = $('#ai-pill');
-    const status = state.status;
-    pill.className = 'ai-pill';
-    let text = t("MCP 未连接");
-    if (!state.online || !status) pill.classList.add('alert');
-    else if (needsHuman().some(job => job.status === 'human_required')) { pill.classList.add('alert'); text = t("需要你处理验证"); }
-    else if (status.paused) { pill.classList.add('paused'); text = t("AI 已暂停"); }
-    else if (status.busy > 0) { pill.classList.add('busy'); text = t("AI 正在操作"); }
-    else { pill.classList.add('ok'); text = status.lastActionAt && Date.now() - Date.parse(status.lastActionAt) < 60000 ? t("AI 刚刚操作过") : t("AI 就绪"); }
-    $('#ai-pill-text').textContent = text;
-
-    const pending = needsHuman().length;
-    $('#challenge-count').hidden = !pending;
-    $('#challenge-count').textContent = String(pending);
-
-    $('#mcp-dot').className = 'dot ' + (state.online ? 'ok' : 'bad');
-    $('#mcp-state').textContent = state.online ? t("MCP 在线 · {0}", [state.info?.mcp ?? '']) : t("MCP 未连接（App 内核未启动或已退出）");
-    if (!status) return;
-
-    const card = $('#control-card');
-    card.classList.toggle('paused', Boolean(status.paused));
-    $('#control-title').textContent = status.paused ? t("AI 已暂停，浏览器由你控制") : status.busy ? t("AI 正在操作浏览器") : t("AI 可以操作浏览器");
-    // Several agents can work at once: name the ones active in the last minutes instead of a single global session.
-    const agents = (status.activeAgents || []).map(agent => agent.label).join(', ');
-    const who = status.session && status.session !== 'default' ? status.session : agents || status.session;
-    $('#control-sub').textContent = t("会话 {0} · {1} 个标签页 · 今日 {2} 次动作", [who, status.tabs, status.todayActions]);
-    const pause = $('#pause-btn');
-    pause.textContent = status.paused ? t("恢复 AI") : t("暂停 AI");
-    pause.className = status.paused ? 'btn primary' : 'btn';
-
-    if (document.activeElement !== $('#ambient-switch')) $('#ambient-switch').checked = Boolean(status.ambientMouse?.enabled);
-    const slots = status.slots ? SLOT_ORDER.map(([slot, title, hint]) => {
-      const data = status.slots[slot];
-      if (!data) return '';
-      const items = data.providers.map(provider => {
-        const friendly = BUILTIN_NAMES[provider.id];
-        return `<button class="model${provider.id === data.active ? ' on' : ''}" data-slot="${slot}" data-provider="${esc(provider.id)}"><span class="radio"></span><div><b>${esc(friendly || provider.id)} <small>v${esc(provider.version)}</small></b><span>${esc(friendly ? provider.id : provider.description)}${provider.runtime === 'external-process' ? t(" · 外部进程") : ''}</span></div></button>`;
-      }).join('');
-      return `<span class="slot-title">${title} <small class="muted">${hint}</small></span><div class="models">${items}</div>`;
-    }).join('') : '';
-    if ($('#slots').dataset.sig !== slots) { $('#slots').innerHTML = slots; $('#slots').dataset.sig = slots; }
+  async function helpCommand(id, command) {
+    const help = state.helps.find(item => item.id === id);
+    if (command === 'claim') {
+      // The tab is what matters; a backend without a claim state ignores the call.
+      if (help) { help.status = 'claimed'; renderAll(); }
+      const tab = state.tabs.find(item => item.id === help?.tabId) || state.tabs.find(item => help?.taskId && item.taskId === help.taskId);
+      if (tab) shell.activate(tab.id);
+      shell.apiPost(`/api/human-help/${encodeURIComponent(id)}/claim`, {}).catch(() => undefined);
+      return;
+    }
+    try {
+      await shell.apiPost(`/api/human-help/${encodeURIComponent(id)}/${command}`, {});
+      if (help) help.status = command === 'resolve' ? 'resolved' : 'cancelled';
+      toast(command === 'resolve' ? t("已告诉 AI：你处理好了") : t("已取消这次求助"));
+    } catch (error) { toast(t("操作失败：") + (error?.message || error)); }
+    renderAll();
+    loadHelps();
   }
-
+  document.addEventListener('click', event => {
+    const help = event.target.closest('[data-help-cmd]');
+    if (help) { helpCommand(help.dataset.help, help.dataset.helpCmd); return; }
+    const challenge = event.target.closest('[data-challenge-cmd]');
+    if (challenge) { challengeCommand(challenge.dataset.challenge, challenge.dataset.challengeCmd); return; }
+    const focusJob = event.target.closest('[data-challenge-focus]');
+    if (focusJob) { shell.focusOrigin(focusJob.dataset.challengeFocus).then(found => { if (!found) toast(t("没有找到对应的标签页")); }); return; }
+    const reread = event.target.closest('[data-controls]');
+    if (reread) { void loadControls(reread.dataset.controls); renderNeeds(); return; }
+    const take = event.target.closest('[data-takeover]');
+    if (take) { takeover(take.dataset.takeover === 'on'); return; }
+    const locate = event.target.closest('[data-locate]');
+    if (locate) {
+      const helpItem = state.helps.find(item => item.id === locate.dataset.locate);
+      const tab = state.tabs.find(item => item.id === helpItem?.tabId) || state.tabs.find(item => helpItem?.taskId && item.taskId === helpItem.taskId);
+      if (tab) shell.activate(tab.id);
+      else if (helpItem?.origin) shell.focusOrigin(helpItem.origin).then(found => { if (!found) toast(t("没有找到对应的标签页")); });
+      return;
+    }
+    const stop = event.target.closest('[data-stop-task]');
+    if (stop) { stopTask(stop.dataset.stopTask); return; }
+    const pause = event.target.closest('#pause-btn');
+    if (pause) { post('/api/control', { paused: !state.status?.paused }, state.status?.paused ? t("已恢复 AI 自动化") : t("已暂停：AI 的所有操作会被拒绝")); }
+  });
+  async function takeover(on) {
+    const tab = active();
+    if (!tab) return;
+    if (!shell.takeover) { toast(t("当前内核还不支持接管")); return; }
+    try {
+      await shell.takeover(tab.id, on);
+      const work = state.working.get(tab.id) || { tabId: tab.id, taskId: tab.taskId };
+      state.working.set(tab.id, { ...work, takenOver: on, acting: false });
+      toast(on ? t("已接管：AI 在这个页面上暂停，读取不受影响") : t("已交还给 AI"));
+      renderAll();
+    } catch (error) { toast(t("操作失败：") + (error?.message || error)); }
+  }
+  let stopArmed = null;
+  async function stopTask(id) {
+    // Two clicks: the first arms the button for three seconds (no dialogs in the shell).
+    if (stopArmed !== id) {
+      stopArmed = id;
+      document.querySelectorAll(`[data-stop-task="${CSS.escape(id)}"]`).forEach(button => { button.textContent = t("再点一次停止"); button.classList.add('primary'); });
+      setTimeout(() => { if (stopArmed === id) { stopArmed = null; renderPanel(); } }, 3000);
+      return;
+    }
+    stopArmed = null;
+    try {
+      await shell.apiPost(`/api/tasks/${encodeURIComponent(id)}/stop`, { closeTabs: false });
+      const task = state.tasks.get(id);
+      if (task) task.status = 'stopped';
+      toast(t("已停止：这个任务不能再操作页面"));
+    } catch (error) { toast(t("操作失败：") + (error?.message || error)); }
+    renderAll();
+  }
   async function post(path, body, message) {
     try { await shell.apiPost(path, body); if (message) toast(message); }
     catch (error) { toast(t("操作失败：") + (error?.message || error)); }
     await loadStatus();
-    if (state.view !== 'settings') refreshPanel();
-  }
-  $('#pause-btn').addEventListener('click', () => post('/api/control', { paused: !state.status?.paused }, state.status?.paused ? t("已恢复 AI 自动化") : t("已暂停：AI 的所有操作会被拒绝")));
-  const SLOT_ORDER = [['pointer', t("鼠标轨迹"), t("点击 / 悬停 / 游走")], ['keyboard', t("键盘输入"), t("打字节奏与纠错")], ['pacing', t("操作节奏"), t("AI 回得太快时补上人的反应时间")], ['idle', t("空闲行为"), t("AI 思考时指针做什么")], ['ocr', t("验证码识别"), t("本地优先，失败才交给 AI")], ['clipboard', t("剪贴板"), t("AI 复制粘贴走哪里")]];
-  const BUILTIN_NAMES = {
-    'action.pointer.bezier': t("内置贝塞尔轨迹"), 'action.keyboard.human': t("拟人打字（默认）"), 'action.keyboard.fast': t("快速输入"),
-    'action.pacing.human': t("拟人节奏（默认）"), 'action.pacing.off': t("立即执行"), 'idle.adaptive': t("自适应（默认）"), 'idle.drift': t("只悬停不点击"), 'challenge.ocr.ddddocr': t("本地 ddddocr"),
-    'action.clipboard.virtual': t("隔离（默认）"), 'action.clipboard.system': t("系统全局")
-  };
-  $('#slots').addEventListener('click', event => {
-    const button = event.target.closest('[data-slot]');
-    if (button && !button.classList.contains('on')) post('/api/settings', { slots: { [button.dataset.slot]: button.dataset.provider } }, t("已切换：") + (BUILTIN_NAMES[button.dataset.provider] || button.dataset.provider));
-  });
-  $('#ambient-switch').addEventListener('change', event => post('/api/settings', { ambientMouseEnabled: event.target.checked }, event.target.checked ? t("已开启自主鼠标游走") : t("已关闭自主鼠标游走")));
-  $('#language').addEventListener('change', async event => {
-    event.target.disabled = true;
-    await post('/api/settings', { uiLanguage: event.target.value });
-    event.target.value = I.locale;
-    event.target.disabled = false;
-  });
-  $('#open-audit').addEventListener('click', () => shell.newTab(state.info.api + '/audit'));
-
-  const commands = {};
-  document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => { shell.copy(commands[button.dataset.copy] || ''); toast(t("已复制")); }));
-
-  /* ---------------- activity timeline ---------------- */
-  async function loadEvents() {
-    try { state.events = await shell.apiGet(`/api/audit/events?limit=200&ambient=${state.showAmbient ? 1 : 0}`); }
-    catch { state.events = []; }
-    renderTimeline(false);
+    renderPanel();
   }
 
-  const ctx = () => ({ home: state.info?.home, api: state.info?.api });
-  const host = L.host;
-
-  function visibleEvents() {
-    return L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list'
-      && (state.filter !== 'failure' || event.status === 'failure')
-      && (state.filter !== 'act' || L.ACT_ACTIONS.includes(event.action)));
+  /* ---------------- side panel ---------------- */
+  function applyPanel(open) {
+    state.panelOpen = open;
+    document.body.classList.toggle('panel-closed', !open);
+    $('#panel-toggle').classList.toggle('on', open);
+    if (open) { renderPanel(); loadTimeline(true); }
   }
-
-  function renderTimeline(force = true) {
-    if (state.view !== 'activity') return;
-    const box = $('#timeline');
-    const events = visibleEvents();
-    const signature = [state.online, state.filter, events.length, events[0]?.id, events[0]?.timestamp, [...state.open].join(), state.details.size, Math.floor(Date.now() / 30000)].join('|');
-    if (!force && signature === renderTimeline.signature) return;
-    renderTimeline.signature = signature;
-    if (!state.online) { box.innerHTML = ("<div class=\"empty\"><b>" + th("未连接到浏览器内核") + "</b>" + th("请用 npm run app 启动完整 App") + "</div>"); return; }
-    if (!events.length) {
-      box.innerHTML = `<div class="empty"><b>${state.filter === 'failure' ? t("没有失败的动作") : t("还没有 AI 操作")}</b>${th("AI 通过 MCP 打开网页、点击、读取时，每一步都会出现在这里，并能追溯到当时依据的页面快照。")}</div>`;
-      return;
-    }
-    let html = '';
-    let day = '';
-    for (let index = 0; index < events.length; index++) {
-      const event = events[index];
-      const label = dayLabel(event.timestamp);
-      if (label !== day) { day = label; html += `<div class="day">${esc(label)}</div>`; }
-      if (event.action === 'mouse.ambient') {
-        let end = index;
-        while (events[end + 1]?.action === 'mouse.ambient') end++;
-        const count = end - index + 1;
-        html += `<div class="ambient-row">${icon('mouse')}${th("鼠标游走")} ${count} ${th("次 · 未点击 ·")} ${esc(when(events[end].timestamp))} – ${esc(when(event.timestamp))}</div>`;
-        index = end;
-        continue;
-      }
-      const info = L.describe(event, ctx());
-      const where = L.place(event, ctx());
-      const kind = event.status === 'failure' ? 'failure' : event.status === 'started' ? 'running' : event.action.startsWith('challenge.') ? 'challenge' : '';
-      const open = state.open.has(event.id);
-      html += `<div class="ev ${kind}${open ? ' open' : ''}" data-id="${esc(event.id)}">
-        <span class="ico">${icon(info.icon)}</span>
-        <div class="main"><div class="what">${esc(info.what)}${event.status === 'started' ? ' …' : ''}</div>${where ? `<div class="where">${esc(where)}</div>` : ''}${event.error ? `<div class="err">${esc(event.error.split('\n')[0].slice(0, 200))}</div>` : ''}</div>
-        <span class="when" title="${esc(new Date(event.timestamp).toLocaleString(I.locale, { hour12: false }))}">${esc(when(event.timestamp))}</span>
-        <div class="more">${open ? detailHtml(event) : ''}</div></div>`;
-    }
-    box.innerHTML = html;
-  }
-
-  function detailHtml(event) {
-    const extra = state.details.get(event.id);
-    const rows = [
-      [t("会话"), event.session],
-      [t("标签页"), event.pageId != null ? '#' + event.pageId : '—'],
-      event.before?.url ? [t("操作前"), event.before.url] : null,
-      event.after?.url && event.after.url !== event.before?.url ? [t("操作后"), event.after.url] : null,
-      event.durationMs != null ? [t("耗时"), event.durationMs + ' ms'] : null,
-      event.capabilities?.length ? [t("能力"), event.capabilities.map(cap => `${cap.id}@${cap.version}`).join(', ')] : null,
-      event.basisSnapshotId ? [t("依据快照"), event.basisSnapshotId.slice(0, 8) + (event.basisSnapshotHash ? ' · sha256 ' + event.basisSnapshotHash.slice(0, 12) : '')] : null,
-      [t("记录 ID"), event.id]
-    ].filter(Boolean);
-    let html = `<dl class="kv">${rows.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
-    if (extra?.snapshot) {
-      const lines = extra.snapshot.text.split('\n');
-      const refLine = event.target?.ref ? lines.find(line => line.startsWith(`[ref=${event.target.ref}]`)) : '';
-      if (refLine) html += `<div>${th("AI 当时操作的元素：")}<b>${esc(refLine.replace(/^\[ref=\w+\]\s*/, ''))}</b></div>`;
-      html += `<div class="snap">${esc(lines.slice(0, 80).join('\n'))}${lines.length > 80 ? t("\n… 共 {0} 行", [lines.length]) : ''}</div>`;
-    } else if (event.basisSnapshotId && !extra) html += ("<div class=\"muted\">" + th("正在加载快照…") + "</div>");
-    html += `<p><button class="link" data-copy-id="${esc(event.id)}">${th("复制记录 ID")}</button></p>`;
-    return html;
-  }
-
-  $('#timeline').addEventListener('click', async event => {
-    const copy = event.target.closest('[data-copy-id]');
-    if (copy) { shell.copy(copy.dataset.copyId); toast(t("已复制记录 ID")); return; }
-    if (event.target.closest('.more') && window.getSelection()?.toString()) return;
-    const row = event.target.closest('.ev');
-    if (!row) return;
-    const id = row.dataset.id;
-    if (state.open.has(id)) state.open.delete(id); else state.open.add(id);
-    renderTimeline();
-    if (state.open.has(id) && !state.details.has(id)) {
-      try { state.details.set(id, await shell.apiGet('/api/audit/events/' + encodeURIComponent(id))); }
-      catch { state.details.set(id, {}); }
-      renderTimeline();
-    }
-  });
-
-  /* ---------------- challenges ---------------- */
+  shell.onPanel(applyPanel);
+  /* ---------------- challenges (CAPTCHA, bot walls) ---------------- */
   function stepState(job) {
     const order = ['ocr', 'ai', 'human'];
     const now = { detected: 'ocr', ocr_running: 'ocr', ai_recovery_required: 'ai', human_required: 'human', human_takeover: 'human' }[job.status];
-    return order.map(step => {
-      if (now) { const index = order.indexOf(now); return order.indexOf(step) < index ? 'done' : step === now ? 'now' : ''; }
-      return job.status === 'resolved_unverified' ? 'done' : '';
-    });
+    const index = order.indexOf(now);
+    return order.map(step => order.indexOf(step) < index ? 'done' : step === now ? 'now' : '');
   }
-
   // For the person who took over: the controls the page declares, as the browser reports them (GET
   // /api/challenges/:id/controls). Counts of roles only, for the document and its frames; not a kind of challenge, and
   // nothing to locate. A read that fails only changes this text, never the takeover buttons.
@@ -390,7 +357,7 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
         + (sub.found || sub.read ? line(th("子文档（已读取 {0}/{1}）：{2}", [sub.read, Math.max(sub.found, sub.read), roles(sub)]), sub, sub.unreadable) : '')
         + `<div>${th("只列出浏览器提供的控件类别，不判断验证类型。")}</div>`;
     }
-    return `<div class="meta"><b>${th("页面声明的控件")}</b> <button class="link" data-controls="${esc(job.id)}">${th("重新读取")}</button>${body}</div>`;
+    return `<div class="controls"><b>${th("页面声明的控件")}</b> <button class="link" data-controls="${esc(job.id)}">${th("重新读取")}</button>${body}</div>`;
   }
   async function loadControls(id) {
     const pending = { loading: true };
@@ -401,77 +368,266 @@ ${esc(tab.url)}" style="flex-basis:${width}px">
     // The takeover ended, or a newer read started, meanwhile: this result is not shown.
     if (state.controls.get(id) !== pending) return;
     state.controls.set(id, got);
-    if (state.view === 'challenges') renderChallenges();
+    if (state.panelOpen) renderNeeds();
+  }
+  function challengeCard(job) {
+    const steps = stepState(job);
+    const actions = [
+      `<button class="btn sm" data-challenge-focus="${esc(job.origin)}">${icon('target')}${th("定位标签页")}</button>`,
+      ['detected', 'ai_recovery_required', 'human_required'].includes(job.status) ? `<button class="btn sm primary" data-challenge-cmd="human_start" data-challenge="${esc(job.id)}">${th("我来处理")}</button>` : '',
+      job.status === 'human_takeover' ? `<button class="btn sm primary" data-challenge-cmd="human_complete" data-challenge="${esc(job.id)}">${th("我已完成验证")}</button>` : '',
+      `<button class="btn sm ghost" data-challenge-cmd="cancel" data-challenge="${esc(job.id)}">${th("取消")}</button>`
+    ].join('');
+    return `<div class="need challenge" data-job="${esc(job.id)}">
+      <div class="top"><span class="ico">${icon('shield')}</span><b title="${esc(job.origin)}">${esc(C.host(job.origin) || job.origin)}</b><span class="pill ${esc(L.CHALLENGE_TONE[job.status] || '')}">${esc(L.CHALLENGE_LABEL[job.status] || job.status)}</span></div>
+      <div class="steps"><span class="${steps[0]}">${th("本地 OCR")}</span><span class="${steps[1]}">${th("AI 处理")}</span><span class="${steps[2]}">${th("人工")}</span></div>
+      <p>${esc(L.challengeDetail(job.detail))}</p>
+      <div class="meta">${esc(L.KIND_LABEL[job.kind] || job.kind)} · ${th('识别尝试：OCR {0} · AI {1}', [job.ocrAttempts, job.aiAttempts])} · ${esc(when(job.updatedAt))}</div>
+      ${job.status === 'human_takeover' ? controlsHtml(job) : ''}
+      <div class="acts">${actions}</div></div>`;
+  }
+  async function challengeCommand(id, command) {
+    const job = openChallenges().find(item => item.id === id);
+    if (command === 'human_start' && job) await shell.focusOrigin(job.origin);
+    const messages = { human_start: t("AI 已暂停这个页面，请在页面里完成验证"), human_complete: t("已交还 AI 继续任务"), cancel: t("已取消") };
+    await post(`/api/challenges/${encodeURIComponent(id)}/${command}`, {}, messages[command]);
+    renderAll();
   }
 
-  function renderChallenges() {
-    const box = $('#challenges');
-    const held = state.challenges.filter(job => job.status === 'human_takeover');
+  function renderNeeds() {
+    const box = $('#p-needs');
+    const helps = pendingHelps();
+    const jobs = openChallenges();
+    const held = jobs.filter(job => job.status === 'human_takeover');
     for (const id of [...state.controls.keys()]) if (!held.some(job => job.id === id)) state.controls.delete(id);
     for (const job of held) if (!state.controls.has(job.id)) void loadControls(job.id);
-    if (!state.challenges.length) { box.innerHTML = ("<div class=\"empty\"><b>" + th("暂无验证挑战") + "</b>" + th("页面出现验证码时会自动处理，处理不了才会请你帮忙。") + "</div>"); return; }
-    box.innerHTML = state.challenges.map(job => {
-      const steps = stepState(job);
-      const terminal = ['resolved_unverified', 'failed', 'cancelled'].includes(job.status);
-      const actions = [
-        `<button class="btn" data-focus="${esc(job.origin)}">${th("定位标签页")}</button>`,
-        ['detected', 'ai_recovery_required', 'human_required'].includes(job.status) ? `<button class="btn primary" data-job="${esc(job.id)}" data-cmd="human_start">${th("我来处理")}</button>` : '',
-        job.status === 'human_takeover' ? `<button class="btn primary" data-job="${esc(job.id)}" data-cmd="human_complete">${th("我已完成验证")}</button>` : '',
-        !terminal ? `<button class="btn ghost danger" data-job="${esc(job.id)}" data-cmd="cancel">${th("取消")}</button>` : ''
-      ].join('');
-      return `<div class="card${job.status === 'human_required' ? ' need' : ''}">
-        <div class="top"><span class="origin">${esc(host(job.origin))}</span><span class="status ${CHALLENGE_TONE[job.status] || ''}">${esc(CHALLENGE_LABEL[job.status] || job.status)}</span></div>
-        <div class="steps"><span class="${steps[0]}">${th("本地 OCR")}</span><span class="${steps[1]}">${th("AI 处理")}</span><span class="${steps[2]}">${th("人工")}</span></div>
-        <p>${esc(L.challengeDetail(job.detail))}</p>
-        <div class="meta">${esc(KIND_LABEL[job.kind] || job.kind)} · ${th('识别尝试：OCR {0} · AI {1}', [job.ocrAttempts, job.aiAttempts])} · ${esc(when(job.updatedAt))}</div>
-        ${job.status === 'human_takeover' ? controlsHtml(job) : ''}
-        <div class="actions">${actions}</div></div>`;
-    }).join('');
+    const total = helps.length + jobs.length;
+    box.hidden = !total;
+    if (!total) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="p-title"><b>${th("需要你处理")} · ${total}</b></div>` + jobs.map(challengeCard).join('') + helps.map(help => `<div class="need">
+      <div class="top">${C.avatar(help.client, 18)}<b title="${esc(help.taskName)}">${esc(help.taskName || C.label(help.client))}</b><span class="pill waiting_human">${esc({ login: t("需要登录"), captcha: t("人机验证"), approval: t("需要你确认"), other: t("需要你帮忙") }[help.kind] || help.kind)}</span></div>
+      <p>${esc(help.reason)}${help.origin ? ' · ' + esc(C.host(help.origin)) : ''} · ${esc(when(help.createdAt))}</p>
+      <div class="acts"><button class="btn sm" data-locate="${esc(help.id)}">${icon('target')}${th("定位标签")}</button>
+        ${help.status === 'claimed' ? '' : `<button class="btn sm primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>`}
+        <button class="btn sm" data-help-cmd="resolve" data-help="${esc(help.id)}">${th("完成")}</button>
+        <button class="btn sm ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button></div></div>`).join('');
   }
-  $('#challenges').addEventListener('click', async event => {
-    const focus = event.target.closest('[data-focus]');
-    if (focus) { if (!(await shell.focusOrigin(focus.dataset.focus))) toast(t("没有找到对应的标签页")); return; }
-    const reread = event.target.closest('[data-controls]');
-    if (reread) { void loadControls(reread.dataset.controls); renderChallenges(); return; }
-    const button = event.target.closest('[data-cmd]');
-    if (!button) return;
-    const messages = { human_start: t("AI 已暂停这个页面，请在页面里完成验证"), human_complete: t("已交还 AI 继续任务"), cancel: t("已取消") };
-    if (button.dataset.cmd === 'human_start') await shell.focusOrigin(state.challenges.find(job => job.id === button.dataset.job)?.origin || '');
-    await post(`/api/challenges/${encodeURIComponent(button.dataset.job)}/${button.dataset.cmd}`, {}, messages[button.dataset.cmd]);
-  });
-
-  /* ---------------- loop ---------------- */
-  function refreshPanel(force) {
-    if (document.body.classList.contains('panel-closed')) return;
-    if (state.view === 'activity') {
-      // Re-read the timeline only when the ledger moved (idle behaviour counts only when it is shown).
-      const seq = state.showAmbient ? state.status?.sequence : state.status?.agentSequence;
-      if (force === true || seq === undefined || seq !== state.timelineSeq || state.timelineAmbient !== state.showAmbient) {
-        state.timelineSeq = seq;
-        state.timelineAmbient = state.showAmbient;
-        loadEvents();
-      } else renderTimeline(false);
+  function renderTaskCard() {
+    const box = $('#p-task');
+    const tab = active();
+    const status = state.status;
+    const task = tab?.taskId ? state.tasks.get(tab.taskId) : undefined;
+    const client = tab ? strip.clientOf(tab) : null;
+    if (tab && client && task) {
+      const work = state.working.get(tab.id);
+      const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(work?.step || task.currentStep);
+      box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}">
+        <div class="head">${C.avatar(client, 20)}<b title="${esc(task.name)}">${esc(task.name)}</b><span class="pill ${esc(task.status)}">${esc(STATUS_TEXT[task.status]?.() || task.status)}</span></div>
+        <div class="now"><span title="${esc(step)}">${esc(step || C.label(client))}</span>${live(task) ? `<span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsedText(task.startedAt))}</span>` : ''}</div>
+        <div class="acts">
+          ${live(task) ? `<button class="btn sm" data-takeover="${work?.takenOver ? 'off' : 'on'}">${icon(work?.takenOver ? 'play' : 'hand')}${work?.takenOver ? th("交还") : th("接管这个页面")}</button>
+          <button class="btn sm ghost danger" data-stop-task="${esc(task.id)}">${icon('stop')}${th("停止任务")}</button>` : ''}
+        </div></div>`;
+      return;
     }
-    if (state.view === 'challenges') renderChallenges();
+    if (tab && client) {
+      box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}"><div class="head">${C.avatar(client, 20)}<b>${esc(t("由 {0} 打开", [C.label(client)]))}</b></div><p>${th("这个标签不属于正在进行的任务。")}</p></div>`;
+      return;
+    }
+    const paused = Boolean(status?.paused);
+    box.innerHTML = `<div class="task-card${paused ? ' paused' : ''}">
+      <div class="head"><span class="dot ${state.online ? (paused ? 'warn' : 'ok') : 'bad'}"></span><b>${paused ? th("AI 已暂停，浏览器由你控制") : status?.busy ? th("AI 正在操作浏览器") : th("AI 可以操作浏览器")}</b>
+        ${state.online ? `<button class="btn sm${paused ? ' primary' : ''}" id="pause-btn">${icon(paused ? 'play' : 'pause')}${paused ? th("恢复 AI") : th("暂停全部 AI")}</button>` : ''}</div>
+      <p>${tab ? th("这是你自己打开的标签。AI 要在这里点击或输入时，会收到“这是用户的标签”的提醒。") : ''}${status ? ' ' + esc(t("今日 {0} 次动作 · {1} 个标签页", [status.todayActions ?? 0, status.tabs ?? state.tabs.length])) : ''}</p></div>`;
   }
+  function elapsedText(fromIso) {
+    const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(fromIso)) / 1000));
+    const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+    return h ? t("{0} 时 {1} 分", [h, m]) : m ? t("{0} 分 {1} 秒", [m, String(s).padStart(2, '0')]) : t("{0} 秒", [s]);
+  }
+  setInterval(() => document.querySelectorAll('[data-elapsed]').forEach(node => { node.textContent = elapsedText(node.dataset.elapsed); }), 1000);
+
+  // The timeline is the current tab's: its task's steps for a task tab, otherwise audit events on that page.
+  async function loadTimeline(force) {
+    if (!state.panelOpen) return;
+    const tab = active();
+    const key = tab ? (tab.taskId ? 'task:' + tab.taskId : 'tab:' + tab.id) : '';
+    if (!force && key === loadTimeline.key && Date.now() - (loadTimeline.at || 0) < 1500) { renderTimeline(); return; }
+    loadTimeline.key = key;
+    loadTimeline.at = Date.now();
+    try {
+      if (tab?.taskId) {
+        const detail = await shell.apiGet('/api/tasks/' + encodeURIComponent(tab.taskId));
+        state.steps.set(tab.taskId, detail.steps || []);
+        if (detail.task) state.tasks.set(detail.task.id, detail.task);
+      } else {
+        state.events = await shell.apiGet(`/api/audit/events?limit=200&ambient=${state.showAmbient ? 1 : 0}`);
+      }
+    } catch { /* the panel says it is offline */ }
+    renderTimeline();
+  }
+  function renderTimeline() {
+    const box = $('#timeline');
+    const tab = active();
+    if (!state.online) { box.innerHTML = `<div class="empty"><b>${th("未连接到浏览器内核")}</b>${th("请用 npm run app 启动完整 App")}</div>`; return; }
+    let rows;
+    if (tab?.taskId) {
+      // The whole task's steps: an agent often reads in one tab and acts in another.
+      rows = (state.steps.get(tab.taskId) || [])
+        .map(step => ({ id: step.id, at: step.at, icon: STEP_ICON[step.action] || (step.action?.startsWith('challenge') ? 'shield' : 'globe'), what: L.stepText(step.text), where: step.url ? C.host(step.url) : '', status: step.status, error: step.error, action: step.action }));
+    } else {
+      const host = tab ? C.host(tab.url) : '';
+      rows = L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list' && (!tab || tab.pageId != null ? event.pageId === tab?.pageId : [event.before?.url, event.after?.url, event.target?.url].some(url => url && C.host(url) === host)))
+        .map(event => { const info = L.describe(event, { home: state.info?.home, api: state.info?.api }); return { id: event.id, at: event.timestamp, icon: info.icon, what: info.what, where: L.place(event, { home: state.info?.home, api: state.info?.api }), status: event.status, error: event.error, action: event.action }; });
+    }
+    rows = rows.filter(row => (state.filter !== 'failure' || row.status === 'failure') && (state.filter !== 'act' || L.ACT_ACTIONS.includes(row.action) || ['click', 'fill', 'type', 'press', 'select', 'navigate', 'tabs.new'].includes(row.action)));
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty"><b>${state.filter === 'failure' ? th("没有失败的动作") : th("这个标签还没有 AI 操作")}</b>${th("AI 在这个标签里打开、点击、读取时，每一步都会出现在这里。")}</div>`;
+      return;
+    }
+    let html = '', day = '';
+    for (const row of rows.slice(0, 150)) {
+      const label = dayLabel(row.at);
+      if (label !== day) { day = label; html += `<div class="day">${esc(label)}</div>`; }
+      const kind = row.status === 'failure' ? 'failure' : row.status === 'started' ? 'started' : row.action?.startsWith('challenge') ? 'challenge' : '';
+      html += `<div class="ev ${kind}"><span class="ico">${icon(row.icon)}</span><div class="main"><div class="what">${esc(row.what)}${row.status === 'started' ? ' …' : ''}</div>${row.where ? `<div class="where">${esc(row.where)}</div>` : ''}${row.error ? `<div class="err">${esc(String(row.error).split('\n')[0].slice(0, 200))}</div>` : ''}</div><span class="when" title="${esc(new Date(row.at).toLocaleString(I.locale, { hour12: false }))}">${esc(when(row.at))}</span></div>`;
+    }
+    box.innerHTML = html;
+  }
+  const STEP_ICON = { 'tabs.new': 'tab', 'tabs.close': 'tab', click: 'click', hover: 'hover', fill: 'fill', type: 'key', press: 'key', read: 'read', snapshot: 'snapshot', scroll: 'scroll', wait: 'wait', navigate: 'nav', 'session.named': 'tag' };
+  function renderPanel() {
+    if (!state.panelOpen) return;
+    renderNeeds();
+    renderTaskCard();
+    document.querySelectorAll('#filter-chips button').forEach(button => button.classList.toggle('on', button.dataset.filter === state.filter));
+    $('#show-ambient').checked = state.showAmbient;
+    $('#show-ambient').parentElement.hidden = Boolean(active()?.taskId);
+    $('#mcp-dot').className = 'dot ' + (state.online ? (state.status?.degraded ? 'warn' : 'ok') : 'bad');
+    $('#mcp-state').textContent = !state.online ? t("MCP 未连接（App 内核未启动或已退出）") : state.status?.degraded ? t("浏览器内核降级中，正在自动恢复") : t("MCP 在线 · {0}", [state.info?.mcp ?? '']);
+    renderTimeline();
+  }
+  $('#filter-chips').addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    state.filter = button.dataset.filter;
+    store.set('filter', state.filter);
+    renderPanel();
+  });
+  $('#show-ambient').addEventListener('change', event => { state.showAmbient = event.target.checked; store.set('showAmbient', state.showAmbient); loadTimeline(true); });
+  $('#copy-mcp').addEventListener('click', () => { shell.copy(state.info?.mcp || ''); toast(t("已复制")); });
+
+  /* ---------------- data ---------------- */
+  function renderAll() {
+    pushMeta();
+    renderToolbar();
+    renderCounts();
+    renderPageZone();
+    renderPanel();
+  }
+  async function loadStatus() {
+    try {
+      state.status = await shell.apiGet('/api/status');
+      if (state.status.uiLanguage && I.normalize(state.status.uiLanguage) !== I.locale) {
+        const url = new URL(location.href);
+        url.searchParams.set('lang', state.status.uiLanguage);
+        location.replace(url.href);
+        return;
+      }
+      state.online = true;
+    } catch { state.online = false; }
+  }
+  async function loadTasks() {
+    try {
+      const data = await shell.apiGet('/api/tasks?status=working,waiting_human&limit=50');
+      for (const task of data.tasks || []) state.tasks.set(task.id, task);
+    } catch { /* older backend: groups fall back to the tab's own client */ }
+    // Groups of tasks that already ended still need a name and a grey chip.
+    const missing = [...new Set(state.tabs.map(tab => tab.taskId).filter(id => id && !state.tasks.has(id) && !loadTasks.asked.has(id)))];
+    await Promise.all(missing.map(async id => {
+      loadTasks.asked.add(id);
+      try { const detail = await shell.apiGet('/api/tasks/' + encodeURIComponent(id)); if (detail.task) state.tasks.set(id, detail.task); } catch { /* unknown task */ }
+    }));
+  }
+  loadTasks.asked = new Set();
+  async function loadHelps() {
+    try { state.helps = await shell.apiGet('/api/human-help'); } catch { /* keep the last list */ }
+    renderAll();
+  }
+  async function loadSettings() {
+    try {
+      const settings = await shell.apiGet('/api/settings');
+      state.settings = { ...state.settings, ...settings };
+      const theme = settings.theme;
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+    } catch { /* defaults */ }
+  }
+  shell.onTabs(next => {
+    const before = active()?.id;
+    state.tabs = next;
+    strip.setTabs(next);
+    if (state.tabs.some(tab => tab.taskId && !state.tasks.has(tab.taskId) && !loadTasks.asked.has(tab.taskId))) loadTasks().then(renderAll);
+    renderToolbar();
+    renderPageZone();
+    if (active()?.id !== before) { renderPanel(); loadTimeline(true); }
+  });
+  shell.onCommand(command => {
+    if (command === 'focus-address') focusAddress();
+    else if (command === 'all-tabs') strip.openPop();
+    else if (command === 'open-console') openConsole();
+    else if (typeof command === 'string' && command.startsWith('focus-help:')) {
+      const help = state.helps.find(item => item.id === command.slice(11));
+      const tab = state.tabs.find(item => item.id === help?.tabId) || state.tabs.find(item => help?.taskId && item.taskId === help.taskId);
+      if (tab) shell.activate(tab.id);
+      shell.setPanel(true);
+    }
+  });
+  // DESIGN 1.4: which tabs an agent is acting on right now (and whether input is locked or the user took over).
+  shell.onWork?.(list => {
+    state.working = new Map((list || []).map(item => [item.tabId, item]));
+    pushMeta();
+    renderPill();
+    renderPageZone();
+    if (state.panelOpen) renderTaskCard();
+  });
+  // DESIGN 1.3: open human-help requests, pushed by main (it also raises the system notification).
+  shell.onHumanHelp?.(list => { state.helps = list || []; renderAll(); });
+  let eventTimer;
+  shell.onApiEvent?.(event => {
+    state.live = true;
+    if (event.type === 'task' && event.data?.id) {
+      state.tasks.set(event.data.id, event.data);
+      if (active()?.taskId === event.data.id) { clearTimeout(eventTimer); eventTimer = setTimeout(() => loadTimeline(true), 300); }
+      renderAll();
+    } else if (event.type === 'help' && event.data?.id) {
+      const index = state.helps.findIndex(help => help.id === event.data.id);
+      if (index >= 0) state.helps[index] = { ...state.helps[index], ...event.data }; else state.helps.push(event.data);
+      renderAll();
+    } else if (event.type === 'status') {
+      state.status = { ...state.status, ...event.data };
+      renderAll();
+    } else if (event.type === 'disconnected') state.live = false;
+  });
 
   async function init() {
     state.info = await shell.info();
-    commands.mcp = state.info.mcp;
-    commands.claude = `claude mcp add --transport http waymark ${state.info.mcp}`;
-    commands.codex = `[mcp_servers.waymark]\nurl = "${state.info.mcp}"`;
-    $('#mcp-url').textContent = commands.mcp;
-    $('#cmd-claude').textContent = commands.claude;
-    $('#cmd-codex').textContent = commands.codex.replace('\n', '  ');
-    renderFilters();
-    setView(state.view);
     applyPanel(await shell.getPanel());
     state.tabs = await shell.list();
-    renderTabs();
+    strip.setTabs(state.tabs);
     renderToolbar();
-    await loadStatus();
-    refreshPanel();
-    setInterval(async () => { await loadStatus(); refreshPanel(); }, 2000);
+    await Promise.all([loadSettings(), loadStatus(), loadTasks()]);
+    try { state.helps = await shell.apiGet('/api/human-help'); } catch { /* none */ }
+    renderAll();
+    loadTimeline(true);
+    // Status stays polled (it is also the "is the kernel up" check); tasks and help come over onApiEvent when main
+    // relays /api/events, and are re-read here only as the fallback.
+    setInterval(async () => {
+      await loadStatus();
+      if (!state.live) { await loadTasks(); try { state.helps = await shell.apiGet('/api/human-help'); } catch { /* keep */ } }
+      renderAll();
+      if (state.panelOpen && !state.live) loadTimeline(true);
+    }, 4000);
+    setInterval(loadSettings, 30000);
   }
   init();
+  window.WaymarkShell = { strip, state };
 })();

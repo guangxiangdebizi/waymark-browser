@@ -60,7 +60,7 @@ function session(agent: string, id: string) {
   return async (tool: string, args: Record<string, unknown> = {}): Promise<Reply> => {
     const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-03-26', 'x-waymark-agent': agent, 'x-waymark-session': id },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-03-26', 'x-waymark-agent': agent, 'x-waymark-client': 'cli/0.9-test', 'x-waymark-session': id },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++next, method: 'tools/call', params: { name: tool, arguments: args } })
     });
     const text = await response.text();
@@ -112,7 +112,7 @@ try {
   assert.equal(a.pageFrom, 'new-tab', JSON.stringify(a));
   assert.equal(typeof a.page, 'number');
   const A = a.page as number;
-  assert.ok((await ok(alice, 'tabs', { action: 'list', mine: true })).some((tab: { id: number }) => tab.id === A));
+  assert.ok((await ok(alice, 'tabs', { action: 'list', mine: true })).mine.some((tab: { id: number }) => tab.id === A));
   const waited = await ok(alice, 'wait', { ms: 200 });
   assert.equal(waited.page, A);
   assert.equal(waited.pageFrom, 'session');
@@ -221,8 +221,8 @@ try {
   // B3. Closed by another agent; closed by this session itself (no error, it knows).
   await ok(bob, 'tabs', { action: 'close', page: F });
   const byBob = await ok(alice, 'read', { page: replaced.page });
-  assert.deepEqual(byBob.notices?.map((notice: { page: number; by: string; agent: string }) => [notice.page, notice.by, notice.agent]), [[F, 'agent', 'claude-code']]);
-  assert.deepEqual((await fails(alice, 'read', { page: F }, 'PAGE_CLOSED')).closedBy, { kind: 'agent', agent: 'claude-code', session: 'bob' });
+  assert.deepEqual(byBob.notices?.map((notice: { page: number; by: string; agent: string }) => [notice.page, notice.by, notice.agent]), [[F, 'agent', 'waymark-cli']]);
+  assert.deepEqual((await fails(alice, 'read', { page: F }, 'PAGE_CLOSED')).closedBy, { kind: 'agent', agent: 'waymark-cli', session: 'cli:bob' });
   await ok(alice, 'tabs', { action: 'close', page: replaced.page });
   const after = await alice('read');
   assert.notEqual(after.body.code, 'PAGE_CLOSED', 'closing your own tab is not reported back to you');

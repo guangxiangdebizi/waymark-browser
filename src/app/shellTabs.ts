@@ -32,6 +32,7 @@ export function shellTabs(targetIdOf: (page: Page) => Promise<string | undefined
   return {
     of,
     remember(target: string, id: number): void { byTarget.set(target, id); },
+    forget(target: string): void { byTarget.delete(target); },
     async activate(page: Page): Promise<void> {
       const id = await of(page);
       // Every tab of the window has a target the shell knows; one it cannot find is going away.

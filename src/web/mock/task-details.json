@@ -1,0 +1,2116 @@
+{
+  "t7k2m9qa": {
+    "task": {
+      "id": "t7k2m9qa",
+      "name": "招聘助手：筛选前端职位",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-t7k2m9qa",
+      "groupId": "g-t7k2m9qa",
+      "profile": "default",
+      "status": "working",
+      "startedAt": "2026-12-08T02:24:00Z",
+      "lastActivityAt": "2026-12-08T02:29:44Z",
+      "sites": [
+        "https://www.zhipin.com",
+        "https://github.com"
+      ],
+      "stats": {
+        "actions": 48,
+        "failed": 0,
+        "tokensEst": 43200,
+        "secondsSaved": 1500
+      },
+      "thumbnails": [
+        "mock:t7k2m9qa:0",
+        "mock:t7k2m9qa:1",
+        "mock:t7k2m9qa:2"
+      ],
+      "tabs": 3,
+      "currentStep": "正在读取 zhipin.com 的职位列表（第 3 页）"
+    },
+    "steps": [
+      {
+        "id": "t7k2m9qa-sl",
+        "at": "2026-12-08T02:29:55Z",
+        "action": "read",
+        "text": "正在读取 zhipin.com 的职位列表（第 3 页）",
+        "status": "started",
+        "pageId": 22
+      },
+      {
+        "id": "t7k2m9qa-s8",
+        "at": "2026-12-08T02:27:19Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "t7k2m9qa-s7",
+        "at": "2026-12-08T02:26:49Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "t7k2m9qa-s6",
+        "at": "2026-12-08T02:26:41Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "t7k2m9qa-s5",
+        "at": "2026-12-08T02:26:14Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "t7k2m9qa-s4",
+        "at": "2026-12-08T02:26:03Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21,
+        "screenshot": "mock:t7k2m9qa:2"
+      },
+      {
+        "id": "t7k2m9qa-s3",
+        "at": "2026-12-08T02:25:28Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:t7k2m9qa:1"
+      },
+      {
+        "id": "t7k2m9qa-s2",
+        "at": "2026-12-08T02:24:50Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "t7k2m9qa-s1",
+        "at": "2026-12-08T02:24:23Z",
+        "action": "tabs.new",
+        "text": "打开 www.zhipin.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://www.zhipin.com/",
+        "screenshot": "mock:t7k2m9qa:0"
+      },
+      {
+        "id": "t7k2m9qa-s0",
+        "at": "2026-12-08T02:24:17Z",
+        "action": "session.named",
+        "text": "开始任务「招聘助手：筛选前端职位」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "BOSS直聘 · 前端开发职位",
+        "url": "https://www.zhipin.com/",
+        "open": true,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": true,
+        "error": null
+      },
+      {
+        "pageId": 22,
+        "title": "BOSS直聘 · 前端开发职位",
+        "url": "https://www.zhipin.com/",
+        "open": true,
+        "error": null
+      }
+    ]
+  },
+  "c0dx41pe": {
+    "task": {
+      "id": "c0dx41pe",
+      "name": "核对 0.9 设计文档与 issue",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-c0dx41pe",
+      "groupId": "g-c0dx41pe",
+      "profile": "default",
+      "status": "working",
+      "startedAt": "2026-12-08T02:28:48Z",
+      "lastActivityAt": "2026-12-08T02:29:47Z",
+      "sites": [
+        "https://github.com"
+      ],
+      "stats": {
+        "actions": 9,
+        "failed": 0,
+        "tokensEst": 8100,
+        "secondsSaved": 240
+      },
+      "thumbnails": [
+        "mock:c0dx41pe:0",
+        "mock:c0dx41pe:1"
+      ],
+      "tabs": 2,
+      "currentStep": "对比 issue #25 与 DESIGN 1.2 的会话隔离"
+    },
+    "steps": [
+      {
+        "id": "c0dx41pe-sl",
+        "at": "2026-12-08T02:29:55Z",
+        "action": "read",
+        "text": "对比 issue #25 与 DESIGN 1.2 的会话隔离",
+        "status": "started",
+        "pageId": 22
+      },
+      {
+        "id": "c0dx41pe-s5",
+        "at": "2026-12-08T02:31:04Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "c0dx41pe-s4",
+        "at": "2026-12-08T02:30:43Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "c0dx41pe-s3",
+        "at": "2026-12-08T02:30:27Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:c0dx41pe:1"
+      },
+      {
+        "id": "c0dx41pe-s2",
+        "at": "2026-12-08T02:30:11Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "c0dx41pe-s1",
+        "at": "2026-12-08T02:29:38Z",
+        "action": "tabs.new",
+        "text": "打开 github.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://github.com/",
+        "screenshot": "mock:c0dx41pe:0"
+      },
+      {
+        "id": "c0dx41pe-s0",
+        "at": "2026-12-08T02:29:04Z",
+        "action": "session.named",
+        "text": "开始任务「核对 0.9 设计文档与 issue」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": true,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": true,
+        "error": null
+      }
+    ]
+  },
+  "w5lg8n2b": {
+    "task": {
+      "id": "w5lg8n2b",
+      "name": "linux.do 签到与通知整理",
+      "client": {
+        "kind": "cursor",
+        "label": "Cursor",
+        "version": "2.6"
+      },
+      "mcpSession": "sess-w5lg8n2b",
+      "groupId": "g-w5lg8n2b",
+      "profile": "default",
+      "status": "waiting_human",
+      "startedAt": "2026-12-08T02:27:00Z",
+      "lastActivityAt": "2026-12-08T02:29:50Z",
+      "sites": [
+        "https://linux.do"
+      ],
+      "stats": {
+        "actions": 5,
+        "failed": 0,
+        "tokensEst": 4500,
+        "secondsSaved": 60
+      },
+      "thumbnails": [
+        "mock:w5lg8n2b:0",
+        "mock:w5lg8n2b:1"
+      ],
+      "tabs": 1,
+      "currentStep": "等待 Cloudflare 验证",
+      "needsLook": {
+        "kind": "captcha",
+        "reason": "Cloudflare 人机验证，需要你点一下",
+        "pageId": 31,
+        "since": "2026-12-08T02:29:20Z",
+        "helpId": "h1"
+      }
+    },
+    "steps": [
+      {
+        "id": "w5lg8n2b-sl",
+        "at": "2026-12-08T02:29:55Z",
+        "action": "read",
+        "text": "等待 Cloudflare 验证",
+        "status": "started",
+        "pageId": 22
+      },
+      {
+        "id": "w5lg8n2b-s3",
+        "at": "2026-12-08T02:28:14Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:w5lg8n2b:1"
+      },
+      {
+        "id": "w5lg8n2b-s2",
+        "at": "2026-12-08T02:27:36Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "w5lg8n2b-s1",
+        "at": "2026-12-08T02:27:22Z",
+        "action": "tabs.new",
+        "text": "打开 linux.do",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://linux.do/",
+        "screenshot": "mock:w5lg8n2b:0"
+      },
+      {
+        "id": "w5lg8n2b-s0",
+        "at": "2026-12-08T02:27:09Z",
+        "action": "session.named",
+        "text": "开始任务「linux.do 签到与通知整理」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "请稍候… | linux.do",
+        "url": "https://linux.do/",
+        "open": true,
+        "error": null
+      }
+    ]
+  },
+  "a9v3hq0r": {
+    "task": {
+      "id": "a9v3hq0r",
+      "name": "活动报名表填写",
+      "client": {
+        "kind": "vscode",
+        "label": "VS Code",
+        "version": "1.112"
+      },
+      "mcpSession": "sess-a9v3hq0r",
+      "groupId": "g-a9v3hq0r",
+      "profile": "default",
+      "status": "waiting_human",
+      "startedAt": "2026-12-08T02:21:00Z",
+      "lastActivityAt": "2026-12-08T02:29:54Z",
+      "sites": [
+        "https://forms.example.org"
+      ],
+      "stats": {
+        "actions": 17,
+        "failed": 0,
+        "tokensEst": 15300,
+        "secondsSaved": 420
+      },
+      "thumbnails": [
+        "mock:a9v3hq0r:0",
+        "mock:a9v3hq0r:1"
+      ],
+      "tabs": 1,
+      "currentStep": "已填好报名表，等你确认后提交",
+      "needsLook": {
+        "kind": "approval",
+        "reason": "提交报名信息前需要你确认",
+        "pageId": 27,
+        "since": "2026-12-08T02:28:00Z",
+        "helpId": "h2"
+      }
+    },
+    "steps": [
+      {
+        "id": "a9v3hq0r-sl",
+        "at": "2026-12-08T02:29:55Z",
+        "action": "read",
+        "text": "已填好报名表，等你确认后提交",
+        "status": "started",
+        "pageId": 22
+      },
+      {
+        "id": "a9v3hq0r-s7",
+        "at": "2026-12-08T02:23:38Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "a9v3hq0r-s6",
+        "at": "2026-12-08T02:23:27Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "a9v3hq0r-s5",
+        "at": "2026-12-08T02:22:55Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "a9v3hq0r-s4",
+        "at": "2026-12-08T02:22:35Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "a9v3hq0r-s3",
+        "at": "2026-12-08T02:22:16Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:a9v3hq0r:1"
+      },
+      {
+        "id": "a9v3hq0r-s2",
+        "at": "2026-12-08T02:21:52Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "a9v3hq0r-s1",
+        "at": "2026-12-08T02:21:40Z",
+        "action": "tabs.new",
+        "text": "打开 forms.example.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://forms.example.org/",
+        "screenshot": "mock:a9v3hq0r:0"
+      },
+      {
+        "id": "a9v3hq0r-s0",
+        "at": "2026-12-08T02:21:10Z",
+        "action": "session.named",
+        "text": "开始任务「活动报名表填写」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "forms.example.org",
+        "url": "https://forms.example.org/",
+        "open": true,
+        "error": null
+      }
+    ]
+  },
+  "r2p8z1kd": {
+    "task": {
+      "id": "r2p8z1kd",
+      "name": "整理 Hacker News 今日 AI 新闻",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-r2p8z1kd",
+      "groupId": "g-r2p8z1kd",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-08T01:38:00Z",
+      "lastActivityAt": "2026-12-08T01:46:00Z",
+      "sites": [
+        "https://news.ycombinator.com"
+      ],
+      "stats": {
+        "actions": 31,
+        "failed": 0,
+        "tokensEst": 27900,
+        "secondsSaved": 1200
+      },
+      "thumbnails": [
+        "mock:r2p8z1kd:0",
+        "mock:r2p8z1kd:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-08T01:46:00Z"
+    },
+    "steps": [
+      {
+        "id": "r2p8z1kd-s8",
+        "at": "2026-12-08T01:41:07Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "r2p8z1kd-s7",
+        "at": "2026-12-08T01:40:35Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "r2p8z1kd-s6",
+        "at": "2026-12-08T01:40:29Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "r2p8z1kd-s5",
+        "at": "2026-12-08T01:40:11Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "r2p8z1kd-s4",
+        "at": "2026-12-08T01:40:03Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "r2p8z1kd-s3",
+        "at": "2026-12-08T01:39:36Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:r2p8z1kd:1"
+      },
+      {
+        "id": "r2p8z1kd-s2",
+        "at": "2026-12-08T01:39:13Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "r2p8z1kd-s1",
+        "at": "2026-12-08T01:38:42Z",
+        "action": "tabs.new",
+        "text": "打开 news.ycombinator.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://news.ycombinator.com/",
+        "screenshot": "mock:r2p8z1kd:0"
+      },
+      {
+        "id": "r2p8z1kd-s0",
+        "at": "2026-12-08T01:38:23Z",
+        "action": "session.named",
+        "text": "开始任务「整理 Hacker News 今日 AI 新闻」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "news.ycombinator.com",
+        "url": "https://news.ycombinator.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "news.ycombinator.com",
+        "url": "https://news.ycombinator.com/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "f4n6b0yt": {
+    "task": {
+      "id": "f4n6b0yt",
+      "name": "下载发票并按月份归档",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-f4n6b0yt",
+      "groupId": "g-f4n6b0yt",
+      "profile": "default",
+      "status": "failed",
+      "startedAt": "2026-12-08T00:55:00Z",
+      "lastActivityAt": "2026-12-08T00:59:00Z",
+      "sites": [
+        "https://invoice.example.com"
+      ],
+      "stats": {
+        "actions": 14,
+        "failed": 3,
+        "tokensEst": 12600,
+        "secondsSaved": 120
+      },
+      "thumbnails": [
+        "mock:f4n6b0yt:0",
+        "mock:f4n6b0yt:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-08T00:59:00Z",
+      "needsLook": {
+        "kind": "error",
+        "reason": "登录状态过期，第 3 张发票下载失败",
+        "since": "2026-12-08T00:59:00Z"
+      }
+    },
+    "steps": [
+      {
+        "id": "f4n6b0yt-sf",
+        "at": "2026-12-08T00:57:51Z",
+        "action": "click",
+        "text": "点击「下载」",
+        "status": "failure",
+        "pageId": 21,
+        "error": "登录状态过期，第 3 张发票下载失败",
+        "screenshot": "mock:f4n6b0yt:err"
+      },
+      {
+        "id": "f4n6b0yt-s6",
+        "at": "2026-12-08T00:57:31Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "f4n6b0yt-s5",
+        "at": "2026-12-08T00:56:58Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "f4n6b0yt-s4",
+        "at": "2026-12-08T00:56:37Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "f4n6b0yt-s3",
+        "at": "2026-12-08T00:56:30Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:f4n6b0yt:1"
+      },
+      {
+        "id": "f4n6b0yt-s2",
+        "at": "2026-12-08T00:56:16Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "f4n6b0yt-s1",
+        "at": "2026-12-08T00:55:39Z",
+        "action": "tabs.new",
+        "text": "打开 invoice.example.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://invoice.example.com/",
+        "screenshot": "mock:f4n6b0yt:0"
+      },
+      {
+        "id": "f4n6b0yt-s0",
+        "at": "2026-12-08T00:55:09Z",
+        "action": "session.named",
+        "text": "开始任务「下载发票并按月份归档」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "invoice.example.com",
+        "url": "https://invoice.example.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "invoice.example.com",
+        "url": "https://invoice.example.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 29,
+        "title": "无法访问此网站",
+        "url": "https://invoice.example.com/download/3",
+        "open": false,
+        "error": "NAVIGATION_FAILED"
+      }
+    ]
+  },
+  "q1s7e3wm": {
+    "task": {
+      "id": "q1s7e3wm",
+      "name": "查 Electron 45 的 WebContentsView 变更",
+      "client": {
+        "kind": "cursor",
+        "label": "Cursor",
+        "version": "2.6"
+      },
+      "mcpSession": "sess-q1s7e3wm",
+      "groupId": "g-q1s7e3wm",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-08T00:20:00Z",
+      "lastActivityAt": "2026-12-08T00:20:40Z",
+      "sites": [
+        "https://www.electronjs.org"
+      ],
+      "stats": {
+        "actions": 4,
+        "failed": 0,
+        "tokensEst": 3600,
+        "secondsSaved": 180
+      },
+      "thumbnails": [
+        "mock:q1s7e3wm:0",
+        "mock:q1s7e3wm:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-08T00:20:40Z"
+    },
+    "steps": [
+      {
+        "id": "q1s7e3wm-s3",
+        "at": "2026-12-08T00:20:50Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:q1s7e3wm:1"
+      },
+      {
+        "id": "q1s7e3wm-s2",
+        "at": "2026-12-08T00:20:32Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "q1s7e3wm-s1",
+        "at": "2026-12-08T00:20:19Z",
+        "action": "tabs.new",
+        "text": "打开 www.electronjs.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://www.electronjs.org/",
+        "screenshot": "mock:q1s7e3wm:0"
+      },
+      {
+        "id": "q1s7e3wm-s0",
+        "at": "2026-12-08T00:20:13Z",
+        "action": "session.named",
+        "text": "开始任务「查 Electron 45 的 WebContentsView 变更」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "www.electronjs.org",
+        "url": "https://www.electronjs.org/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "www.electronjs.org",
+        "url": "https://www.electronjs.org/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y8u2k5lc": {
+    "task": {
+      "id": "y8u2k5lc",
+      "name": "浏览 GitHub：waymark-browser issue 分类",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-y8u2k5lc",
+      "groupId": "g-y8u2k5lc",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-07T06:45:00Z",
+      "lastActivityAt": "2026-12-07T06:55:00Z",
+      "sites": [
+        "https://github.com"
+      ],
+      "stats": {
+        "actions": 40,
+        "failed": 0,
+        "tokensEst": 36000,
+        "secondsSaved": 1500
+      },
+      "thumbnails": [
+        "mock:y8u2k5lc:0",
+        "mock:y8u2k5lc:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T06:55:00Z"
+    },
+    "steps": [
+      {
+        "id": "y8u2k5lc-s8",
+        "at": "2026-12-07T06:47:52Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y8u2k5lc-s7",
+        "at": "2026-12-07T06:47:41Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y8u2k5lc-s6",
+        "at": "2026-12-07T06:47:03Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y8u2k5lc-s5",
+        "at": "2026-12-07T06:46:56Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y8u2k5lc-s4",
+        "at": "2026-12-07T06:46:16Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y8u2k5lc-s3",
+        "at": "2026-12-07T06:46:02Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y8u2k5lc:1"
+      },
+      {
+        "id": "y8u2k5lc-s2",
+        "at": "2026-12-07T06:45:51Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y8u2k5lc-s1",
+        "at": "2026-12-07T06:45:45Z",
+        "action": "tabs.new",
+        "text": "打开 github.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://github.com/",
+        "screenshot": "mock:y8u2k5lc:0"
+      },
+      {
+        "id": "y8u2k5lc-s0",
+        "at": "2026-12-07T06:45:18Z",
+        "action": "session.named",
+        "text": "开始任务「浏览 GitHub：waymark-browser issue 分类」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y3h9d1ra": {
+    "task": {
+      "id": "y3h9d1ra",
+      "name": "核对邮件回复并更新求职台账",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-y3h9d1ra",
+      "groupId": "g-y3h9d1ra",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-07T03:52:00Z",
+      "lastActivityAt": "2026-12-07T03:59:00Z",
+      "sites": [
+        "https://mail.google.com"
+      ],
+      "stats": {
+        "actions": 22,
+        "failed": 0,
+        "tokensEst": 19800,
+        "secondsSaved": 900
+      },
+      "thumbnails": [
+        "mock:y3h9d1ra:0",
+        "mock:y3h9d1ra:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T03:59:00Z"
+    },
+    "steps": [
+      {
+        "id": "y3h9d1ra-s8",
+        "at": "2026-12-07T03:55:32Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y3h9d1ra-s7",
+        "at": "2026-12-07T03:55:17Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y3h9d1ra-s6",
+        "at": "2026-12-07T03:55:06Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y3h9d1ra-s5",
+        "at": "2026-12-07T03:54:48Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y3h9d1ra-s4",
+        "at": "2026-12-07T03:54:17Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y3h9d1ra-s3",
+        "at": "2026-12-07T03:54:07Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y3h9d1ra:1"
+      },
+      {
+        "id": "y3h9d1ra-s2",
+        "at": "2026-12-07T03:53:35Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y3h9d1ra-s1",
+        "at": "2026-12-07T03:53:17Z",
+        "action": "tabs.new",
+        "text": "打开 mail.google.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://mail.google.com/",
+        "screenshot": "mock:y3h9d1ra:0"
+      },
+      {
+        "id": "y3h9d1ra-s0",
+        "at": "2026-12-07T03:52:37Z",
+        "action": "session.named",
+        "text": "开始任务「核对邮件回复并更新求职台账」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "mail.google.com",
+        "url": "https://mail.google.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "mail.google.com",
+        "url": "https://mail.google.com/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y6g0p4ne": {
+    "task": {
+      "id": "y6g0p4ne",
+      "name": "验证 Python 文档链接",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-y6g0p4ne",
+      "groupId": "g-y6g0p4ne",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-07T03:10:00Z",
+      "lastActivityAt": "2026-12-07T03:14:00Z",
+      "sites": [
+        "https://docs.python.org"
+      ],
+      "stats": {
+        "actions": 12,
+        "failed": 0,
+        "tokensEst": 10800,
+        "secondsSaved": 300
+      },
+      "thumbnails": [
+        "mock:y6g0p4ne:0",
+        "mock:y6g0p4ne:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T03:14:00Z"
+    },
+    "steps": [
+      {
+        "id": "y6g0p4ne-s6",
+        "at": "2026-12-07T03:11:43Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y6g0p4ne-s5",
+        "at": "2026-12-07T03:11:35Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y6g0p4ne-s4",
+        "at": "2026-12-07T03:11:12Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y6g0p4ne-s3",
+        "at": "2026-12-07T03:10:57Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y6g0p4ne:1"
+      },
+      {
+        "id": "y6g0p4ne-s2",
+        "at": "2026-12-07T03:10:34Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y6g0p4ne-s1",
+        "at": "2026-12-07T03:10:25Z",
+        "action": "tabs.new",
+        "text": "打开 docs.python.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://docs.python.org/",
+        "screenshot": "mock:y6g0p4ne:0"
+      },
+      {
+        "id": "y6g0p4ne-s0",
+        "at": "2026-12-07T03:10:17Z",
+        "action": "session.named",
+        "text": "开始任务「验证 Python 文档链接」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "docs.python.org",
+        "url": "https://docs.python.org/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "docs.python.org",
+        "url": "https://docs.python.org/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y1x7v2qs": {
+    "task": {
+      "id": "y1x7v2qs",
+      "name": "对比 Node 22 与 24 发布说明",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-y1x7v2qs",
+      "groupId": "g-y1x7v2qs",
+      "profile": "default",
+      "status": "stopped",
+      "startedAt": "2026-12-07T02:53:00Z",
+      "lastActivityAt": "2026-12-07T03:18:00Z",
+      "sites": [
+        "https://nodejs.org",
+        "https://github.com"
+      ],
+      "stats": {
+        "actions": 55,
+        "failed": 0,
+        "tokensEst": 49500,
+        "secondsSaved": 1800
+      },
+      "thumbnails": [
+        "mock:y1x7v2qs:0",
+        "mock:y1x7v2qs:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T03:18:00Z"
+    },
+    "steps": [
+      {
+        "id": "y1x7v2qs-s8",
+        "at": "2026-12-07T02:56:26Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y1x7v2qs-s7",
+        "at": "2026-12-07T02:56:15Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y1x7v2qs-s6",
+        "at": "2026-12-07T02:55:36Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y1x7v2qs-s5",
+        "at": "2026-12-07T02:55:07Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y1x7v2qs-s4",
+        "at": "2026-12-07T02:54:59Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y1x7v2qs-s3",
+        "at": "2026-12-07T02:54:21Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y1x7v2qs:1"
+      },
+      {
+        "id": "y1x7v2qs-s2",
+        "at": "2026-12-07T02:54:05Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y1x7v2qs-s1",
+        "at": "2026-12-07T02:53:44Z",
+        "action": "tabs.new",
+        "text": "打开 nodejs.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://nodejs.org/",
+        "screenshot": "mock:y1x7v2qs:0"
+      },
+      {
+        "id": "y1x7v2qs-s0",
+        "at": "2026-12-07T02:53:13Z",
+        "action": "session.named",
+        "text": "开始任务「对比 Node 22 与 24 发布说明」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "nodejs.org",
+        "url": "https://nodejs.org/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "guangxiangdebizi/waymark-browser · GitHub",
+        "url": "https://github.com/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y5w3j8tz": {
+    "task": {
+      "id": "y5w3j8tz",
+      "name": "百度搜索：Waymark 竞品",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-y5w3j8tz",
+      "groupId": "g-y5w3j8tz",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-07T01:32:00Z",
+      "lastActivityAt": "2026-12-07T01:47:00Z",
+      "sites": [
+        "https://www.baidu.com",
+        "https://www.zhihu.com"
+      ],
+      "stats": {
+        "actions": 36,
+        "failed": 0,
+        "tokensEst": 32400,
+        "secondsSaved": 1400
+      },
+      "thumbnails": [
+        "mock:y5w3j8tz:0",
+        "mock:y5w3j8tz:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T01:47:00Z"
+    },
+    "steps": [
+      {
+        "id": "y5w3j8tz-s8",
+        "at": "2026-12-07T01:35:29Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y5w3j8tz-s7",
+        "at": "2026-12-07T01:34:59Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y5w3j8tz-s6",
+        "at": "2026-12-07T01:34:52Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y5w3j8tz-s5",
+        "at": "2026-12-07T01:34:34Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y5w3j8tz-s4",
+        "at": "2026-12-07T01:34:03Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y5w3j8tz-s3",
+        "at": "2026-12-07T01:33:44Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y5w3j8tz:1"
+      },
+      {
+        "id": "y5w3j8tz-s2",
+        "at": "2026-12-07T01:33:10Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y5w3j8tz-s1",
+        "at": "2026-12-07T01:32:41Z",
+        "action": "tabs.new",
+        "text": "打开 www.baidu.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://www.baidu.com/",
+        "screenshot": "mock:y5w3j8tz:0"
+      },
+      {
+        "id": "y5w3j8tz-s0",
+        "at": "2026-12-07T01:32:28Z",
+        "action": "session.named",
+        "text": "开始任务「百度搜索：Waymark 竞品」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "www.baidu.com",
+        "url": "https://www.baidu.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "www.zhihu.com",
+        "url": "https://www.zhihu.com/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y0c4f6ub": {
+    "task": {
+      "id": "y0c4f6ub",
+      "name": "读取 MDN HTML 元素参考",
+      "client": {
+        "kind": "cli",
+        "label": "Waymark CLI",
+        "version": "0.9.0"
+      },
+      "mcpSession": "sess-y0c4f6ub",
+      "groupId": "g-y0c4f6ub",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-07T00:30:00Z",
+      "lastActivityAt": "2026-12-07T00:30:50Z",
+      "sites": [
+        "https://developer.mozilla.org"
+      ],
+      "stats": {
+        "actions": 3,
+        "failed": 0,
+        "tokensEst": 2700,
+        "secondsSaved": 120
+      },
+      "thumbnails": [
+        "mock:y0c4f6ub:0",
+        "mock:y0c4f6ub:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T00:30:50Z"
+    },
+    "steps": [
+      {
+        "id": "y0c4f6ub-s3",
+        "at": "2026-12-07T00:31:19Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y0c4f6ub:1"
+      },
+      {
+        "id": "y0c4f6ub-s2",
+        "at": "2026-12-07T00:31:06Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y0c4f6ub-s1",
+        "at": "2026-12-07T00:30:33Z",
+        "action": "tabs.new",
+        "text": "打开 developer.mozilla.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://developer.mozilla.org/",
+        "screenshot": "mock:y0c4f6ub:0"
+      },
+      {
+        "id": "y0c4f6ub-s0",
+        "at": "2026-12-07T00:30:27Z",
+        "action": "session.named",
+        "text": "开始任务「读取 MDN HTML 元素参考」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "developer.mozilla.org",
+        "url": "https://developer.mozilla.org/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "developer.mozilla.org",
+        "url": "https://developer.mozilla.org/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "y9m1r5ia": {
+    "task": {
+      "id": "y9m1r5ia",
+      "name": "小红书笔记数据导出",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-y9m1r5ia",
+      "groupId": "g-y9m1r5ia",
+      "profile": "default",
+      "status": "failed",
+      "startedAt": "2026-12-07T00:16:00Z",
+      "lastActivityAt": "2026-12-07T00:22:00Z",
+      "sites": [
+        "https://www.xiaohongshu.com"
+      ],
+      "stats": {
+        "actions": 19,
+        "failed": 5,
+        "tokensEst": 17100,
+        "secondsSaved": 200
+      },
+      "thumbnails": [
+        "mock:y9m1r5ia:0",
+        "mock:y9m1r5ia:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-07T00:22:00Z",
+      "needsLook": {
+        "kind": "error",
+        "reason": "页面结构变化，导出按钮找不到",
+        "since": "2026-12-07T00:22:00Z"
+      }
+    },
+    "steps": [
+      {
+        "id": "y9m1r5ia-sf",
+        "at": "2026-12-07T00:19:34Z",
+        "action": "click",
+        "text": "点击「下载」",
+        "status": "failure",
+        "pageId": 21,
+        "error": "页面结构变化，导出按钮找不到",
+        "screenshot": "mock:y9m1r5ia:err"
+      },
+      {
+        "id": "y9m1r5ia-s8",
+        "at": "2026-12-07T00:19:14Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y9m1r5ia-s7",
+        "at": "2026-12-07T00:19:02Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y9m1r5ia-s6",
+        "at": "2026-12-07T00:18:38Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "y9m1r5ia-s5",
+        "at": "2026-12-07T00:18:13Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y9m1r5ia-s4",
+        "at": "2026-12-07T00:18:02Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "y9m1r5ia-s3",
+        "at": "2026-12-07T00:17:36Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:y9m1r5ia:1"
+      },
+      {
+        "id": "y9m1r5ia-s2",
+        "at": "2026-12-07T00:17:13Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "y9m1r5ia-s1",
+        "at": "2026-12-07T00:16:39Z",
+        "action": "tabs.new",
+        "text": "打开 www.xiaohongshu.com",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://www.xiaohongshu.com/",
+        "screenshot": "mock:y9m1r5ia:0"
+      },
+      {
+        "id": "y9m1r5ia-s0",
+        "at": "2026-12-07T00:16:19Z",
+        "action": "session.named",
+        "text": "开始任务「小红书笔记数据导出」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "www.xiaohongshu.com",
+        "url": "https://www.xiaohongshu.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "www.xiaohongshu.com",
+        "url": "https://www.xiaohongshu.com/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 29,
+        "title": "无法访问此网站",
+        "url": "https://www.xiaohongshu.com/download/3",
+        "open": false,
+        "error": "NAVIGATION_FAILED"
+      }
+    ]
+  },
+  "d2e8o7lh": {
+    "task": {
+      "id": "d2e8o7lh",
+      "name": "图片 GPT 生成测试页检查",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-d2e8o7lh",
+      "groupId": "g-d2e8o7lh",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-05T23:59:00Z",
+      "lastActivityAt": "2026-12-06T00:07:00Z",
+      "sites": [
+        "https://platform.example.ai"
+      ],
+      "stats": {
+        "actions": 20,
+        "failed": 0,
+        "tokensEst": 18000,
+        "secondsSaved": 600
+      },
+      "thumbnails": [
+        "mock:d2e8o7lh:0",
+        "mock:d2e8o7lh:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-06T00:07:00Z"
+    },
+    "steps": [
+      {
+        "id": "d2e8o7lh-s8",
+        "at": "2026-12-06T00:02:34Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d2e8o7lh-s7",
+        "at": "2026-12-06T00:02:24Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d2e8o7lh-s6",
+        "at": "2026-12-06T00:02:03Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "d2e8o7lh-s5",
+        "at": "2026-12-06T00:01:35Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d2e8o7lh-s4",
+        "at": "2026-12-06T00:00:58Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d2e8o7lh-s3",
+        "at": "2026-12-06T00:00:25Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:d2e8o7lh:1"
+      },
+      {
+        "id": "d2e8o7lh-s2",
+        "at": "2026-12-05T23:59:55Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d2e8o7lh-s1",
+        "at": "2026-12-05T23:59:48Z",
+        "action": "tabs.new",
+        "text": "打开 platform.example.ai",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://platform.example.ai/",
+        "screenshot": "mock:d2e8o7lh:0"
+      },
+      {
+        "id": "d2e8o7lh-s0",
+        "at": "2026-12-05T23:59:39Z",
+        "action": "session.named",
+        "text": "开始任务「图片 GPT 生成测试页检查」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "platform.example.ai",
+        "url": "https://platform.example.ai/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "platform.example.ai",
+        "url": "https://platform.example.ai/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "d5k3t0nb": {
+    "task": {
+      "id": "d5k3t0nb",
+      "name": "Check Wikipedia citations",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-d5k3t0nb",
+      "groupId": "g-d5k3t0nb",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-05T23:59:00Z",
+      "lastActivityAt": "2026-12-06T00:08:00Z",
+      "sites": [
+        "https://en.wikipedia.org"
+      ],
+      "stats": {
+        "actions": 26,
+        "failed": 0,
+        "tokensEst": 23400,
+        "secondsSaved": 700
+      },
+      "thumbnails": [
+        "mock:d5k3t0nb:0",
+        "mock:d5k3t0nb:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-06T00:08:00Z"
+    },
+    "steps": [
+      {
+        "id": "d5k3t0nb-s8",
+        "at": "2026-12-06T00:02:50Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d5k3t0nb-s7",
+        "at": "2026-12-06T00:02:26Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d5k3t0nb-s6",
+        "at": "2026-12-06T00:02:12Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "d5k3t0nb-s5",
+        "at": "2026-12-06T00:01:43Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d5k3t0nb-s4",
+        "at": "2026-12-06T00:01:14Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d5k3t0nb-s3",
+        "at": "2026-12-06T00:00:36Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:d5k3t0nb:1"
+      },
+      {
+        "id": "d5k3t0nb-s2",
+        "at": "2026-12-06T00:00:05Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d5k3t0nb-s1",
+        "at": "2026-12-05T23:59:53Z",
+        "action": "tabs.new",
+        "text": "打开 en.wikipedia.org",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://en.wikipedia.org/",
+        "screenshot": "mock:d5k3t0nb:0"
+      },
+      {
+        "id": "d5k3t0nb-s0",
+        "at": "2026-12-05T23:59:33Z",
+        "action": "session.named",
+        "text": "开始任务「Check Wikipedia citations」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "en.wikipedia.org",
+        "url": "https://en.wikipedia.org/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "en.wikipedia.org",
+        "url": "https://en.wikipedia.org/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "d8a6s9xv": {
+    "task": {
+      "id": "d8a6s9xv",
+      "name": "Review claude.ai release notes",
+      "client": {
+        "kind": "codex",
+        "label": "Codex",
+        "version": "1.8.0"
+      },
+      "mcpSession": "sess-d8a6s9xv",
+      "groupId": "g-d8a6s9xv",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-05T23:57:00Z",
+      "lastActivityAt": "2026-12-05T23:57:30Z",
+      "sites": [
+        "https://claude.ai"
+      ],
+      "stats": {
+        "actions": 2,
+        "failed": 0,
+        "tokensEst": 1800,
+        "secondsSaved": 60
+      },
+      "thumbnails": [
+        "mock:d8a6s9xv:0",
+        "mock:d8a6s9xv:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-05T23:57:30Z"
+    },
+    "steps": [
+      {
+        "id": "d8a6s9xv-s3",
+        "at": "2026-12-05T23:57:54Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:d8a6s9xv:1"
+      },
+      {
+        "id": "d8a6s9xv-s2",
+        "at": "2026-12-05T23:57:45Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d8a6s9xv-s1",
+        "at": "2026-12-05T23:57:38Z",
+        "action": "tabs.new",
+        "text": "打开 claude.ai",
+        "status": "success",
+        "pageId": 21,
+        "url": "https://claude.ai/",
+        "screenshot": "mock:d8a6s9xv:0"
+      },
+      {
+        "id": "d8a6s9xv-s0",
+        "at": "2026-12-05T23:57:16Z",
+        "action": "session.named",
+        "text": "开始任务「Review claude.ai release notes」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "claude.ai",
+        "url": "https://claude.ai/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "claude.ai",
+        "url": "https://claude.ai/",
+        "open": false,
+        "error": null
+      }
+    ]
+  },
+  "d4q2w7gc": {
+    "task": {
+      "id": "d4q2w7gc",
+      "name": "会话隔离回归验证",
+      "client": {
+        "kind": "claude-code",
+        "label": "Claude Code",
+        "version": "3.4.1"
+      },
+      "mcpSession": "sess-d4q2w7gc",
+      "groupId": "g-d4q2w7gc",
+      "profile": "default",
+      "status": "done",
+      "startedAt": "2026-12-05T23:22:00Z",
+      "lastActivityAt": "2026-12-05T23:32:00Z",
+      "sites": [
+        "http://127.0.0.1:9520"
+      ],
+      "stats": {
+        "actions": 33,
+        "failed": 0,
+        "tokensEst": 29700,
+        "secondsSaved": 0
+      },
+      "thumbnails": [
+        "mock:d4q2w7gc:0",
+        "mock:d4q2w7gc:1"
+      ],
+      "tabs": 2,
+      "endedAt": "2026-12-05T23:32:00Z"
+    },
+    "steps": [
+      {
+        "id": "d4q2w7gc-s8",
+        "at": "2026-12-05T23:24:21Z",
+        "action": "read",
+        "text": "读取页面文字 · 9.8 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d4q2w7gc-s7",
+        "at": "2026-12-05T23:23:47Z",
+        "action": "click",
+        "text": "点击「下一页」",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d4q2w7gc-s6",
+        "at": "2026-12-05T23:23:38Z",
+        "action": "scroll",
+        "text": "向下滚动",
+        "status": "success",
+        "pageId": 20
+      },
+      {
+        "id": "d4q2w7gc-s5",
+        "at": "2026-12-05T23:23:29Z",
+        "action": "read",
+        "text": "读取页面文字 · 12.4 KB",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d4q2w7gc-s4",
+        "at": "2026-12-05T23:23:23Z",
+        "action": "fill",
+        "text": "填写 2 个输入框",
+        "status": "success",
+        "pageId": 21
+      },
+      {
+        "id": "d4q2w7gc-s3",
+        "at": "2026-12-05T23:23:08Z",
+        "action": "click",
+        "text": "点击「搜索」",
+        "status": "success",
+        "pageId": 20,
+        "screenshot": "mock:d4q2w7gc:1"
+      },
+      {
+        "id": "d4q2w7gc-s2",
+        "at": "2026-12-05T23:22:55Z",
+        "action": "snapshot",
+        "text": "读取页面结构 · 84 个可交互元素",
+        "status": "success",
+        "pageId": 22
+      },
+      {
+        "id": "d4q2w7gc-s1",
+        "at": "2026-12-05T23:22:39Z",
+        "action": "tabs.new",
+        "text": "打开 127.0.0.1:9520",
+        "status": "success",
+        "pageId": 21,
+        "url": "http://127.0.0.1:9520/",
+        "screenshot": "mock:d4q2w7gc:0"
+      },
+      {
+        "id": "d4q2w7gc-s0",
+        "at": "2026-12-05T23:22:17Z",
+        "action": "session.named",
+        "text": "开始任务「会话隔离回归验证」",
+        "status": "info",
+        "pageId": 20
+      }
+    ],
+    "tabs": [
+      {
+        "pageId": 20,
+        "title": "127.0.0.1:9520",
+        "url": "http://127.0.0.1:9520/",
+        "open": false,
+        "error": null
+      },
+      {
+        "pageId": 21,
+        "title": "127.0.0.1:9520",
+        "url": "http://127.0.0.1:9520/",
+        "open": false,
+        "error": null
+      }
+    ]
+  }
+}

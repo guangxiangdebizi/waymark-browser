@@ -1,0 +1,2776 @@
+{
+  "commit": "ab84a6d",
+  "at": "2026-12-08T06:20:19.672Z",
+  "platform": "win32",
+  "samples": [
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 181196,
+          "privateKiB": 141752
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 140532,
+          "privateKiB": 90960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 83128,
+          "privateKiB": 31152
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 67012,
+          "privateKiB": 22632
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 108436,
+          "privateKiB": 36052
+        }
+      ],
+      "main": {
+        "rss": 185585664,
+        "heapTotal": 64659456,
+        "heapUsed": 49904072,
+        "external": 5420544,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 0,
+        "notices": 0,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 0,
+        "sessions": 0,
+        "tasks": 0,
+        "bindings": 0,
+        "groups": 0,
+        "recentPages": 0,
+        "recentEvents": 4,
+        "auditWindows": 0
+      },
+      "phase": "idle",
+      "elapsedMs": 14334
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 269300,
+          "privateKiB": 213212
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 416604,
+          "privateKiB": 364368
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 179052,
+          "privateKiB": 120596
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 67048,
+          "privateKiB": 22664
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115488,
+          "privateKiB": 41308
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 104236,
+          "privateKiB": 27140
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 125904,
+          "privateKiB": 49536
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 105504,
+          "privateKiB": 26664
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129820,
+          "privateKiB": 51944
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 108648,
+          "privateKiB": 30204
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130168,
+          "privateKiB": 53164
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 109544,
+          "privateKiB": 29256
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130564,
+          "privateKiB": 53916
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107164,
+          "privateKiB": 26536
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128276,
+          "privateKiB": 50600
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 109824,
+          "privateKiB": 29252
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130416,
+          "privateKiB": 52668
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107144,
+          "privateKiB": 26496
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128092,
+          "privateKiB": 50348
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107184,
+          "privateKiB": 27488
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128244,
+          "privateKiB": 50276
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107268,
+          "privateKiB": 26520
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129272,
+          "privateKiB": 51152
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 109984,
+          "privateKiB": 30296
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129092,
+          "privateKiB": 50884
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107264,
+          "privateKiB": 26428
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128016,
+          "privateKiB": 49828
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107212,
+          "privateKiB": 27444
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 127984,
+          "privateKiB": 49864
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107264,
+          "privateKiB": 27448
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130084,
+          "privateKiB": 50932
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107312,
+          "privateKiB": 26412
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128176,
+          "privateKiB": 48880
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107364,
+          "privateKiB": 27484
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128096,
+          "privateKiB": 49776
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107344,
+          "privateKiB": 27420
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129440,
+          "privateKiB": 51156
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110092,
+          "privateKiB": 29176
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129396,
+          "privateKiB": 50892
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110376,
+          "privateKiB": 29180
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 131624,
+          "privateKiB": 52752
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107628,
+          "privateKiB": 26420
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128688,
+          "privateKiB": 50016
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107660,
+          "privateKiB": 26492
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128184,
+          "privateKiB": 49116
+        }
+      ],
+      "main": {
+        "rss": 275767296,
+        "heapTotal": 96018432,
+        "heapUsed": 66715532,
+        "external": 9316670,
+        "arrayBuffers": 0
+      },
+      "webContents": 43,
+      "tables": {
+        "pages": 41,
+        "ownership": 41,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 0,
+        "notices": 0,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 0,
+        "sessions": 2,
+        "tasks": 2,
+        "bindings": 2,
+        "groups": 2,
+        "recentPages": 2,
+        "recentEvents": 88,
+        "auditWindows": 2
+      },
+      "phase": "40-open",
+      "elapsedMs": 32036
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 243420,
+          "privateKiB": 187492
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 371320,
+          "privateKiB": 319488
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 198488,
+          "privateKiB": 139084
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 67004,
+          "privateKiB": 21900
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 121716,
+          "privateKiB": 46960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 107568,
+          "privateKiB": 29104
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129136,
+          "privateKiB": 51696
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 109644,
+          "privateKiB": 30048
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128852,
+          "privateKiB": 49688
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 108748,
+          "privateKiB": 33696
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129408,
+          "privateKiB": 51040
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113288,
+          "privateKiB": 32860
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129744,
+          "privateKiB": 51800
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110992,
+          "privateKiB": 30140
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130004,
+          "privateKiB": 51012
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113708,
+          "privateKiB": 32664
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 135224,
+          "privateKiB": 56368
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111020,
+          "privateKiB": 30948
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132752,
+          "privateKiB": 54044
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110916,
+          "privateKiB": 31356
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132376,
+          "privateKiB": 53992
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111240,
+          "privateKiB": 29792
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132828,
+          "privateKiB": 54388
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114040,
+          "privateKiB": 33632
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132416,
+          "privateKiB": 53848
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111024,
+          "privateKiB": 31112
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132732,
+          "privateKiB": 53944
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111176,
+          "privateKiB": 31156
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132352,
+          "privateKiB": 53728
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111120,
+          "privateKiB": 31088
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133000,
+          "privateKiB": 53400
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111324,
+          "privateKiB": 30068
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130592,
+          "privateKiB": 51764
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111516,
+          "privateKiB": 30808
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132576,
+          "privateKiB": 53968
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111336,
+          "privateKiB": 31116
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132396,
+          "privateKiB": 53652
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114052,
+          "privateKiB": 33912
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 127916,
+          "privateKiB": 54700
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114300,
+          "privateKiB": 32820
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 135912,
+          "privateKiB": 57028
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111864,
+          "privateKiB": 29844
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133164,
+          "privateKiB": 54620
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111864,
+          "privateKiB": 29852
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133532,
+          "privateKiB": 54672
+        }
+      ],
+      "main": {
+        "rss": 249270272,
+        "heapTotal": 70430720,
+        "heapUsed": 55929572,
+        "external": 7798465,
+        "arrayBuffers": 0
+      },
+      "webContents": 43,
+      "tables": {
+        "pages": 41,
+        "ownership": 41,
+        "refPages": 40,
+        "refs": 40,
+        "hashes": 40,
+        "notices": 0,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 0,
+        "sessions": 2,
+        "tasks": 2,
+        "bindings": 2,
+        "groups": 2,
+        "recentPages": 2,
+        "recentEvents": 368,
+        "auditWindows": 1
+      },
+      "phase": "40-operated",
+      "elapsedMs": 79393
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 243636,
+          "privateKiB": 187800
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 371360,
+          "privateKiB": 319504
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 198520,
+          "privateKiB": 139116
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 67004,
+          "privateKiB": 21900
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 121716,
+          "privateKiB": 46960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129136,
+          "privateKiB": 51696
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 109644,
+          "privateKiB": 30048
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 128852,
+          "privateKiB": 49688
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 108748,
+          "privateKiB": 33696
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129408,
+          "privateKiB": 51040
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113288,
+          "privateKiB": 32860
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 129744,
+          "privateKiB": 51800
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110992,
+          "privateKiB": 30140
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130004,
+          "privateKiB": 51012
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113708,
+          "privateKiB": 32664
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 135224,
+          "privateKiB": 56368
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111020,
+          "privateKiB": 30948
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132752,
+          "privateKiB": 54044
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 110916,
+          "privateKiB": 31356
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132376,
+          "privateKiB": 53992
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111240,
+          "privateKiB": 29792
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132828,
+          "privateKiB": 54388
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114040,
+          "privateKiB": 33632
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132416,
+          "privateKiB": 53848
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111024,
+          "privateKiB": 31112
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132732,
+          "privateKiB": 53944
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111176,
+          "privateKiB": 31156
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132352,
+          "privateKiB": 53728
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111120,
+          "privateKiB": 31088
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133000,
+          "privateKiB": 53400
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111324,
+          "privateKiB": 30068
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 130592,
+          "privateKiB": 51764
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111516,
+          "privateKiB": 30808
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132576,
+          "privateKiB": 53968
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111336,
+          "privateKiB": 31116
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 132396,
+          "privateKiB": 53652
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114052,
+          "privateKiB": 33912
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 127916,
+          "privateKiB": 54700
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114300,
+          "privateKiB": 32820
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 135912,
+          "privateKiB": 57028
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111864,
+          "privateKiB": 29844
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133164,
+          "privateKiB": 54620
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111864,
+          "privateKiB": 29852
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 133532,
+          "privateKiB": 54672
+        }
+      ],
+      "main": {
+        "rss": 249483264,
+        "heapTotal": 70430720,
+        "heapUsed": 56293136,
+        "external": 7798898,
+        "arrayBuffers": 0
+      },
+      "webContents": 42,
+      "tables": {
+        "pages": 41,
+        "ownership": 41,
+        "refPages": 40,
+        "refs": 40,
+        "hashes": 40,
+        "notices": 0,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 0,
+        "sessions": 0,
+        "tasks": 2,
+        "bindings": 0,
+        "groups": 2,
+        "recentPages": 2,
+        "recentEvents": 368,
+        "auditWindows": 1
+      },
+      "phase": "40-disconnected",
+      "elapsedMs": 79422
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 216120,
+          "privateKiB": 172700
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 160260,
+          "privateKiB": 110436
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 161812,
+          "privateKiB": 102344
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 63656,
+          "privateKiB": 21900
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119212,
+          "privateKiB": 46044
+        }
+      ],
+      "main": {
+        "rss": 221360128,
+        "heapTotal": 71593984,
+        "heapUsed": 58751404,
+        "external": 8795132,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 40,
+        "notices": 2,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 40,
+        "sessions": 0,
+        "tasks": 2,
+        "bindings": 0,
+        "groups": 2,
+        "recentPages": 2,
+        "recentEvents": 408,
+        "auditWindows": 0
+      },
+      "phase": "40-disconnected+60s",
+      "elapsedMs": 139495
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 213740,
+          "privateKiB": 171052
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 147840,
+          "privateKiB": 98640
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 161744,
+          "privateKiB": 102360
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 63416,
+          "privateKiB": 21900
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 118984,
+          "privateKiB": 46044
+        }
+      ],
+      "main": {
+        "rss": 218869760,
+        "heapTotal": 59248640,
+        "heapUsed": 49227396,
+        "external": 6935784,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 40,
+        "notices": 2,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 40,
+        "sessions": 0,
+        "tasks": 2,
+        "bindings": 0,
+        "groups": 2,
+        "recentPages": 2,
+        "recentEvents": 408,
+        "auditWindows": 2
+      },
+      "phase": "40-finished",
+      "elapsedMs": 141798
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 216484,
+          "privateKiB": 171076
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 232052,
+          "privateKiB": 182320
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 173180,
+          "privateKiB": 114136
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 62460,
+          "privateKiB": 21912
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119416,
+          "privateKiB": 47816
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111448,
+          "privateKiB": 29092
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139576,
+          "privateKiB": 59364
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112116,
+          "privateKiB": 29464
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136436,
+          "privateKiB": 56424
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112112,
+          "privateKiB": 29592
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139884,
+          "privateKiB": 59896
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111412,
+          "privateKiB": 29468
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136904,
+          "privateKiB": 57036
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112084,
+          "privateKiB": 29528
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137216,
+          "privateKiB": 57200
+        }
+      ],
+      "main": {
+        "rss": 221679616,
+        "heapTotal": 61489152,
+        "heapUsed": 51984928,
+        "external": 7011689,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 2,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 40,
+        "sessions": 1,
+        "tasks": 3,
+        "bindings": 1,
+        "groups": 3,
+        "recentPages": 3,
+        "recentEvents": 500,
+        "auditWindows": 1
+      },
+      "phase": "10-operated",
+      "elapsedMs": 159911
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 206968,
+          "privateKiB": 163960
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 230952,
+          "privateKiB": 181876
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 175320,
+          "privateKiB": 116084
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 62240,
+          "privateKiB": 21920
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119452,
+          "privateKiB": 47892
+        }
+      ],
+      "main": {
+        "rss": 211935232,
+        "heapTotal": 61751296,
+        "heapUsed": 51168592,
+        "external": 6695332,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 3,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 50,
+        "sessions": 0,
+        "tasks": 3,
+        "bindings": 0,
+        "groups": 3,
+        "recentPages": 3,
+        "recentEvents": 510,
+        "auditWindows": 1
+      },
+      "phase": "10-finished",
+      "elapsedMs": 162305
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 219060,
+          "privateKiB": 174184
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 232100,
+          "privateKiB": 183148
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 168852,
+          "privateKiB": 109528
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 61504,
+          "privateKiB": 21928
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119304,
+          "privateKiB": 48344
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111564,
+          "privateKiB": 30220
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137092,
+          "privateKiB": 57212
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111396,
+          "privateKiB": 29544
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136500,
+          "privateKiB": 57376
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112168,
+          "privateKiB": 29500
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137184,
+          "privateKiB": 57236
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112172,
+          "privateKiB": 29568
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137320,
+          "privateKiB": 57816
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115000,
+          "privateKiB": 32296
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137420,
+          "privateKiB": 57184
+        }
+      ],
+      "main": {
+        "rss": 224317440,
+        "heapTotal": 68919296,
+        "heapUsed": 52046388,
+        "external": 5458548,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 3,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 50,
+        "sessions": 1,
+        "tasks": 4,
+        "bindings": 1,
+        "groups": 4,
+        "recentPages": 4,
+        "recentEvents": 602,
+        "auditWindows": 1
+      },
+      "phase": "leak-1-live",
+      "elapsedMs": 179205
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 212436,
+          "privateKiB": 170068
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 230588,
+          "privateKiB": 183152
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 172260,
+          "privateKiB": 112936
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 61504,
+          "privateKiB": 21928
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119256,
+          "privateKiB": 48156
+        }
+      ],
+      "main": {
+        "rss": 217534464,
+        "heapTotal": 69701632,
+        "heapUsed": 54534296,
+        "external": 6803626,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 4,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 60,
+        "sessions": 0,
+        "tasks": 4,
+        "bindings": 0,
+        "groups": 4,
+        "recentPages": 4,
+        "recentEvents": 612,
+        "auditWindows": 1
+      },
+      "phase": "leak-1-finished",
+      "elapsedMs": 181456
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 216536,
+          "privateKiB": 170296
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 226436,
+          "privateKiB": 183276
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 176080,
+          "privateKiB": 117164
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 60744,
+          "privateKiB": 21932
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119264,
+          "privateKiB": 48988
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114860,
+          "privateKiB": 32248
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136548,
+          "privateKiB": 57452
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112128,
+          "privateKiB": 30532
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136552,
+          "privateKiB": 57432
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 111700,
+          "privateKiB": 29060
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137264,
+          "privateKiB": 57280
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112208,
+          "privateKiB": 29556
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139828,
+          "privateKiB": 58792
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112192,
+          "privateKiB": 30616
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137488,
+          "privateKiB": 57224
+        }
+      ],
+      "main": {
+        "rss": 221736960,
+        "heapTotal": 69246976,
+        "heapUsed": 54834540,
+        "external": 7083755,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 4,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 60,
+        "sessions": 1,
+        "tasks": 5,
+        "bindings": 1,
+        "groups": 5,
+        "recentPages": 5,
+        "recentEvents": 704,
+        "auditWindows": 1
+      },
+      "phase": "leak-2-live",
+      "elapsedMs": 196505
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 216636,
+          "privateKiB": 173628
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 223352,
+          "privateKiB": 181804
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 174956,
+          "privateKiB": 115840
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 60604,
+          "privateKiB": 21932
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119076,
+          "privateKiB": 48816
+        }
+      ],
+      "main": {
+        "rss": 221835264,
+        "heapTotal": 70606848,
+        "heapUsed": 57474252,
+        "external": 8467985,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 5,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 70,
+        "sessions": 0,
+        "tasks": 5,
+        "bindings": 0,
+        "groups": 5,
+        "recentPages": 5,
+        "recentEvents": 714,
+        "auditWindows": 1
+      },
+      "phase": "leak-2-finished",
+      "elapsedMs": 198719
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 234268,
+          "privateKiB": 190328
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 223044,
+          "privateKiB": 184424
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 176716,
+          "privateKiB": 118140
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 59760,
+          "privateKiB": 21948
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 118280,
+          "privateKiB": 49016
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112144,
+          "privateKiB": 29512
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136732,
+          "privateKiB": 57576
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114960,
+          "privateKiB": 32384
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139312,
+          "privateKiB": 60112
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114916,
+          "privateKiB": 32284
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137276,
+          "privateKiB": 57216
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112248,
+          "privateKiB": 29488
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137160,
+          "privateKiB": 57188
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112376,
+          "privateKiB": 29524
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137392,
+          "privateKiB": 57144
+        }
+      ],
+      "main": {
+        "rss": 239890432,
+        "heapTotal": 82755584,
+        "heapUsed": 47821664,
+        "external": 5802485,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 5,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 70,
+        "sessions": 1,
+        "tasks": 6,
+        "bindings": 1,
+        "groups": 6,
+        "recentPages": 6,
+        "recentEvents": 806,
+        "auditWindows": 1
+      },
+      "phase": "leak-3-live",
+      "elapsedMs": 215477
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 227392,
+          "privateKiB": 185896
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 222172,
+          "privateKiB": 184404
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 180496,
+          "privateKiB": 121864
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 59308,
+          "privateKiB": 21948
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 119056,
+          "privateKiB": 49752
+        }
+      ],
+      "main": {
+        "rss": 232849408,
+        "heapTotal": 83820544,
+        "heapUsed": 50497424,
+        "external": 7221654,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 6,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 80,
+        "sessions": 0,
+        "tasks": 6,
+        "bindings": 0,
+        "groups": 6,
+        "recentPages": 6,
+        "recentEvents": 816,
+        "auditWindows": 1
+      },
+      "phase": "leak-3-finished",
+      "elapsedMs": 217685
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 238092,
+          "privateKiB": 194832
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 220864,
+          "privateKiB": 184472
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 178440,
+          "privateKiB": 120428
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 58416,
+          "privateKiB": 21980
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 117712,
+          "privateKiB": 49436
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112052,
+          "privateKiB": 29240
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136540,
+          "privateKiB": 56380
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115076,
+          "privateKiB": 32328
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137132,
+          "privateKiB": 57032
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115084,
+          "privateKiB": 32228
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137140,
+          "privateKiB": 57132
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114956,
+          "privateKiB": 33312
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137360,
+          "privateKiB": 58312
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112332,
+          "privateKiB": 29484
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137404,
+          "privateKiB": 57044
+        }
+      ],
+      "main": {
+        "rss": 243806208,
+        "heapTotal": 83218432,
+        "heapUsed": 49125520,
+        "external": 6472799,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 6,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 80,
+        "sessions": 1,
+        "tasks": 7,
+        "bindings": 1,
+        "groups": 7,
+        "recentPages": 7,
+        "recentEvents": 908,
+        "auditWindows": 1
+      },
+      "phase": "leak-4-live",
+      "elapsedMs": 231379
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 230736,
+          "privateKiB": 189600
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 217020,
+          "privateKiB": 182720
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 177952,
+          "privateKiB": 119288
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 58284,
+          "privateKiB": 21980
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 117928,
+          "privateKiB": 49864
+        }
+      ],
+      "main": {
+        "rss": 236273664,
+        "heapTotal": 84283392,
+        "heapUsed": 51730264,
+        "external": 7891675,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 7,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 90,
+        "sessions": 0,
+        "tasks": 7,
+        "bindings": 0,
+        "groups": 7,
+        "recentPages": 7,
+        "recentEvents": 918,
+        "auditWindows": 1
+      },
+      "phase": "leak-4-finished",
+      "elapsedMs": 233572
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 237456,
+          "privateKiB": 193952
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 220076,
+          "privateKiB": 185612
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 176708,
+          "privateKiB": 118804
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 57696,
+          "privateKiB": 21960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 116892,
+          "privateKiB": 49852
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114892,
+          "privateKiB": 33336
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139340,
+          "privateKiB": 58028
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112304,
+          "privateKiB": 29568
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139980,
+          "privateKiB": 59916
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112284,
+          "privateKiB": 29488
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137256,
+          "privateKiB": 57128
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112212,
+          "privateKiB": 30608
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137224,
+          "privateKiB": 58172
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112268,
+          "privateKiB": 29516
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137632,
+          "privateKiB": 57260
+        }
+      ],
+      "main": {
+        "rss": 243154944,
+        "heapTotal": 81707008,
+        "heapUsed": 47699344,
+        "external": 5502203,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 7,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 90,
+        "sessions": 1,
+        "tasks": 8,
+        "bindings": 1,
+        "groups": 8,
+        "recentPages": 8,
+        "recentEvents": 1010,
+        "auditWindows": 1
+      },
+      "phase": "leak-5-live",
+      "elapsedMs": 247225
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 230484,
+          "privateKiB": 189396
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 217492,
+          "privateKiB": 183816
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 186828,
+          "privateKiB": 129284
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 57648,
+          "privateKiB": 21960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 117020,
+          "privateKiB": 50388
+        }
+      ],
+      "main": {
+        "rss": 236015616,
+        "heapTotal": 82771968,
+        "heapUsed": 50268576,
+        "external": 6920698,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 8,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 100,
+        "sessions": 0,
+        "tasks": 8,
+        "bindings": 0,
+        "groups": 8,
+        "recentPages": 8,
+        "recentEvents": 1020,
+        "auditWindows": 1
+      },
+      "phase": "leak-5-finished",
+      "elapsedMs": 249382
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 236200,
+          "privateKiB": 192864
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 215364,
+          "privateKiB": 181076
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 182884,
+          "privateKiB": 125484
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 57100,
+          "privateKiB": 21968
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 117136,
+          "privateKiB": 51064
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112088,
+          "privateKiB": 29516
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136556,
+          "privateKiB": 56340
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112332,
+          "privateKiB": 30632
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137412,
+          "privateKiB": 57304
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112280,
+          "privateKiB": 29540
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 140044,
+          "privateKiB": 59836
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112220,
+          "privateKiB": 29512
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137344,
+          "privateKiB": 58328
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115000,
+          "privateKiB": 33360
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137400,
+          "privateKiB": 57108
+        }
+      ],
+      "main": {
+        "rss": 241872896,
+        "heapTotal": 83804160,
+        "heapUsed": 47589204,
+        "external": 4876358,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 8,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 100,
+        "sessions": 1,
+        "tasks": 9,
+        "bindings": 1,
+        "groups": 9,
+        "recentPages": 9,
+        "recentEvents": 1112,
+        "auditWindows": 1
+      },
+      "phase": "leak-6-live",
+      "elapsedMs": 263802
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 229064,
+          "privateKiB": 188240
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 214508,
+          "privateKiB": 181052
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 186728,
+          "privateKiB": 129156
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 56764,
+          "privateKiB": 21968
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 116324,
+          "privateKiB": 50468
+        }
+      ],
+      "main": {
+        "rss": 234561536,
+        "heapTotal": 84869120,
+        "heapUsed": 50243980,
+        "external": 6296392,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 9,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 110,
+        "sessions": 0,
+        "tasks": 9,
+        "bindings": 0,
+        "groups": 9,
+        "recentPages": 9,
+        "recentEvents": 1122,
+        "auditWindows": 1
+      },
+      "phase": "leak-6-finished",
+      "elapsedMs": 266019
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 237148,
+          "privateKiB": 193504
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 220080,
+          "privateKiB": 185776
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 182004,
+          "privateKiB": 126392
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 56380,
+          "privateKiB": 21980
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 116384,
+          "privateKiB": 50764
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112132,
+          "privateKiB": 30628
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136720,
+          "privateKiB": 56428
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112328,
+          "privateKiB": 30596
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137220,
+          "privateKiB": 57136
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112300,
+          "privateKiB": 29504
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139856,
+          "privateKiB": 59880
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112320,
+          "privateKiB": 29520
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137280,
+          "privateKiB": 57220
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112360,
+          "privateKiB": 29544
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 138224,
+          "privateKiB": 57860
+        }
+      ],
+      "main": {
+        "rss": 242843648,
+        "heapTotal": 85704704,
+        "heapUsed": 56188488,
+        "external": 9156581,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 9,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 110,
+        "sessions": 1,
+        "tasks": 10,
+        "bindings": 1,
+        "groups": 10,
+        "recentPages": 10,
+        "recentEvents": 1013,
+        "auditWindows": 1
+      },
+      "phase": "leak-7-live",
+      "elapsedMs": 281011
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 236636,
+          "privateKiB": 196084
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 218176,
+          "privateKiB": 184872
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 181532,
+          "privateKiB": 126348
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 56368,
+          "privateKiB": 21980
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 116956,
+          "privateKiB": 51656
+        }
+      ],
+      "main": {
+        "rss": 242315264,
+        "heapTotal": 86835200,
+        "heapUsed": 58904404,
+        "external": 10583813,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 10,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 120,
+        "sessions": 0,
+        "tasks": 10,
+        "bindings": 0,
+        "groups": 10,
+        "recentPages": 10,
+        "recentEvents": 1023,
+        "auditWindows": 1
+      },
+      "phase": "leak-7-finished",
+      "elapsedMs": 283229
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 271236,
+          "privateKiB": 232196
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 215200,
+          "privateKiB": 184932
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 182476,
+          "privateKiB": 128056
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 54376,
+          "privateKiB": 21988
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 114724,
+          "privateKiB": 51564
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112140,
+          "privateKiB": 29628
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136980,
+          "privateKiB": 56648
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112328,
+          "privateKiB": 29488
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 140104,
+          "privateKiB": 60936
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112284,
+          "privateKiB": 30660
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137052,
+          "privateKiB": 57236
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112316,
+          "privateKiB": 29540
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 139872,
+          "privateKiB": 59784
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115080,
+          "privateKiB": 32260
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 140332,
+          "privateKiB": 59004
+        }
+      ],
+      "main": {
+        "rss": 277745664,
+        "heapTotal": 109887488,
+        "heapUsed": 62831612,
+        "external": 11756139,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 10,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 120,
+        "sessions": 1,
+        "tasks": 11,
+        "bindings": 1,
+        "groups": 11,
+        "recentPages": 11,
+        "recentEvents": 1115,
+        "auditWindows": 1
+      },
+      "phase": "leak-8-live",
+      "elapsedMs": 298113
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 267784,
+          "privateKiB": 231064
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 211404,
+          "privateKiB": 181960
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 182612,
+          "privateKiB": 128492
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 54048,
+          "privateKiB": 21988
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113752,
+          "privateKiB": 51232
+        }
+      ],
+      "main": {
+        "rss": 274210816,
+        "heapTotal": 110759936,
+        "heapUsed": 65607444,
+        "external": 13251327,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 11,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 130,
+        "sessions": 0,
+        "tasks": 11,
+        "bindings": 0,
+        "groups": 11,
+        "recentPages": 11,
+        "recentEvents": 1125,
+        "auditWindows": 1
+      },
+      "phase": "leak-8-finished",
+      "elapsedMs": 300326
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 274540,
+          "privateKiB": 235852
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 215812,
+          "privateKiB": 185764
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 181460,
+          "privateKiB": 129464
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 53664,
+          "privateKiB": 22044
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113052,
+          "privateKiB": 51912
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112232,
+          "privateKiB": 30588
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136660,
+          "privateKiB": 56376
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112264,
+          "privateKiB": 29628
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137288,
+          "privateKiB": 57140
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112332,
+          "privateKiB": 29628
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137196,
+          "privateKiB": 56128
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112368,
+          "privateKiB": 29516
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 140064,
+          "privateKiB": 59992
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115076,
+          "privateKiB": 32304
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137420,
+          "privateKiB": 57112
+        }
+      ],
+      "main": {
+        "rss": 281128960,
+        "heapTotal": 112721920,
+        "heapUsed": 58919684,
+        "external": 10415118,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 11,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 130,
+        "sessions": 1,
+        "tasks": 12,
+        "bindings": 1,
+        "groups": 12,
+        "recentPages": 12,
+        "recentEvents": 1016,
+        "auditWindows": 1
+      },
+      "phase": "leak-9-live",
+      "elapsedMs": 315060
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 268140,
+          "privateKiB": 231652
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 212840,
+          "privateKiB": 183592
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 187400,
+          "privateKiB": 135424
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 53672,
+          "privateKiB": 22044
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113160,
+          "privateKiB": 52004
+        }
+      ],
+      "main": {
+        "rss": 274575360,
+        "heapTotal": 113594368,
+        "heapUsed": 61597656,
+        "external": 11839949,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 12,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 140,
+        "sessions": 0,
+        "tasks": 12,
+        "bindings": 0,
+        "groups": 12,
+        "recentPages": 12,
+        "recentEvents": 1026,
+        "auditWindows": 1
+      },
+      "phase": "leak-9-finished",
+      "elapsedMs": 317287
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 211440,
+          "privateKiB": 167140
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 209952,
+          "privateKiB": 181644
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 180664,
+          "privateKiB": 129288
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 53636,
+          "privateKiB": 22048
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 113408,
+          "privateKiB": 52212
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112104,
+          "privateKiB": 29564
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136608,
+          "privateKiB": 56388
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112360,
+          "privateKiB": 30528
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 136692,
+          "privateKiB": 56352
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 115012,
+          "privateKiB": 32308
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 141364,
+          "privateKiB": 61044
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112360,
+          "privateKiB": 30496
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 137352,
+          "privateKiB": 57340
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112424,
+          "privateKiB": 29584
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 140448,
+          "privateKiB": 59872
+        }
+      ],
+      "main": {
+        "rss": 216514560,
+        "heapTotal": 60026880,
+        "heapUsed": 52957428,
+        "external": 7936101,
+        "arrayBuffers": 0
+      },
+      "webContents": 13,
+      "tables": {
+        "pages": 11,
+        "ownership": 11,
+        "refPages": 10,
+        "refs": 10,
+        "hashes": 10,
+        "notices": 12,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 10,
+        "tombstones": 140,
+        "sessions": 1,
+        "tasks": 13,
+        "bindings": 1,
+        "groups": 13,
+        "recentPages": 13,
+        "recentEvents": 1118,
+        "auditWindows": 1
+      },
+      "phase": "leak-10-live",
+      "elapsedMs": 335803
+    },
+    {
+      "processes": [
+        {
+          "type": "Browser",
+          "workingSetKiB": 207752,
+          "privateKiB": 163040
+        },
+        {
+          "type": "GPU",
+          "workingSetKiB": 205312,
+          "privateKiB": 177720
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 169436,
+          "privateKiB": 117944
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 53636,
+          "privateKiB": 22048
+        },
+        {
+          "type": "Tab",
+          "workingSetKiB": 112964,
+          "privateKiB": 51732
+        }
+      ],
+      "main": {
+        "rss": 212738048,
+        "heapTotal": 60690432,
+        "heapUsed": 52413352,
+        "external": 8624701,
+        "arrayBuffers": 0
+      },
+      "webContents": 3,
+      "tables": {
+        "pages": 1,
+        "ownership": 1,
+        "refPages": 0,
+        "refs": 0,
+        "hashes": 10,
+        "notices": 13,
+        "idleNotices": 0,
+        "work": 0,
+        "cdp": 0,
+        "tombstones": 150,
+        "sessions": 0,
+        "tasks": 13,
+        "bindings": 0,
+        "groups": 13,
+        "recentPages": 13,
+        "recentEvents": 1128,
+        "auditWindows": 1
+      },
+      "phase": "leak-10-finished",
+      "elapsedMs": 338180
+    }
+  ]
+}

@@ -22,10 +22,11 @@ classifiers = [
   "Topic :: Internet :: WWW/HTTP :: Browsers",
   "Topic :: Software Development :: Testing",
 ]
-dependencies = []
+# ddddocr is required: local CAPTCHA solving is on out of the box. [ocr] stays as an alias for older install commands.
+dependencies = ["ddddocr>=1.5"]
 
 [project.optional-dependencies]
-ocr = ["ddddocr>=1.5"]
+ocr = []
 
 [project.scripts]
 waymark = "waymark_browser.cli:main"
@@ -38,8 +39,10 @@ Issues = "https://github.com/guangxiangdebizi/waymark-browser/issues"
 [tool.hatch.version]
 path = "src/waymark_browser/__init__.py"
 
+[tool.hatch.build.hooks.custom]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/waymark_browser"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/waymark_browser", "tests", "README.md", "LICENSE"]
+include = ["src/waymark_browser", "tests", "README.md", "LICENSE", "hatch_build.py"]

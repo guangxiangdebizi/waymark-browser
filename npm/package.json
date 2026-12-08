@@ -1,0 +1,24 @@
+{
+  "name": "waymark-browser",
+  "version": "0.9.0",
+  "description": "Waymark: the open-source desktop browser AI agents and people share. npx waymark-browser installs and starts it, local ddddocr CAPTCHA solving and human-like pointer included.",
+  "license": "MIT",
+  "homepage": "https://github.com/guangxiangdebizi/waymark-browser",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/guangxiangdebizi/waymark-browser.git",
+    "directory": "npm"
+  },
+  "bugs": {
+    "url": "https://github.com/guangxiangdebizi/waymark-browser/issues"
+  },
+  "keywords": ["browser", "ai-agent", "mcp", "electron", "automation", "captcha", "ddddocr", "claude-code", "codex"],
+  "type": "module",
+  "bin": {
+    "waymark-browser": "bin/waymark-browser.mjs"
+  },
+  "files": ["bin", "README.md"],
+  "engines": {
+    "node": ">=22"
+  }
+}

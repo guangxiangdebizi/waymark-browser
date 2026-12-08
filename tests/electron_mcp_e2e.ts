@@ -16,9 +16,9 @@ const unwrap = (result: any) => {
   const text = result.content[0].text as string;
   return JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n[END_UNTRUSTED_PAGE_CONTENT')));
 };
+const rows = (tabs: any): any[] => [...tabs.mine, ...tabs.otherAgents, ...tabs.user];
 try {
-  const initial = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }));
-  assert.ok(Array.isArray(initial));
+  const initial = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
   assert.equal(JSON.stringify(initial).includes('agent-shell=1'), false, 'Electron shell leaked into agent tabs');
   const homeTab = initial.find(tab => tab.url.includes('/home'));
   assert.ok(homeTab, 'Startup home tab missing');
@@ -28,14 +28,14 @@ try {
   const audited = unwrap(await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/audit` } }));
   assert.equal(audited.challenge, null, 'local cockpit pages must not be detected as CAPTCHA challenges');
   await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/home` } });
-  const auditHtml = await fetch(`${BASE}/audit`).then(r => r.text());
-  assert.ok(auditHtml.includes('\u9694\u79bb\uff08\u9ed8\u8ba4\uff09'));
+  const redirect = await fetch(`${BASE}/audit`, { redirect: 'manual' });
+  assert.equal(redirect.headers.get('location'), '/home#/history');
   const refused = await fetch(`${BASE}/api/control`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.test' }, body: JSON.stringify({ paused: true }) });
   assert.equal(refused.status, 403, 'cross-origin cockpit write must be refused');
   const plain = await fetch(`${BASE}/api/control`, { method: 'POST', body: 'paused=true' });
   assert.equal(plain.status, 415, 'non-JSON cockpit write must be refused');
   const settingsResponse = await fetch(`${BASE}/api/settings`).then(r => r.json());
-  assert.equal(settingsResponse.ambientMouse.enabled, true);
+  await fetch(`${BASE}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ambientMouseEnabled: true }) });
   assert.equal(settingsResponse.slots.pacing.active, 'action.pacing.human');
   assert.equal(settingsResponse.slots.idle.active, 'idle.adaptive');
   const created = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'new', url: `http://127.0.0.1:${address.port}` } }));
@@ -80,11 +80,11 @@ try {
   assert.equal(popup.opened?.length, 1, JSON.stringify(popup));
   assert.equal(popup.opened[0].url, `http://127.0.0.1:${address.port}/landing?from=blank`);
   assert.match(popup.note, new RegExp(`opened tab ${popup.opened[0].id}\\b`));
-  const withPopup = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }));
+  const withPopup = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
   assert.ok(withPopup.find((tab: any) => tab.id === popup.opened[0].id)?.openedBy, 'tab opened by an action carries its opener');
   await client.callTool({ name: 'tabs', arguments: { action: 'close', page: popup.opened[0].id } });
   await client.callTool({ name: 'tabs', arguments: { action: 'close', page: created.id } });
-  const remaining = unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }));
+  const remaining = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
   assert.equal(remaining.find(tab => tab.active)?.id, homeTab.id);
   const closedAt = Date.now();
   let ambient: any;

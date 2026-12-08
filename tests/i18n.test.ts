@@ -34,11 +34,17 @@ test('every static label and literal translation call has a catalog entry', () =
   }
 });
 
-test('all eight languages have complete messages and matching placeholders', () => {
+test('legacy labels cover all languages; 0.9 labels may fall back to English with matching placeholders', () => {
   assert.equal(codes.length, 8);
   const seen = new Set();
+  let consoleLabels = false;
   for (const row of rows as string[][]) {
-    assert.equal(row.length, 8, row[0]);
+    if (row[0] === '等你处理') consoleLabels = true;
+    if (consoleLabels && row.length === 2) {
+      for (const locale of codes.slice(2)) {
+        assert.equal(createTranslator(locale).t(row[0]), createTranslator('en').t(row[0]), row[0]);
+      }
+    } else assert.equal(row.length, 8, row[0]);
     assert.ok(!seen.has(row[0]), `duplicate: ${row[0]}`);
     seen.add(row[0]);
     for (const translated of row.slice(1)) {

@@ -3,6 +3,12 @@ import type { PluginEntry } from './capabilities/plugins.js';
 export interface AppConfig {
   uiLanguage?: string;
   settingsFile: string;
+  /** Set by loadConfig (internal, for diagnostics): sources as supplied (relative stays relative); local and settingsFile resolved to absolute paths, with whether they were found. */
+  configProvenance?: { sources: string[]; local: string; localFound: boolean; settingsFile: string; settingsFound: boolean };
+  taskDirectory?: string;
+  tasks?: { closeTabsOnEnd?: boolean; idleEndMinutes?: number; forbidCrossTask?: boolean };
+  taskSettings?: import('./tasks/settings.js').TaskSettings;
+  mode?: 'server' | 'desktop';
   server: { host: string; port: number };
   browser: {
     executablePath: string;
@@ -37,6 +43,7 @@ export interface AppConfig {
   };
   /** Files Waymark fetches on request (the download tool); see docs/downloads.md. */
   downloads?: import('./browser/Downloads.js').DownloadOptions;
+  uploads?: { maxBytes?: number; allowedRoots?: string[] };
   /**
    * Sign-in checks (auth_status; docs/auth-status.md). sites: checked when a call names none, besides the recipe sites
    * that have cookies. recipes: how to probe a site; one for a built-in site replaces it.
@@ -110,7 +117,7 @@ export interface ChallengeJob {
   id: string;
   pageId: number;
   origin: string;
-  kind: 'text_image' | 'slider' | 'click_sequence' | 'interactive' | 'unknown';
+  kind: 'text_image' | 'slider' | 'click_sequence' | 'interactive' | 'interstitial' | 'unknown';
   status: ChallengeStatus;
   createdAt: string;
   updatedAt: string;

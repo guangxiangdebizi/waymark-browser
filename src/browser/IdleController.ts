@@ -70,8 +70,8 @@ export interface IdleHost {
 
 /** After this the tick is told to stop (abort) and undo; it is never abandoned while it may still change the page. */
 const TICK_LIMIT_MS = 20000;
-/** Every single page operation of a tick is cut off after this, so a tick (and a yield waiting on it) always ends. */
-const STEP_LIMIT_MS = 8000;
+const STEP_LIMIT_MS = 2000;
+export const IDLE_ACTION_BUDGET_MS = { move: 2000, pause: 3000, scroll: 3000, click: 2000, visit: 10000 } as const;
 const MAX_STEPS = 16;
 const VISIT_EVERY_MS = 45000;
 
@@ -128,7 +128,7 @@ export class IdleController {
   constructor(private options: IdleOptions, private host: IdleHost, private audit: AuditLog) {}
 
   start(): void { if (!this.enabled) { this.enabled = true; this.schedule(); } }
-  stop(): void { this.enabled = false; if (this.timer) clearTimeout(this.timer); this.timer = undefined; this.abort?.abort(); }
+  stop(): void { this.enabled = false; if (this.timer) clearTimeout(this.timer); this.timer = undefined; this.abort?.abort('stop'); }
   state(): { enabled: boolean; moving: boolean } { return { enabled: this.enabled, moving: this.moving }; }
   /** What idle behaviour left different on a page since the agent last saw it (once; undefined when nothing). */
   takeNotice(pageId: number): IdleNotice | undefined { const notice = this.notices.get(pageId); this.notices.delete(pageId); return notice; }
@@ -139,7 +139,7 @@ export class IdleController {
    * would let the undo run beside the agent's own step and overwrite it (issue #8).
    */
   async yield(): Promise<void> {
-    this.abort?.abort();
+    this.abort?.abort('yield');
     while (this.current) await this.current;
   }
 
@@ -150,7 +150,7 @@ export class IdleController {
       this.timer = undefined;
       const abort = this.abort = new AbortController();
       // The watchdog only tells the tick to stop: the tick still undoes what it did, and the next one waits for that.
-      const watchdog = setTimeout(() => abort.abort(), TICK_LIMIT_MS);
+      const watchdog = setTimeout(() => abort.abort('watchdog'), TICK_LIMIT_MS);
       watchdog.unref?.();
       const run: Promise<void> = this.tick(abort).catch(() => undefined).finally(() => {
         clearTimeout(watchdog);
@@ -170,48 +170,68 @@ export class IdleController {
     if (signal.aborted || !target || target.page.isClosed() || this.host.busy(target.id) || !/^(https?|file):/.test(target.page.url())) return;
     try { this.host.guard(target.id); } catch { return; }
     const { id, page } = target;
+    if (!await this.readyForTick(id, page, signal)) return;
     // One page operation: cut off after STEP_LIMIT_MS; a step that does not answer stops the tick (abort) and the undo runs.
-    const step = <T>(work: Promise<T>, ms = STEP_LIMIT_MS) => within(work, ms, abort);
+    let stepDeadline = 0;
+    const step = <T>(work: Promise<T>, ms = STEP_LIMIT_MS) => within(work, stepDeadline ? Math.max(0, stepDeadline - Date.now()) : ms, abort);
     const planner = this.host.planner();
     const actor = this.host.actor();
     const before = { url: page.url(), title: await within(page.title(), STEP_LIMIT_MS).catch(() => '') };
-    const done: string[] = [];
+    // Steps that began acting and steps that finished; preparation alone does not count.
+    const started: IdleStep['type'][] = [];
+    const done: IdleStep['type'][] = [];
+    let planned = 0;
+    let reachedIndex: number | null = null;
+    // The started step that has not finished yet; set while it runs, so a cut-off can name it.
+    let running: IdleStep['type'] | undefined;
+    // The step whose preparation was under way (not started) when the tick ended, for the debug line only.
+    let preparing: IdleStep['type'] | undefined;
+    let cut: IdleCutReason | undefined;
     let visit: Visit | undefined;
     let visited: string | undefined;
     let scrolled = 0;
     let status: 'info' | 'warning' = 'info';
-    let restored: string | undefined;
     let visibility = 'unknown';
-    let skipped: string | undefined;
-    let left: 'click' | 'visit' | undefined;
-    // The step running when the tick was cut off (a step timeout or an error): it already acted on the page.
-    let inFlight: IdleStep['type'] | undefined;
     let failure: string | undefined;
+    // Only clicks known to have landed: the pointer finished without being stopped, or the page navigated.
+    let clicked = false;
+    const begin = (type: IdleStep['type'], index: number) => { preparing = undefined; running = type; started.push(type); reachedIndex = index; };
+    const reason = (error?: unknown) => cutReason(signal, error);
+    // The page is no longer idle behaviour's: an agent call holds it, or the user paused automation.
+    const taken = () => { if (this.host.busy(id)) return true; try { this.host.guard(id); return false; } catch { return true; } };
     // Where idle behaviour itself left the page: any other address at undo time means someone else navigated.
-    const settle = async () => { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })).catch(() => undefined); visited = page.url(); };
+    const settle = async () => {
+      try { await step(page.waitForLoadState('domcontentloaded', { timeout: 3000 })); }
+      catch (error) { if (error instanceof IdleBudgetError) throw error; }
+      finally { visited = page.url(); }
+    };
     this.moving = true;
     try {
       const scene = await step(this.scene(id, page));
       if (!scene || signal.aborted) return;
       visibility = scene.visibility;
       const steps = validate(await step(Promise.resolve(planner.plan(scene.scene))), scene.scene);
-      for (const next of steps) {
-        if (signal.aborted || page.isClosed() || this.host.busy(id)) break;
-        inFlight = next.type;
-        if (next.type === 'move') await step(actor.move({ page, x: next.x, y: next.y, signal }, 'ambient'));
-        else if (next.type === 'pause') await sleep(next.ms, signal);
+      planned = steps.length;
+      for (const [index, next] of steps.entries()) {
+        if (signal.aborted || page.isClosed() || taken()) break;
+        preparing = next.type;
+        stepDeadline = Date.now() + IDLE_ACTION_BUDGET_MS[next.type];
+        if (next.type === 'move') { begin('move', index); await step(actor.move({ page, x: next.x, y: next.y, signal }, 'ambient')); }
+        else if (next.type === 'pause') { begin('pause', index); await sleep(next.ms, signal); }
         else if (next.type === 'scroll') {
           if (!scene.scene.allow.scroll) continue;
+          begin('scroll', index);
           await step(page.mouse.wheel(0, next.dy));
           scrolled += next.dy;
         } else if (next.type === 'click') {
           if (!scene.scene.allow.click || !await step(this.safeToClick(page, next.x, next.y))) continue;
           if (!scene.restore.token) await step(this.prepare(page, scene.restore));
           if (signal.aborted) break;
-          try { await step(actor.invoke({ page, x: next.x, y: next.y, signal })); }
+          begin('click', index);
+          try { await step(actor.invoke({ page, x: next.x, y: next.y, signal })); if (!signal.aborted) clicked = true; }
           finally {
             // A click on page background that navigates anyway (an SPA card handler) is undone like a visit.
-            if (page.url() !== before.url) { visit = { url: before.url, restore: scene.restore }; left = 'click'; await settle(); }
+            if (page.url() !== before.url) { clicked = true; visit = { url: before.url, restore: scene.restore }; await settle(); }
           }
         } else if (next.type === 'visit') {
           if (visit || !scene.scene.allow.visit || Date.now() - (this.lastVisit.get(id) ?? 0) < VISIT_EVERY_MS) continue;
@@ -222,55 +242,104 @@ export class IdleController {
           this.lastVisit.set(id, Date.now());
           if (!scene.restore.token) await step(this.prepare(page, scene.restore));
           if (signal.aborted) break;
+          begin('visit', index);
           try {
             await step(actor.invoke({ page, x: point.x, y: point.y, signal }));
-            await step(page.waitForURL(url => url.href !== before.url, { timeout: 3000, waitUntil: 'domcontentloaded' })).catch(() => undefined);
+            if (!signal.aborted) clicked = true;
+            await step(page.waitForURL(url => url.href !== before.url, { timeout: 3000, waitUntil: 'domcontentloaded' })).catch(error => { if (error instanceof IdleBudgetError) throw error; });
           } finally {
-            if (page.url() !== before.url) { visit = { url: before.url, restore: scene.restore }; left = 'visit'; await settle(); }
+            if (page.url() !== before.url) { clicked = true; visit = { url: before.url, restore: scene.restore }; await settle(); }
           }
-          if (!visit) continue;
+          if (!visit) {
+            // The link was clicked (or the click was stopped) but the page stayed: an attempt, not a finished visit.
+            if (signal.aborted) { cut = reason(); break; }
+            running = undefined;
+            continue;
+          }
           // Dwell like a person glancing at the page: the pointer drifts while it is open. If the page goes somewhere
           // else meanwhile, that was not idle behaviour: stop, and leave it there (see restore).
           const until = Date.now() + next.dwellMs;
-          while (!signal.aborted && Date.now() < until && page.url() === visited) {
+          while (!signal.aborted && !page.isClosed() && Date.now() < until && page.url() === visited) {
             const size = page.viewportSize() ?? scene.scene.viewport;
             await step(actor.move({ page, x: 40 + Math.random() * Math.max(1, size.width - 80), y: 40 + Math.random() * Math.max(1, size.height - 80), signal }, 'ambient'));
-            await sleep(integer(300, 900), signal);
+            await step(sleep(integer(300, 900), signal));
           }
+          if (!signal.aborted && (page.isClosed() || page.url() !== visited)) { cut = page.isClosed() ? 'closed' : 'navigated-away'; break; }
         }
+        // A pointer step or pause that returned because the tick was stopped did not finish; a wheel turn that returned did.
+        if (signal.aborted && next.type !== 'scroll') { cut = reason(); break; }
         done.push(next.type);
-        inFlight = undefined;
+        running = undefined;
       }
     } catch (error) {
       // A navigation, a closed tab or a step that did not answer ends the behaviour; the undo below still runs.
-      status = 'warning';
+      // Only a real error is a warning: a step's own budget, a yield, the watchdog or stop() are routine.
+      cut = reason(error);
+      if (cut === 'error') status = 'warning';
       failure = error instanceof Error ? error.message : String(error);
     }
     finally {
-      try {
-        // Returning restores the scroll position too; otherwise undo what an interrupted scroll left behind.
-        if (visit) ({ restored, skipped } = await this.restore(id, page, visit, visited ?? visit.url));
-        else if (scrolled && !page.isClosed()) await within(page.mouse.wheel(0, -scrolled), STEP_LIMIT_MS);
-      } catch (error) { restored = 'failed'; status = 'warning'; this.host.unrestorable(id, origin(before.url), String(error)); }
-      if (restored && restored !== 'intact') {
-        status = 'warning';
-        this.notices.set(id, { restored, url: page.isClosed() ? undefined : page.url(), agentUrl: before.url, ...(skipped ? { reason: skipped } : {}) });
-      }
-      this.moving = false;
-      // A step cut off part-way already acted on the page (pointer moved, wheel turned): the ledger records it as such.
-      const cutOff = failure && inFlight && inFlight !== 'pause' && inFlight !== left ? inFlight : undefined;
-      if ((done.length || visit || cutOff) && !page.isClosed()) {
-        // A step cut off after it left the page (timeout, abort) is still recorded as what it was.
-        if (left && !done.includes(left)) done.push(left);
-        const touched = cutOff ? [...done, cutOff] : done;
-        const changed = touched.some(type => type === 'click' || type === 'scroll' || type === 'visit');
-        this.audit.record({
-          pageId: id, action: changed ? `idle.${touched.includes('visit') ? 'visit' : touched.includes('click') ? 'click' : 'scroll'}` : 'mouse.ambient',
-          before, after: { url: page.url(), title: await within(page.title(), STEP_LIMIT_MS).catch(() => '') },
-          capabilities: [planner.manifest, actor.manifest], status,
-          detail: { autonomous: true, clicked: touched.includes('click') || touched.includes('visit'), steps: done, interrupted: signal.aborted, visited, restored, ...(skipped ? { restoreSkipped: skipped } : {}), ...(cutOff ? { cutOff, error: failure } : {}), visibility }
-        });
-      }
+      await this.recordTickOutcome(id, page, { before, visit, visited, scrolled, status, cut, running, preparing, failure,
+        started, stepsDone: done.length, planned, reachedIndex, clicked, signal, visibility, planner, actor });
+    }
+  }
+
+  private async readyForTick(id: number, page: Page, signal: AbortSignal) {
+    // The tick's first page query (issue #26): idle behaviour only runs on a fully loaded document. Still loading,
+    // interactive, or no answer in time: one debug line, and neither the planner nor any input runs.
+    let readyState = 'unknown';
+    let readyError: string | undefined;
+    try { readyState = String(await within(page.evaluate('document.readyState'), READY_LIMIT_MS)); }
+    catch (error) { readyError = error instanceof Error ? error.message : String(error); }
+    if (signal.aborted) return false;
+    if (readyState !== 'complete') {
+      this.audit.record({ pageId: id, action: 'idle.skip', status: 'debug', detail: { autonomous: true, reason: readyError ? 'ready state not read' : 'page still loading', pageReadyState: readyState, ...(readyError ? { error: readyError } : {}) } });
+      return false;
+    }
+    return true;
+  }
+
+  private async recordTickOutcome(id: number, page: Page, outcome: {
+    before: { url: string; title: string }; visit?: Visit; visited?: string; scrolled: number; status: 'info' | 'warning';
+    cut?: IdleCutReason; running?: IdleStep['type']; preparing?: IdleStep['type']; failure?: string; started: IdleStep['type'][];
+    stepsDone: number; planned: number; reachedIndex: number | null; clicked: boolean; signal: AbortSignal;
+    visibility: string; planner: IdlePlanner; actor: PointerActor;
+  }) {
+    let { status } = outcome;
+    const { before, visit, visited, scrolled, cut, running, preparing, failure, started, stepsDone, planned,
+      reachedIndex, clicked, signal, visibility, planner, actor } = outcome;
+    let restored: string | undefined;
+    let skipped: string | undefined;
+    try {
+      // Returning restores the scroll position too; otherwise undo what an interrupted scroll left behind.
+      if (visit) ({ restored, skipped } = await this.restore(id, page, visit, visited ?? visit.url));
+      else if (scrolled && !page.isClosed()) await within(page.mouse.wheel(0, -scrolled), STEP_LIMIT_MS);
+    } catch (error) { restored = 'failed'; status = 'warning'; this.host.unrestorable(id, origin(before.url), String(error)); }
+    if (restored && restored !== 'intact') {
+      status = 'warning';
+      this.notices.set(id, { restored, url: page.isClosed() ? undefined : page.url(), agentUrl: before.url, ...(skipped ? { reason: skipped } : {}) });
+    }
+    this.moving = false;
+    // The started step the tick ended in: it may already have acted on the page (pointer moved, page left), so the
+    // ledger names it, with why it stopped. It is never counted as done.
+    const cutOff = cut && running ? running : undefined;
+    const progress = { stepsDone, steps: started, planned, reachedIndex, pageReadyState: 'complete' };
+    if (cut === 'budget') this.audit.record({ pageId: id, action: 'idle.cut', status: 'debug', detail: { ...progress, clicked, navigated: !!visit, step: cutOff, ...(cutOff ? {} : preparing ? { preparing } : {}), error: failure } });
+    // Every tick that started a step gets its line, a tab closed meanwhile included (restored: 'closed').
+    if (started.length) {
+      const changed = started.some(type => type === 'click' || type === 'scroll' || type === 'visit');
+      // A started visit or click could leave the page: say whether it did, and what bringing it back took.
+      const mayLeave = started.includes('visit') || started.includes('click');
+      this.audit.record({
+        pageId: id, action: changed ? `idle.${started.includes('visit') ? 'visit' : started.includes('click') ? 'click' : 'scroll'}` : 'mouse.ambient',
+        before, after: { url: page.url(), title: page.isClosed() ? '' : await within(page.title(), STEP_LIMIT_MS).catch(() => '') },
+        capabilities: [planner.manifest, actor.manifest], status,
+        detail: {
+          autonomous: true, clicked, navigated: !!visit, leftPage: !!visit, ...progress, interrupted: signal.aborted, visited,
+          restored: visit ? restored : mayLeave ? 'not-needed' : undefined, ...(skipped ? { restoreSkipped: skipped } : {}),
+          ...(cutOff ? { cutOff, cutReason: cut } : {}), ...(failure ? { error: failure } : {}), visibility
+        }
+      });
     }
   }
 
@@ -441,9 +510,22 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * Wait for one page operation, at most `ms`: then reject (and abort the tick, so pointer work in flight stops before it
  * clicks). The operation itself is never left with an unhandled rejection.
  */
+class IdleBudgetError extends Error {}
+/** How long the readiness query at the start of a tick may take; no answer skips the tick (issue #26). */
+const READY_LIMIT_MS = 1500;
+/** Why the step running at the end of a tick did not finish: its own budget, who aborted the tick, or a real error. */
+type IdleCutReason = 'budget' | 'yield' | 'watchdog' | 'stop' | 'aborted' | 'navigated-away' | 'closed' | 'error';
+
+// A yield, the watchdog and stop() pass their name as the abort reason; a step's own time limit passes 'budget'.
+function cutReason(signal: AbortSignal, error?: unknown): IdleCutReason {
+  if (error instanceof IdleBudgetError) return 'budget';
+  if (signal.aborted) return ['budget', 'yield', 'watchdog', 'stop'].includes(signal.reason) ? signal.reason : 'aborted';
+  return 'error';
+}
+
 function within<T>(work: Promise<T>, ms: number, abort?: AbortController): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { abort?.abort(); reject(new Error(`idle step did not finish within ${ms} ms`)); }, ms);
+    const timer = setTimeout(() => { abort?.abort('budget'); reject(new IdleBudgetError(`idle step did not finish within ${ms} ms`)); }, ms);
     timer.unref?.();
     work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
   });

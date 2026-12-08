@@ -12,7 +12,7 @@ from datetime import datetime
 from itertools import zip_longest
 from typing import Any, Callable, Optional
 
-from . import __version__, app, bridge, identity
+from . import __version__, app, bridge, identity, neo_tools, trace_commands
 from .client import Client, WaymarkError, exit_code
 
 # --ascii (or WAYMARK_ASCII=1, or an output stream that cannot hold Unicode): JSON with \uXXXX escapes, text with
@@ -326,7 +326,8 @@ def show_read(page: dict, args: argparse.Namespace) -> str:
         return f"No lines match {args.grep!r}."
     if page.get("truncated"):
         hint = f"waymark read {str(args.page) + ' ' if args.page is not None else ''}--offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
-        text += f"\n[truncated: {page.get('nextOffset')} of {page.get('sourceLength') if not args.grep else 'the matching'} characters shown so far; continue with `{hint}`]"
+        total = page.get("totalLength", page.get("sourceLength") if not args.grep else "the matching")
+        text += f"\n[truncated: {page.get('nextOffset')} of {total} characters shown so far; continue with `{hint}`]"
     if page.get("idle"):
         text += f"\n[note: idle behaviour left this page at {page['idle'].get('url')} ({page['idle'].get('restored')})]"
     return text
@@ -348,7 +349,21 @@ def is_mine(tab: dict, who: Any) -> bool:
 def show_tabs(tabs: list, who: Any = None, mine_only: bool = False) -> str:
     if not tabs:
         return "No tabs you opened." if mine_only else "No tabs."
-    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{'  [profile ' + tab['profile'] + ']' if tab.get('profile') else ''}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+    return "\n".join(f"{'*' if tab.get('active') else ' '} {tab['id']:>3}  {tab.get('title') or '(untitled)'}{'  [profile ' + tab['profile'] + ']' if tab.get('profile') else ''}{tab_error(tab)}{opened_by(tab)}{' (yours)' if who is not None and is_mine(tab, who) else ''}\n       {tab.get('url')}" for tab in tabs)
+
+
+def tab_error(tab: dict) -> str:
+    """A tab kept after a failed open (keepOnError) is marked, so it is not taken for a working page."""
+    return f"  [error {tab['error']}]" if tab.get("error") else ""
+
+
+def show_task_tabs(tabs: dict) -> str:
+    """Task-sectioned tabs. A degraded browser is reported even when the last known tabs are still listed."""
+    sections = [("Mine", "mine"), ("Other agents", "otherAgents"), ("User", "user")]
+    lines = [f"{title}:\n{show_tabs(tabs[key])}" for title, key in sections if tabs.get(key)]
+    if tabs.get("degraded"):
+        lines.insert(0, "Browser degraded." + (" These are the last known tabs; Waymark is reconnecting and they may be out of date." if lines else ""))
+    return "\n".join(lines) or "No tabs."
 
 
 def show_profiles(profiles: list) -> str:
@@ -643,18 +658,20 @@ def build_parser() -> argparse.ArgumentParser:
     original_add_parser = sub.add_parser
     sub.add_parser = lambda *a, **k: original_add_parser(*a, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter, **k)  # type: ignore[method-assign]
 
-    p = sub.add_parser("setup", help="download and build the Waymark desktop app")
+    p = sub.add_parser("setup", help="install and build the Waymark desktop app")
     p.add_argument("--dir", help="install directory (default ~/.waymark/app)")
-    p.add_argument("--ref", help="git tag, branch or commit (default: the tag matching this CLI)")
-    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD) instead of downloading")
-    p.add_argument("--no-build", action="store_true", help="only download the source")
+    p.add_argument("--ref", help="download a git tag, branch or commit instead of using the bundled source")
+    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD)")
+    p.add_argument("--no-build", action="store_true", help="only install the app source")
 
     p = sub.add_parser("start", help="start the desktop app")
     p.add_argument("--app-dir")
     p.add_argument("--port", type=int)
     p.add_argument("--foreground", action="store_true", help="stay attached (Ctrl+C to quit)")
     p.add_argument("--timeout", type=float, default=120)
-    sub.add_parser("stop", help="stop the app started by `waymark start`")
+    p = sub.add_parser("stop", help="stop a task, or stop the app when no task ID is given")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--close-tabs", action=argparse.BooleanOptionalAction, default=None)
     p = sub.add_parser("doctor", help="check Node.js, the app install and the connection")
     p.add_argument("--app-dir")
 
@@ -670,6 +687,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="show automation state, tabs and pending challenges")
     sub.add_parser("pause", help="pause all agent automation (the user takes the browser)")
     sub.add_parser("resume", help="let agents drive the browser again")
+    p = sub.add_parser("tasks", help="list browser tasks")
+    p.add_argument("--status")
+    p.add_argument("--client")
+    p.add_argument("--q")
+    p.add_argument("--before")
+    p.add_argument("--limit", type=int)
+    p.add_argument("--needs-look", action="store_true")
+    p = sub.add_parser("task", help="show one task and its audit timeline")
+    p.add_argument("id")
+    p = sub.add_parser("help-request", help="ask for human help, or check a previous request with --id")
+    p.add_argument("reason", nargs="?")
+    p.add_argument("--kind", choices=["login", "captcha", "approval", "other"], default="other")
+    p.add_argument("--page", type=int)
+    p.add_argument("--id")
+    p.add_argument("--timeout", type=int)
     p = sub.add_parser("tabs", help="list tabs (also: tabs close PAGE, tabs activate PAGE)", epilog=examples(
         "waymark tabs                 # all tabs; [opened by ...] shows who opened each, (yours) marks your own",
         "waymark tabs --mine          # only tabs you (this agent and session) opened",
@@ -677,11 +709,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", nargs="?", default="list", choices=["list", "close", "activate"])
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("--mine", action="store_true", help="only the tabs this agent and session opened")
+    p.add_argument("--errors", action="store_true", help="close tabs that failed navigation")
+    p.add_argument("--task", choices=["mine"], help="restrict batch close to your task")
+    p.add_argument("--idle-minutes", type=float)
+    p.add_argument("--except-page", type=int)
     p.add_argument("--profile", metavar="NAME", help="only the tabs of this profile (see: waymark profiles)")
     p = sub.add_parser("open", help="open a URL in a new tab", epilog=examples(
         "waymark open https://www.xiaohongshu.com --profile xhs-a   # in profile xhs-a: its own cookies, storage and proxy"))
     p.add_argument("target", metavar="url")
     p.add_argument("--profile", metavar="NAME", help="open the tab in this profile (default when left out); see: waymark profiles")
+    p.add_argument("--group-id", help="rejoin an existing task group")
+    p.add_argument("--keep-on-error", action="store_true")
     p = sub.add_parser("goto", help="navigate a tab (PAGE left out: your current tab, or a new one)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("target", metavar="url")
@@ -811,36 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("expression", nargs="?")
     p.add_argument("--file", help="read the expression from this file (- for stdin)")
     p.add_argument("--timeout", type=int, default=10000, help="milliseconds (max 30000)")
-    sub.add_parser("whoami", help="show how Waymark identifies this CLI (agent, source, session)")
-    p = sub.add_parser("name", help="name your session in the trace (optionally declare the agent)")
-    p.add_argument("label")
-    p.add_argument("--summary")
-    p = sub.add_parser("agents", help="agents that used Waymark, with their sessions")
-    p.add_argument("--days", type=int, default=30)
-    p = sub.add_parser("sessions", help="agent sessions, newest first")
-    p.add_argument("--days", type=int, default=30)
-    p.add_argument("--of", dest="of_agent", metavar="AGENT", help="only this agent")
-    p.add_argument("-q", "--query", help="search URLs, titles, errors")
-    p = sub.add_parser("session", help="one session: its tabs and every step")
-    p.add_argument("key", help="session key from `waymark sessions`")
-    p.add_argument("--idle", action="store_true", help="include idle behaviour on its tabs")
-    p = sub.add_parser("stats", help="statistics: work per agent, automation counts, token estimates, suggestions")
-    p.add_argument("--days", type=int, default=7)
-    p.add_argument("--of", dest="of_agent", metavar="AGENT", help="only this agent")
-    p = sub.add_parser("insights", help="only the improvement suggestions")
-    p.add_argument("--days", type=int, default=30)
-    p = sub.add_parser("usage", help="report model tokens your session spent (shown next to the estimates)")
-    p.add_argument("--input", type=int, default=0, help="input tokens")
-    p.add_argument("--output", type=int, default=0, help="output tokens")
-    p.add_argument("--cost", type=float, help="cost in USD")
-    p.add_argument("--model")
-    p.add_argument("--task")
-    for name, kind in (("manager", "agents"), ("dashboard", "insights")):
-        p = sub.add_parser(name, help=f"open the {'agent manager' if kind == 'agents' else 'insights dashboard'} window")
-        p.set_defaults(window_kind=kind)
-    p = sub.add_parser("prune", help="delete trace entries older than N days (dry run unless --yes)")
-    p.add_argument("--days", type=int, required=True)
-    p.add_argument("--yes", action="store_true", help="really delete")
+    trace_commands.add_parsers(sub)
     p = sub.add_parser("cookies", help="export or import cookies (carry logins over from Chrome or another browser)")
     p.add_argument("action", choices=["export", "import"])
     p.add_argument("file", nargs="?", help="export: write JSON here (default stdout); import: read a JSON cookie array from here")
@@ -859,6 +868,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--refresh", action="store_true", help="ask the sites again instead of reusing answers from the last 60 s")
     p.add_argument("--account", action="store_true", help="also show the account name, where the site's recipe can read it")
     p.add_argument("--profile", metavar="NAME", help="check the sign-ins of this profile (default when left out)")
+    neo_tools.add_commands(sub, page_arg, check_ref)
     sub.add_parser("tools", help="list MCP tools exposed by the app")
     p = sub.add_parser("call", help="call any MCP tool: JSON, @FILE, - (stdin) or key=value arguments", epilog=examples(
         "waymark call wait page=2 ms=6000                  # key=value, typed by the tool's schema (page and ms are numbers)",
@@ -884,7 +894,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if command == "start":
         return app.start(args.app_dir, args.port, args.foreground, args.timeout, args.url)
-    if command == "stop":
+    if command == "stop" and not args.id:
         return app.stop()
     if command == "doctor":
         return app.doctor(args.app_dir, args.url)
@@ -903,8 +913,14 @@ def run(args: argparse.Namespace) -> int:
     if command in ("click", "hover", "select", "paste", "drag") or (command == "type" and args.ref):
         check_ref(args.ref)
     drag = drag_arguments(args) if command == "drag" else None
-    if command == "tabs" and args.action != "list" and args.page is None:
-        raise SystemExit(f"tabs {args.action} needs a PAGE, e.g. waymark tabs {args.action} 5")
+    if command == "tabs":
+        filter = {key: value for key, value in {"task": args.task, "error": args.errors or None, "idleMinutes": args.idle_minutes}.items() if value is not None}
+        if (filter or args.except_page is not None) and (args.action != "close" or args.page is not None or not filter):
+            raise SystemExit("A batch filter requires tabs close with no PAGE.")
+        if args.action != "list" and args.page is None and not filter:
+            raise SystemExit(f"tabs {args.action} needs a PAGE or a batch close filter")
+    if command == "help-request" and bool(args.reason) == bool(args.id):
+        raise SystemExit("help-request needs a reason or --id ID, not both")
     script = read_script(args) if command == "eval" else None
     if command == "download" and not REF.match(args.target) and not re.match(r"^(https?://|/)", args.target, re.I):
         raise SystemExit(f"download: {args.target!r} is neither an http(s) URL, a path on the tab's site (/...), nor a ref like e12")
@@ -932,24 +948,61 @@ def run(args: argparse.Namespace) -> int:
             return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode == 0
 
         return bridge.serve(client, on_down=autostart if args.autostart else None)
-    client = Client(args.url, headers=who.headers())
-    if command == "status":
+    headers = who.headers()
+    headers.setdefault("X-Waymark-Session", f"terminal-{os.getppid()}")
+    client = Client(args.url, headers=headers)
+    if command in neo_tools.TOOLS:
+        tool, arguments = neo_tools.request(command, args)
+        emit(client.call(tool, arguments), True)
+    elif command == "status":
         status = client.api("status")
         emit(status if as_json else show_status(status), as_json)
     elif command in ("pause", "resume"):
         result = client.api("control", {"paused": command == "pause"})
         emit(result if as_json else ("Automation paused; agents are refused until `waymark resume`." if result["paused"] else "Automation resumed."), as_json)
+    elif command == "tasks":
+        from urllib.parse import urlencode
+        query = {key: value for key, value in vars(args).items() if key in {"status", "client", "q", "before", "limit"} and value is not None}
+        if args.needs_look:
+            query["needsLook"] = "true"
+        result = client.api("tasks?" + urlencode(query))
+        emit(result if as_json else "\n".join(f"{t['id']}  {t['status']:14}  {t['name']}" for t in result["tasks"]) or "No tasks.", as_json)
+    elif command in ("task", "stop"):
+        from urllib.parse import quote
+        route = "tasks/" + quote(args.id, safe="")
+        result = client.api(route) if command == "task" else client.api(route + "/stop", {} if args.close_tabs is None else {"closeTabs": args.close_tabs})
+        emit(result, True)
+    elif command == "help-request":
+        if args.id:
+            result = client.call("await_human_help", {"id": args.id, **({"timeoutMs": args.timeout} if args.timeout is not None else {})})
+        else:
+            result = client.call("request_human_help", {"kind": args.kind, "reason": args.reason, **({"page": args.page} if args.page is not None else {})})
+        emit(result, True)
     elif command == "tabs":
         if args.action != "list":
-            emit(client.call("tabs", {"action": "close" if args.action == "close" else "active", "page": args.page}), True)
+            arguments = {"action": "close" if args.action == "close" else "active"}
+            if filter:
+                arguments["filter"] = filter
+                if args.except_page is not None:
+                    arguments["exceptPage"] = args.except_page
+            else:
+                arguments["page"] = args.page
+            emit(client.call("tabs", arguments), True)
             return 0
         arguments = {"action": "list", "mine": True} if args.mine else {"action": "list"}
         if args.profile:
             arguments["profile"] = args.profile
         tabs = client.call("tabs", arguments)
-        emit(tabs if as_json else show_tabs(tabs, who, mine_only=args.mine), as_json)
+        if isinstance(tabs, dict) and not as_json:
+            emit(show_task_tabs(tabs), False)
+        else:
+            emit(tabs if as_json else show_tabs(tabs, who, mine_only=args.mine), as_json)
     elif command == "open":
-        tab = client.call("tabs", {"action": "new", "url": args.target, **({"profile": args.profile} if args.profile else {})})
+        tab = client.call("tabs", {"action": "new", "url": args.target, **({"profile": args.profile} if args.profile else {}),
+                                  **({"groupId": args.group_id} if args.group_id else {}), **({"keepOnError": True} if args.keep_on_error else {})})
+        if isinstance(tab, dict) and tab.get("ok") is False:
+            emit(tab if as_json else tab["error"], as_json)
+            return exit_code(tab.get("code"))
         emit(tab if as_json else f"Opened tab {tab['id']}{' in profile ' + tab['profile'] if tab.get('profile') else ''}: {tab.get('title')}\n{tab.get('url')}", as_json)
     elif command == "goto":
         emit(client.call("navigate", with_page(args, {"action": "url", "url": args.target, **({"profile": args.profile} if args.profile else {})})), True)

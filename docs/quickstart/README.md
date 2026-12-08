@@ -4,6 +4,18 @@
 
 At the end you have Waymark Browser running on your machine, your coding agent connected to it over MCP, and you will have watched an agent fill a local mock QA ticket, paused it, changed a field yourself in the same tab, and found the agent's fill step and the page snapshot behind it in the Agent manager. The mock ticket needs no website sign-in. The scripted demo needs no model account; your own coding agent uses its usual authentication.
 
+## Desktop app and Chromium server
+
+The guides and demo below use the desktop app. From a source checkout, `npm run app` opens the Waymark window. `npm run server` launches Chromium with its own profile and the MCP server. `npm start` is a compatibility alias for the Chromium server and prints the desktop command at startup.
+
+| Capability | Desktop app (`waymark start` / `npm run app`) | Chromium server (`npm run server`) |
+|---|---|---|
+| MCP tools, pointer and keyboard providers, local OCR | Yes | Yes |
+| Waymark takeover cards and desktop human-help notifications | Yes | No |
+| Desktop Agent Manager | Yes | No; use the web console for history |
+| Pause AI in the desktop window | Yes | No; use `waymark pause` against the server endpoint |
+| Waymark restores session cookies after restart | Yes | No; persistent cookies still use the Chromium profile |
+
 ## Pick your path
 
 | System | Agent | Guide | How this path was checked |

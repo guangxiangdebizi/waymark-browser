@@ -3,11 +3,10 @@
 
 Command-line companion for **[Waymark](https://github.com/guangxiangdebizi/waymark-browser)**, an open-source desktop browser that AI agents and people use together. Waymark gives agents an MCP endpoint, keeps their clipboard and pointer isolated from your desktop, routes CAPTCHAs through local OCR → AI → human hand-off, and records every action with the page snapshot it was based on.
 
-This package installs and runs the desktop app, drives it from your terminal, and bridges it to MCP clients that only speak stdio. It has no Python dependencies.
+This package installs and runs the desktop app, drives it from your terminal, and bridges it to MCP clients that only speak stdio. It brings ddddocr, so local CAPTCHA solving works out of the box.
 
 ```bash
-pip install waymark-browser            # CLI only
-pip install "waymark-browser[ocr]"     # plus local ddddocr for text CAPTCHAs
+pip install waymark-browser            # or, without pip: npx waymark-browser
 ```
 
 Waymark itself is an Electron app, so you also need **Node.js 22+**.
@@ -17,10 +16,12 @@ The desktop interface supports English (default), Simplified Chinese, Japanese, 
 ## Quick start
 
 ```bash
-waymark setup        # download and build the app into ~/.waymark/app
+waymark setup        # build the app from bundled source into ~/.waymark/app
 waymark start        # open the browser window; MCP at http://127.0.0.1:9510/mcp
 waymark doctor       # check Node.js, the install and the connection
 ```
+
+In mainland China, install the CLI with `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser`. Setup uses the app source bundled in the wheel. The npm and Electron steps still require a network connection and retry on npmmirror after failure or 60 seconds without progress.
 
 On a Linux server without a display, use `xvfb-run -a waymark start --foreground`.
 
@@ -35,7 +36,7 @@ waymark demo --auto           # unattended: fill, pause, refused write, restore,
 
 The demo never starts Waymark and does not run while it is paused. Walkthroughs per system and agent: [docs/quickstart](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/quickstart/README.md). What Waymark stores locally: [docs/local-data.md](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/local-data.md).
 
-`waymark setup --archive FILE` installs the app from a local source `.tar.gz` (for example `git archive --format=tar.gz --prefix=waymark-browser/ HEAD`) instead of downloading a tag, and `waymark setup --ref COMMIT` downloads a given commit; either way `.waymark-source.json` in the app folder records the source and its SHA-256.
+`waymark setup --archive FILE` installs the app from a local source `.tar.gz` (for example `git archive --format=tar.gz --prefix=waymark-browser/ HEAD`). `waymark setup --ref COMMIT` downloads a specific commit from GitHub. `.waymark-source.json` in the app folder records the source and its SHA-256.
 
 **Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without disabling the policy. If the Electron download is blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
 
@@ -105,7 +106,7 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 
 | Command | What it does |
 |---|---|
-| `setup [--dir] [--ref]` | Download the app source for this CLI's version and build it |
+| `setup [--dir] [--ref \| --archive]` | Install and build the app, using bundled source by default |
 | `start [--port] [--foreground]` / `stop` | Run the desktop app in the background or attached |
 | `status`, `doctor` | Automation state, pending challenges; environment checks |
 | `tabs [--mine]`, `tabs close PAGE`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
@@ -128,6 +129,28 @@ All commands accept `--json` for machine-readable output and `--url` (or `WAYMAR
 
 ## 中文说明
 
-`waymark-browser` 是开源 AI 浏览器 Waymark 的命令行工具：一条命令安装并启动浏览器、在终端里打开网页/点击/填写/选择/截图/读取、查看每个 agent（Claude Code、Codex、WorkBuddy……）在哪些会话和标签页里做了什么（`waymark agents / sessions / session`）、查看统计与改进建议（`waymark stats`），并为只支持 stdio 的 MCP 客户端提供桥接。所有命令都支持 `--json`，方便 agent 调用。安装 `waymark-browser[ocr]` 可启用本地 ddddocr 识别文字验证码。需要 Node.js 22 及以上。
+`waymark-browser` 是开源 AI 浏览器 Waymark 的命令行工具：一条命令安装并启动浏览器、在终端里打开网页/点击/填写/选择/截图/读取、查看每个 agent（Claude Code、Codex、WorkBuddy……）在哪些会话和标签页里做了什么（`waymark agents / sessions / session`）、查看统计与改进建议（`waymark stats`），并为只支持 stdio 的 MCP 客户端提供桥接。所有命令都支持 `--json`，方便 agent 调用。自带本地 ddddocr 验证码识别，装好即可用。需要 Node.js 22 及以上。
 
 License: MIT
+## 0.9 browser tools
+
+```text
+waymark grep "Search" --over ax --context 1
+waymark grep "^chapter" --over content --regex --limit 20
+waymark upload --page 2 --ref e4 C:\fixtures\sample.txt
+waymark upload --page 2 --ref e4
+waymark diff --page 2
+waymark tab-groups update --name "Inventory" --color "#335588" --collapsed
+waymark tab-groups remove --page 2
+waymark tab-groups move --page 2
+waymark save-skill inventory "Check the inventory page" --step "Open the inventory view"
+waymark list-skills inventory
+waymark mark-skill-run inventory
+waymark read --page 2 --limit 1000 --offset 1000 --json
+waymark pdf --page 2 --page-size A4
+waymark windows create --site https://example.com
+waymark windows close --window-id 2
+waymark history example --since 2026-12-01T00:00:00Z
+```
+
+Upload paths must be under the Waymark server's allowed roots (`uploads.allowedRoots`). PDF output goes to the server's downloads directory. `history` defaults to the current task; use `--scope all` only when the owner allows cross-task access. For a long read, use the returned `nextOffset` rather than calculating it from display text.

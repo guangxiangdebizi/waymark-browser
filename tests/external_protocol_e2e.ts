@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 
 const dir = mkdtempSync(join(tmpdir(), 'waymark-protocol-'));
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 config.browser.userDataDir = join(dir, 'profile');
 config.settingsFile = join(dir, 'settings.json');
 writeFileSync(join(dir, 'config.json'), JSON.stringify(config));

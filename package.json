@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Waymark: an open-source desktop browser for AI agents and humans to share - MCP control, isolated input, local CAPTCHA triage and a traceable action ledger.",
   "license": "MIT",
@@ -28,15 +28,23 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json && node scripts/copy-app-assets.mjs",
-    "start": "node dist/index.js",
+    "start": "node -e \"console.warn('npm start is a compatibility alias; use npm run server for Chromium or npm run app for the desktop window.')\" && npm run server",
+    "server": "node dist/index.js",
+    "lint:arch": "depcruise --config .dependency-cruiser.cjs --ignore-known .dependency-cruiser-known-violations.json src",
+    "lint:size": "node scripts/check-size.mjs",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
+    "test:neo2": "tsx tests/neo2_e2e.ts",
+    "test:neo2:desktop": "tsx tests/neo2_e2e.ts --desktop",
+    "test:backend": "tsx tests/backend_e2e.ts",
     "test:challenge": "tsx tests/challenge_recheck_e2e.ts",
     "test:drag": "tsx tests/drag_e2e.ts",
     "test:idle": "tsx tests/idle_e2e.ts",
     "test:ocr": "node scripts/run-ocr-tests.mjs",
     "app": "npm run build && node dist/app/launcher.js",
     "test:electron": "tsx tests/electron_mcp_e2e.ts",
+    "test:electron:isolated": "node scripts/test-electron-isolated.mjs",
+    "test:task-memory": "node scripts/test-electron-isolated.mjs tests/task_memory_e2e.ts",
     "test:i18n": "tsx tests/localization_e2e.ts",
     "test:provenance": "tsx tests/provenance_e2e.ts",
     "test:inprocess": "tsx tests/inprocess_e2e.ts",
@@ -52,7 +60,8 @@
     "test:controls": "tsx tests/declared_controls_e2e.ts",
     "test:demo": "tsx tests/demo_e2e.ts",
     "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_chrome_e2e.ts",
-    "bench:memory": "node benchmarks/memory/bench.mjs"
+    "bench:memory": "tsx scripts/bench-memory.ts",
+    "bench:memory:browser": "node benchmarks/memory/bench.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -61,12 +70,17 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "clipboardy": "^5.3.2",
     "express": "^5.3.0",
+    "jsonc-parser": "3.3.1",
     "playwright-core": "^1.65.0",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^25.5.0",
+    "dependency-cruiser": "18.9.0",
     "electron": "^45.3.0",
     "electron-builder": "^26.18.0",
     "tsx": "^4.21.0",

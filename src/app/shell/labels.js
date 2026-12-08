@@ -169,5 +169,42 @@
     return result;
   }
 
-  root.AgentLabels = { esc, icon, host, place, describe, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
+  // Task steps (/api/tasks/:id steps[].text, src/tasks/api.ts) and a task's current step (src/mcp/server.ts) arrive as
+  // English: a fixed verb, then optionally ": " or " " and the page title. Shown in the UI language; unknown text as is.
+  const STEP_VERBS = {
+    'Connected the AI client': t("连接了 AI 客户端"), 'Named the task': t("给任务命名"), 'Opened a tab': t("新建标签页"),
+    'Closed a tab': t("关闭标签页"), 'Switched tabs': t("切换标签页"), 'Accessed a tab owned by another task': t("动了其他任务的标签"),
+    'Opened the page': t("打开页面"), 'Read the page': t("读取页面"), 'Inspected the page': t("查看页面"), 'Captured a screenshot': t("截图"),
+    Clicked: t("点击"), 'Filled a field': t("填写输入框"), 'Typed into a field': t("输入文字"), 'Selected an option': t("选择下拉选项"),
+    'Pressed a key': t("按键"), Scrolled: t("滚动"), Hovered: t("悬停"), Dragged: t("拖动"),
+    'Requested human help': t("请你帮忙"), 'Waited for human help': t("等你处理"),
+    // 0.9 tools (src/tasks/stepLabels.ts)
+    'Searched the page': t("搜索页面"), 'Selected files for upload': t("选择上传文件"), 'Compared page snapshots': t("比较页面快照"),
+    'Managed tab groups': t("管理标签组"), 'Saved a skill': t("保存技能"), 'Looked up skills': t("查阅技能"),
+    'Recorded a skill run': t("记录技能使用"), 'Saved the page as PDF': t("页面存为 PDF"), 'Managed browser windows': t("管理浏览器窗口"),
+    'Searched browsing history': t("搜索浏览记录"),
+    // MCP calls no browser event covers keep the tool's name
+    tabs: t("管理标签页"), act: t("操作页面")
+  };
+  const NOW_VERBS = {
+    'Opening a tab': t("新建标签页"), 'Managing tabs': t("管理标签页"), 'Operating on the page': t("操作页面"), 'Operating on': t("操作"),
+    Inspecting: t("查看页面"), Reading: t("读取页面"), Navigating: t("打开页面"), Opening: t("打开")
+  };
+  const NOW_PREFIXES = Object.keys(NOW_VERBS).sort((a, b) => b.length - a.length);
+  function stepText(text) {
+    const value = String(text ?? '');
+    if (!value || I.locale === 'en') return value;
+    const colon = value.indexOf(': ');
+    const head = colon > 0 ? value.slice(0, colon) : value;
+    if (STEP_VERBS[head]) return colon > 0 ? STEP_VERBS[head] + ' · ' + value.slice(colon + 2) : STEP_VERBS[head];
+    const failed = /^([\w.]+) failed$/.exec(value);
+    if (failed) return t("{0} 失败", [failed[1]]);
+    for (const prefix of NOW_PREFIXES) {
+      if (value === prefix) return NOW_VERBS[prefix];
+      if (value.startsWith(prefix + ' ')) return NOW_VERBS[prefix] + ' · ' + value.slice(prefix.length + 1);
+    }
+    return value;
+  }
+
+  root.AgentLabels = { esc, icon, host, place, describe, stepText, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
 })(typeof window !== 'undefined' ? window : globalThis);

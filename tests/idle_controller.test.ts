@@ -29,10 +29,14 @@ class FakePage {
   /** Replace to control how long history navigation takes. */
   goBackImpl: () => Promise<void> = async () => { this.back(); };
   closed = false;
+  /** What the tick's first query (document.readyState) answers; a function models a query that fails or never answers. */
+  readyState: string | (() => Promise<string>) = 'complete';
+  /** Whether the link under the pointer is still there when idle behaviour checks it again. */
+  linkThere = true;
   constructor(private log: (op: string, url?: string) => void) {}
   url() { return this.current; }
   isClosed() { return this.closed; }
-  async title() { return `title ${this.current}`; }
+  async title() { if (this.closed) this.log('title.closed'); return `title ${this.current}`; }
   viewportSize() { return { width: 1000, height: 800 }; }
   mouse = { move: async () => undefined, click: async () => undefined, wheel: async (_x: number, dy: number) => { this.log('wheel', String(dy)); } };
   navigate(url: string, by: string) { this.history.push(this.current); this.current = url; this.log(`navigate:${by}`, url); }
@@ -42,6 +46,7 @@ class FakePage {
   async waitForURL(predicate: (url: URL) => boolean) { if (!predicate(new URL(this.current))) throw new Error('timeout'); }
   async waitForLoadState() { return undefined; }
   async evaluate(script: string) {
+    if (script === 'document.readyState') return typeof this.readyState === 'function' ? this.readyState() : this.readyState;
     if (script.includes('const margin')) return {
       width: 1000, height: 800, spots: [{ x: 500, y: 400 }], text: [], fresh: [],
       links: [{ x: 10, y: 10, width: 120, height: 20, href: VISITED }],
@@ -49,7 +54,7 @@ class FakePage {
     };
     if (script.includes('window.__waymarkIdle = token')) return [];
     if (script.includes('window.__waymarkIdle === token')) return { same: true, restamped: 0, missing: 0 };
-    if (script.includes("closest('a[href]')")) return true;
+    if (script.includes("closest('a[href]')")) return this.linkThere;
     return true; // safe-to-click checks
   }
 }
@@ -58,6 +63,8 @@ class FakeActor implements PointerActor {
   readonly manifest = { id: 'test.pointer', version: '0', kind: 'action' as const, runtime: 'node' as const, dataEgress: 'local-only' as const, description: 'test' };
   /** Milliseconds one move takes; Infinity models a renderer that never answers. */
   moveMs = 200;
+  /** Whether clicking the link navigates; false models a link whose click the page ignores. */
+  follows = true;
   constructor(private page: FakePage, private log: (op: string, url?: string) => void) {}
   async move({ signal }: PointerInput): Promise<void> {
     if (signal?.aborted) return;
@@ -70,7 +77,7 @@ class FakeActor implements PointerActor {
     if (input.signal?.aborted) return;
     this.log('idle.click');
     // The only link in the scene is the one to VISITED.
-    if (input.y < 40) this.page.navigate(VISITED, 'idle');
+    if (input.y < 40 && this.follows) this.page.navigate(VISITED, 'idle');
   }
 }
 
@@ -191,6 +198,11 @@ test('the watchdog only aborts: the next tick waits until the timed-out tick has
   const record = t.events.find(event => event.action === 'idle.visit');
   assert.equal(record?.detail.restored, 'intact');
   assert.equal(record?.detail.interrupted, true);
+  // Cut off by a routine limit, not an error: no warning, and the step it ended in started but is not counted as done.
+  assert.equal(record?.status, 'info');
+  assert.ok(record?.detail.cutOff && ['watchdog', 'budget'].includes(record.detail.cutReason), JSON.stringify(record?.detail));
+  assert.equal(record?.detail.stepsDone, record?.detail.steps.length - 1);
+  assert.equal(record?.detail.reachedIndex, record?.detail.steps.length - 1);
   await advance(3000);
   assert.ok(t.plans() >= 2, 'idle behaviour went on after the timed-out tick');
   t.idle.stop();
@@ -215,10 +227,23 @@ test('a pointer move cut off by its step limit is still in the ledger', async ()
   await advance(1000 + 9000);
   const record = t.events.find(event => event.action === 'mouse.ambient');
   assert.ok(record, `no ledger entry for an idle tick that moved the pointer: ${JSON.stringify(t.events)}`);
-  assert.equal(record.status, 'warning');
+  assert.equal(record.status, 'info');
   assert.equal(record.detail.cutOff, 'move');
-  assert.match(record.detail.error, /did not finish within 8000 ms/);
+  assert.match(record.detail.error, /did not finish within 2000 ms/);
+  const cut = t.events.find(event => event.action === 'idle.cut');
+  assert.equal(cut?.status, 'debug');
+  assert.equal(cut?.detail.stepsDone, 0);
+  assert.equal(cut?.detail.navigated, false);
+  assert.equal(cut?.detail.step, 'move');
   assert.equal(record.detail.clicked, false);
+  // Started, not finished: in steps, not in stepsDone; the reason tells a budget from a real error.
+  assert.deepEqual(record.detail.steps, ['move']);
+  assert.equal(record.detail.stepsDone, 0);
+  assert.equal(record.detail.reachedIndex, 0);
+  assert.equal(record.detail.cutReason, 'budget');
+  assert.equal(record.detail.restored, undefined);
+  assert.equal(record.detail.pageReadyState, 'complete');
+  assert.equal(cut?.detail.pageReadyState, 'complete');
   t.idle.stop();
 });
 
@@ -230,7 +255,16 @@ test('an ordinary visit is undone when it ends', async () => {
   await advance(4000);
   assert.equal(t.page.url(), START);
   assert.deepEqual(t.ops.filter(op => op.op === 'idle.goto'), []);
-  assert.equal(t.events.find(event => event.action === 'idle.visit')?.detail.restored, 'intact');
+  const record = t.events.find(event => event.action === 'idle.visit');
+  assert.equal(record?.detail.restored, 'intact');
+  assert.equal(record?.status, 'info');
+  assert.deepEqual(record?.detail.steps, ['visit']);
+  assert.equal(record?.detail.stepsDone, 1);
+  assert.equal(record?.detail.reachedIndex, 0);
+  assert.equal(record?.detail.leftPage, true);
+  assert.equal(record?.detail.clicked, true);
+  assert.equal(record?.detail.cutOff, undefined);
+  assert.equal(record?.detail.pageReadyState, 'complete');
   t.idle.stop();
 });
 
@@ -284,5 +318,168 @@ test('yield aborts a tick that is still planning, before it has done anything', 
   assert.equal(slow.page.url(), START);
   assert.deepEqual(slow.ops.filter(op => op.op.startsWith('idle.')), []);
   slow.idle.stop();
+  t.idle.stop();
+});
+
+// Issue #26: idle behaviour waits for a loaded page, and the ledger tells started steps from finished ones.
+
+test('a page that is not fully loaded gets no idle behaviour: one debug line, no planner, no input', async () => {
+  const never = () => new Promise<string>(() => undefined);
+  const fails = async () => { throw new Error('Execution context was destroyed'); };
+  for (const [name, state, wait] of [['loading', 'loading', 1500], ['interactive', 'interactive', 1500], ['query fails', fails, 1500], ['no answer', never, 1000 + 1500 + 200]] as const) {
+    const t = setup([{ type: 'move', x: 500, y: 400 }, { type: 'scroll', dy: 300 }]);
+    t.page.readyState = state;
+    t.idle.start();
+    await advance(wait);
+    assert.equal(t.plans(), 0, `${name}: the planner ran`);
+    assert.deepEqual(t.ops.filter(op => op.op.startsWith('idle.') || op.op === 'wheel'), [], name);
+    assert.equal(t.events.length, 1, `${name}: ${JSON.stringify(t.events)}`);
+    const [skip] = t.events;
+    assert.equal(skip.action, 'idle.skip', name);
+    assert.equal(skip.status, 'debug', name);
+    if (typeof state === 'string') assert.equal(skip.detail.pageReadyState, state, name);
+    else assert.ok(skip.detail.error, name);
+    // Once the document is complete, the next tick runs as usual.
+    t.page.readyState = 'complete';
+    await advance(1000 + 1500 + 500);
+    assert.ok(t.plans() >= 1, name);
+    assert.ok(t.events.some(event => event.action === 'idle.scroll'), name);
+    t.idle.stop();
+    mock.timers.reset(); mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 });
+  }
+});
+
+test('a visit whose click does not leave the page is recorded as an attempt: not done, nothing to restore', async () => {
+  const t = setup([{ type: 'visit', link: 0, dwellMs: 2000 }]);
+  t.actor.follows = false;
+  t.idle.start();
+  await advance(1000 + 4000);
+  assert.equal(t.page.url(), START);
+  assert.deepEqual(t.ops.filter(op => op.op === 'idle.goBack' || op.op === 'idle.goto'), []);
+  const record = t.events.find(event => event.action === 'idle.visit');
+  assert.ok(record, JSON.stringify(t.events));
+  assert.equal(record.status, 'info');
+  assert.equal(record.detail.leftPage, false);
+  assert.equal(record.detail.navigated, false);
+  assert.equal(record.detail.restored, 'not-needed');
+  assert.equal(record.detail.clicked, true);
+  assert.deepEqual(record.detail.steps, ['visit']);
+  assert.equal(record.detail.stepsDone, 0);
+  assert.equal(record.detail.reachedIndex, 0);
+  assert.equal(record.detail.cutOff, undefined);
+  assert.equal(t.idle.takeNotice(1), undefined);
+  t.idle.stop();
+});
+
+test('a visit that left the page but was cut off while dwelling is not counted as done', async () => {
+  const t = setup([{ type: 'visit', link: 0, dwellMs: 6000 }]);
+  t.idle.start();
+  await advance(1500);
+  assert.equal(t.page.url(), VISITED);
+  t.actor.moveMs = Infinity;                   // a dwell move hangs until the visit's budget cuts it off
+  await advance(30000);
+  assert.equal(t.page.url(), START);
+  const record = t.events.find(event => event.action === 'idle.visit');
+  assert.ok(record, JSON.stringify(t.events));
+  assert.equal(record.status, 'info');
+  assert.equal(record.detail.leftPage, true);
+  assert.equal(record.detail.restored, 'intact');
+  assert.equal(record.detail.clicked, true);
+  assert.deepEqual(record.detail.steps, ['visit']);
+  assert.equal(record.detail.stepsDone, 0);
+  assert.equal(record.detail.cutOff, 'visit');
+  assert.equal(record.detail.cutReason, 'budget');
+  assert.match(record.detail.error, /did not finish within/);
+  const cut = t.events.find(event => event.action === 'idle.cut');
+  assert.equal(cut?.status, 'debug');
+  assert.equal(cut?.detail.step, 'visit');
+  assert.equal(cut?.detail.stepsDone, 0);
+  assert.equal(cut?.detail.pageReadyState, 'complete');
+  assert.equal(record.detail.pageReadyState, 'complete');
+  assert.equal(t.idle.takeNotice(1), undefined);
+  t.idle.stop();
+});
+
+test('a visit the agent interrupts while dwelling is cut off by the yield, without a warning', async () => {
+  const t = setup([{ type: 'visit', link: 0, dwellMs: 6000 }]);
+  t.idle.start();
+  await advance(1500);
+  assert.equal(t.page.url(), VISITED);
+  await Promise.all([t.claim(), advance(5000)]);
+  assert.equal(t.page.url(), START);
+  const record = t.events.find(event => event.action === 'idle.visit');
+  assert.equal(record?.status, 'info');
+  assert.equal(record?.detail.interrupted, true);
+  assert.equal(record?.detail.cutOff, 'visit');
+  assert.equal(record?.detail.cutReason, 'yield');
+  assert.equal(record?.detail.stepsDone, 0);
+  assert.equal(record?.detail.restored, 'intact');
+  assert.equal(t.events.some(event => event.action === 'idle.cut'), false);
+  t.release();
+  t.idle.stop();
+});
+
+test('a step turned down while preparing never starts; reachedIndex points into the validated plan', async () => {
+  const t = setup([{ type: 'visit', link: 0, dwellMs: 2000 }, { type: 'move', x: 500, y: 400 }]);
+  t.page.linkThere = false;                    // the link moved away before the click
+  t.idle.start();
+  await advance(1000 + 1000);
+  assert.equal(t.events.some(event => event.action === 'idle.visit'), false, JSON.stringify(t.events));
+  const record = t.events.find(event => event.action === 'mouse.ambient');
+  assert.deepEqual(record?.detail.steps, ['move']);
+  assert.equal(record?.detail.stepsDone, 1);
+  assert.equal(record?.detail.reachedIndex, 1);
+  assert.equal(record?.detail.clicked, false);
+  assert.equal(record?.detail.restored, undefined);
+  assert.equal(t.ops.some(op => op.op === 'idle.click'), false);
+  t.idle.stop();
+});
+
+test('a real step error is a warning; the user pausing automation mid-tick is not', async () => {
+  const broken = setup([{ type: 'move', x: 500, y: 400 }]);
+  broken.actor.move = async () => { throw new Error('renderer crashed'); };
+  broken.idle.start();
+  await advance(1500);
+  const failed = broken.events.find(event => event.action === 'mouse.ambient');
+  assert.equal(failed?.status, 'warning');
+  assert.equal(failed?.detail.cutOff, 'move');
+  assert.equal(failed?.detail.cutReason, 'error');
+  assert.equal(broken.events.some(event => event.action === 'idle.cut'), false);
+  broken.idle.stop();
+  mock.timers.reset(); mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 });
+
+  const paused = setup([{ type: 'move', x: 500, y: 400 }, { type: 'move', x: 400, y: 300 }, { type: 'move', x: 300, y: 200 }]);
+  paused.idle.start();
+  await advance(1100);                         // the first move is under way
+  paused.setGuard('The user has paused automation');
+  await advance(2000);
+  const record = paused.events.find(event => event.action === 'mouse.ambient');
+  assert.equal(record?.status, 'info');
+  assert.deepEqual(record?.detail.steps, ['move']);
+  assert.equal(record?.detail.stepsDone, 1);
+  assert.equal(record?.detail.cutOff, undefined);
+  assert.equal(paused.ops.filter(op => op.op === 'idle.move').length, 1);
+  paused.idle.stop();
+});
+
+test('a tab closed after an observed visit keeps its ledger line: restored closed, visit not done, no title query', async () => {
+  const t = setup([{ type: 'visit', link: 0, dwellMs: 6000 }]);
+  t.idle.start();
+  await advance(1500);
+  assert.equal(t.page.url(), VISITED);
+  t.page.closed = true;                        // the user closes the tab while idle behaviour dwells on it
+  await advance(8000);
+  const record = t.events.find(event => event.action === 'idle.visit');
+  assert.ok(record, JSON.stringify(t.events));
+  assert.equal(record.status, 'warning');
+  assert.equal(record.detail.restored, 'closed');
+  assert.equal(record.detail.leftPage, true);
+  assert.deepEqual(record.detail.steps, ['visit']);
+  assert.equal(record.detail.stepsDone, 0);
+  assert.equal(record.detail.cutOff, 'visit');
+  assert.equal(record.detail.cutReason, 'closed');
+  assert.equal(record.detail.pageReadyState, 'complete');
+  assert.equal(record.after.title, '');
+  assert.deepEqual(t.ops.filter(op => op.op === 'title.closed' || op.op === 'idle.goBack' || op.op === 'idle.goto'), []);
   t.idle.stop();
 });

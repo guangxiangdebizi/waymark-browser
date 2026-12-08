@@ -10,6 +10,7 @@ import sys
 from dataclasses import dataclass
 from typing import Mapping, Optional
 from urllib.parse import quote
+from . import __version__
 
 # (agent id, exact variable names, variable-name prefixes). The first match wins; extend to recognise more agents.
 ENV_MARKERS = [
@@ -41,7 +42,7 @@ class Identity:
     window: Optional[str] = None
 
     def headers(self) -> dict:
-        headers = {"X-Waymark-Client": "cli"}
+        headers = {"X-Waymark-Client": f"cli/{__version__}"}
         if self.agent:
             headers["X-Waymark-Agent"] = self.agent
             headers["X-Waymark-Agent-Source"] = self.source

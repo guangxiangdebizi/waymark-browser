@@ -1,4 +1,5 @@
 // Production layout: Electron started directly (as `waymark start` does), runtime inside its main process.
+import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -6,6 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
+import { chromium } from 'playwright-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'waymark-inprocess-'));
 const fixture = createServer((req, res) => {
@@ -18,7 +20,7 @@ const probe = createServer();
 await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
 const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
-const config = JSON.parse(readFileSync('config/electron.json', 'utf8'));
+const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
@@ -31,8 +33,9 @@ let log = '';
 child.stdout.on('data', chunk => { log += chunk; });
 child.stderr.on('data', chunk => { log += chunk; });
 let id = 0;
+let cdp: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
 async function call(name: string, args: unknown = {}) {
-  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-agent': 'codex', 'x-waymark-session': 'inproc' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
+  const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/0.9-test', 'x-waymark-session': 'inproc' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) });
   const text = await response.text();
   const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
   const body: string = reply.result.content[0].text;
@@ -47,27 +50,66 @@ try {
     if (Date.now() - started > 60000) throw new Error('in-process Waymark did not start:\n' + log);
     await new Promise(r => setTimeout(r, 200));
   }
+  const [cdpPort] = readFileSync(join(config.browser.userDataDir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/);
+  cdp = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+  const shell = cdp.contexts()[0].pages().find(page => page.url().includes('agent-shell=1'));
+  assert.ok(shell);
+  await shell.evaluate(() => {
+    const ui = window as any;
+    ui.testWork = [];
+    ui.testHelp = [];
+    ui.agentShell.onWork((event: unknown) => ui.testWork.push(event));
+    ui.agentShell.onHumanHelp((event: unknown) => ui.testHelp.push(event));
+  });
   const tab = await call('tabs', { action: 'new', url: site });
   const snapshot = await call('snapshot', { page: tab.id });
   const refs = Object.values(snapshot.refs) as Array<{ ref: string; name: string }>;
   await call('act', { page: tab.id, kind: 'fill', fields: [{ ref: refs.find(r => r.name === 'Search value')!.ref, value: 'in process' }] });
   await call('act', { page: tab.id, kind: 'click', ref: refs.find(r => r.name === 'Run search')!.ref });
   assert.match((await call('read', { page: tab.id })).text, /hello in process/);
+  const work = await shell.evaluate(() => (window as any).testWork);
+  assert.ok(work.some((list: any[]) => list.some(event => event.acting && event.taskId === tab.taskId)));
+  assert.deepEqual(work.at(-1), [], 'the end of the last operation clears the full list');
+  const help = await call('request_human_help', { page: tab.id, kind: 'approval', reason: 'Review the local Electron fixture' });
+  await shell.waitForFunction(() => (window as any).testHelp.some((list: any[]) => list.some(event => event.status === 'pending' && Number.isInteger(event.tabId))));
+  const pending = call('await_human_help', { id: help.id, timeoutMs: 5000 });
+  await shell.evaluate((id: string) => (window as any).agentShell.apiPost(`/api/human-help/${id}/resolve`, { note: 'Checked' }), help.id);
+  assert.equal((await pending).note, 'Checked');
+  await shell.waitForFunction(() => (window as any).testHelp.at(-1)?.length === 0);
   const shot = await call('screenshot', { page: tab.id });
   assert.ok(shot.bytes > 1000);
   const tabs = await call('tabs', { action: 'list' });
-  assert.ok(tabs.find((t: any) => t.id === tab.id).openedBy.agent === 'codex');
+  assert.equal(tabs.mine.find((t: any) => t.id === tab.id).openedBy.agent, 'waymark-cli');
   await call('navigate', { page: tab.id, action: 'url', url: site + 'webdriver' });
   assert.match((await call('read', { page: tab.id })).text, /webdriver=false/, 'pages driven over DevTools must not report navigator.webdriver');
   const tree = await (await fetch(base + '/api/agents?days=1')).json();
-  assert.deepEqual(tree.agents.map((a: any) => a.agent), ['codex']);
+  assert.deepEqual(tree.agents.map((a: any) => a.agent).sort(), ['human', 'waymark-cli']);
   const external = await call('tabs', { action: 'new', url: 'waymark-no-handler://cli-open' });
   assert.ok(external.id, 'an unregistered external target does not fail the CLI open operation');
   await call('navigate', { page: external.id, action: 'url', url: 'waymark-no-handler://cli-navigate' });
   const memory = await (await fetch(base + '/api/memory')).json();
   assert.equal(memory.pid, child.pid, 'the runtime runs inside the Electron main process');
+  await shell.evaluate(async (pageId: number) => {
+    const ui = (window as any).agentShell;
+    const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
+    await ui.activate(tab.id);
+  }, tab.id);
+  const detached = await call('tabs', { action: 'new', url: site });
+  await shell.evaluate(async (pageId: number) => {
+    const ui = (window as any).agentShell;
+    const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
+    await ui.detachTabGroup(tab.id);
+  }, detached.id);
+  const cleaned = await shell.evaluate(async (taskId: string) => await (window as any).agentShell.apiPost(`/api/tasks/${taskId}/stop`, { closeTabs: true }), tab.taskId);
+  assert.ok(cleaned.closed.includes(external.id));
+  assert.ok(!cleaned.closed.includes(tab.id) && !cleaned.closed.includes(detached.id));
+  const retained = (await call('tabs')).mine;
+  assert.ok(retained.some((item: any) => item.id === tab.id) && retained.some((item: any) => item.id === detached.id && item.groupId === null));
+  const taskDetail = await fetch(`${base}/api/tasks/${tab.taskId}`).then(r => r.json());
+  assert.ok(taskDetail.tabs.some((item: any) => item.id === external.id && item.closed === true));
   console.log(`IN-PROCESS E2E PASS: runtime in Electron main (pid ${memory.pid}, heap ${memory.heapUsedMB} MB), whole flow ${Date.now() - started} ms`);
 } finally {
+  await cdp?.close().catch(() => undefined);
   child.kill();
   await new Promise(r => setTimeout(r, 1500));
   fixture.close();

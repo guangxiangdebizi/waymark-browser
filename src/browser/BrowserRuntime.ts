@@ -17,11 +17,25 @@ import { HumanPacing, clampDelay, looksLikeCommit, type PacingContext, type Paci
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../capabilities/slots.js';
 import { FastKeyboard, HumanKeyboard, type KeyboardActor } from './HumanKeyboard.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { currentActor, LOCAL_UI_ACTOR, openedByCaller, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
-import { WaymarkError, usage } from '../errors.js';
+import { currentActor, LOCAL_UI_ACTOR, openedByCaller, runAs, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
+import { errorPayload, WaymarkError, usage } from '../errors.js';
+import { activeTask, taskColor, type TaskStore } from '../tasks/TaskStore.js';
+import { describeTab, matchesCloseFilter, partitionTabs, type CloseFilter, type TabOwnership } from '../tasks/tabs.js';
+import type { HumanHelp } from '../tasks/HumanHelp.js';
+import { taskDefaults } from '../tasks/settings.js';
+import { recover, RECOVERY_BUDGET_MS, SELF_HEAL_MS } from './Recovery.js';
 import { closedMessage, parsePageRef, publicReason, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
 import { hasShellTargets, onShellTabEnd, shellIdForTarget, type ShellTabEvent } from './TabEvents.js';
 import type { WaitSpec } from '../mcp/normalize.js';
+import { Uploads, validateFiles } from './media/Uploads.js';
+import { prepareUploadDirectory } from './media/uploadPaths.js';
+import { compareSnapshotLines, type SnapshotLines } from './perception/snapshotDiff.js';
+import { savePagePdf, type PdfOptions } from './media/Pdf.js';
+import { recordVisit } from './history.js';
+import { captureScript, type Captured } from './perception/captureScript.js';
+import { assertPageScriptsAllowed } from './pageScripts.js';
+import { imageSize } from './media/imageSize.js';
+export { imageSize };
 
 /** What the local automation layer did for one agent step, so the dashboard can count it. */
 export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: number; pastes: number; pacedMs: number }
@@ -67,6 +81,7 @@ export interface RuntimeDriver {
   windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
   /** Page.captureScreenshot through the tab's own DevTools client (base64), for tabs captured while the window is out of sight. */
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
+  printPdf?(targetId: string, options: PdfOptions): Promise<Buffer>;
   /**
    * Named profiles in the desktop app (docs/profiles.md): the profile of a tab, a profile's cookies, and fetch() over
    * its session. Pages of every profile reach the runtime through the one DevTools context; storage does not, so
@@ -80,6 +95,7 @@ type ActOn = ActInput & { page: number };
 
 /** The tab a call resolved to, and how (results echo both as page and pageFrom). */
 export interface ResolvedPage { id: number; from: PageFrom; note?: string }
+export interface WorkEvent { type: 'work:start' | 'work:end'; workId: string; tabId: number; taskId: string; client: string; color: string }
 
 /** Kept for this long, at most this many: enough to explain a closed tab to the agents that used it. */
 const TOMBSTONE_MS = 24 * 3600 * 1000;
@@ -90,6 +106,176 @@ const NOTICE_LIMIT = 10;
 export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
 
 export class BrowserRuntime {
+  private readonly uploads = new Uploads();
+  private readonly lastCapture = new Map<number, SnapshotLines>();
+  tasks?: TaskStore;
+  humanHelp?: HumanHelp;
+  readonly tabOwnership = new Map<number, TabOwnership>();
+  private readonly takeover = new Set<string>();
+  private readonly tabTakeovers = new Set<number>();
+  onTaskTabChange?: (pageId: number, action: 'updated' | 'closed', targetId?: string) => void;
+  onWork?: (event: WorkEvent, page: Page) => void;
+  onStatus?: () => void;
+  onTakeover?: () => void;
+  private readonly work = new Map<string, { page: Page; tabId: number; taskId: string; client: string; color: string }>();
+
+  get taskSettings() { return this.config.taskSettings ?? taskDefaults; }
+  isDegraded(): boolean { return Boolean(this.connectionFailed); }
+  shellTabOf(pageId: number): number | undefined { return this.shellIds.get(pageId); }
+  pageLocation(pageId: number): { origin?: string; title?: string } {
+    let origin: string | undefined;
+    try {
+      const url = new URL(this.pages.get(pageId)?.url() ?? '');
+      if (url.protocol === 'http:' || url.protocol === 'https:') origin = url.origin;
+    } catch { /* no committed URL */ }
+    return { origin, title: this.titles.get(pageId) };
+  }
+
+  markUserTab(shellId: number, detach = false): void {
+    for (const [id, native] of this.shellIds) {
+      if (shellId !== native) continue;
+      const entry = this.tabOwnership.get(id);
+      if (entry) {
+        entry.touched = true;
+        if (detach) delete entry.groupId;
+        this.onTaskTabChange?.(id, 'updated');
+      }
+      break;
+    }
+  }
+
+  setTaskTakeover(taskId: string, held: boolean): boolean {
+    if (!this.tasks?.get(taskId)) return false;
+    if (held) {
+      this.takeover.add(taskId);
+      for (const [key, event] of this.work) if (event.taskId === taskId) this.endWork(key);
+    } else this.takeover.delete(taskId);
+    this.onTakeover?.();
+    return true;
+  }
+
+  isTaskTakenOver(taskId: string): boolean { return this.takeover.has(taskId); }
+  setTabTakeover(pageId: number, held: boolean): boolean {
+    const taskId = this.tabOwnership.get(pageId)?.taskId;
+    const task = taskId ? this.tasks?.get(taskId) : undefined;
+    if (!this.alive(pageId) || !task || !activeTask(task)) return false;
+    if (held) {
+      this.tabTakeovers.add(pageId);
+      for (const [key, event] of this.work) if (event.tabId === pageId) this.endWork(key);
+    } else this.tabTakeovers.delete(pageId);
+    this.onTakeover?.();
+    return true;
+  }
+
+  isTabTakenOver(pageId: number): boolean { return this.tabTakeovers.has(pageId); }
+
+  clearTaskTakeovers(taskId: string): void {
+    let changed = this.takeover.delete(taskId);
+    for (const [id, tab] of this.tabOwnership) if (tab.taskId === taskId) changed = this.tabTakeovers.delete(id) || changed;
+    if (changed) this.onTakeover?.();
+  }
+  assertTaskTabWrite(id: number): void { this.writeGuard(id); this.assertNotPaused(); }
+
+  async setGroupMembership(page: PageRef | undefined, taskId: string, groupId?: string) {
+    if (page === undefined) throw usage('A tab id is required to change its group.');
+    await this.launch();
+    this.assertNotPaused();
+    const { id } = await this.resolvePage(page, 'write');
+    const tab = this.tabOwnership.get(id);
+    if (tab?.taskId !== taskId || tab.groupId && tab.groupId !== this.tasks?.get(taskId)?.groupId) {
+      throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', 'Only tabs belonging to your task can be moved.');
+    }
+    this.assertTaskTabWrite(id);
+    this.assertAllowed(id);
+    if (groupId === undefined) delete tab.groupId;
+    else tab.groupId = groupId;
+    this.onTaskTabChange?.(id, 'updated');
+    return id;
+  }
+
+  async watchTask(taskId: string, page?: number): Promise<number | undefined> {
+    const latest = page ?? this.tasks?.page(taskId);
+    const id = latest !== undefined && this.alive(latest) ? latest :
+      [...this.tabOwnership].filter(([id, entry]) => entry.taskId === taskId && this.alive(id)).sort((a, b) => b[1].lastUsed - a[1].lastUsed)[0]?.[0];
+    if (id !== undefined) await runAs(LOCAL_UI_ACTOR, () => this.tabs('active', id));
+    return id;
+  }
+
+  async tidyTask(taskId: string): Promise<number[]> {
+    const closed: number[] = [];
+    const tabs = [...this.tabOwnership].filter(([, entry]) => entry.taskId === taskId);
+    const held = this.takeover.has(taskId);
+    const protectedTabs = new Set(tabs.filter(([id]) => held || this.tabTakeovers.has(id) || this.humanHelp?.pending(id)).map(([id]) => id));
+    for (const [id, entry] of tabs) {
+      if (!this.alive(id)) continue;
+      const shouldClose = () => this.tabOwnership.get(id) === entry && !!entry.groupId && !entry.touched && !protectedTabs.has(id) &&
+        !this.tabTakeovers.has(id) && !this.humanHelp?.pending(id) && !this.busyPages.has(id);
+      try {
+        if (shouldClose() && (await runAs(SYSTEM_ACTOR, () => this.closeTab(id, shouldClose))).closed) { closed.push(id); continue; }
+      } catch (error) { this.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
+      if (this.tabOwnership.get(id) === entry && entry.groupId) {
+        delete entry.groupId;
+        this.onTaskTabChange?.(id, 'updated');
+      }
+    }
+    return closed;
+  }
+
+  releaseTask(taskId: string): void {
+    const key = `task:${taskId}`;
+    this.focus.delete(key);
+    this.lastOpened.delete(key);
+    this.notices.delete(key);
+    for (const [workId, work] of this.work) if (work.taskId === taskId) this.endWork(workId);
+    this.clearTaskTakeovers(taskId);
+  }
+
+  async taskTabs(taskId?: string, profile?: string, mine?: boolean) {
+    await this.launch().catch(error => { if (!this.isDegraded()) throw error; });
+    const pages = this.isDegraded()
+      ? [...this.pages].map(([id, page]) => ({ id, url: page.url(), title: this.titles.get(id) ?? '', active: id === this.activePage, profile: this.pageProfiles.get(id) }))
+      : await this.listPages();
+    const sections = partitionTabs(pages.filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile)
+      .map(page => describeTab(page, this.tabOwnership.get(page.id), this.tasks)), taskId, this.isDegraded());
+    return mine ? { ...sections, otherAgents: [], user: [] } : sections;
+  }
+
+  private ownTab(id: number, actor: Actor | undefined): void {
+    if (actor) this.openers.set(id, actor);
+    const task = actor?.taskId ? this.tasks?.get(actor.taskId) : undefined;
+    if (!task) return;
+    this.tabOwnership.set(id, { taskId: task.id, groupId: task.groupId, lastUsed: Date.now() });
+    this.onTaskTabChange?.(id, 'updated');
+  }
+
+  private writeGuard(id: number): void {
+    const actor = currentActor();
+    if (actor) actor.pageUsed = id;
+    if (actor?.source === 'local-ui' || actor?.source === 'system') return;
+    const help = this.humanHelp?.pending(id);
+    if (help) throw new WaymarkError('HUMAN_TAKEOVER', help.reason, { page: id, helpId: help.id });
+    if (this.tabTakeovers.has(id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this tab.', { page: id });
+    if (!actor?.taskId) return;
+    const task = this.tasks?.get(actor.taskId);
+    if (task && (!activeTask(task) || this.takeover.has(task.id))) throw new WaymarkError(task.status === 'stopped' ? 'TASK_STOPPED' : 'HUMAN_TAKEOVER', 'Task writes are paused.', { page: id });
+    const ownerId = this.tabOwnership.get(id)?.taskId;
+    if (ownerId === actor.taskId) return;
+    const owner = ownerId ? this.tasks?.get(ownerId) : undefined;
+    const warning = owner ? `This is a tab belonging to ${owner.name}.` : 'This is a user tab.';
+    if (!actor.warnings?.includes(warning)) {
+      actor.warnings?.push(warning);
+      this.audit.record({ pageId: id, action: 'tabs.cross_task', status: 'warning', detail: { ownerTaskId: ownerId, refused: this.taskSettings.forbidCrossTask } });
+    }
+    if (this.taskSettings.forbidCrossTask) throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', warning, { page: id, taskId: ownerId });
+  }
+
+  private endWork(key: string): void {
+    const event = this.work.get(key);
+    if (!event) return;
+    this.work.delete(key);
+    const { page, ...payload } = event;
+    this.onWork?.({ type: 'work:end', workId: key, ...payload }, page);
+  }
   private context?: BrowserContext;
   private pages = new Map<number, Page>();
   private ids = new WeakMap<Page, number>();
@@ -102,6 +288,7 @@ export class BrowserRuntime {
   private handleNavigation?: (page: Page, url: string) => Promise<boolean>;
   private pageActivator?: (page: Page) => Promise<void>;
   private pageCloser?: (page: Page) => Promise<void>;
+  private canClaimPopup?: (page: Page) => Promise<boolean>;
   private pageFilter: (page: Page) => boolean = () => true;
   private actor: PointerActor;
   private clipboard: ClipboardCapability;
@@ -163,7 +350,7 @@ export class BrowserRuntime {
         return page ? { id, page } : undefined;
       },
       busy: pageId => this.busyPages.has(pageId),
-      guard: pageId => this.assertAllowed(pageId),
+      guard: pageId => { this.assertAllowed(pageId); this.writeGuard(pageId); },
       actor: () => this.actor,
       planner: () => this.idle,
       sinceAgentMs: pageId => Date.now() - (this.observedAt.get(pageId) ?? 0),
@@ -194,6 +381,7 @@ export class BrowserRuntime {
   private reconnecting?: Promise<void>;
   private lostAt?: number;
   private connectionFailed?: string;
+  private healTimer?: ReturnType<typeof setTimeout>;
   private closing = false;
   private lastCall = Date.now();
   private disconnects = 0;
@@ -391,7 +579,7 @@ export class BrowserRuntime {
    * The script is not stored in the ledger (only its length and hash), nor is the result.
    */
   async evaluate(pageRef: PageRef | undefined, expression: string, options: { timeoutMs?: number } = {}): Promise<unknown> {
-    if (!this.config.browser.allowPageScripts) throw new WaymarkError('PAGE_SCRIPTS_OFF', 'Page scripts are off: a script can read and change anything the page can, so Waymark runs them only when the owner allows it. To allow them, set "browser": { "allowPageScripts": true } in the settings file and restart Waymark (docs/page-scripts.md). Without scripts, use read (text or --html) and snapshot.', { howToEnable: { browser: { allowPageScripts: true } } });
+    assertPageScriptsAllowed(this.config);
     if (!expression.trim()) throw usage('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()', { expression: 'document.title' });
     const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
     const target = await this.enter(pageRef, 'write');
@@ -421,9 +609,23 @@ export class BrowserRuntime {
   }
 
   /** Start of every agent call on a page: idle behaviour stops and undoes itself before the agent touches anything. */
-  private async claim(pageId: number): Promise<void> {
+  private startWork(pageId: number): void {
+    const caller = currentActor();
+    const task = caller?.taskId ? this.tasks?.get(caller.taskId) : undefined;
+    if (task && caller?.call && this.onWork) {
+      const page = this.page(pageId);
+      const event = { page, tabId: pageId, taskId: task.id, client: task.client.label, color: taskColor(task.client.kind) };
+      this.work.set(caller.call, event);
+      this.onWork({ type: 'work:start', workId: caller.call, tabId: pageId, taskId: task.id, client: event.client, color: event.color }, page);
+    }
+  }
+
+  private async claim(pageId: number, writing = false): Promise<void> {
     await this.ambient.yield();
+    if (writing) this.startWork(pageId);
+    const size = this.busyPages.size;
     this.busyPages.add(pageId);
+    if (this.busyPages.size !== size) this.onStatus?.();
     const notice = this.ambient.takeNotice(pageId);
     if (notice) this.idleNotices.set(pageId, notice);
   }
@@ -438,7 +640,9 @@ export class BrowserRuntime {
 
   /** End of an agent call: the agent now holds this page's state, and thinks from here. */
   private release(pageId: number, shownLines?: number): void {
-    this.busyPages.delete(pageId);
+    const call = currentActor()?.call;
+    if (call) this.endWork(call);
+    if (this.busyPages.delete(pageId)) this.onStatus?.();
     this.observedAt.set(pageId, Date.now());
     if (shownLines !== undefined) this.shown.set(pageId, shownLines);
   }
@@ -446,7 +650,6 @@ export class BrowserRuntime {
   /** The agent waits on a page (for text, a selector or time): idle behaviour may move the pointer but not leave or click. */
   async waitOn<T>(pageId: number, work: (page: Page) => Promise<T>): Promise<T> {
     await this.launch();
-    this.assertAllowed(pageId);
     await this.ambient.yield();
     this.waiting.add(pageId);
     try { return await work(this.page(pageId)); }
@@ -482,6 +685,7 @@ export class BrowserRuntime {
   /** Session key of the caller, when it can be told apart from others (an unidentified caller has no current tab). */
   private keyOf(actor: Actor | undefined): string | undefined {
     if (!actor || (actor.agent === 'unknown' && !actor.session)) return undefined;
+    if (actor.taskId) return `task:${actor.taskId}`;
     return sessionKey(actor);
   }
 
@@ -490,6 +694,7 @@ export class BrowserRuntime {
   /** Live tabs this caller opened (same agent, same session), oldest first. */
   private tabsOf(actor: Actor | undefined): number[] {
     if (!actor) return [];
+    if (actor.taskId) return [...this.tabOwnership].filter(([id, tab]) => tab.taskId === actor.taskId && this.alive(id)).map(([id]) => id);
     const owned = openedByCaller([...this.openers].map(([id, opener]) => ({ id, openedBy: { agent: opener.agent, session: opener.session } })), actor);
     return owned.map(tab => tab.id).filter(id => this.alive(id)).sort((a, b) => a - b);
   }
@@ -499,7 +704,14 @@ export class BrowserRuntime {
     await this.launch();
     this.assertNotPaused();
     const target = await this.resolvePage(pageRef, intent, options);
-    this.assertAllowed(target.id);
+    if (intent !== 'read') {
+      this.writeGuard(target.id);
+      this.assertAllowed(target.id);
+    }
+    const actor = currentActor();
+    if (actor) actor.pageUsed = target.id;
+    const entry = this.tabOwnership.get(target.id);
+    if (entry) entry.lastUsed = Date.now();
     await this.fitViewport(this.page(target.id));
     return target;
   }
@@ -583,8 +795,8 @@ export class BrowserRuntime {
         else throw await this.pageRequired(intent);
       }
     }
-    // Reading the tab a person is looking at does not make it this session's tab: writes there still need its id.
-    if (key && resolved.from !== 'active') this.focus.set(key, resolved.id);
+    // Looking at another task's or a user's tab never changes the caller's implicit target.
+    if (key && resolved.from !== 'active' && (!actor?.taskId || this.tabOwnership.get(resolved.id)?.taskId === actor.taskId)) this.focus.set(key, resolved.id);
     return resolved;
   }
 
@@ -597,7 +809,7 @@ export class BrowserRuntime {
   private async openForCaller(via: string, profile?: string): Promise<ResolvedPage> {
     const created = await this.newPage('about:blank', profile);
     const actor = currentActor();
-    if (actor) this.openers.set(created.id, actor);
+    this.ownTab(created.id, actor);
     this.rememberOpened(created.id, actor);
     this.audit.record({ pageId: created.id, action: 'tabs.new', target: { via }, after: { url: created.url, title: created.title }, status: 'success' });
     try { await this.tabOpenedHook?.(created.id, actor, this.page(created.id)); } catch { /* badge only */ }
@@ -710,7 +922,8 @@ export class BrowserRuntime {
     const keys = new Set<string>();
     const opener = this.openers.get(id);
     const openerKey = this.keyOf(opener);
-    if (openerKey) keys.add(openerKey);
+    const openerTask = opener?.taskId ? this.tasks?.get(opener.taskId) : undefined;
+    if (openerKey && (!openerTask || activeTask(openerTask))) keys.add(openerKey);
     for (const [key, focused] of this.focus) if (focused === id) keys.add(key);
     if (except) keys.delete(except);
     for (const key of keys) {
@@ -754,6 +967,8 @@ export class BrowserRuntime {
 
   /** A page moved to another document: its refs are retired (and remembered, to say so if one is used again). */
   private markNavigated(pageId: number, url: string): void {
+    const tab = this.tabOwnership.get(pageId);
+    if (tab?.error && !url.startsWith('chrome-error:')) { delete tab.error; this.onTaskTabChange?.(pageId, 'updated'); }
     const before = new Set([...this.seenRefs.get(pageId) ?? [], ...this.refs.get(pageId)?.keys() ?? []]);
     this.navigations.set(pageId, { at: new Date().toISOString(), url: redactUrl(url), before });
     this.seenRefs.set(pageId, new Set());
@@ -765,7 +980,8 @@ export class BrowserRuntime {
     if (previous !== undefined && withoutHash(previous) !== withoutHash(url)) this.markNavigated(pageId, url);
     this.captureUrls.set(pageId, url);
     const seen = this.seenRefs.get(pageId) ?? new Set<string>();
-    for (const ref of refs) seen.add(ref);
+    for (const ref of refs) { seen.delete(ref); seen.add(ref); }
+    while (seen.size > 20_000) seen.delete(seen.values().next().value!);
     this.seenRefs.set(pageId, seen);
   }
 
@@ -828,11 +1044,12 @@ export class BrowserRuntime {
     return Math.round(ms);
   }
 
-  setPageHooks(hooks: { factory?: (url: string, profile?: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean }): void {
+  setPageHooks(hooks: { factory?: (url: string, profile?: string) => Promise<Page>; navigate?: (page: Page, url: string) => Promise<boolean>; activate?: (page: Page) => Promise<void>; close?: (page: Page) => Promise<void>; filter?: (page: Page) => boolean; canClaimPopup?: (page: Page) => Promise<boolean> }): void {
     this.pageFactory = hooks.factory;
     this.handleNavigation = hooks.navigate;
     this.pageActivator = hooks.activate;
     this.pageCloser = hooks.close;
+    this.canClaimPopup = hooks.canClaimPopup;
     if (hooks.filter) this.pageFilter = hooks.filter;
   }
 
@@ -841,11 +1058,13 @@ export class BrowserRuntime {
   setRecheckHook(recheck: (pageId: number) => Promise<ChallengeSummary | undefined>, open: (pageId: number) => boolean): void { this.recheckHook = recheck; this.challengeOpen = open; }
 
   async launch(): Promise<void> {
+    if (this.connectionFailed) throw this.degradedError();
     if (this.reconnecting) await this.reconnecting;
-    if (this.context && this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.connectionFailed) throw this.degradedError();
     if (this.context && this.driver?.reconnect && Date.now() - this.lastCall > (this.config.browser.connectionProbeAfterMs ?? 60000)) await this.probeConnection();
     this.lastCall = Date.now();
     if (this.context) return;
+    await prepareUploadDirectory(this.config);
     const executablePath = this.driver ? undefined : this.resolveExecutable();
     this.context = this.driver ? this.driver.context : await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), this.launchOptions(DEFAULT_PROFILE, executablePath));
     for (const page of this.context.pages()) {
@@ -958,7 +1177,8 @@ export class BrowserRuntime {
 
   private watch(context: BrowserContext): void {
     context.on('page', page => this.register(page));
-    if (this.driver?.reconnect) context.browser()?.once('disconnected', () => this.connectionLost(context));
+    context.browser?.()?.once('disconnected', () => this.connectionLost(context));
+    context.once?.('close', () => this.connectionLost(context));
   }
 
   /** The tab's DevTools target id, which survives a reconnect (unlike the Page object). */
@@ -979,24 +1199,46 @@ export class BrowserRuntime {
    * The DevTools connection dropped. Steps that were running fail (they are not repeated: they may have taken effect);
    * calls arriving now wait for the reconnect, then find their tabs under the same ids.
    */
-  private connectionLost(context: BrowserContext): void {
-    if (this.closing || this.context !== context || this.reconnecting || !this.driver?.reconnect) return;
+  private connectionLost(context: BrowserContext, budget = RECOVERY_BUDGET_MS): void {
+    if (this.closing || this.context !== context || this.reconnecting || this.connectionFailed) return;
     this.lostAt = Date.now();
     this.disconnects++;
     this.ambient.stop();
     this.audit.record({ action: 'browser.disconnected', status: 'warning', detail: { tabs: this.pages.size } });
-    const reconnect = this.driver.reconnect.bind(this.driver);
-    this.reconnecting = (async () => {
-      let lastError = '';
-      for (const wait of [0, 500, 1000, 2000, 4000, 8000, 15000]) {
-        if (this.closing) return;
-        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
-        try { await this.reattach(await reconnect()); return; }
-        catch (error) { lastError = error instanceof Error ? error.message : String(error); }
+    this.recoverBrowser(budget);
+  }
+
+  private degradedError(): WaymarkError {
+    return new WaymarkError('BROWSER_DEGRADED', `${this.connectionFailed}. Waymark retries recovery in the background.`, { degraded: true });
+  }
+
+  private recoverBrowser(budget = RECOVERY_BUDGET_MS): void {
+    if (this.closing || this.reconnecting) return;
+    const reconnect = this.driver?.reconnect?.bind(this.driver);
+    if (!reconnect && this.driver) {
+      this.connectionFailed = 'The browser driver disconnected and does not support reconnect';
+      this.onStatus?.();
+      return;
+    }
+    this.reconnecting = recover(async signal => {
+      const context = reconnect ? await reconnect() :
+        await chromium.launchPersistentContext(fromRoot(this.config.browser.userDataDir), { ...this.launchOptions(DEFAULT_PROFILE, this.resolveExecutable()), timeout: budget });
+      if (signal.aborted || this.closing) {
+        if (!reconnect) await context.close().catch(() => undefined);
+        throw signal.reason ?? new Error('Runtime closed');
       }
-      this.connectionFailed = `The browser connection was lost and could not be restored (${lastError.split('\n')[0]})`;
+      await this.reattach(context, signal);
+    }, budget).then(() => {
+      const wasDegraded = this.isDegraded();
+      this.connectionFailed = undefined;
+      if (wasDegraded) this.onStatus?.();
+    }, error => {
+      if (this.closing) return;
+      this.connectionFailed = `The browser connection was lost (${message(error).split('\n')[0]})`;
       this.audit.record({ action: 'browser.reconnect', status: 'failure', error: this.connectionFailed });
-    })().finally(() => { this.reconnecting = undefined; });
+      this.onStatus?.();
+      this.healTimer = setTimeout(() => this.recoverBrowser(), SELF_HEAL_MS).unref();
+    }).finally(() => { this.reconnecting = undefined; });
   }
 
   /** Long quiet (sleep?): check the connection answers before using it; a dead one is replaced like a dropped one. */
@@ -1004,26 +1246,29 @@ export class BrowserRuntime {
     const context = this.context!;
     const browser = context.browser();
     if (!browser) return;
+    const started = Date.now();
     const answered = await Promise.race([
       browser.newBrowserCDPSession().then(async cdp => { try { await cdp.send('Browser.getVersion'); return true; } finally { await cdp.detach().catch(() => undefined); } }).catch(() => false),
       new Promise<boolean>(resolve => setTimeout(() => resolve(false), 3000).unref?.())
     ]);
     if (answered) return;
     this.audit.record({ action: 'browser.unresponsive', status: 'warning', detail: { quietMs: Date.now() - this.lastCall } });
-    this.connectionLost(context);
+    this.connectionLost(context, Math.max(1, RECOVERY_BUDGET_MS - (Date.now() - started)));
     if (this.reconnecting) await this.reconnecting;
-    if (this.connectionFailed) throw new WaymarkError('CONNECTION_LOST', `${this.connectionFailed}. Restart Waymark (waymark stop, then waymark start); logins are kept.`);
+    if (this.connectionFailed) throw this.degradedError();
   }
 
   /** Take the new connection's pages; a tab that existed before keeps its id, refs and opener. */
-  private async reattach(context: BrowserContext): Promise<void> {
+  private async reattach(context: BrowserContext, signal: AbortSignal): Promise<void> {
     const byTarget = new Map<string, number>();
     for (const [id, target] of this.pageTargets) byTarget.set(target, id);
     const previous = new Set(this.pages.keys());
-    this.context = context;
     const kept: number[] = [];
-    for (const page of context.pages()) {
-      const target = await this.targetIdOf(page);
+    const entries = await Promise.all(context.pages().map(async page => [page, await this.targetIdOf(page)] as const));
+    signal.throwIfAborted();
+    if (this.closing) throw new Error('Runtime closed');
+    this.context = context;
+    for (const [page, target] of entries) {
       const id = target ? byTarget.get(target) : undefined;
       if (id !== undefined) { this.register(page, id); kept.push(id); }
       else this.register(page);
@@ -1037,6 +1282,7 @@ export class BrowserRuntime {
 
   async close(): Promise<void> {
     this.closing = true;
+    clearTimeout(this.healTimer);
     this.stopShellEvents?.();
     this.ambient.stop();
     if (this.driver) await this.driver.close();
@@ -1141,28 +1387,42 @@ export class BrowserRuntime {
     } catch { return undefined; }
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string } = {}): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number } = {}): Promise<unknown> {
     await this.launch();
-    if (action !== 'list') this.assertNotPaused();
+    if (action !== 'list' && currentActor()?.source !== 'local-ui') this.assertNotPaused();
     if (action !== 'list') await this.ambient.yield();
     // new: the profile the tab is opened in; list: only that profile's tabs.
     const profile = options.profile === undefined ? undefined : checkProfile(this.config, options.profile);
     if (action === 'new') {
       const actor = currentActor();
-      // The tab is the caller's from the start: one whose load fails stays open, and the error points at it.
-      const created = await this.newPage(url ?? 'about:blank', profile, async id => {
-        if (actor) this.openers.set(id, actor);
+      let created: PageSummary;
+      try { created = await this.newPage(url ?? 'about:blank', profile, async id => {
+        this.ownTab(id, actor);
+        if (actor) actor.pageUsed = id;
         this.rememberOpened(id, actor);
         const key = this.keyOf(actor);
         if (key) this.focus.set(key, id);
         try { await this.tabOpenedHook?.(id, actor, this.page(id)); } catch { /* badge only */ }
-      });
+      }); } catch (error) {
+        const payload = errorPayload(error);
+        if (typeof payload.page !== 'number' || !actor?.taskId) throw error;
+        const id = payload.page;
+        if (options.keepOnError || !this.alive(id)) throw error;
+        await this.closeTab(id);
+        return { ok: false, closed: true, error: payload.error.replace(' The tab stays open on the browser\'s error page.', ''), code: payload.code, page: id };
+      }
       this.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
-      return { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
+      const opened = { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
+      if (actor?.taskId) {
+        const challenge = url ? await this.settledHook(created.id) : undefined;
+        return { ...describeTab(opened, this.tabOwnership.get(created.id), this.tasks), challenge };
+      }
+      return opened;
     }
     if (action === 'active') {
       if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.active, e.g. {"action": "active", "page": 3}', { action: 'active', page: 3 });
       const pageId = (await this.resolvePage(pageRef, 'write')).id;
+      this.writeGuard(pageId);
       const page = this.page(pageId);
       await page.bringToFront();
       await this.pageActivator?.(page);
@@ -1171,10 +1431,33 @@ export class BrowserRuntime {
       return { pageId };
     }
     if (action === 'close') {
+      if (options.filter) {
+        const { filter, exceptPage } = options;
+        const closed: number[] = [], errors: Array<Record<string, unknown>> = [];
+        const caller = currentActor();
+        for (const [id, page] of this.pages) {
+          if (id === exceptPage || page.isClosed() || profile && (this.pageProfiles.get(id) ?? DEFAULT_PROFILE) !== profile) continue;
+          if (!matchesCloseFilter(this.tabOwnership.get(id) ?? { lastUsed: this.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
+          try { this.writeGuard(id); this.assertAllowed(id); await this.closeTab(id); closed.push(id); }
+          catch (error) { errors.push({ page: id, ...errorPayload(error) }); }
+        }
+        return { closed, errors };
+      }
       if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.close, e.g. {"action": "close", "page": 3}', { action: 'close', page: 3 });
       const pageId = (await this.resolvePage(pageRef, 'write')).id;
+      this.writeGuard(pageId);
+      if (currentActor()?.source !== 'local-ui') this.assertAllowed(pageId);
+      return await this.closeTab(pageId);
+    }
+    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
+    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
+    return pages;
+  }
+
+  private async closeTab(pageId: number, shouldClose?: () => boolean): Promise<{ closed: number }> {
       const closing = this.page(pageId);
       const before = await this.pageState(closing);
+      if (shouldClose && !shouldClose()) return { closed: 0 };
       this.noteClosing(pageId, this.closeReasonOf(currentActor()));
       try {
         if (this.pageCloser) await this.pageCloser(closing);
@@ -1188,10 +1471,6 @@ export class BrowserRuntime {
       this.unregister(pageId);
       this.audit.record({ pageId, action: 'tabs.close', before, status: 'success' });
       return { closed: pageId };
-    }
-    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
-    this.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
-    return pages;
   }
 
   async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: { newTab?: boolean; profile?: string } = {}): Promise<unknown> {
@@ -1231,7 +1510,7 @@ export class BrowserRuntime {
     this.agentPage = pageId;
     const page = this.page(pageId);
     const before = await this.pageState(page);
-    await this.claim(pageId);
+    await this.claim(pageId, true);
     const started = this.audit.record({ pageId, action: 'navigate', target: { action, url }, before, status: 'started' });
     const start = Date.now();
     const epoch = this.disconnects;
@@ -1288,162 +1567,74 @@ export class BrowserRuntime {
     } finally { this.release(pageId, shownLines); }
   }
 
+  async grepSource(pageRef: PageRef | undefined, over: 'ax' | 'content') {
+    if (over === 'ax') return await this.snapshot(pageRef);
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const challenge = await this.recheckHook(target.id);
+      return { ...this.echo(target), ...await this.pageState(page), text: (await this.visibleText(page)).text, challenge };
+    } finally { this.release(target.id); }
+  }
+
+  async upload(pageRef: PageRef | undefined, ref: string | undefined, files: string[]) {
+    const target = await this.enter(pageRef, 'write');
+    const page = this.page(target.id);
+    const selected = await validateFiles(files, this.config);
+    const guard = () => { this.assertTaskTabWrite(target.id); this.assertAllowed(target.id); };
+    await this.claim(target.id, true);
+    try {
+      await this.recheckHook(target.id);
+      guard();
+      const locator = ref ? await this.liveLocator(target.id, ref) : undefined;
+      await this.uploads.select(page, this.uploadOwner(), selected.map(file => file.path), locator, this.timeout(), guard);
+      const detail = { files: selected.map(({ name, bytes }) => ({ name, bytes })) };
+      const after = await this.pageState(page);
+      this.audit.record({ action: 'upload', status: 'success', pageId: target.id, after, detail });
+      return { ok: true, ...this.echo(target), ...after, ...detail };
+    } finally { this.release(target.id); }
+  }
+
+  private uploadOwner() { return this.keyOf(currentActor()) ?? 'unidentified'; }
+
+  async diff(pageRef: PageRef | undefined) {
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const challenge = await this.recheckHook(target.id);
+      const previous = this.lastCapture.get(target.id);
+      const { saved } = await this.capture(target.id, page);
+      const delta = previous ? compareSnapshotLines(previous, this.lastCapture.get(target.id)!) : undefined;
+      const place = { url: saved.url, title: saved.title };
+      const detail = delta ? { added: delta.added.length, removed: delta.removed.length, changed: delta.changed.length } : { baseline: false };
+      this.audit.record({ action: 'diff', pageId: target.id, status: 'success', after: place, detail });
+      return { ...this.echo(target), ...place, snapshotId: saved.id, baseline: !!delta, challenge,
+        ...(delta ?? { snapshot: saved.text, note: 'No previous snapshot for this tab.' }) };
+    } finally { this.release(target.id); }
+  }
+
+  async pdf(pageRef: PageRef | undefined, options: PdfOptions) {
+    const target = await this.enter(pageRef, 'read');
+    const page = this.page(target.id);
+    await this.claim(target.id);
+    try {
+      const print = this.driver?.printPdf;
+      const targetId = print ? await this.targetIdOf(page) : undefined;
+      const file = await savePagePdf(page, this.downloads.directory, options, print && targetId ? () => print(targetId, options) : undefined);
+      const after = await this.pageState(page);
+      this.audit.record({ action: 'pdf', pageId: target.id, status: 'success', after, detail: { bytes: file.bytes } });
+      return { ...this.echo(target), ...after, ...file };
+    } finally { this.release(target.id); }
+  }
+
   /**
    * Collect visible interactive elements. Refs are stamped on the element and kept while it exists, so a ref from an
    * earlier snapshot stays valid and a later capture can report exactly which elements appeared or disappeared.
    */
   private async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; storedText: string; frames: FrameInfo[] }> {
-    // seed: refs handed out in frames are numbered on from the page's, so a ref names one element across all frames.
-    const script = (seed: number) => `(() => {
-      // Visible to a person: has size, no transparent/hidden ancestor, not clipped away by an overflow:hidden|clip ancestor.
-      // Scroll containers (overflow:auto|scroll) do not count as clipping: their content is reachable by scrolling.
-      const visible = (el) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 1 || rect.height <= 1) return false;
-        if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-        const style = getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) <= 0.05) return false;
-        for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
-          const ps = getComputedStyle(p);
-          if (!/hidden|clip/.test(ps.overflow + ps.overflowX + ps.overflowY)) continue;
-          const pr = p.getBoundingClientRect();
-          if (Math.min(rect.right, pr.right) - Math.max(rect.left, pr.left) <= 1 || Math.min(rect.bottom, pr.bottom) - Math.max(rect.top, pr.top) <= 1) return false;
-        }
-        return true;
-      };
-      const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, 180);
-      const labelOf = (el) => {
-        const by = el.getAttribute('aria-labelledby');
-        if (by) { const text = by.split(/\\s+/).map(id => document.getElementById(id)?.innerText || '').join(' '); if (clean(text)) return clean(text); }
-        if (el.labels && el.labels.length) return clean(Array.from(el.labels).map(l => l.innerText).join(' '));
-        const wrap = el.closest('label');
-        return wrap ? clean(wrap.innerText) : '';
-      };
-      const nameOf = (el) => clean(
-        el.getAttribute('aria-label') || labelOf(el) || el.getAttribute('title') ||
-        (el instanceof HTMLInputElement ? el.placeholder || (['button', 'submit', 'reset'].includes(el.type) ? el.value : '') : '') ||
-        (el instanceof HTMLSelectElement ? '' : el.textContent) || el.getAttribute('name') || ''
-      );
-      // Fields whose value is never shown: passwords, payment cards, one-time codes, files, and fields named like them.
-      const SECRET_HINT = /(^|[^a-z])(pass(word|wd|code|phrase)?|pwd|pin|cvv2?|cvc2?|csc|otp|ssn)([^a-z]|$)|card.?(number|num|no)|cc.?(num|csc|cvv|exp)|security.?code|one.?time|verif(y|ication).?code|sms.?code|auth.?code|密码|口令|卡号|验证码|校验码|安全码|动态码/i;
-      const secretField = (el) => {
-        if (el.type === 'password' || el.type === 'file') return true;
-        const tokens = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
-        if (tokens.some(token => token.startsWith('cc-') || token === 'one-time-code' || token.endsWith('-password'))) return true;
-        return SECRET_HINT.test([el.name, el.id, el.getAttribute('aria-label'), labelOf(el), el.placeholder].filter(Boolean).join(' '));
-      };
-      const VALUE_LIMIT = 60;
-      const shownValue = (value) => {
-        const chars = Array.from(value);
-        return chars.length > VALUE_LIMIT ? JSON.stringify(chars.slice(0, VALUE_LIMIT).join('') + '…') + ' (' + chars.length + ' chars)' : JSON.stringify(value);
-      };
-      // [what the agent is shown, what the ledger keeps]: the ledger never gets a field's value.
-      const stateOf = (el) => {
-        if (el instanceof HTMLSelectElement) {
-          const options = Array.from(el.options).filter(o => !o.disabled).map(o => clean(o.label || o.text)).filter(Boolean);
-          const shown = options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '');
-          const state = ' selected=' + JSON.stringify(clean(el.selectedOptions[0]?.label || '')) + ' options=[' + shown + ']';
-          return [state, state];
-        }
-        if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) return el.checked ? [' checked', ' checked'] : [' unchecked', ' unchecked'];
-        if ((el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type)) || el instanceof HTMLTextAreaElement) {
-          if (!el.value) return [' empty', ' empty'];
-          return [secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(el.value), ' filled'];
-        }
-        const expanded = el.getAttribute('aria-expanded');
-        return expanded ? [' expanded=' + expanded, ' expanded=' + expanded] : ['', ''];
-      };
-      // Name from content when an element has no text: alt of images, aria-label of parts, <title> of SVG icons.
-      const fromContent = (node, depth) => {
-        if (depth > 6) return '';
-        const parts = [];
-        for (const child of Array.from(node.childNodes)) {
-          if (child.nodeType === 3) { parts.push(child.textContent); continue; }
-          if (child.nodeType !== 1 || child.getAttribute('aria-hidden') === 'true') continue;
-          const label = child.getAttribute('aria-label');
-          if (label && label.trim()) { parts.push(label); continue; }
-          const tag = child.tagName.toLowerCase();
-          if (tag === 'img' || (tag === 'input' && child.type === 'image')) { parts.push(child.hasAttribute('alt') ? child.getAttribute('alt') : child.getAttribute('title') || ''); continue; }
-          if (tag === 'svg') { parts.push(child.querySelector('title')?.textContent || child.getAttribute('title') || ''); continue; }
-          const inner = fromContent(child, depth + 1);
-          parts.push(inner.trim() ? inner : child.getAttribute('title') || '');
-        }
-        return parts.join(' ');
-      };
-      // Inferred names (shown in parentheses): hints the page left for people or developers, never the accessible name.
-      const GENERIC = new Set(['icon', 'icons', 'iconfont', 'ico', 'i', 'btn', 'button', 'buttons', 'header', 'toolbar', 'nav', 'navbar', 'bar', 'item', 'link', 'wrap', 'wrapper', 'container', 'box', 'svg', 'img', 'image', 'sprite', 'fa', 'fas', 'far', 'fab', 'fal', 'fad', 'fat', 'solid', 'regular', 'light', 'thin', 'duotone', 'brands', 'sharp', 'fw', 'lg', 'sm', 'xs', 'xl', 'bi', 'ri', 'mdi', 'ti', 'la', 'las', 'lar', 'lab', 'el', 'anticon', 'glyphicon', 'material', 'symbols', 'outlined', 'round', 'rounded', 'filled', 'fill', 'outline', 'line', 'default', 'primary', 'secondary', 'active', 'small', 'large', 'mini', 'inner', 'outer', 'main', 'common', 'global', 'ui', 'js', 'is', 'has']);
-      const words = (token) => token.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9\\u00c0-\\uffff]+/)
-        .filter(word => word && !GENERIC.has(word) && !/^[0-9]+x?$/.test(word)).join(' ');
-      const ICON_CLASS = /icon|btn|^(fa|fas|far|fab|bi|ri|mdi|ti|las|lar|lab)-/i;
-      const iconOfClass = (node) => {
-        for (const token of (node.getAttribute('class') || '').split(/\\s+/)) if (ICON_CLASS.test(token)) { const w = words(token); if (w) return w; }
-        return '';
-      };
-      const inferredName = (el) => {
-        const hinted = [el, ...Array.from(el.querySelectorAll('[data-tooltip],[data-title],[data-original-title],[data-bs-original-title]')).slice(0, 10)];
-        for (const node of hinted) for (const attr of ['data-tooltip', 'data-title', 'data-original-title', 'data-bs-original-title']) {
-          const hint = clean(node.getAttribute(attr));
-          if (hint) return { name: '(tooltip: ' + hint + ')' };
-        }
-        for (const use of Array.from(el.querySelectorAll('use')).slice(0, 5)) {
-          const ref = use.getAttribute('href') || use.getAttribute('xlink:href') || '';
-          const w = ref.includes('#') ? words(ref.slice(ref.lastIndexOf('#') + 1)) : '';
-          if (w) return { name: '(icon: ' + w + ')' };
-        }
-        for (const node of [...Array.from(el.querySelectorAll('[class]')).slice(0, 20), el]) { const w = iconOfClass(node); if (w) return { name: '(icon: ' + w + ')' }; }
-        if (el instanceof HTMLAnchorElement && /^https?:$/.test(el.protocol)) {
-          const samePage = el.origin === location.origin && el.pathname === location.pathname && el.search === location.search;
-          if (!(samePage && el.hash)) return { link: el.href };
-        }
-        const img = el.matches('img,input[type="image"]') ? el : el.querySelector('img');
-        const src = img ? img.getAttribute('src') || '' : '';
-        if (src && !src.startsWith('data:')) {
-          let file = src.split(/[?#]/)[0].split('/').pop() || '';
-          try { file = decodeURIComponent(file); } catch { /* keep as written */ }
-          file = clean(file.replace(/\\.[a-z0-9]{2,5}$/i, ''));
-          if (file) return { name: '(image: ' + file + ')' };
-        }
-        return { name: '' };
-      };
-      const textField = (el) => el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type));
-      const named = (el) => {
-        const name = nameOf(el);
-        if (name || textField(el)) return { name };
-        const content = clean((el instanceof HTMLInputElement ? el.alt : '') || fromContent(el, 0));
-        if (content) return { name: content };
-        const inferred = inferredName(el);
-        return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
-      };
-      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[role="slider"],[contenteditable="true"],[data-agent-challenge-handle]';
-      window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
-      const items = [];
-      for (const el of Array.from(document.querySelectorAll(selector))) {
-        if (el.type === 'hidden') continue;
-        // Styled controls hide the real input and draw their own look. A checkbox/radio is clicked through its visible label;
-        // a transparent submit/button laid over a visible button face still takes the click itself.
-        let target = el;
-        if (!visible(el)) {
-          const input = el instanceof HTMLInputElement ? el : null;
-          const label = input && ['checkbox', 'radio'].includes(input.type) ? ((input.labels && input.labels[0]) || input.closest('label')) : null;
-          const r = el.getBoundingClientRect();
-          if (label && visible(label)) target = label;
-          else if (!(input && ['submit', 'button'].includes(input.type) && r.width > 1 && r.height > 1 && el.parentElement && visible(el.parentElement))) continue;
-        }
-        let ref = target.getAttribute('data-agent-ref');
-        if (!ref) { ref = 'e' + (++window.__agentRefSeq); target.setAttribute('data-agent-ref', ref); }
-        // The grip of a slider challenge Waymark found (often a bare div) is listed too, so an agent can drag it (#18).
-        const grip = el.hasAttribute('data-agent-challenge-handle');
-        const role = el.getAttribute('role') || (grip ? 'slider' : el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
-        const [state, stored] = stateOf(el);
-        const label = named(el);
-        items.push({ ref, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored });
-      }
-      const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
-        .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
-      return { items, headings };
-    })()`;
-    type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[] };
-    const data = await page.evaluate(script(this.frameSeq.get(pageId) ?? 0)) as Captured;
+    const data = await page.evaluate(captureScript(this.frameSeq.get(pageId) ?? 0)) as Captured;
     // Frames too when the document itself has nothing to act on, or a challenge is open on the page: a verification
     // widget is often drawn in a frame. Frames of other origins are evaluated in their own context.
     const inFrames: Array<Captured & { frame: Frame; info: FrameInfo }> = [];
@@ -1452,7 +1643,7 @@ export class BrowserRuntime {
       let seq = Math.max(this.frameSeq.get(pageId) ?? 0, ...data.items.map(item => refNumber(item.ref)));
       const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 10);
       for (const [index, frame] of frames.entries()) {
-        const got = await bounded(frame.evaluate(script(seq)) as Promise<Captured>, 3000).catch(() => undefined);
+        const got = await bounded(frame.evaluate(captureScript(seq)) as Promise<Captured>, 3000).catch(() => undefined);
         if (!got) continue;
         seq = Math.max(seq, ...got.items.map(item => refNumber(item.ref)));
         for (const item of got.items) frameOf.set(item.ref, frame);
@@ -1491,15 +1682,20 @@ export class BrowserRuntime {
         kept.push(start + item.stored);
       }
     }
+    if (this.pages.get(pageId) !== page || page.isClosed()) throw this.missingPage(pageId);
+    const previous = this.refs.get(pageId);
     this.refs.set(pageId, refs);
     this.noteRefs(pageId, url, refs.keys());
     // The agent sees field values; the ledger copy of the snapshot keeps only filled/empty, like the ledger's fill entries.
     const persisted = this.audit.saveSnapshot({ id, pageId, url, title, text: kept.join('\n'), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
     this.snapshotHashes.set(id, persisted.hash);
     // Only snapshots that a live ref still points at are needed as a trace basis; drop the rest (no growth over time).
-    const live = new Set([...this.refs.values()].flatMap(map => [...map.values()].map(info => info.snapshotId)));
-    for (const key of this.snapshotHashes.keys()) if (!live.has(key)) this.snapshotHashes.delete(key);
-    return { saved: { ...persisted, text: lines.join('\n'), refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
+    const live = new Set([...refs.values()].map(info => info.snapshotId));
+    if (!live.has(id)) this.snapshotHashes.delete(id);
+    for (const info of previous?.values() ?? []) if (!live.has(info.snapshotId)) this.snapshotHashes.delete(info.snapshotId);
+    const text = lines.join('\n');
+    this.lastCapture.set(pageId, { text, document: data.document });
+    return { saved: { ...persisted, text, refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
   }
 
   /** Wait until the DOM stops changing (quietMs without mutations) and finite CSS animations/transitions end, bounded by maxMs. */
@@ -1519,18 +1715,21 @@ export class BrowserRuntime {
   }
 
   /** After an action: what appeared, disappeared or changed state, so the agent rarely needs a separate snapshot. */
-  private async changes(pageId: number, page: Page, previous: Map<string, RefInfo> | undefined, beforeUrl: string): Promise<unknown> {
+  private async changes(pageId: number, page: Page, previous: Map<string, RefInfo> | undefined, baseline: SnapshotLines | undefined, beforeUrl: string) {
     const navigated = page.url() !== beforeUrl;
     const { saved, refs } = await this.capture(pageId, page, navigated ? undefined : previous);
     const full = () => { for (const info of refs.values()) info.snapshotId = saved.id; return saved.text; };
-    if (!previous || navigated) { this.fresh.delete(pageId); return { navigated, snapshot: full() }; }
+    const actual = this.lastCapture.get(pageId)!;
+    if (!baseline || !previous || navigated || baseline.document !== actual.document) {
+      this.fresh.delete(pageId);
+      return { navigated: navigated || !!baseline && baseline.document !== actual.document, snapshot: full() };
+    }
     const appeared = [...refs.values()].filter(r => !previous.has(r.ref));
     this.fresh.set(pageId, appeared.slice(0, 20).map(r => r.ref));
-    const added = appeared.map(r => r.line);
-    const removed = [...previous.keys()].filter(ref => !refs.has(ref));
-    const changed = [...refs.values()].filter(r => previous.has(r.ref) && previous.get(r.ref)!.line !== r.line).map(r => r.line);
-    if (added.length > 80) return { snapshotId: saved.id, note: `${added.length} elements appeared; full snapshot follows`, snapshot: full() };
-    return { snapshotId: saved.id, added, removed, changed };
+    const delta = compareSnapshotLines(baseline, actual);
+    if (delta.added.length > 80) return { snapshotId: saved.id, note: `${delta.added.length} lines appeared; full snapshot follows`, snapshot: full() };
+    return { snapshotId: saved.id, added: delta.added, changed: delta.changed,
+      removed: delta.removed.flatMap(line => /^\[ref=(e\d+)\]/.exec(line)?.[1] ?? []), removedLines: delta.removed };
   }
 
   /** Text of the page's frames (at most 10, 2 s each), each read in its own context, so frames of other origins too. */
@@ -1542,12 +1741,19 @@ export class BrowserRuntime {
     })));
   }
 
+  private async visibleText(page: Page) {
+    let text = await page.evaluate('document.body?.innerText ?? ""') as string;
+    const frames = !text.trim() ? await this.frameTexts(page) : undefined;
+    if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
+    return { text, frames };
+  }
+
   /**
    * Page text (or rendered HTML). `offset` starts that many characters in, so a long page can be read in parts:
    * `nextOffset` is where the next part starts. `grep` keeps only matching lines, as "LINE: text" (line numbers count
    * from 1 in the full text), and offset/limit then apply to those lines.
    */
-  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
+  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; format?: 'text'; sourceLength: number; totalLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
     const offset = Math.max(0, Math.floor(options.offset ?? 0));
     const match = options.grep ? grepMatcher(options.grep) : undefined;
     const target = await this.enter(pageRef, 'read');
@@ -1557,13 +1763,11 @@ export class BrowserRuntime {
     let shownLines: number | undefined;
     try {
       const challenge = await this.recheckHook(pageId);
-      const expression = format === 'html' ? 'document.documentElement?.outerHTML ?? ""' : 'document.body?.innerText ?? ""';
-      let text = await page.evaluate(expression) as string;
+      const { text, frames } = format === 'html'
+        ? { text: await page.evaluate('document.documentElement?.outerHTML ?? ""') as string, frames: undefined }
+        : await this.visibleText(page);
       const title = await page.title();
       this.titles.set(pageId, title);
-      // A document without text (a verification page that moved into a frame, a frameset): read its frames instead.
-      const frames = format !== 'html' && !text.trim() ? await this.frameTexts(page) : undefined;
-      if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
       let source = text;
       let matches: number | undefined;
       if (match) {
@@ -1574,14 +1778,14 @@ export class BrowserRuntime {
       const end = offset + (limit ?? this.config.browser.readLimit);
       const clipped = source.slice(offset, end);
       const truncated = end < source.length;
-      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
+      this.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
       shownLines = Math.ceil(clipped.length / 120);
       // Markdown is not implemented: say that the text is plain text instead of passing it off as markdown.
       const echo = this.echo(target);
       const markdown = format === 'markdown' ? { format: 'text' as const } : {};
       const note = [echo.note, format === 'markdown' ? 'markdown is not implemented yet; this is the plain visible text.' : undefined, frames ? readNote(frames) : undefined].filter(Boolean).join(' ');
       const frameList = frames?.length ? { frames: frames.map(({ text: inner, ...frame }) => ({ ...frame, textLength: inner.length })) } : {};
-      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: clipped, sourceLength: text.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
+      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: clipped, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
     } finally { this.release(pageId, shownLines); }
   }
 
@@ -1603,62 +1807,26 @@ export class BrowserRuntime {
     try {
       // A challenge drawn since the agent last looked is found before the step, and a page that now needs a person is refused.
       await this.recheckHook(input.page);
+      this.writeGuard(input.page);
       this.assertAllowed(input.page);
       const before = await this.pageState(page);
       const previous = this.refs.get(input.page);
+      const baseline = this.lastCapture.get(input.page);
       const basis = this.basisFor(input);
       const target = this.safeTarget(input);
       const capabilities = this.actionCapabilities(input);
       const info = input.ref ? previous?.get(input.ref) : undefined;
       const commit = looksLikeCommit(info?.role, info?.name);
       const pacedMs = input.kind === 'copy' ? 0 : await this.pace({ pageId: input.page, kind: input.kind, commit });
+      this.writeGuard(input.page);
       await this.captureDone(page);
+      this.startWork(input.page);
       // Tabs that exist now; any other tab registered by the end of the step was opened by it (link, window.open, form).
       const known = new Set(this.pages.keys());
       const started = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, status: 'started', detail: { pacedMs } });
       const start = Date.now();
       try {
-        if (input.kind === 'click' || input.kind === 'hover') {
-          const point = await this.pointOf(input.page, required(input.ref, 'ref'));
-          if (input.kind === 'click') await this.pointerInvoke({ page, x: point.x, y: point.y });
-          else await this.pointerMove({ page, x: point.x, y: point.y }, 'hover');
-        } else if (input.kind === 'fill') {
-          if (!input.fields?.length) throw new Error('fields is required for fill: [{ ref, value }]');
-          for (const [index, field] of input.fields.entries()) {
-            if (index > 0) await this.pace({ pageId: input.page, kind: 'field', commit: false, index });
-            await this.fillField(input.page, page, field.ref, field.value);
-          }
-        } else if (input.kind === 'select') {
-          await this.choose(input.page, page, required(input.ref, 'ref'), required(input.value, 'value'));
-        } else if (input.kind === 'type') {
-          const value = required(input.value, 'value');
-          const kind = input.ref ? await this.kindOf(input.page, input.ref) : undefined;
-          // Selects, toggles and date-like inputs cannot take keystrokes meaningfully: route them through fill's dispatch.
-          if (input.ref && kind && (kind.tag === 'SELECT' || ['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(kind.type))) await this.fillField(input.page, page, input.ref, value);
-          else {
-            if (input.ref) await this.focusText(input.page, page, input.ref, false);
-            else await this.assertTypingTarget(page);
-            await this.typeText(page, value);
-          }
-        } else if (input.kind === 'paste') {
-          await this.focusText(input.page, page, required(input.ref, 'ref'), false);
-          await this.clipboard.invoke({ page, text: input.value ?? await this.clipboard.read() });
-        } else if (input.kind === 'copy') {
-          const locator = await this.liveLocator(input.page, required(input.ref, 'ref'));
-          const text = await locator.inputValue().catch(async () => await locator.textContent() ?? '');
-          await this.clipboard.write(text);
-        } else if (input.kind === 'press') {
-          const key = required(input.key, 'key');
-          if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or ControlOrMeta+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
-          await page.keyboard.press(key);
-        } else if (input.kind === 'scroll') {
-          const amount = (input.amount ?? 3) * 160;
-          const delta = input.direction === 'up' || input.direction === 'left' ? -amount : amount;
-          await page.mouse.wheel(input.direction === 'left' || input.direction === 'right' ? delta : 0, input.direction === 'left' || input.direction === 'right' ? 0 : delta);
-        } else if (input.kind === 'drag') {
-          await this.drag(input.page, page, input);
-        }
-        await page.waitForTimeout(this.config.browser.settleMs);
+        const fileChooser = await this.dispatchAct(page, input);
         const readyState = await page.evaluate('document.readyState').catch(() => null);
         if (readyState === 'loading') await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
         await this.settle(page);
@@ -1668,8 +1836,8 @@ export class BrowserRuntime {
         if (input.kind === 'paste') { const meter = meters.getStore(); if (meter) meter.pastes++; }
         const event = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, after, durationMs: Date.now() - start, status: 'success', detail: { pacedMs, input: this.meter(), ...(opened.length ? { opened: opened.map(tab => tab.id) } : {}) } });
         await this.capturePage(page, event);
-        const changes = input.kind === 'copy' ? undefined : await this.changes(input.page, page, previous, before.url).catch(() => undefined) as { added?: string[]; changed?: string[]; snapshot?: string } | undefined;
-        shownLines = changes ? changes.snapshot ? changes.snapshot.split('\n').length : (changes.added?.length ?? 0) + (changes.changed?.length ?? 0) : 0;
+        const changes = input.kind === 'copy' ? undefined : await this.changes(input.page, page, previous, baseline, before.url).catch(() => undefined);
+        shownLines = changes?.snapshot ? changes.snapshot.split('\n').length : (changes?.added?.length ?? 0) + (changes?.changed?.length ?? 0);
         // A page reached by submitting something cannot always be returned to; idle behaviour stays on it.
         if (after.url !== before.url) {
           if (commit || input.kind === 'press' || info?.role === 'submit') this.pinnedPages.set(input.page, 'shows the result of a submission');
@@ -1680,7 +1848,7 @@ export class BrowserRuntime {
           opened,
           note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}; changes describe page ${input.page}. To continue in the new tab, use page ${opened[0].id}.`
         } : {};
-        return { ok: true, ...this.echo(resolved), traceId: event.id, before, after, changes, ...report, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
+        return { ok: true, ...this.echo(resolved), traceId: event.id, before, after, changes, ...report, ...fileChooser, ...this.idleNotice(input.page), challenge: await this.settledHook(input.page) };
       } catch (raw) {
         const error = this.unlessDisconnected(raw, epoch, input.page);
         const failed = this.audit.record({ pageId: input.page, action: input.kind, target, basisSnapshotId: basis?.snapshotId, basisSnapshotHash: basis?.hash, capabilities: [...capabilities, this.pacing.manifest], before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: { pacedMs, input: this.meter() } });
@@ -1688,6 +1856,61 @@ export class BrowserRuntime {
         throw error;
       }
     } finally { this.release(input.page, shownLines); }
+  }
+
+  private async dispatchAct(page: Page, input: ActOn) {
+    let fileChooser: { fileChooserOpen: true; multiple: boolean } | undefined;
+    const withPicker = async (invoke: () => Promise<unknown>) => {
+      const settleMs = this.config.browser.settleMs;
+      const { chooser } = await this.uploads.intercept(page, this.uploadOwner(), async () => {
+        await invoke();
+        await page.waitForTimeout(settleMs);
+      }, Math.max(0, 150 - settleMs));
+      if (chooser) fileChooser = { fileChooserOpen: true, multiple: chooser.isMultiple() };
+    };
+    if (input.kind === 'click' || input.kind === 'hover') {
+      const point = await this.pointOf(input.page, required(input.ref, 'ref'));
+      if (input.kind === 'click') await withPicker(() => this.pointerInvoke({ page, x: point.x, y: point.y }));
+      else await this.pointerMove({ page, x: point.x, y: point.y }, 'hover');
+    } else if (input.kind === 'fill') {
+      if (!input.fields?.length) throw new Error('fields is required for fill: [{ ref, value }]');
+      for (const [index, field] of input.fields.entries()) {
+        if (index > 0) await this.pace({ pageId: input.page, kind: 'field', commit: false, index });
+        this.writeGuard(input.page);
+        await this.fillField(input.page, page, field.ref, field.value);
+      }
+    } else if (input.kind === 'select') {
+      await this.choose(input.page, page, required(input.ref, 'ref'), required(input.value, 'value'));
+    } else if (input.kind === 'type') {
+      const value = required(input.value, 'value');
+      const kind = input.ref ? await this.kindOf(input.page, input.ref) : undefined;
+      // Selects, toggles and date-like inputs cannot take keystrokes meaningfully: route them through fill's dispatch.
+      if (input.ref && kind && (kind.tag === 'SELECT' || ['checkbox', 'radio', 'date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(kind.type))) await this.fillField(input.page, page, input.ref, value);
+      else {
+        if (input.ref) await this.focusText(input.page, page, input.ref, false);
+        else await this.assertTypingTarget(page);
+        await this.typeText(page, value);
+      }
+    } else if (input.kind === 'paste') {
+      await this.focusText(input.page, page, required(input.ref, 'ref'), false);
+      await this.clipboard.invoke({ page, text: input.value ?? await this.clipboard.read() });
+    } else if (input.kind === 'copy') {
+      const locator = await this.liveLocator(input.page, required(input.ref, 'ref'));
+      const text = await locator.inputValue().catch(async () => await locator.textContent() ?? '');
+      await this.clipboard.write(text);
+    } else if (input.kind === 'press') {
+      const key = required(input.key, 'key');
+      if (key.length > 1 && !/^([A-Z][A-Za-z0-9]*|F\d+)(\+([A-Z][A-Za-z0-9]*|.))*$/.test(key)) throw usage(`press takes a key name such as Enter, Tab, ArrowDown or ControlOrMeta+A; to enter text use kind "type" or "fill"`, { kind: 'press', key: 'Enter' });
+      await withPicker(() => page.keyboard.press(key));
+    } else if (input.kind === 'scroll') {
+      const amount = (input.amount ?? 3) * 160;
+      const delta = input.direction === 'up' || input.direction === 'left' ? -amount : amount;
+      await page.mouse.wheel(input.direction === 'left' || input.direction === 'right' ? delta : 0, input.direction === 'left' || input.direction === 'right' ? 0 : delta);
+    } else if (input.kind === 'drag') {
+      await this.drag(input.page, page, input);
+    }
+    if (input.kind !== 'click' && input.kind !== 'press') await page.waitForTimeout(this.config.browser.settleMs);
+    return fileChooser;
   }
 
   private timeout(): number { return this.config.browser.actionTimeoutMs ?? 5000; }
@@ -1714,6 +1937,7 @@ export class BrowserRuntime {
       // Chromium links a popup to the page that opened it: a tab with another opener came from somewhere else.
       const opener = await page.opener().catch(() => null);
       if (opener && opener !== source) return undefined;
+      if (this.canClaimPopup && !await this.canClaimPopup(page).catch(() => false)) return undefined;
       this.reportedTabs.add(id);
       // A new tab starts blank and then loads its address; report the address it was opened for.
       if (!page.url() || page.url() === 'about:blank') await page.waitForURL(url => url.href !== 'about:blank', { timeout: 2000, waitUntil: 'commit' }).catch(() => undefined);
@@ -1728,7 +1952,7 @@ export class BrowserRuntime {
     const opened: Array<{ id: number; url: string; title: string }> = [];
     for (const tab of found) {
       if (!tab) continue;
-      if (actor && !this.openers.has(tab.id)) this.openers.set(tab.id, actor);
+      if (actor && !this.openers.has(tab.id)) this.ownTab(tab.id, actor);
       this.audit.record({ pageId: tab.id, action: 'tabs.new', target: { from: input.page, via: input.kind, ...(input.ref ? { ref: input.ref } : {}) }, after: { url: tab.url, title: tab.title }, status: 'success' });
       try { await this.tabOpenedHook?.(tab.id, actor, tab.page); } catch { /* badge only */ }
       opened.push({ id: tab.id, url: tab.url, title: tab.title });
@@ -1876,6 +2100,7 @@ export class BrowserRuntime {
     if (this.paused === paused) return;
     this.paused = paused;
     this.audit.record({ action: 'settings.control', status: 'info', detail: { paused } });
+    this.onStatus?.();
   }
   busyCount(): number { return this.busyPages.size; }
   pageCount(): number { return [...this.pages.values()].filter(page => !page.isClosed()).length; }
@@ -2014,6 +2239,8 @@ export class BrowserRuntime {
     try { await this.goto(page, url); }
     catch (error) {
       this.activePage = id;
+      const ownership = this.tabOwnership.get(id);
+      if (ownership) { ownership.error = 'NAVIGATION_FAILED'; this.onTaskTabChange?.(id, 'updated'); }
       const failure = this.openFailed(id, error);
       const proxy = await this.proxyDetails(id, url, error).catch(() => undefined);
       throw proxy ? new WaymarkError(failure.code, failure.message, { ...failure.data, ...proxy }) : failure;
@@ -2029,6 +2256,8 @@ export class BrowserRuntime {
     const id = keep ?? this.nextPageId++;
     this.ids.set(page, id);
     this.pages.set(id, page);
+    if (!this.tabOwnership.has(id)) this.tabOwnership.set(id, { lastUsed: Date.now() });
+    this.onTaskTabChange?.(id, 'updated');
     if (!this.activePage) this.activePage = id;
     // The tab's profile: its context's with the Chrome driver; asked of the shell in the desktop app (a window.open of a
     // profile's tab is in that profile too).
@@ -2042,10 +2271,18 @@ export class BrowserRuntime {
       if (this.driver?.reconnect) setImmediate(gone); else gone();
     });
     page.on('crash', () => { if (this.pages.get(id) === page) this.pageCrashed(id); });
+    page.on('framenavigated', frame => {
+      if (frame !== page.mainFrame() || this.pages.get(id) !== page) return;
+      this.uploads.forget(page);
+      const url = frame.url();
+      if (this.pageFilter(page) && url !== `http://${this.config.server.host}:${this.config.server.port}/home`) {
+        void recordVisit(this.audit, page, id, this.pageProfiles.get(id), url, this.tabOwnership.get(id)?.taskId).catch(() => undefined);
+      }
+    });
     // The DevTools target id survives a reconnect, and maps the tab to the desktop shell's own tab (close reasons).
-    if (this.driver?.reconnect || hasShellTargets()) void this.targetIdOf(page).then(target => {
+    if (this.driver || hasShellTargets()) void this.targetIdOf(page).then(target => {
       if (!target || this.pages.get(id) !== page) return;
-      if (this.driver?.reconnect) this.pageTargets.set(id, target);
+      this.pageTargets.set(id, target);
       const shellId = shellIdForTarget(target);
       if (shellId !== undefined) this.shellIds.set(id, shellId);
     });
@@ -2057,14 +2294,29 @@ export class BrowserRuntime {
   /** Forget a tab. `reason` says why it closed when nothing more specific was noted; null: not a tab (Waymark's own window). */
   private unregister(id: number, reason?: CloseReason | null): void {
     const page = this.pages.get(id);
+    if (!page) return;
+    this.onTaskTabChange?.(id, 'closed', this.pageTargets.get(id));
+    const help = this.humanHelp?.pending(id);
+    if (help) this.humanHelp?.finish(help.id, 'cancelled', 'Tab closed');
+    this.tabOwnership.delete(id);
     if (page && reason !== null) this.bury(id, page, this.pendingClose.get(id) ?? reason ?? { kind: 'unknown' });
     const order = [...this.pages.keys()];
     const index = order.indexOf(id);
     this.pages.delete(id);
+    this.uploads.forget(page);
+    this.lastCapture.delete(id);
+    for (const ref of this.refs.get(id)?.values() ?? []) this.snapshotHashes.delete(ref.snapshotId);
     this.refs.delete(id);
+    this.idleNotices.delete(id);
+    const fit = this.fittedPages.get(page);
+    this.fittedPages.delete(page);
+    if (fit) void fit.session.detach().catch(() => undefined);
+    this.capturing.delete(page);
     this.refFrames.delete(id);
     this.frameSeq.delete(id);
-    this.busyPages.delete(id);
+    this.tabTakeovers.delete(id);
+    for (const [key, event] of this.work) if (event.tabId === id) this.endWork(key);
+    if (this.busyPages.delete(id)) this.onStatus?.();
     this.observedAt.delete(id);
     this.shown.delete(id);
     this.fresh.delete(id);
@@ -2171,21 +2423,6 @@ export class BrowserRuntime {
 function withoutHash(url: string): string { const at = url.indexOf('#'); return at < 0 ? url : url.slice(0, at); }
 
 function safeAddress(address: string, base: string): string { try { return new URL(address, base).href; } catch { return address.slice(0, 200); } }
-
-/** Pixel size of a PNG or JPEG, read from its header. */
-export function imageSize(bytes: Buffer): { width: number; height: number } | undefined {
-  if (bytes.length > 24 && bytes.readUInt32BE(0) === 0x89504e47) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    for (let at = 2; at + 9 < bytes.length;) {
-      if (bytes[at] !== 0xff) { at++; continue; }
-      const marker = bytes[at + 1];
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
-      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
-      at += 2 + bytes.readUInt16BE(at + 2);
-    }
-  }
-  return undefined;
-}
 
 /** How a link named only by its address is shown: path on this site, host and path elsewhere; secrets in the query masked. */
 function linkLabel(href: string, pageUrl: string): string {

@@ -103,7 +103,10 @@ jobs:
                           path = os.path.join(folder, name)
                           out[os.path.relpath(path, root)] = open(path, "rb").read().replace(b"\r\n", b"\n")
               return out
-          assert files(installed) == files(source), "the installed CLI differs from cli/src in this checkout"
+          installed_files = files(installed)
+          # The wheel also carries the committed desktop source (cli/hatch_build.py); `waymark setup` installs from it.
+          assert installed_files.pop("app-source.tar.gz", None), "the wheel does not bundle app-source.tar.gz"
+          assert installed_files == files(source), "the installed CLI differs from cli/src in this checkout"
           print("CLI:", found, "->", installed, "matches cli/src")
           PY
           echo "Commit under test: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

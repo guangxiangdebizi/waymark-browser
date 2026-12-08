@@ -6,11 +6,14 @@ const subscribe = (channel: string) => (callback: (value: any) => void) => {
   return () => ipcRenderer.removeListener(channel, listener);
 };
 
+interface Insets { top: number; right: number; bottom: number; left: number }
+
 contextBridge.exposeInMainWorld('agentShell', {
   list: () => ipcRenderer.invoke('tabs:list'),
   newTab: (url?: string) => ipcRenderer.invoke('tabs:new', url),
   activate: (id: number) => ipcRenderer.invoke('tabs:active', id),
   close: (id: number) => ipcRenderer.invoke('tabs:close', id),
+  closeTabs: (ids: number[]) => ipcRenderer.invoke('tabs:closeMany', ids),
   navigate: (id: number, url: string) => ipcRenderer.invoke('tabs:navigate', id, url),
   history: (id: number, action: string) => ipcRenderer.invoke('tabs:history', id, action),
   zoom: (id: number, step: number) => ipcRenderer.invoke('tabs:zoom', id, step),
@@ -27,5 +30,15 @@ contextBridge.exposeInMainWorld('agentShell', {
   openWindow: (kind: string) => ipcRenderer.invoke('window:open', kind),
   onTabs: subscribe('tabs:changed'),
   onPanel: subscribe('panel:changed'),
-  onCommand: subscribe('shell:command')
+  onCommand: subscribe('shell:command'),
+  onWork: subscribe('shell:work'),
+  onHumanHelp: subscribe('shell:human-help'),
+  onApiEvent: subscribe('api:event'),
+  openConsole: (section?: string) => ipcRenderer.invoke('console:open', section),
+  humanTakeover: (taskId: string, held: boolean) => ipcRenderer.invoke('task:takeover', taskId, held),
+  takeover: (tabId: number, on: boolean) => ipcRenderer.invoke('task:takeover', tabId, on),
+  setPageInsets: (insets: Insets) => ipcRenderer.invoke('page:insets', insets),
+  overlay: (open: boolean) => ipcRenderer.invoke('page:overlay', open),
+  detachTabGroup: (id: number) => ipcRenderer.invoke('task:detachTab', id),
+  testNotification: () => ipcRenderer.invoke('notification:test')
 });

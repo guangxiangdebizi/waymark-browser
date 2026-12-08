@@ -1,0 +1,36 @@
+{
+  "GET /api/tasks": { "tasks": [] },
+  "GET /api/tasks/:id": { "error": "Unknown task" },
+  "POST /api/tasks/:id/stop": { "error": "Unknown task" },
+  "POST /api/tasks/:id/watch": { "ok": true, "page": null },
+  "POST /api/tasks/:id/takeover": { "error": "Unknown task" },
+  "GET /api/summary": { "timePeriod": "morning", "working": 0, "secondsSaved": 0, "happeningNow": [], "needsLook": [], "recent": [] },
+  "GET /api/clients": {
+    "mcp": "http://127.0.0.1:9510/mcp",
+    "clients": [
+      { "kind": "claude-code", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "claude mcp add --transport http --scope user waymark http://127.0.0.1:9510/mcp" },
+      { "kind": "codex", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "codex mcp add waymark --url http://127.0.0.1:9510/mcp" },
+      { "kind": "cursor", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/.cursor/mcp.json" },
+      { "kind": "vscode", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "C:/Users/Example/AppData/Roaming/Code/User/mcp.json" },
+      { "kind": "workbuddy", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "waymark mcp --url http://127.0.0.1:9510/mcp" },
+      { "kind": "claude-desktop", "installed": false, "connected": false, "lastSeen": null, "setupCommand": "waymark mcp --url http://127.0.0.1:9510/mcp" }
+    ]
+  },
+  "POST /api/clients/:kind/connect": { "ok": true, "changed": false, "path": "C:/Users/Example/.codex/config.toml", "backup": null },
+  "GET /api/human-help": { "requests": [] },
+  "POST /api/human-help": { "error": "Unknown task" },
+  "POST /api/human-help/:id/resolve": { "error": "Unknown help request" },
+  "POST /api/human-help/:id/cancel": { "error": "Unknown help request" },
+  "GET /api/storage": { "screenshots": 0, "recordings": 0, "audit": 0, "total": 0, "historyDays": 30 },
+  "POST /api/storage/cleanup": { "ok": true, "dryRun": false, "audit": null, "recordingsRemoved": 0 },
+  "GET /api/settings": {
+    "uiLanguage": "en", "clipboardProvider": "action.clipboard.virtual", "ambientMouse": { "enabled": false, "moving": false }, "slots": {},
+    "notifyWhenStuck": true, "tidyOnFinish": true, "lockInputWhileWorking": true, "forbidCrossTask": false, "historyDays": 30, "theme": "system"
+  },
+  "POST /api/settings": {
+    "ok": true, "uiLanguage": "en", "clipboardProvider": "action.clipboard.virtual", "ambientMouse": { "enabled": false, "moving": false }, "slots": {},
+    "notifyWhenStuck": true, "tidyOnFinish": true, "lockInputWhileWorking": true, "forbidCrossTask": false, "historyDays": 30, "theme": "system"
+  },
+  "POST /api/notifications/test": { "ok": false },
+  "GET /api/events": ["event: ready\ndata: {}\n\n", ": heartbeat\n\n"]
+}
