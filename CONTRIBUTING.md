@@ -57,6 +57,7 @@ lives elsewhere.
 
 ## Guidelines
 
+- Follow the [backend architecture and CI rules](docs/architecture.md#1-模块边界) when adding or moving source code.
 - Keep low-level work in the browser and out of the model. New features should make agents emit less, not more.
 - New behaviour models and solvers belong behind a capability slot (`src/capabilities/`). Read [docs/plugins.md](docs/plugins.md) first.
 - Keep secrets where they belong. What an agent receives and what the ledger keeps are different:
