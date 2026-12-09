@@ -182,5 +182,8 @@ try {
     else chrome.kill();
   }
   await chromeExited;
-  rmSync(directory, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
+  // Chrome's helper processes can still be writing to the profile after the browser exits; a leftover temp folder
+  // must not fail a run whose checks all passed.
+  try { rmSync(directory, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 }); }
+  catch (error) { console.warn(`temporary profile left behind: ${(error as Error).message}`); }
 }

@@ -58,7 +58,11 @@ function attachWindowApi(app: express.Express, { host, port }: AppConfig['server
 
 function trackTaskCleanup(config: AppConfig, tasks: TaskStore, runtime: BrowserRuntime) {
   const taskCleanup = new Map<string, Promise<number[]>>();
+  tasks.keepIdle = () => config.taskSettings?.tidyOnIdle === false;
   tasks.prependListener('finished', (task, closeTabs?: boolean) => {
+    // tidyOnIdle off: a task that only went quiet keeps its tabs and the session's place in them, and the same
+    // session resumes it (TaskStore.connect). For scripts that rest longer than idleEndMinutes between steps.
+    if (task.status === 'idle' && closeTabs === undefined && tasks.keepIdle()) { runtime.releaseTask(task.id, true); return; }
     // Capture held/help tabs before the task's help listener cancels its requests.
     const cleanup = (closeTabs ?? config.taskSettings?.tidyOnFinish) ? runtime.tidyTask(task.id) : Promise.resolve([]);
     const pending = cleanup.finally(() => { runtime.releaseTask(task.id); taskCleanup.delete(task.id); });

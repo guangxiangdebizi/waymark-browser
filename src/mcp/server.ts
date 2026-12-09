@@ -135,7 +135,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         const value = await fn(args, actor, extra) as { base64?: string; page?: unknown; id?: unknown; pageId?: unknown; url?: string; title?: string; ok?: boolean; error?: string } | undefined;
         // Inline image bytes are counted apart: the CLI writes them to a file, a model would see an image instead.
         if (value && typeof value === 'object' && typeof value.base64 === 'string') binaryChars = value.base64.length;
-        page ??= actor.pageUsed ?? (typeof value?.page === 'number' ? value.page : typeof value?.pageId === 'number' ? value.pageId : undefined);
+        page = actor.pageUsed ?? page ?? (typeof value?.page === 'number' ? value.page : typeof value?.pageId === 'number' ? value.pageId : undefined);
         if (value?.ok === false) error = value.error;
         if (actor.taskId && !['whoami', 'stats', 'audit', 'name_session'].includes(tool) && !(tool === 'tabs' && m === 'list')) {
           const step = runtime.audit.list(1, event => event.actor?.call === actor.call && !!event.screenshot)[0];
@@ -157,7 +157,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
         code = payload.code;
         if (actor.taskId && code !== 'TASK_STOPPED') options.tasks?.record(actor.taskId, `${tool} failed`, { page: actor.pageUsed ?? page, failed: true, chars: payload.error.length });
         // A failure that names a tab the call opened (a new tab that could not load) is recorded on that tab.
-        page ??= actor.pageUsed ?? (typeof payload.page === 'number' ? payload.page : undefined);
+        page = actor.pageUsed ?? page ?? (typeof payload.page === 'number' ? payload.page : undefined);
         output = { ...result(withNotices(runtime, actor, payload)), isError: true };
       } finally { endCall?.(); }
       try {

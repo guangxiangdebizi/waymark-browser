@@ -24,7 +24,7 @@ import { describeTab, matchesCloseFilter, partitionTabs, type CloseFilter, type 
 import type { HumanHelp } from '../tasks/HumanHelp.js';
 import { taskDefaults } from '../tasks/settings.js';
 import { recover, RECOVERY_BUDGET_MS, SELF_HEAL_MS } from './Recovery.js';
-import { closedMessage, parsePageRef, publicReason, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
+import { closedByCaller, closedMessage, missingPageError, parsePageRef, publicReason, replacedNote, type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from './PageRef.js';
 import { hasShellTargets, onShellTabEnd, shellIdForTarget, type ShellTabEvent } from './TabEvents.js';
 import type { WaitSpec } from '../mcp/normalize.js';
 import { Uploads, validateFiles } from './media/Uploads.js';
@@ -221,12 +221,13 @@ export class BrowserRuntime {
     return closed;
   }
 
-  releaseTask(taskId: string): void {
+  releaseTask(taskId: string, idle = false): void {
+    for (const [workId, work] of this.work) if (work.taskId === taskId) this.endWork(workId);
+    if (idle) return;
     const key = `task:${taskId}`;
     this.focus.delete(key);
     this.lastOpened.delete(key);
     this.notices.delete(key);
-    for (const [workId, work] of this.work) if (work.taskId === taskId) this.endWork(workId);
     this.clearTaskTakeovers(taskId);
   }
 
@@ -747,7 +748,7 @@ export class BrowserRuntime {
    * Find the tab a call is about. A number is used as given. Without one (or with "current"): the tab this session
    * worked in last; else the only tab it opened; else, for reads only, the tab shown in the window; else navigate with
    * a url opens a new tab, and anything else is refused with the list of tabs (PAGE_REQUIRED). A current tab that was
-   * closed is reported (PAGE_CLOSED), never silently swapped for another, unless this session closed it itself.
+   * closed is reported (PAGE_CLOSED); navigate with a url to a tab this session opened and did not close itself gets a new one.
    */
   async resolvePage(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string } = {}): Promise<ResolvedPage> {
     const parsed = parsePageRef(pageRef);
@@ -755,8 +756,13 @@ export class BrowserRuntime {
     const key = this.keyOf(actor);
     let resolved: ResolvedPage | undefined;
     if (parsed.kind === 'id') {
-      if (!this.alive(parsed.id)) throw this.tombstones.has(parsed.id) ? await this.closedError(parsed.id) : this.missingPage(parsed.id);
-      resolved = { id: parsed.id, from: 'explicit' };
+      if (!this.alive(parsed.id)) {
+        const tomb = this.tombstones.get(parsed.id);
+        if (!tomb) throw this.missingPage(parsed.id);
+        if (intent !== 'navigate' || !options.url || !actor?.session || tomb.openedBy?.session !== actor.session || closedByCaller(tomb, key)) throw await this.closedError(parsed.id);
+        resolved = await this.openForCaller('navigate', tomb.profile);
+        resolved.note = replacedNote(tomb, parsed.id, resolved.id);
+      } else resolved = { id: parsed.id, from: 'explicit' };
     } else if (parsed.kind === 'active') {
       if (!this.alive(this.activePage)) throw await this.pageRequired(intent, 'No tab is shown in the window right now.');
       resolved = { id: this.activePage, from: 'active' };
@@ -778,11 +784,10 @@ export class BrowserRuntime {
         else {
           this.focus.delete(key!);
           const tomb = this.tombstones.get(focus);
-          const closedHere = tomb?.closedBy.key !== undefined && tomb.closedBy.key === key;
-          if (!closedHere) {
+          if (!closedByCaller(tomb, key)) {
             if (intent === 'navigate' && options.url) {
-              resolved = await this.openForCaller('navigate');
-              resolved.note = `${tomb ? closedMessage(tomb).replace(/^Unknown or closed page: \d+\. /, '') : `Tab ${focus} is gone.`} Opened tab ${resolved.id} for this address instead.`;
+              resolved = await this.openForCaller('navigate', tomb?.profile);
+              resolved.note = replacedNote(tomb, focus, resolved.id);
             } else throw await this.closedError(focus);
           }
         }
@@ -867,16 +872,11 @@ export class BrowserRuntime {
 
   /** Synchronous form used where a tab is looked up directly (page()). */
   private missingPage(id: number): WaymarkError {
-    const tomb = this.tombstones.get(id);
-    if (tomb) return new WaymarkError('PAGE_CLOSED', closedMessage(tomb), { page: id, closedBy: publicReason(tomb.closedBy), closedAt: tomb.closedAt, lastUrl: tomb.lastUrl, lastTitle: tomb.lastTitle });
     const page = this.pages.get(id);
-    if (page && page.isClosed()) {
-      const reason = this.pendingClose.get(id) ?? { kind: 'unknown' as const };
-      return new WaymarkError('PAGE_CLOSED', `Unknown or closed page: ${id}. Tab ${id} has just been closed.`, { page: id, closedBy: publicReason(reason), lastUrl: redactUrl(page.url()) });
-    }
-    const knownIds = [...this.pages.keys()].filter(other => this.alive(other));
-    return new WaymarkError('PAGE_UNKNOWN', `Unknown or closed page: ${id}. No tab has had this id since Waymark started; open tabs: ${knownIds.join(', ') || 'none'}.`, { page: id, knownIds });
+    const closing = page?.isClosed() ? { url: redactUrl(page.url()), reason: this.pendingClose.get(id) ?? { kind: 'unknown' as const } } : undefined;
+    return missingPageError(id, this.tombstones.get(id), closing, [...this.pages.keys()].filter(other => this.alive(other)));
   }
+
 
   /** Why the next close of this tab happens; an API close (tabs close) always wins over what the shell reports. */
   noteClosing(pageId: number, reason: CloseReason, options: { override?: boolean } = {}): void {
@@ -951,7 +951,7 @@ export class BrowserRuntime {
     const opener = this.openers.get(id);
     const tomb: Tombstone = {
       page: id, closedAt: new Date(now).toISOString(), closedBy: reason, lastUrl: url || undefined, lastTitle: this.titles.get(id),
-      openedBy: opener ? { agent: opener.agent, session: opener.session, window: opener.window } : undefined, shellId: this.shellIds.get(id)
+      openedBy: opener ? { agent: opener.agent, session: opener.session, window: opener.window } : undefined, profile: this.pageProfiles.get(id), shellId: this.shellIds.get(id)
     };
     this.tombstones.set(id, tomb);
     for (const [other, old] of this.tombstones) if (now - Date.parse(old.closedAt) > TOMBSTONE_MS) this.tombstones.delete(other);
