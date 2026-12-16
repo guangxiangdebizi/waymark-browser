@@ -32,6 +32,7 @@ try {
   assert.equal(job.status, 'resolved_unverified');
   assert.equal(job.ocrAttempts, 1);
   assert.match((await runtime.read(tab.id)).text, /Verified challenge/);
+  await audit.flush();
   assert.equal(readFileSync('data/ocr-e2e-audit/events.jsonl', 'utf8').includes('A7B2'), false, 'OCR answer leaked into audit');
   assert.ok(audit.list().some(event => event.action === 'challenge.ocr_filled' && event.capabilities?.[0]?.id === 'challenge.ocr.ddddocr'));
   console.log('OCR E2E PASS: detect -> ddddocr -> fill -> submit -> resolved_unverified; answer absent from audit');

@@ -1,0 +1,19 @@
+{
+  "id": "account-health-probe",
+  "version": "1.0.0",
+  "description": "Read-only account sign-in & risk circuit breaker health probe",
+  "tracks": {
+    "writeProfile": "personal",
+    "anonPool": ["anon_pool"]
+  },
+  "guardrails": {
+    "maxWritesPerHour": 5,
+    "maxReadsPerRun": 10,
+    "dwellMsRange": [300, 900],
+    "haltOnLoggedOut": true,
+    "haltOnChallenge": true
+  },
+  "steps": [
+    { "id": "probe-auth", "track": "write", "kind": "auth_check", "sites": ["github.com"] }
+  ]
+}

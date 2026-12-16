@@ -37,9 +37,9 @@
   <button class="ai-pill" id="ai-pill" title="AI 状态，点击打开 AI 面板">
     <span class="dot"></span><span class="pill-text" id="ai-pill-text">连接中…</span>
   </button>
-  <button class="icon-btn tb-wide" id="open-console" title="控制台 (Ctrl+Shift+H)"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M5.5 2.5v11M8 6h3.5M8 9h2.5"/></svg><span class="count" id="console-count" hidden>0</span></button>
-  <button class="icon-btn tb-wide" id="panel-toggle" title="AI 面板 (Ctrl+Shift+B)"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg></button>
-  <button class="icon-btn tb-more" id="more" title="更多" aria-haspopup="menu"><svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".7"/><circle cx="8" cy="8" r=".7"/><circle cx="8" cy="12.5" r=".7"/></svg><span class="count" id="more-count" hidden>0</span></button>
+  <button class="icon-btn tb-wide" id="open-console" title="控制台 (Ctrl+Shift+H)"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M5.5 2.5v11M8 6h3.5M8 9h2.5"/></svg><span class="btn-label">控制台</span><span class="count" id="console-count" hidden>0</span></button>
+  <button class="icon-btn tb-wide" id="panel-toggle" title="AI 面板 (Ctrl+Shift+B)"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg><span class="btn-label">AI 面板</span></button>
+  <button class="icon-btn tb-more" id="more" title="工作台与界面模式" aria-haspopup="menu"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.4" height="4.4" rx="1.1"/><rect x="9.1" y="2.5" width="4.4" height="4.4" rx="1.1"/><rect x="2.5" y="9.1" width="4.4" height="4.4" rx="1.1"/><rect x="9.1" y="9.1" width="4.4" height="4.4" rx="1.1"/></svg><span class="count" id="more-count" hidden>0</span></button>
 </nav>
 
 <!-- The page area. Web pages are WebContentsViews drawn above this document, so everything here sits in the margins
@@ -57,13 +57,13 @@
     <section class="p-current">
       <div class="p-title"><b>当前标签</b><button class="link" id="panel-console">打开控制台</button></div>
       <div id="p-task"></div>
-      <div class="filters">
+      <div class="filters" id="panel-filters">
         <div class="chips" id="filter-chips">
           <button data-filter="all" class="on">全部</button>
           <button data-filter="act">动作</button>
           <button data-filter="failure">失败</button>
         </div>
-        <label class="mini-check"><input type="checkbox" id="show-ambient"> 鼠标游走</label>
+        <label class="mini-check" title="在时间线中显示空闲鼠标游走记录"><input type="checkbox" id="show-ambient"> 显示游走</label>
       </div>
       <div class="timeline" id="timeline"></div>
     </section>
@@ -78,6 +78,7 @@
 <script src="i18n.cjs"></script>
 <script src="labels.js"></script>
 <script src="clients.js"></script>
+<script src="pace.js"></script>
 <script src="tabstrip.js"></script>
 <script src="renderer.js"></script>
 </body>

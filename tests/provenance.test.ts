@@ -71,7 +71,7 @@ test('ledger attributes concurrent agents correctly and redacts URL secrets', as
   } finally { done(); }
 });
 
-test('screenshots link back to their events and prune removes old entries atomically', () => {
+test('screenshots link back to their events and prune removes old entries atomically', async () => {
   const { audit, root, done } = tempLedger();
   try {
     const event = audit.record({ action: 'click', status: 'success', pageId: 2 });
@@ -85,6 +85,7 @@ test('screenshots link back to their events and prune removes old entries atomic
     // An old line written directly, as if from last year.
     const old = { ...event, id: '00000000-0000-0000-0000-000000000001', timestamp: '2020-01-01T00:00:00.000Z' };
     const path = join(root, 'events.jsonl');
+    await audit.flush(); // the ledger is appended in batches (#18)
     const content = readFileSync(path, 'utf8');
     writeFileSync(path, JSON.stringify(old) + '\n' + content);
     const reopened = new AuditLog(root);

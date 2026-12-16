@@ -1,0 +1,31 @@
+{
+  "$comment": "Pathspecs and minimum contents for scripts/release_archive.py. cli/tests/test_release_archive.py checks cli/pyproject.toml dependencies.",
+  "routingApi": "native-pins-v1",
+  "paths": [
+    "src",
+    "config",
+    "scripts",
+    "python",
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "LICENSE",
+    "cli/pyproject.toml",
+    "cli/README.md",
+    "cli/LICENSE",
+    "cli/hatch_build.py",
+    "cli/src"
+  ],
+  "required": [
+    "package.json",
+    "package-lock.json",
+    "cli/pyproject.toml",
+    "cli/README.md",
+    "cli/LICENSE",
+    "cli/hatch_build.py",
+    "cli/src/waymark_browser/__init__.py",
+    "cli/src/waymark_browser/cli.py",
+    "cli/src/waymark_browser/routing.py",
+    "cli/src/waymark_browser/sdk.py"
+  ]
+}

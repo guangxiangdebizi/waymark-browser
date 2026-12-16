@@ -1,3 +1,4 @@
+import { desktopEnv } from './desktopEnv.js';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import electronPath from 'electron';
@@ -13,7 +14,7 @@ if (process.env.WAYMARK_LEGACY_DRIVER === '1') {
   await closed;
 } else {
   const args = [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js')];
-  const child = spawn(electronPath as unknown as string, args, { stdio: 'inherit', env: { ...process.env, WAYMARK_INPROCESS: '1' } });
+  const child = spawn(electronPath as unknown as string, args, { stdio: 'inherit', env: desktopEnv({ WAYMARK_INPROCESS: '1' }) });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   child.on('exit', code => process.exit(code ?? 0));
 }

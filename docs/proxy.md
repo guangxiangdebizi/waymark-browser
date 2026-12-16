@@ -14,7 +14,7 @@ In the settings file (`APP/data/electron-settings.json` for the desktop app):
     "default": "direct",
     "rules": [
       { "match": ["*.t.me", "*.telegram.org", "*.reddit.com", "*.instagram.com", "*.x.com"], "server": "http://127.0.0.1:7890" },
-      { "match": ["*.hannto.com", "*.linux.do"], "server": "direct" }
+      { "match": ["*.corp.example", "*.linux.do"], "server": "direct" }
     ]
   }
 }

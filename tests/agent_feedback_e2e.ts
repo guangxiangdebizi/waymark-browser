@@ -189,6 +189,7 @@ try {
   console.log('type: refused for a button, nothing focused, a read-only field and a checkbox; works at the caret of fields, contenteditable and iframes');
 
   // What the ledger keeps: no values at all, ordinary or secret (snapshots on disk keep filled/empty only).
+  await runtime.audit.flush();
   const stored = [readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8'), ...readdirSync(join(config.audit.directory, 'snapshots')).map(file => readFileSync(join(config.audit.directory, 'snapshots', file), 'utf8'))].join('\n');
   for (const value of ['SPRING-10', 'tom@example.test', '李雷', 'Jerry', long.slice(0, 30), 'rich text', ...secrets, '12/30', 'pw-typed-2', 'otp-typed-3']) assert.equal(stored.includes(value), false, `${value} written to the audit directory`);
   assert.match(stored, /text \\"Customer name\\" filled/);

@@ -41,6 +41,11 @@ class Identity:
     session_source: Optional[str] = None
     window: Optional[str] = None
 
+    def cli_headers(self) -> dict:
+        headers = self.headers()
+        headers.setdefault("X-Waymark-Session", f"terminal-{os.getppid()}")
+        return headers
+
     def headers(self) -> dict:
         headers = {"X-Waymark-Client": f"cli/{__version__}"}
         if self.agent:

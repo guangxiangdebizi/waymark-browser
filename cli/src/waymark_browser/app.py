@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import __version__
 from .client import Client
+from .endpoints import endpoint_rows
 
 REPO = "guangxiangdebizi/waymark-browser"
 IS_WINDOWS = os.name == "nt"
@@ -113,6 +114,15 @@ def node_version() -> tuple[int, ...] | None:
         return None
 
 
+def remember_python(python_path: str) -> None:
+    try:
+        target = home() / "python-path"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(python_path.strip() + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def has_ddddocr(python: str = sys.executable) -> bool:
     try:
         return subprocess.run([python, "-c", "import ddddocr"], capture_output=True, timeout=60).returncode == 0
@@ -124,12 +134,14 @@ def ensure_ddddocr() -> bool:
     """ddddocr is a dependency of this package; install it into this Python when it is still missing
     (pip --no-deps, an old [ocr]-less install), retrying through a mirror when PyPI is unreachable."""
     if has_ddddocr():
+        remember_python(sys.executable)
         return True
     base = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "ddddocr>=1.5"]
     for extra in ([], ["-i", PYPI_MIRROR]):
         print("$ " + " ".join(base + extra), flush=True)
         try:
             if subprocess.run(base + extra).returncode == 0 and has_ddddocr():
+                remember_python(sys.executable)
                 return True
         except OSError:
             break
@@ -435,6 +447,7 @@ def electron_binary(directory: Path) -> Path | None:
 def launch_command(directory: Path, node: str, env: dict) -> list:
     """Apps from 0.6 run their runtime inside Electron's main process: start Electron directly, one process tree
     and no extra Node process. Older builds (or WAYMARK_LEGACY_DRIVER=1) use the Node launcher."""
+    env.pop("ELECTRON_RUN_AS_NODE", None)
     binary = electron_binary(directory)
     if binary and (directory / "dist" / "app" / "inprocess.js").exists() and env.get("WAYMARK_LEGACY_DRIVER") != "1":
         env["WAYMARK_INPROCESS"] = "1"
@@ -459,8 +472,16 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
     env = dict(os.environ)
     if port:
         env["WAYMARK_PORT"] = str(port)
-    if "WAYMARK_PYTHON" not in env and has_ddddocr():
-        env["WAYMARK_PYTHON"] = sys.executable
+    if "WAYMARK_PYTHON" not in env:
+        rel_py = ("Scripts", "python.exe") if IS_WINDOWS else ("bin", "python")
+        for candidate in (
+            sys.executable,
+            str(home() / "venv" / Path(*rel_py)),
+        ):
+            if Path(candidate).is_file() and has_ddddocr(candidate):
+                env["WAYMARK_PYTHON"] = candidate
+                remember_python(candidate)
+                break
     if sys.platform.startswith("linux"):
         if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
             raise SystemExit("No display found. Waymark is a desktop app; on a headless server run: xvfb-run -a waymark start --foreground")
@@ -518,7 +539,16 @@ def stop() -> int:
     return 0
 
 
-def doctor(app_dir: str | None, url: str | None) -> int:
+def _norm_app_path(value: str) -> str:
+    if len(value) >= 2 and value[1] == ":" and ("\\" in value or IS_WINDOWS):
+        return value.replace("/", "\\").rstrip("\\").lower()
+    try:
+        return str(Path(value).expanduser().resolve()).rstrip("/")
+    except OSError:
+        return value.rstrip("/")
+
+
+def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None) -> int:
     version = node_version()
     unreadable = None
     try:
@@ -526,6 +556,12 @@ def doctor(app_dir: str | None, url: str | None) -> int:
     except AppDirUnreadable as error:
         directory, unreadable = None, str(error)
     client = Client(url, timeout=5)
+    info = client.probe_health()
+    running_text = "no"
+    if info:
+        parts = [f"v{info['version']}" if info.get("version") else "", f"pid {info['pid']}" if info.get("pid") else "", str(info["appDir"]) if info.get("appDir") else ""]
+        suffix = f" ({', '.join(p for p in parts if p)})" if any(parts) else ""
+        running_text = f"yes at {client.url}{suffix}"
     rows = [
         ("Python", f"{sys.version.split()[0]} ({sys.executable})", True),
         ("Node.js", ".".join(map(str, version)) if version else "missing - install Node.js 22+", bool(version) and version >= (22,)),
@@ -533,12 +569,27 @@ def doctor(app_dir: str | None, url: str | None) -> int:
         ("App directory", str(directory) if directory else unreadable or "not installed - run `waymark setup`", bool(directory)),
         ("App built", "yes" if directory and (directory / "dist" / "app" / "launcher.js").exists() else "no", bool(directory and (directory / "dist" / "app" / "launcher.js").exists())),
         ("ddddocr", "installed" if has_ddddocr() else "missing - run `waymark setup` or pip install -U waymark-browser", has_ddddocr()),
-        ("Running", f"yes at {client.url}" if client.health() else "no", True),
+        ("Running", running_text, True),
     ]
+    if info and info.get("version"):
+        srv_ver, srv_dir = str(info["version"]), str(info.get("appDir") or "")
+        sync_ok = srv_ver == __version__ and (not (directory and srv_dir) or _norm_app_path(srv_dir) == _norm_app_path(str(directory)))
+        if sync_ok:
+            rows.append(("Version sync", f"in sync (v{__version__})", True))
+        else:
+            daemon_desc = f"v{srv_ver} ({srv_dir})" if srv_dir else f"v{srv_ver}"
+            inst_desc = f"v{__version__} ({directory})" if directory else f"v{__version__}"
+            rows.append(("Version sync", f"daemon is {daemon_desc}, installed is {inst_desc} - restart the Waymark instance on {client.url}", False))
+    steps: list[str] = []
+    if mcp_endpoint:  # issue #49: a read-only check that an independently registered MCP client reaches the same process
+        endpoint, steps = endpoint_rows(client.url, info, mcp_endpoint)
+        rows.extend(endpoint)
     if sys.platform.startswith("linux"):
         display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         rows.append(("Display", display or "none - use xvfb-run on servers", bool(display)))
     width = max(len(name) for name, _, _ in rows)
     for name, value, ok in rows:
         print(f"{'OK ' if ok else '!! '} {name.ljust(width)}  {value}")
+    for line in steps:
+        print(line)
     return 0 if all(ok for _, _, ok in rows) else 1

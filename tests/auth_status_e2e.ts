@@ -146,6 +146,7 @@ try {
 
   // 3. No cookie value in any result, nor in the ledger; the account name not in the ledger either.
   const serialized = JSON.stringify(results);
+  await runtime.audit.flush();
   const ledger = readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8');
   assert.ok(issued.length >= 5);
   for (const value of issued) {

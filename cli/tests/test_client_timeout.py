@@ -86,6 +86,42 @@ class ClientTimeoutTests(unittest.TestCase):
         with self.assertRaises(NotRunningError):
             Client(f"http://127.0.0.1:{port}", timeout=2).call("read")
 
+    def test_loopback_self_connect_or_non_http_reply_raises_not_running(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        port = listener.getsockname()[1]
+        stop = threading.Event()
+
+        def echo_server() -> None:
+            listener.settimeout(0.1)
+            while not stop.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    conn.settimeout(1.0)
+                    try:
+                        conn.recv(4096)
+                    except OSError:
+                        pass
+                    conn.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+
+        thread = threading.Thread(target=echo_server, daemon=True)
+        thread.start()
+        try:
+            client = Client(f"http://127.0.0.1:{port}", timeout=2)
+            self.assertIs(client.health(), False)
+            with self.assertRaises(NotRunningError):
+                client.call("read")
+        finally:
+            stop.set()
+            listener.close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

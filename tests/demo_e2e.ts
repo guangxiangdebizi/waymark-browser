@@ -2,6 +2,7 @@
 // The app runs on a random free port with its own profile, ledger and settings in a temporary directory, so it never
 // touches another Waymark on this machine (9510 or any other). The demo is the Python CLI from cli/src, run as a user
 // would run it; this script then reads the same ledger back over the cockpit API and checks what the demo claimed.
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -27,7 +28,7 @@ config.taskSettings!.tidyOnFinish = false;
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
 const base = `http://127.0.0.1:${port}`;
 const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', chunk => { log += chunk; });
 child.stderr.on('data', chunk => { log += chunk; });
@@ -66,7 +67,7 @@ const api = async (path: string, body?: unknown) => (await fetch(base + '/api/' 
 try {
   const started = Date.now();
   for (;;) {
-    try { if ((await (await fetch(base + '/api/status')).json()).tabs >= 1) break; } catch { /* starting */ }
+    try { if ((await fetch(base + '/health')).ok) break; } catch { /* starting */ }
     if (Date.now() - started > 60000) throw new Error('Waymark did not start:\n' + log);
     await new Promise(r => setTimeout(r, 200));
   }

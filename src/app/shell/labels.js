@@ -126,6 +126,9 @@
       case 'settings.idle': return { icon: 'gear', what: t("空闲行为切换为 ") + detail.provider };
       case 'settings.ambientMouse': return { icon: 'gear', what: t("自主鼠标游走") + ' · ' + (detail.enabled ? t("开启") : t("关闭")) };
       case 'settings.control': return { icon: 'gear', what: detail.paused ? t("用户暂停了 AI") : t("用户恢复了 AI") };
+      case 'settings.ui_config': return { icon: 'gear', what: t("更新了界面模式与适配配置") };
+      case 'settings.ui_behavior_cleared': return { icon: 'gear', what: t("清空了本机界面习惯统计") };
+      case 'system/lifecycle': return { icon: 'power', what: t("系统生命周期状态切换") + (detail.state ? ` · ${detail.state}` : '') };
       case 'browser.launch': return { icon: 'power', what: t("浏览器启动") };
       default:
         if (event.action.startsWith('challenge.')) {
@@ -184,6 +187,14 @@
     'Recorded a skill run': t("记录技能使用"), 'Saved the page as PDF': t("页面存为 PDF"), 'Managed browser windows': t("管理浏览器窗口"),
     'Searched browsing history': t("搜索浏览记录"),
     // MCP calls no browser event covers keep the tool's name
+    'Ran page script': t("执行页面脚本"),
+    'Checked profile': t("检查环境配置"),
+    'Managed cookies': t("管理 Cookie"),
+    'Downloaded file': t("下载文件"),
+    'Checked challenge': t("处理页面验证"),
+    'Waited on page': t("等待页面就绪"),
+    'Ran micro-action batch': t("运行微动作批处理"),
+    'Managed browser profiles': t("管理配置与设备指纹"),
     tabs: t("管理标签页"), act: t("操作页面")
   };
   const NOW_VERBS = {
@@ -206,5 +217,12 @@
     return value;
   }
 
-  root.AgentLabels = { esc, icon, host, place, describe, stepText, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
+  function taskName(name) {
+    if (!name) return '';
+    if (name === 'Browsing') return t("浏览网页");
+    if (name.startsWith('Browsing ')) return t("浏览 {0}", [name.slice(9)]);
+    return name;
+  }
+
+  root.AgentLabels = { esc, icon, host, place, describe, stepText, taskName, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -134,7 +134,7 @@
           retry = Math.min(retry * 2, 30000);
         };
         const forward = type => event => { try { handler({ type, data: JSON.parse(event.data || '{}') }); } catch { /* not JSON */ } };
-        for (const type of ['task', 'task-removed', 'help', 'status', 'summary']) source.addEventListener(type, forward(type));
+        for (const type of ['task', 'task-removed', 'help', 'status', 'summary', 'ui-config']) source.addEventListener(type, forward(type));
         source.onmessage = event => { try { const message = JSON.parse(event.data); if (message && message.type) handler(message); } catch { /* keep-alive */ } };
       };
       // Without /api/events (an older backend, or the stream dropped) the current page is re-read every 5 s instead.
@@ -144,10 +144,31 @@
   };
   const api = MOCK ? mockApi() : realApi;
 
+  const DEFAULT_UI_CONFIG = {
+    preset: 'standard', toolbarActions: 'collapsed', density: 'comfortable', consoleWidth: 'normal',
+    focusPolicy: 'preserve-user', thumbnailPolicy: 'auto', autoOpenPanel: true, autoCollapseThreshold: 0,
+    modules: { insights: true, skills: true, agents: true, ambientToggle: true, fleetHud: false, behaviorAdvisor: true },
+    behavior: { enabled: true, cooldownHours: 72 }
+  };
   const S = {
     route: { name: 'home' }, summary: null, clients: null, settings: null, helps: [], hist: null, detail: null, live: true,
+    uiConfig: { ...DEFAULT_UI_CONFIG, modules: { ...DEFAULT_UI_CONFIG.modules }, behavior: { ...DEFAULT_UI_CONFIG.behavior } },
+    behaviorInsights: null, fleetHealth: null,
+    insights: { days: 7, agent: '', agentsSeen: [] },
     renderToken: 0
   };
+  function applyUiConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    S.uiConfig = {
+      ...S.uiConfig, ...cfg,
+      modules: { ...S.uiConfig.modules, ...(cfg.modules || {}) },
+      behavior: { ...S.uiConfig.behavior, ...(cfg.behavior || {}) }
+    };
+    document.documentElement.dataset.preset = S.uiConfig.preset || 'standard';
+    document.documentElement.dataset.density = S.uiConfig.density || 'comfortable';
+    document.documentElement.dataset.width = S.uiConfig.consoleWidth || 'normal';
+    renderNav();
+  }
 
   /* ---------------- shell helpers ---------------- */
   function toast(text) {
@@ -256,7 +277,7 @@
     return `<article class="now${waiting ? ' wait' : ''}" data-task="${esc(task.id)}">
       ${thumb(task, { pill: true })}
       <div class="body">
-        <a class="name ellipsis" href="#/history/${esc(task.id)}">${esc(task.name)}</a>
+        <a class="name ellipsis" href="#/history/${esc(task.id)}">${esc(L.taskName(task.name))}</a>
         <div class="cur">${ic(waiting ? 'hand' : 'steps')}<span class="ellipsis" title="${esc(step)}">${esc(step)}</span><span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span></div>
         <div class="meta"><span class="who">${C.avatar(task.client, 18)}${esc(C.label(task.client))}</span>${task.tabs != null ? `<span class="sep"></span><span>${esc((Number(task.tabs) === 1 ? t("1 个标签") : t("{0} 个标签", [task.tabs])))}</span>` : ''}${sites.length ? `<span class="sep"></span><span class="ellipsis">${esc(sites.slice(0, 2).join(', '))}</span>` : ''}</div>
         <div class="acts">
@@ -270,7 +291,7 @@
     const reason = task.needsLook && !isLive(task) ? `<div class="meta" style="color:var(--bad);margin-top:3px">${ic('alert')}<span class="ellipsis">${esc(task.needsLook.reason)}</span></div>` : '';
     return `<div class="row" data-href="#/history/${esc(task.id)}" data-task="${esc(task.id)}" role="link" tabindex="0">
       <div class="mini">${latestShot(task) ? `<img src="${esc(shotUrl(latestShot(task)))}" alt="" loading="lazy">` : `<span class="ph">${C.siteAvatar(task.sites?.[0] || task.name, 22)}</span>`}${C.avatar(task.client, 20)}</div>
-      <div class="txt"><b class="ellipsis">${esc(task.name)}</b>
+      <div class="txt"><b class="ellipsis">${esc(L.taskName(task.name))}</b>
         <div class="meta"><span class="who">${esc(C.label(task.client))}</span><span class="sep"></span><span>${esc(showDate ? dateTime(task.startedAt) : clock(task.startedAt))}</span>
         ${isLive(task) ? `<span class="sep"></span><span data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span>` : task.endedAt ? `<span class="sep"></span><span>${esc(t("用时 {0}", [took(task)]))}</span>` : ''}
         ${sites.length ? `<span class="sep"></span><span class="ellipsis">${esc(sites.slice(0, 2).join(', '))}</span>` : ''}</div>${reason}</div>
@@ -281,7 +302,7 @@
   function needCard(help) {
     return `<div class="need" data-help="${esc(help.id)}">
       <span class="ico">${ic(HELP_ICON[help.kind] || 'hand')}</span>
-      <div class="txt"><b class="ellipsis">${esc(t("{0} 需要你：{1}", [help.taskName, help.reason]))}</b>
+      <div class="txt"><b class="ellipsis">${esc(t("{0} 需要你：{1}", [L.taskName(help.taskName), help.reason]))}</b>
         <div class="meta"><span class="who">${C.avatar(help.client, 16)}${esc(C.label(help.client))}</span><span class="sep"></span><span>${esc(HELP_KIND[help.kind]?.() || help.kind)}</span>${help.origin ? `<span class="sep"></span><span>${esc(C.host(help.origin))}</span>` : ''}<span class="sep"></span><span>${esc(L.when(help.createdAt))}</span></div></div>
       <div class="acts">
         <button class="btn primary sm" data-act="help-go" data-help="${esc(help.id)}" data-task="${esc(help.taskId)}">${th("我来处理")}</button>
@@ -293,12 +314,17 @@
   const errorBox = error => `<div class="card">${empty('alert', t("读取失败"), t("Waymark 内核没有回应（{0}）。确认 App 仍在运行后刷新这个页面。", [error?.message || error]), `<button class="btn" data-act="reload">${th("重新读取")}</button>`)}</div>`;
 
   /* ---------------- nav ---------------- */
-  const NAV = [['home', '#/', 'home', () => t("主页")], ['history', '#/history', 'history', () => t("历史")], ['skills', '#/skills', 'skills', () => t("技能")], ['agents', '#/agents', 'plug', () => t("已连接的 AI")], ['settings', '#/settings', 'gear', () => t("设置")]];
+  const NAV = [['home', '#/', 'home', () => t("主页")], ['insights', '#/insights', 'gauge', () => t("数据面板")], ['history', '#/history', 'history', () => t("历史")], ['skills', '#/skills', 'skills', () => t("技能")], ['agents', '#/agents', 'plug', () => t("已连接的 AI")], ['settings', '#/settings', 'gear', () => t("设置")]];
   function renderNav() {
+    const mods = S.uiConfig?.modules || {};
+    const visibleNav = NAV.filter(([name]) => !['insights', 'skills', 'agents'].includes(name) || mods[name] !== false || S.route.name === name);
     const pending = S.helps.filter(help => help.status === 'pending' || help.status === 'claimed').length;
-    $('#nav-links').innerHTML = NAV.map(([name, href, icon, label]) => `<a href="${href}" class="${S.route.name === name || (name === 'history' && S.route.name === 'task') ? 'on' : ''}"${S.route.name === name ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(label())}</span>${name === 'home' && pending ? `<span class="badge" title="${th("需要你处理")}">${pending}</span>` : ''}</a>`).join('');
-    const connected = (S.clients?.clients || []).filter(client => client.connected);
-    const list = connected.length ? connected : S.summary?.connected || [];
+    $('#nav-links').innerHTML = visibleNav.map(([name, href, icon, label]) => `<a href="${href}" class="${S.route.name === name || (name === 'history' && S.route.name === 'task') ? 'on' : ''}"${S.route.name === name ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(label())}</span>${name === 'home' && pending ? `<span class="badge" title="${th("需要你处理")}">${pending}</span>` : ''}</a>`).join('');
+    $('#nav-connected').parentElement.hidden = mods.agents === false;
+    const merged = new Map();
+    for (const client of S.summary?.connected || []) merged.set(`${client.kind}:${client.label}`, client);
+    for (const client of (S.clients?.clients || []).filter(client => client.connected)) merged.set(`${client.kind}:${client.label}`, client);
+    const list = [...merged.values()];
     $('#nav-connected').innerHTML = list.length
       ? `<span class="stack">${list.slice(0, 4).map(client => C.avatar(client, 22)).join('')}</span><span class="label">${esc((Number(list.length) === 1 ? t("1 个 AI 已连接") : t("{0} 个 AI 已连接", [list.length])))}</span>`
       : `<span class="dot"></span><span class="label">${th("还没有 AI 连接")}</span>`;
@@ -311,7 +337,7 @@
     const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
     const q = new URLSearchParams(search);
     if (parts[0] === 'history' && parts[1]) return { name: 'task', id: parts[1], q };
-    if (['history', 'skills', 'agents', 'settings'].includes(parts[0])) return { name: parts[0], q };
+    if (['insights', 'history', 'skills', 'agents', 'settings'].includes(parts[0])) return { name: parts[0], q };
     return { name: 'home', q };
   }
   let quietHash = '';
@@ -324,9 +350,12 @@
     closeMenu();
     closeLayer();
     S.route = parseHash();
+    if (S.uiConfig?.behavior?.enabled !== false) {
+      api.post('/api/ui-behavior/events', { type: 'console_route', target: S.route.name }).catch(() => undefined);
+    }
     renderNav();
     const token = ++S.renderToken;
-    const view = { home: viewHome, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings: viewSettings }[S.route.name];
+    const view = { home: viewHome, insights: viewInsights, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings: viewSettings }[S.route.name];
     document.title = (S.route.name === 'home' ? t("主页") : NAV.find(item => item[0] === S.route.name)?.[3]() || t("任务")) + ' · Waymark';
     window.scrollTo(0, 0);
     view(token).catch(error => { if (token === S.renderToken) $('#view').innerHTML = errorBox(error); });
@@ -335,13 +364,59 @@
   const paint = (token, html) => { if (current(token)) $('#view').innerHTML = html; return current(token); };
 
   /* ---------------- home ---------------- */
+  async function loadHomeExtras() {
+    const mods = S.uiConfig?.modules || {};
+    const tasks = [
+      mods.fleetHud ? api.get('/api/health').then(h => { S.fleetHealth = h; }).catch(() => { S.fleetHealth = null; }) : Promise.resolve(),
+      (mods.behaviorAdvisor !== false && S.uiConfig?.behavior?.enabled !== false)
+        ? api.get('/api/ui-behavior/insights').then(b => { S.behaviorInsights = b; }).catch(() => { S.behaviorInsights = null; })
+        : Promise.resolve(),
+    ];
+    await Promise.all(tasks);
+  }
   async function viewHome(token) {
     if (!S.summary) paint(token, `<h1 class="page">${esc(greeting())}</h1><div class="skeleton" style="height:120px;margin-top:30px"></div><div class="skeleton"></div>`);
-    const summary = S.summary = await api.get('/api/summary');
+    const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras()]);
+    S.summary = summary;
     S.helps = summary.needsLook || S.helps;
     renderNav();
     if (!current(token)) return;
     paint(token, homeHtml(summary));
+  }
+  function fleetHudHtml() {
+    if (!S.uiConfig?.modules?.fleetHud || !S.fleetHealth) return '';
+    const h = S.fleetHealth;
+    const tone = h.status === 'healthy' ? 'ok' : h.status === 'degraded' ? 'warn' : 'bad';
+    return `<div class="fleet-hud" id="fleet-hud">
+      <span class="fh-item"><span class="dot ${tone}"></span><b>${th("高并发舰队态势")}</b></span>
+      <span class="fh-item">${th("实时标签")} <b>${esc(String(h.livePages ?? 0))}</b></span>
+      <span class="fh-item">${th("并发导航")} <b>${esc(String(h.inFlightNavigations ?? 0))}</b> / ${th("排队")} <b>${esc(String(h.queuedNavigations ?? 0))}</b></span>
+      <span class="fh-item">${th("事件循环 P90")} <b>${esc(String(Math.round(h.eventLoopLagMs?.p90 ?? 0)))} ms</b></span>
+      <span class="fh-item">${th("CDP P90")} <b>${esc(String(Math.round(h.cdpRttP90Ms ?? 0)))} ms</b></span>
+    </div>`;
+  }
+  const SUGGESTION_TEXT = {
+    'high-concurrency-fleet': () => [t("检测到高并发多标签场景，建议开启并发焦点与缩略图节流保护"), t("自动折叠后台任务标签组并按需捕获缩略图，避免点击窗口时产生主线程卡顿。")],
+    'disable-auto-open-panel': () => [t("建议关闭自动展开 AI 侧边栏"), t("检测到你多次在侧边栏自动弹出后立即手动关闭，改为按需点开更清爽。")],
+    'expand-toolbar-icons': () => [t("建议将工作台常用按钮固定到右上角工具栏"), t("检测到你频繁点开折叠工作台菜单，固定为单图标可减少一步点击。")],
+    'switch-to-simple-preset': () => [t("建议切换至极简托管模式"), t("你近期未使用高级数据或技能页，极简模式可隐藏技术入口、专注网页浏览。")],
+  };
+  function behaviorAdvisorHtml() {
+    if (S.uiConfig?.modules?.behaviorAdvisor === false || S.uiConfig?.behavior?.enabled === false) return '';
+    const first = S.behaviorInsights?.suggestions?.[0];
+    if (!first) return '';
+    const [title, reason] = SUGGESTION_TEXT[first.id]?.() || [first.title, first.reason];
+    return `<div class="advisor-card" id="behavior-advisor">
+      <div class="adv-txt">
+        <span class="adv-tag">${ic('bulb')}${th("本机零隐私习惯建议")}</span>
+        <b>${esc(title)}</b>
+        <p>${esc(reason)}</p>
+      </div>
+      <div class="acts">
+        <button class="btn primary sm" data-act="adv-accept" data-id="${esc(first.id)}">${ic('check')}${th("一键采纳")}</button>
+        <button class="btn ghost sm" data-act="adv-dismiss" data-id="${esc(first.id)}">${th("暂不调整")}</button>
+      </div>
+    </div>`;
   }
   function homeHtml(summary) {
     const live = summary.happeningNow || [];
@@ -351,11 +426,13 @@
     const lede = live.length ? (Number(live.length) === 1 ? t("你的 AI 正在做 1 件事。") : t("你的 AI 正在做 {0} 件事。", [live.length])) : t("现在没有 AI 在工作。");
     const quick = (boot.quickLinks || []).map(link => `<a href="${esc(link.url)}" translate="no">${C.siteAvatar(link.url, 20)}${esc(link.name)}</a>`).join('');
     return `<div class="home-head">
-        <div class="hello"><h1 class="page">${esc(greeting())}</h1><p class="lede" style="margin-bottom:0">${esc(lede)}</p></div>
+        <div class="hello"><h1 class="page">${esc(greeting())}</h1><p class="lede" style="margin-bottom:0">${esc(lede)}${(S.clients?.mcp || boot.mcp) && !nothingYet ? ` <code class="mono" style="font-size:12px;opacity:.65;margin-left:6px">${esc(S.clients?.mcp || boot.mcp)}</code>` : ''}</p></div>
         <form class="search" id="go" role="search">${ic('search')}<input class="input" id="go-q" placeholder="${th("搜索或输入网址")}" autocomplete="off" spellcheck="false" aria-label="${th("搜索或输入网址")}"></form>
       </div>
       ${quick ? `<div class="quick" style="margin-top:16px">${quick}</div>` : ''}
-      ${summary.savedSeconds > 0 ? `<div class="saved"><b>${esc(savedText(summary.savedSeconds))}</b><span>${th("帮你省下的时间")}</span><a class="more" href="#/history" data-act="saved-info">${th("怎么算的")} ${ic('arrow')}</a></div>` : ''}
+      ${fleetHudHtml()}
+      ${behaviorAdvisorHtml()}
+      ${(summary.savedSeconds > 0 || summary.savedTokens > 0) ? `<div class="saved"><b>${esc(savedText(summary.savedSeconds || 0))}</b><span>${th("帮你省下的时间")}</span>${summary.savedTokens > 0 ? `<span class="tok-pill">${esc(t("约省 {0} Token", [new Intl.NumberFormat(I.locale).format(summary.savedTokens)]))}</span>` : ''}${S.uiConfig?.modules?.insights !== false ? `<a class="more" href="#/insights">${th("打开数据面板")} ${ic('arrow')}</a>` : ''}</div>` : ''}
       ${summary.degraded ? `<div class="degraded">${ic('alert')}<span>${th("浏览器内核暂时不可用，AI 的操作会直接返回 BROWSER_DEGRADED；Waymark 每 30 秒尝试自动恢复一次。")}</span></div>` : ''}
       ${needs.length ? `<h2 class="sec"><span class="sec-dot"></span>${th("需要你处理")}</h2><div class="needs">${needs.map(needCard).join('')}</div>` : ''}
       <h2 class="sec">${th("正在进行")}</h2>
@@ -369,6 +446,20 @@
     return `<div class="empty" style="padding:28px"><div class="ill">${ic('plug')}</div><b>${th("连接你的第一个 AI")}</b><p>${th("Waymark 是给 AI 用的浏览器。把 MCP 地址交给 Claude Code、Codex 或 Cursor，它做的每件事都会作为一个任务出现在这里。")}</p>
       <div class="onboard"><div><i>1</i><br>${th("复制 MCP 地址")}<br><code>${esc(mcp)}</code></div><div><i>2</i><br>${th("在“已连接的 AI”里一键连接，或手动添加到你的 AI")}</div><div><i>3</i><br>${th("跟 AI 说：用 Waymark 打开一个网页")}</div></div>
       <div style="margin-top:18px;display:flex;gap:8px;justify-content:center"><button class="btn" data-act="copy" data-text="${esc(mcp)}">${ic('copy')}${th("复制地址")}</button><a class="btn primary" href="#/agents">${th("连接一个 AI")}</a></div></div>`;
+  }
+
+  /* ---------------- insights ---------------- */
+  async function viewInsights(token) {
+    paint(token, `<h1 class="page">${th("数据面板")}</h1><div class="skeleton" style="height:120px;margin-top:20px"></div><div class="skeleton"></div>`);
+    const q = new URLSearchParams({ days: String(S.insights.days) });
+    if (S.insights.agent) q.set('agent', S.insights.agent);
+    const report = await api.get('/api/insights?' + q);
+    if (!current(token)) return;
+    if (!S.insights.agent) S.insights.agentsSeen = (report.agents || []).map(a => ({ agent: a.agent, label: a.label }));
+    window.WaymarkConsoleInsights?.render($('#view'), report, S.insights, patch => {
+      Object.assign(S.insights, patch);
+      viewInsights(S.renderToken).catch(failed);
+    });
   }
 
   /* ---------------- history ---------------- */
@@ -464,12 +555,16 @@
     const hidden = S.detailShowAll ? 0 : Math.max(0, ordered.length - limit);
     const shown = ordered.slice(hidden);
     const needs = task.needsLook;
+    const heroShot = latestShot(task) || steps.find(step => step.screenshot)?.screenshot || '';
+    const heroVisual = heroShot
+      ? `<button type="button" class="thumb thumb-btn" data-act="shot" data-shot="${esc(heroShot)}"><img src="${esc(shotUrl(heroShot))}" alt=""><span class="zoom-tag">${ic('eye')}${th("点击查看画面")}</span></button>`
+      : `<div class="thumb thumb-badge" aria-hidden="true">${C.siteAvatar(sites[0] || task.name, 40)}</div>`;
     return `<a class="back" href="#/history">${ic('back')}${th("历史")}</a>
       <div class="detail-head">
-        ${thumb(task, { cls: 'thumb' }).replace('tabindex="-1" aria-hidden="true"', `data-act="shot" data-shot="${esc(latestShot(task) || '')}"`)}
+        ${heroVisual}
         <div class="info">
           ${statusPill(task.status)}
-          <h1>${esc(task.name)}</h1>
+          <h1>${esc(L.taskName(task.name))}</h1>
           <div class="meta"><span class="who">${C.avatar(task.client, 18)}${esc(C.label(task.client))}${task.client?.version ? ' ' + esc(task.client.version) : ''}</span><span class="sep"></span><span>${esc(dateTime(task.startedAt))}</span><span class="sep"></span>
             ${isLive(task) ? `<span>${th("已进行")} <span data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span></span>` : `<span>${esc(t("用时 {0}", [duration((Date.parse(end) - Date.parse(task.startedAt)) / 1000)]))}</span>`}
             ${task.profile && task.profile !== 'default' ? `<span class="sep"></span><span>${esc(t("配置 {0}", [task.profile]))}</span>` : ''}</div>
@@ -488,25 +583,25 @@
         <div class="stat"><span>${th("标签")}</span><b>${tabs.length}</b></div>
       </div>
       ${needs ? `<div class="banner ${needs.kind === 'error' ? 'bad' : 'warn'}">${ic(needs.kind === 'error' ? 'alert' : HELP_ICON[needs.kind] || 'hand')}<span class="txt">${esc(needs.reason)}</span>${needs.helpId && isLive(task) ? `<button class="btn primary sm" data-act="help-go" data-help="${esc(needs.helpId)}" data-task="${esc(task.id)}">${th("去处理")}</button>` : ''}</div>` : ''}
-      <div class="cols">
-        <div><h2 class="sec">${th("每一步")}<span class="muted" style="font-size:13px;font-weight:500">${esc((Number(steps.length) === 1 ? t("共 1 步") : t("共 {0} 步", [steps.length])))}</span></h2>
-          <div class="card tl">
-            ${hidden ? `<div style="padding:6px 16px 10px 62px"><button class="btn sm" data-act="all-steps">${esc(t("显示更早的 {0} 步", [hidden]))}</button></div>` : ''}
-            ${shown.length ? shown.map(stepHtml).join('') : `<div class="empty">${th("这个任务还没有记录到步骤。")}</div>`}
-          </div></div>
-        <aside><h2 class="sec">${th("当时的标签")}</h2><div class="card side-card">
-          ${tabs.length ? tabs.map(tab => `<div class="tabrow${tab.error ? ' err' : ''}${tab.open ? '' : ' closed'}">${C.siteAvatar(tab.url, 20)}<div class="txt"><b class="ellipsis" title="${esc(tab.title)}">${esc(tab.title || C.host(tab.url))}</b><small class="ellipsis">${esc(tab.error ? t("打开失败") + ' · ' : '')}${esc(C.host(tab.url))} · ${esc(tab.open ? t("仍打开") : t("已关闭"))}</small></div></div>`).join('') : `<div class="muted">${th("没有标签")}</div>`}
-        </div></aside>
+      ${tabs.length ? `<h2 class="sec">${th("当时的标签")}<span class="muted" style="font-size:13px;font-weight:500">${tabs.length}</span></h2>
+      <div class="tabs-grid">${tabs.map(tab => `<div class="tabcard${tab.error ? ' err' : ''}${tab.open ? '' : ' closed'}">${C.siteAvatar(tab.url, 22)}<div class="txt"><b class="ellipsis" title="${esc(tab.title || C.host(tab.url))}">${esc(tab.title || C.host(tab.url))}</b><small class="ellipsis">${esc(tab.error ? t("打开失败") + ' · ' : '')}${esc(C.host(tab.url))} · ${esc(tab.open ? t("仍打开") : t("已关闭"))}</small></div></div>`).join('')}</div>` : ''}
+      <h2 class="sec">${th("每一步")}<span class="muted" style="font-size:13px;font-weight:500">${esc((Number(steps.length) === 1 ? t("共 1 步") : t("共 {0} 步", [steps.length])))}</span></h2>
+      <div class="card tl">
+        ${hidden ? `<div style="padding:8px 16px 12px 68px"><button class="btn sm" data-act="all-steps">${esc(t("显示更早的 {0} 步", [hidden]))}</button></div>` : ''}
+        ${shown.length ? shown.map(stepHtml).join('') : `<div class="empty">${th("这个任务还没有记录到步骤。")}</div>`}
       </div>`;
   }
   function stepHtml(step) {
+    const dur = step.durationMs >= 200 ? (step.durationMs >= 1000 ? (step.durationMs / 1000).toFixed(1) + 's' : Math.round(step.durationMs) + 'ms') : '';
     return `<div class="step ${esc(step.status)}">
       <span class="ico">${stepIcon(step.action)}</span>
-      <div><div class="what">${esc(L.stepText(step.text))}${step.status === 'started' ? ' …' : ''}</div>
-        ${step.url ? `<div class="url">${esc(step.url)}</div>` : ''}
-        ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}
-        ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy"></button>` : ''}</div>
-      <span class="when" title="${esc(new Date(step.at).toLocaleString(I.locale, { hour12: false }))}">${esc(new Date(step.at).toLocaleTimeString(I.locale, { hour12: false }))}</span></div>`;
+      <div class="step-body"><div class="what">${esc(L.stepText(step.text))}${step.status === 'started' ? ' …' : ''}</div>
+        ${step.url ? `<div class="url" title="${esc(step.url)}">${esc(step.url)}</div>` : ''}
+        ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}</div>
+      <div class="step-aside">
+        ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy"></button>` : ''}
+        <div class="when-col"><span class="when" title="${esc(new Date(step.at).toLocaleString(I.locale, { hour12: false }))}">${esc(new Date(step.at).toLocaleTimeString(I.locale, { hour12: false }))}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ''}</div>
+      </div></div>`;
   }
 
   /* ---------------- skills ---------------- */
@@ -567,21 +662,65 @@
   /* ---------------- settings ---------------- */
   const SLOT_ORDER = [['pointer', () => t("鼠标轨迹"), () => t("点击 / 悬停 / 游走")], ['keyboard', () => t("键盘输入"), () => t("打字节奏与纠错")], ['pacing', () => t("操作节奏"), () => t("AI 回得太快时补上人的反应时间")], ['idle', () => t("空闲行为"), () => t("AI 思考时指针做什么")], ['ocr', () => t("验证码识别"), () => t("本地优先，失败才交给 AI")], ['clipboard', () => t("剪贴板"), () => t("AI 复制粘贴走哪里")]];
   const BUILTIN_NAMES = {
-    'action.pointer.bezier': () => t("内置贝塞尔轨迹"), 'action.keyboard.human': () => t("拟人打字（默认）"), 'action.keyboard.fast': () => t("快速输入"),
+    'action.pointer.bezier': () => t("内置贝塞尔轨迹"), 'action.keyboard.human': () => t("拟人打字（默认）"), 'action.keyboard.burst': () => t("混合快打"), 'action.keyboard.fast': () => t("快速输入"),
     'action.pacing.human': () => t("拟人节奏（默认）"), 'action.pacing.off': () => t("立即执行"), 'idle.adaptive': () => t("自适应（默认）"), 'idle.drift': () => t("只悬停不点击"), 'challenge.ocr.ddddocr': () => t("本地 ddddocr"),
     'action.clipboard.virtual': () => t("隔离（默认）"), 'action.clipboard.system': () => t("系统全局")
   };
   const DAYS = [1, 3, 7, 14, 30, 90];
   async function viewSettings(token) {
     paint(token, `<h1 class="page">${th("设置")}</h1><div class="skeleton" style="height:240px;margin-top:24px"></div>`);
-    const [settings, storage] = await Promise.all([api.get('/api/settings'), api.get('/api/storage').catch(() => null)]);
+    const [settings, storage, uiCfg, behavior] = await Promise.all([
+      api.get('/api/settings'),
+      api.get('/api/storage').catch(() => null),
+      api.get('/api/ui-config').catch(() => S.uiConfig),
+      api.get('/api/ui-behavior/insights').catch(() => null),
+    ]);
     S.settings = settings;
     S.storage = storage;
+    if (uiCfg) applyUiConfig(uiCfg);
+    if (behavior) S.behaviorInsights = behavior;
     applyTheme(settings.theme);
     if (!current(token)) return;
     paint(token, settingsHtml(settings, storage));
     const section = S.route.q.get('section');
     if (section) document.getElementById('set-' + section)?.scrollIntoView({ block: 'start' });
+  }
+  const UI_PRESET_META = [
+    ['simple', () => t("极简托管"), () => t("折叠右上角单图标，收起技术指标与侧栏，专注浏览与人工接管。")],
+    ['standard', () => t("标准工作台"), () => t("默认平衡体验：保护当前焦点不被后台 AI 抢占，完整开放任务与技能。")],
+    ['pro', () => t("高并发舰队"), () => t("宽屏紧凑布局、自动折叠后台标签组、按需截图节流并常驻并发态势条。")],
+  ];
+  const UI_MODULE_META = [
+    ['insights', () => t("数据面板入口")],
+    ['skills', () => t("技能库入口")],
+    ['agents', () => t("已连接 AI 管理")],
+    ['ambientToggle', () => t("侧栏游走与筛选栏")],
+    ['fleetHud', () => t("主页高并发舰队态势条")],
+    ['behaviorAdvisor', () => t("本机零隐私优化建议")],
+  ];
+  function adaptiveUiSettingsHtml() {
+    const u = S.uiConfig || DEFAULT_UI_CONFIG;
+    const mods = u.modules || {};
+    const seg = (field, options) => `<div class="seg" role="radiogroup">${options.map(([val, label]) => `<button class="${u[field] === val ? 'on accent' : ''}" data-act="ui-patch" data-field="${field}" data-val="${val}" role="radio" aria-checked="${u[field] === val}">${esc(label())}</button>`).join('')}</div>`;
+    return `<h2 class="set" id="set-ui">${th("界面模式与多端适配")}</h2>
+      <div class="card group">
+        <div class="setting col"><div class="txt"><b>${th("工作台预设")}</b><p>${th("一套软件适配不同使用强度；你也可以直接通过 MCP 工具 ui_config 让 AI 对话式定制界面，实时免刷新生效。")}</p></div>
+          <div class="preset-grid">${UI_PRESET_META.map(([id, title, desc]) => `<button class="preset-card${u.preset === id ? ' on' : ''}" data-act="ui-preset" data-preset="${id}"><b>${esc(title())}</b><span>${esc(desc())}</span></button>`).join('')}</div></div>
+        <div class="setting col"><div class="txt"><b>${th("右上角工具栏形态")}</b><p>${th("折叠模式下合并为单个工作台图标并聚合待处理提醒；桌面端纯图标支持悬停提示。")}</p></div>
+          ${seg('toolbarActions', [['collapsed', () => t("折叠单图标")], ['icons', () => t("纯图标")], ['labeled', () => t("图标带文字")]])}</div>
+        <div class="setting col"><div class="txt"><b>${th("多窗口并发焦点与性能保护")}</b><p>${th("高并发运行数十个标签时，保护当前浏览焦点并对后台截图按需节流，消除切回窗口时的主线程卡顿。")}</p></div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+            ${seg('focusPolicy', [['preserve-user', () => t("保护我的焦点")], ['follow-agent', () => t("跟随 AI 新标签")]])}
+            ${seg('thumbnailPolicy', [['auto', () => t("自动节流截图")], ['on-demand', () => t("按需省资源截图")], ['always', () => t("每步都截图")]])}
+            ${seg('consoleWidth', [['normal', () => t("标准阅读宽度")], ['wide', () => t("宽屏舰队视图")]])}
+            ${seg('density', [['comfortable', () => t("舒适间距")], ['compact', () => t("紧凑高密度")]])}
+          </div></div>
+        <div class="setting col"><div class="txt"><b>${th("按需开关功能模块")}</b></div>
+          <div class="mod-grid">${UI_MODULE_META.map(([key, label]) => `<div class="mod-item"><span>${esc(label())}</span><label class="switch"><input type="checkbox" data-ui-mod="${key}"${mods[key] !== false ? ' checked' : ''} role="switch" aria-checked="${mods[key] !== false}"><span></span></label></div>`).join('')}</div></div>
+        <div class="setting"><div class="txt"><b>${th("本机零隐私习惯自迭代")}</b><p>${th("仅在本机统计按钮点击频次与并发窗口延迟（绝不记录任何网址、标题或搜索词），主动给出防卡顿与精简建议。")}</p>
+          <div class="after" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="ui-clear-behavior">${ic('trash')}${th("清空习惯统计")}</button><button class="btn sm" data-act="ui-reset">${th("恢复默认界面")}</button></div></div>
+          <label class="switch"><input type="checkbox" id="ui-behavior-enabled"${u.behavior?.enabled !== false ? ' checked' : ''} role="switch" aria-checked="${u.behavior?.enabled !== false}"><span></span></label></div>
+      </div>`;
   }
   const toggle = (key, value, disabled) => `<label class="switch"><input type="checkbox" data-set="${key}"${value ? ' checked' : ''}${disabled ? ' disabled' : ''} role="switch" aria-checked="${Boolean(value)}"><span></span></label>`;
   function settingsHtml(s, storage) {
@@ -598,6 +737,7 @@
       }).join('')}</div></div>`;
     }).join('') : '';
     return `<h1 class="page">${th("设置")}</h1>
+      ${adaptiveUiSettingsHtml()}
       <h2 class="set" id="set-ai">${th("AI 工作时")}</h2>
       <div class="card group">
         <div class="setting"><div class="txt"><b>${th("卡住时叫我")}</b><p>${th("AI 需要你登录、输入验证码或确认时，它会停下来等你，并发一条系统通知。关掉后，只在 AI 自己的界面里提示。")}</p>
@@ -655,6 +795,19 @@
       const ok = await saveSetting({ [key]: input.checked });
       if (!ok) { input.checked = !input.checked; return; }
       if (key === 'showWorking') { const child = document.querySelector('[data-set="lockInputWhileWorking"]'); if (child) { child.disabled = !input.checked; if (!input.checked) child.checked = false; else child.checked = Boolean(S.settings.lockInputWhileWorking); } }
+    } else if (input.matches('[data-ui-mod]')) {
+      const mod = input.dataset.uiMod;
+      try {
+        const res = await api.post('/api/ui-config', { modules: { [mod]: input.checked } });
+        if (res?.config) applyUiConfig(res.config);
+        toast(t("已保存"));
+      } catch (error) { input.checked = !input.checked; failed(error); }
+    } else if (input.id === 'ui-behavior-enabled') {
+      try {
+        const res = await api.post('/api/ui-config', { behavior: { enabled: input.checked } });
+        if (res?.config) applyUiConfig(res.config);
+        toast(t("已保存"));
+      } catch (error) { input.checked = !input.checked; failed(error); }
     } else if (input.id === 'history-days') {
       await saveSetting({ historyDays: Number(input.value) }, t("已保存：保留 {0} 天", [input.value]));
     } else if (input.id === 'language') {
@@ -802,6 +955,54 @@
       const info = { waymark: status?.version, locale: I.locale, userAgent: navigator.userAgent, page: location.origin + location.pathname, theme: store.get('theme', 'system'),
         status: status && { paused: status.paused, degraded: status.degraded, busy: status.busy, tabs: status.tabs, todayActions: status.todayActions, mcp: status.mcp, slots: status.slots && Object.fromEntries(Object.entries(status.slots).map(([key, value]) => [key, value.active])), error: status.error } };
       copy(JSON.stringify(info, null, 2), t("已复制诊断信息"));
+    },
+    async 'ui-preset'(el) {
+      try {
+        const res = await api.post('/api/ui-config', { preset: el.dataset.preset });
+        if (res?.config) applyUiConfig(res.config);
+        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
+        toast(t("已切换界面模式"));
+      } catch (error) { failed(error); }
+    },
+    async 'ui-patch'(el) {
+      const val = el.dataset.val === 'true' ? true : el.dataset.val === 'false' ? false : el.dataset.val;
+      try {
+        const res = await api.post('/api/ui-config', { [el.dataset.field]: val });
+        if (res?.config) applyUiConfig(res.config);
+        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
+        toast(t("已保存"));
+      } catch (error) { failed(error); }
+    },
+    async 'ui-reset'() {
+      try {
+        const res = await api.post('/api/ui-config/reset', { preset: 'standard' });
+        if (res?.config) applyUiConfig(res.config);
+        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
+        toast(t("已恢复默认界面"));
+      } catch (error) { failed(error); }
+    },
+    async 'ui-clear-behavior'() {
+      try {
+        await api.post('/api/ui-behavior/clear', {});
+        S.behaviorInsights = { suggestions: [], totalEvents: 0 };
+        toast(t("已清空本机习惯统计"));
+      } catch (error) { failed(error); }
+    },
+    async 'adv-accept'(el) {
+      try {
+        const res = await api.post('/api/ui-behavior/acknowledge', { id: el.dataset.id, action: 'accepted', apply: true });
+        if (res?.config) applyUiConfig(res.config);
+        S.behaviorInsights = res?.insights || { suggestions: [] };
+        refresh();
+        toast(t("已采纳优化建议"));
+      } catch (error) { failed(error); }
+    },
+    async 'adv-dismiss'(el) {
+      try {
+        const res = await api.post('/api/ui-behavior/acknowledge', { id: el.dataset.id, action: 'dismissed' });
+        S.behaviorInsights = res?.insights || { suggestions: [] };
+        refresh();
+      } catch (error) { failed(error); }
     }
   };
   function findTask(id) {
@@ -841,16 +1042,24 @@
       const token = S.renderToken;
       try {
         if (S.route.name === 'home') {
-          S.summary = await api.get('/api/summary');
+          const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras()]);
+          S.summary = summary;
           S.helps = S.summary.needsLook || [];
           renderNav();
           if (current(token) && !$('#go-q')?.value && document.activeElement?.id !== 'go-q' && $('#layer').hidden) paint(token, homeHtml(S.summary));
         } else if (S.route.name === 'task' && S.detail && $('#layer').hidden) {
-          S.detail = await api.get('/api/tasks/' + encodeURIComponent(S.route.id));
+          const [detail, summary] = await Promise.all([api.get('/api/tasks/' + encodeURIComponent(S.route.id)), api.get('/api/summary').catch(() => null)]);
+          if (summary) { S.summary = summary; renderNav(); }
+          S.detail = detail;
           if (current(token)) { const y = scrollY; paint(token, taskHtml(S.detail)); scrollTo(0, y); }
         } else {
-          const helps = await api.get('/api/human-help').catch(() => null);
-          if (helps) { S.helps = helps.filter(help => help.status === 'pending' || help.status === 'claimed'); renderNav(); }
+          const [helps, summary] = await Promise.all([
+            api.get('/api/human-help').catch(() => null),
+            api.get('/api/summary').catch(() => null)
+          ]);
+          if (helps) S.helps = helps.filter(help => help.status === 'pending' || help.status === 'claimed');
+          if (summary) S.summary = summary;
+          if (helps || summary) renderNav();
         }
       } catch { /* keep what is shown; the next event or poll tries again */ }
     }, 400);
@@ -858,6 +1067,12 @@
   function onEvent(event) {
     if (event.type === 'connected') { S.live = true; return; }
     if (event.type === 'disconnected') { S.live = false; return; }
+    if (event.type === 'ui-config' && event.data) {
+      applyUiConfig(event.data);
+      if (S.route.name === 'settings' && S.settings) paint(S.renderToken, settingsHtml(S.settings, S.storage));
+      else if (S.route.name === 'home') refresh();
+      return;
+    }
     if (event.type === 'task' && event.data?.id) {
       const task = event.data;
       if (S.route.name === 'history' && S.hist) {
@@ -893,7 +1108,10 @@
 
   async function start() {
     applyTheme(store.get('theme', 'system'));
+    applyUiConfig(S.uiConfig);
+    api.get('/api/ui-config').then(cfg => { applyUiConfig(cfg); if (S.route.name === 'home') refresh(); }).catch(() => undefined);
     route();
+    api.get('/api/summary').then(summary => { S.summary = summary; renderNav(); }).catch(() => undefined);
     api.get('/api/clients').then(data => { S.clients = data; renderNav(); }).catch(() => undefined);
     api.get('/api/human-help').then(data => { S.helps = (data || []).filter(help => help.status === 'pending' || help.status === 'claimed'); renderNav(); }).catch(() => undefined);
     api.get('/api/settings').then(settings => {
@@ -969,6 +1187,32 @@
         case 'storage': return clone(db.storage);
         case 'settings': return clone(db.settings);
         case 'status': return clone(db.status);
+        case 'ui-config': return clone(db.uiConfig || DEFAULT_UI_CONFIG);
+        case 'ui-behavior': return { totalEvents: 18, windowFocusCount: 6, maxConcurrentTabsSeen: 16, focusP90LagMs: 12, countsByType: {}, routeCounts: {}, suggestions: [] };
+        case 'health': return { ok: true, status: 'healthy', livePages: 6, inFlightNavigations: 2, queuedNavigations: 0, eventLoopLagMs: { p90: 4 }, cdpRttP90Ms: 9 };
+        case 'insights': return {
+          generatedAt: now(), range: { days: Number(url.searchParams.get('days')) || 7 },
+          metrics: [
+            { id: 'calls', value: 184 }, { id: 'actions', value: 142 }, { id: 'failures', value: 3 }, { id: 'successRate', value: 97.9 },
+            { id: 'agents', value: 3 }, { id: 'sessions', value: 9 }, { id: 'tabs', value: 14 },
+            { id: 'tokensBrowserIo', value: 64200, estimate: true }, { id: 'tokensReported', value: 0 },
+            { id: 'tokensSavedCaptcha', value: 18000, estimate: true }, { id: 'tokensSavedDiffs', value: 42600, estimate: true },
+            { id: 'tokensSavedVsScreenshots', value: 54000, estimate: true }, { id: 'tokensSavedBatch', value: 9600, estimate: true },
+            { id: 'tokensSavedTruncation', value: 4200 }, { id: 'tokensWastedRedundantSnapshots', value: 800, estimate: true },
+            { id: 'ocrRuns', value: 7 }, { id: 'ocrSolved', value: 6 }, { id: 'ocrSuccessRate', value: 85.7 },
+            { id: 'pointerPaths', value: 142 }, { id: 'pointerClicks', value: 88 }, { id: 'humanKeystrokes', value: 1920 },
+            { id: 'idleMoves', value: 46 }, { id: 'idleScrolls', value: 14 }, { id: 'idleVisits', value: 4 }, { id: 'idleBehaviours', value: 18 },
+            { id: 'pacingSeconds', value: 64 }, { id: 'challengesDetected', value: 8 }, { id: 'humanHandoffs', value: 1 }, { id: 'blockedByChallenge', value: 1 },
+            { id: 'isolatedPastes', value: 5 }, { id: 'screenshots', value: 36 }, { id: 'snapshots', value: 24 }, { id: 'reads', value: 18 },
+            { id: 'thinkSeconds', value: 420 }, { id: 'browserSeconds', value: 190 }, { id: 'waitSeconds', value: 45 }, { id: 'secondsSavedCaptcha', value: 120 }
+          ],
+          agents: [{ agent: 'claude-code', label: 'Claude Code', sessions: 5, actions: 86, successRate: 98.8, tokensPerSession: 7200 }, { agent: 'codex', label: 'Codex', sessions: 4, actions: 56, successRate: 96.4, tokensPerSession: 5400 }],
+          daily: [{ day: '2026-12-07', actions: 54, agents: { 'claude-code': 34, codex: 20 } }, { day: '2026-12-08', actions: 88, agents: { 'claude-code': 52, codex: 36 } }],
+          heatmap: Array.from({ length: 7 }, () => Array.from({ length: 24 }, (_, h) => (h >= 9 && h <= 22 ? 3 : 0))),
+          tools: [{ tool: 'act', calls: 82, avgMs: 210 }, { tool: 'snapshot', calls: 24, avgMs: 95 }, { tool: 'batch', calls: 8, avgMs: 640 }],
+          failures: { byCategory: [{ category: 'timeout', count: 3, example: 'Timeout 5000ms' }] },
+          sites: [{ host: 'github.com', navigations: 12, actions: 64, failures: 1, p50NavigateMs: 650, p90NavigateMs: 1200, challenges: 0 }]
+        };
         default: return notFound();
       }
     }
@@ -1015,6 +1259,12 @@
         db.storage.recordingsBytes -= freed; db.storage.totalBytes -= freed;
         return { ok: true, freedBytes: freed };
       }
+      if (parts[0] === 'ui-config') {
+        db.uiConfig = { ...(db.uiConfig || DEFAULT_UI_CONFIG), ...body, modules: { ...DEFAULT_UI_CONFIG.modules, ...(db.uiConfig?.modules || {}), ...(body.modules || {}) } };
+        emit('ui-config', db.uiConfig);
+        return { ok: true, config: db.uiConfig };
+      }
+      if (parts[0] === 'ui-behavior') return { ok: true, accepted: 1, config: db.uiConfig || DEFAULT_UI_CONFIG, insights: { suggestions: [] } };
       if (parts[0] === 'clients' && parts[2] === 'connect') {
         const client = db.clients.clients.find(item => item.kind === parts[1]) || notFound();
         client.connected = true; client.lastSeen = now();

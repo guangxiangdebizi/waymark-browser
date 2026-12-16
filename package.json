@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Waymark: an open-source desktop browser for AI agents and humans to share - MCP control, isolated input, local CAPTCHA triage and a traceable action ledger.",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-app-assets.mjs",
     "start": "node -e \"console.warn('npm start is a compatibility alias; use npm run server for Chromium or npm run app for the desktop window.')\" && npm run server",
     "server": "node dist/index.js",
-    "lint:arch": "depcruise --config .dependency-cruiser.cjs --ignore-known .dependency-cruiser-known-violations.json src",
+    "lint:arch": "depcruise --config .dependency-cruiser.cjs --ignore-known .dependency-cruiser-known-violations.json src && node scripts/check-arch-gates.mjs",
     "lint:size": "node scripts/check-size.mjs",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "tsx tests/e2e.ts",
@@ -56,12 +56,17 @@
     "test:downloads": "tsx tests/downloads_e2e.ts",
     "test:electron-downloads": "tsx tests/electron_download_e2e.ts",
     "test:auth": "tsx --test tests/auth_probe.test.ts && tsx tests/auth_status_e2e.ts",
+    "test:login": "tsx --test --test-concurrency=1 tests/login*.test.ts && tsx tests/login_ui_e2e.ts",
+    "test:login:desktop": "npm run build && node tests/login_desktop_e2e.mjs",
     "test:tab-close": "tsx tests/tab_close_e2e.ts",
+    "test:background": "tsx tests/background_tabs_e2e.ts",
+    "test:lanes": "tsx tests/input_lanes_e2e.ts",
     "test:controls": "tsx tests/declared_controls_e2e.ts",
     "test:demo": "tsx tests/demo_e2e.ts",
     "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_chrome_e2e.ts",
     "bench:memory": "tsx scripts/bench-memory.ts",
-    "bench:memory:browser": "node benchmarks/memory/bench.mjs"
+    "bench:memory:browser": "node benchmarks/memory/bench.mjs",
+    "bench:tokens": "tsx benchmarks/tokens/bench.ts"
   },
   "engines": {
     "node": ">=22"

@@ -159,6 +159,7 @@ try {
   assert.equal(claudeSession.tabs.length, 2);
   assert.ok(claudeSession.tabs.some((t: any) => t.pageId === claudeTab && t.openedHere));
   assert.ok(claudeSession.timeline.some((e: any) => e.action === 'challenge.ocr_filled'));
+  await app.runtime.audit.flush();
   const ledger = readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8');
   assert.equal(ledger.includes('Waymark provenance'), false, 'fill value leaked into the ledger');
   assert.equal(ledger.includes('do-not-record-this'), false, 'password leaked into the ledger');

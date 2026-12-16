@@ -3,19 +3,23 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { AppConfig } from './types.js';
 import { BrowserRuntime } from './browser/BrowserRuntime.js';
 import { ChallengeBroker } from './challenge/ChallengeBroker.js';
-import { controlsForTakeover } from './browser/declaredControls.js';
+import type { StartupListener } from './http/startupListener.js';
 import { createMcpServer } from './mcp/server.js';
 import { dashboardHtml } from './web/dashboard.js';
 import { mountConsole } from './web/consoleRoutes.js';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fromRoot } from './config.js';
-import { languageCodes, normalizeLanguage } from './i18n.js';
-import { CAPABILITY_SLOTS, type CapabilitySlot } from './capabilities/slots.js';
+import { normalizeLanguage } from './i18n.js';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { runtimeBuildInfo } from './core/buildInfo.js';
 import { attachMemoryApi } from './http/memory.js';
+import { attachCopilotApi } from './http/copilotApi.js';
+import { attachProfileApi, consoleChallenges } from './http/profileApi.js';
+import { attachSettingsApi } from './http/settingsApi.js';
+import { attachHealthApi } from './http/healthApi.js';
+import { attachUiAndLifecycleApi } from './http/uiConfigApi.js';
+import type { UiConfigStore } from './core/uiConfig.js';
 import { IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, KNOWN_AGENTS } from './audit/Actor.js';
 import { computeInsights, serializeReport, agentOf } from './insights/Insights.js';
 import { buildProvenance, sessionDetail } from './insights/Provenance.js';
@@ -25,27 +29,19 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { type Socket } from 'node:net';
 import { resolve } from 'node:path';
 import { activeTask, identifyTaskClient, TaskStore } from './tasks/TaskStore.js';
-import { HumanHelp, type HelpRequest } from './tasks/HumanHelp.js';
+import { HumanHelp } from './tasks/HumanHelp.js';
 import { attachTaskApi } from './tasks/api.js';
 import { taskSettings } from './tasks/settings.js';
 import type { Actor } from './audit/Actor.js';
-import { profileSettings } from './profiles.js';
 import { SkillStore, skillDirectory } from './tasks/skills.js';
-import type { WindowPort } from './browser/WindowPort.js';
+import type { ServerHooks } from './core/ports.js';
+export type { ServerHooks };
 
-export interface ServerHooks {
-  /** Open a local page in its own desktop window (the Electron shell provides this). */
-  openWindow?: (kind: 'agents' | 'insights', query?: string) => Promise<boolean> | boolean;
-  focusWindow?: () => void;
-  humanHelp?: (request: HelpRequest, tabId?: number) => void;
-  notification?: (title: string, body: string, focus?: () => void, page?: number, helpId?: string) => boolean;
-  tabOfPage?: (pageId: number) => number | undefined;
-  event?: (event: { type: string; data: unknown }) => void;
-  settingsChanged?: () => void;
-  windows?: WindowPort;
-}
-
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+const { version } = runtimeBuildInfo();
+/** A supervisor may call these by name: a 403 there would read as a dead Waymark. */
+const PROBES = new Set(['/health', '/healthz', '/readyz']);
+const SWEEP_MS = 5_000;
+const SLEEP_GAP_MS = 30_000;
 const initMessage = (body: unknown) => (Array.isArray(body) ? body : [body]).find(message => (message as { method?: string })?.method === 'initialize') as { params?: { clientInfo?: { name?: string; version?: string } } } | undefined;
 
 function attachWindowApi(app: express.Express, { host, port }: AppConfig['server'], openWindow: ServerHooks['openWindow']) {
@@ -71,7 +67,22 @@ function trackTaskCleanup(config: AppConfig, tasks: TaskStore, runtime: BrowserR
   return taskCleanup;
 }
 
-export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}) {
+/** Ends idle tasks and stale MCP sessions every few seconds; time the machine spent asleep counts as neither (#16). */
+function startSweeper(tasks: TaskStore, identities: IdentityRegistry, idleMs: () => number, closeSession: (id: string) => void): ReturnType<typeof setInterval> {
+  let lastSweep = Date.now();
+  const sweeper = setInterval(() => {
+    const now = Date.now();
+    // A 5 s timer that fires 30 s+ late means the machine slept.
+    if (now - lastSweep > SLEEP_GAP_MS) { tasks.noteSleep(lastSweep + SWEEP_MS, now); identities.noteSleep(now - lastSweep - SWEEP_MS); }
+    lastSweep = now;
+    tasks.expire(idleMs());
+    for (const id of identities.expire()) closeSession(id);
+  }, SWEEP_MS);
+  sweeper.unref();
+  return sweeper;
+}
+
+export async function startServer(config: AppConfig, runtime: BrowserRuntime, challenges: ChallengeBroker, hooks: ServerHooks = {}, listener?: StartupListener) {
   const app = express();
   if (!['127.0.0.1', 'localhost', '::1'].includes(config.server.host)) throw new Error('Waymark HTTP must bind to loopback.');
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
@@ -84,7 +95,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   challenges.bindHumanHelp?.();
   const expectedHost = `${config.server.host === '::1' ? '[::1]' : config.server.host}:${config.server.port}`;
   app.use((req, res, next) => {
-    if (config.server.port && req.get('host') !== expectedHost) { res.status(403).json({ error: 'Unexpected Host for loopback service' }); return; }
+    if (config.server.port && req.get('host') !== expectedHost && !(PROBES.has(req.path) && req.get('host') === `localhost:${config.server.port}`)) { res.status(403).json({ error: 'Unexpected Host for loopback service' }); return; }
     if (req.path === '/mcp' && req.get('origin') && req.get('origin') !== `http://${expectedHost}`) {
       res.status(403).json({ error: 'Cross-origin MCP request refused' }); return;
     }
@@ -101,10 +112,12 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     next();
   });
   const skills = new SkillStore(skillDirectory(runtime.audit.root, config.taskDirectory), runtime.audit);
-  attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) });
+  const sse = attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) });
+  const uiServices = attachUiAndLifecycleApi(app, { config, runtime, hooks, sse });
+  attachCopilotApi(app, config, runtime, help);
 
   const identities = new IdentityRegistry();
-  const mcpOptions = { identities, assumptions: config.insights, tasks, help, skills, windows: hooks.windows, desktop: !!hooks.humanHelp };
+  const mcpOptions = { identities, assumptions: config.insights, tasks, help, skills, windows: hooks.windows, desktop: !!hooks.humanHelp, behaviorTracker: uiServices.behaviorTracker };
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; key: string }>();
   const sockets = new WeakMap<Socket, Map<string, string>>();
   const legacyClientInfo = new WeakMap<Socket, Map<string, { name?: string; version?: string }>>();
@@ -131,11 +144,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     void entry.transport.close().catch(() => undefined);
     void entry.server.close().catch(() => undefined);
   };
-  const sweeper = setInterval(() => {
-    tasks.expire((config.taskSettings?.idleEndMinutes ?? 15) * 60_000);
-    for (const id of identities.expire()) closeSession(id);
-  }, 5_000);
-  sweeper.unref();
+  const sweeper = startSweeper(tasks, identities, () => (config.taskSettings?.idleEndMinutes ?? 15) * 60_000, closeSession);
   app.post('/mcp', async (req, res) => {
     // An agent is here (connecting, listing tools or acting): have the OCR model ready before it meets a CAPTCHA.
     (challenges as { prepare?: (reason?: 'agent') => void }).prepare?.('agent');
@@ -218,7 +227,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     if (known) { await known.transport.handleRequest(req, res); return; }
     res.status(404).json({ error: 'Unknown MCP session' });
   });
-  app.get('/health', (_req, res) => res.json({ ok: true, mcp: '/mcp', audit: '/audit' }));
+  app.get('/health', (_req, res) => { const b = runtimeBuildInfo(); res.status(hooks.ready && !hooks.ready() ? 503 : 200).json(hooks.ready && !hooks.ready() ? { ok: false, starting: true, ...b } : { ok: true, mcp: '/mcp', audit: '/audit', ...b }); });
   const labelsPath = join(dirname(fileURLToPath(import.meta.url)), 'app', 'shell', 'labels.js');
   app.get('/assets/labels.js', (_req, res) => res.type('application/javascript').send(readFileSync(labelsPath, 'utf8')));
   for (const name of ['i18n.cjs', 'translations.cjs', 'home.js', 'dashboard.js', 'agents.js', 'insights.js', 'charts.js']) {
@@ -248,11 +257,41 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     res.json(serializeReport(computeInsights(await runtime.audit.read(since(days(req.query.days))), { days: days(req.query.days), agent: text(req.query.agent), session: text(req.query.session), assumptions: config.insights })));
   });
   await attachMemoryApi(app, runtime, tasks, sessions);
+  attachAuditAndStatusRoutes(app, { config, runtime, challenges, hooks, identities, uiConfigStore: uiServices.uiConfigStore });
+  attachProfileApi(app, runtime); attachHealthApi(app, runtime);
+  attachSettingsApi(app, { config, runtime, challenges, hooks });
+
+  return new Promise<{ close: () => Promise<void> }>((resolvePromise, reject) => {
+    const ready = (error?: Error) => {
+      if (error) { clearInterval(sweeper); reject(error); return; }
+      console.log(`Waymark MCP: http://${config.server.host}:${config.server.port}/mcp  audit: /audit  agents: /agents  insights: /insights`);
+      resolvePromise({ close: async () => {
+        clearInterval(sweeper);
+        for (const id of [...sessions.keys()]) closeSession(id);
+        for (const task of tasks.active()) tasks.finish(task.id, 'done');
+        await Promise.allSettled(taskCleanup.values());
+        await uiServices.dispose();
+        await new Promise<void>(resolveClose => { http.close(() => resolveClose()); http.closeAllConnections(); });
+      } });
+    };
+    const http = listener ? listener(app, ready) : app.listen(config.server.port, config.server.host, ready);
+    http.once('error', error => { clearInterval(sweeper); reject(error); });
+  });
+}
+
+function attachAuditAndStatusRoutes(
+  app: express.Express,
+  services: { config: AppConfig; runtime: BrowserRuntime; challenges: ChallengeBroker; hooks: ServerHooks; identities: IdentityRegistry; uiConfigStore: UiConfigStore }
+): void {
+  const { config, runtime, challenges, hooks, identities, uiConfigStore } = services;
   app.get('/api/identity', (req, res) => {
     const actor = identities.resolve({ headers: req.headers as Record<string, string>, url: new URL(req.originalUrl, 'http://local') });
     res.json({ ...actor, label: agentLabel(actor.agent) });
   });
   app.get('/api/audit/screens/:name', (req, res) => {
+    // Announced before its file is written: serve it from memory until then.
+    const pending = runtime.audit.screenshotBytes(req.params.name);
+    if (pending) { res.set('Cache-Control', 'private, max-age=86400').type(req.params.name.endsWith('.png') ? 'png' : 'jpeg').send(pending); return; }
     const path = runtime.audit.screenshotPath(req.params.name);
     if (!path) { res.status(404).json({ error: 'not found' }); return; }
     res.set('Cache-Control', 'private, max-age=86400').sendFile(path);
@@ -285,101 +324,28 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     const latest = runtime.audit.list(1, event => !isIdle(event.action) && event.action !== 'tabs.list' && event.action !== 'mcp.call' && event.action !== 'trace.screenshot' && !event.action.startsWith('settings.'))[0];
     const recentAgents = new Map<string, string>();
     for (const event of runtime.audit.list(2000, item => item.action === 'mcp.call' && Date.now() - Date.parse(item.timestamp) < 10 * 60000)) if (!recentAgents.has(agentOf(event))) recentAgents.set(agentOf(event), event.timestamp);
+    let ocrHealth: unknown = null;
+    try {
+      const provider = runtime.capabilities.get(runtime.slots().ocr.active) as { ocrStatus?: () => unknown } | undefined;
+      ocrHealth = provider?.ocrStatus?.() ?? null;
+    } catch { /* another provider or unavailable */ }
     res.json({
-      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(), degraded: runtime.isDegraded(), version,
-      uiLanguage: config.uiLanguage,
+      session: runtime.audit.getSession(), paused: runtime.isPaused(), busy: runtime.busyCount(), tabs: runtime.pageCount(), degraded: runtime.isDegraded(),
+      lifecycleState: runtime.liveness?.()?.state ?? (runtime.isDegraded() ? 'degraded' : 'running'),
+      version, uiLanguage: config.uiLanguage, uiConfig: uiConfigStore.get(),
       clipboardProvider: runtime.getClipboardProviderId(), ambientMouse: runtime.getAmbientMouseState(),
-      slots: runtime.slots(),
+      slots: runtime.slots(), ocrHealth,
       lastActionAt: latest?.timestamp ?? null,
-      // Lets the side panel skip re-reading the timeline when nothing new was written.
       sequence: runtime.audit.list(1)[0]?.sequence ?? 0,
       agentSequence: latest?.sequence ?? 0,
       todayActions: runtime.audit.todayActions(),
       activeAgents: [...recentAgents.entries()].map(([agent, at]) => ({ agent, label: agentLabel(agent), lastCallAt: at })),
-      challenges: challenges.list().slice(0, 30), mcp: `http://${config.server.host}:${config.server.port}/mcp`
+      challenges: consoleChallenges(challenges.list(), pageId => hooks.tabOfPage?.(pageId) ?? runtime.shellTabOf(pageId)), mcp: `http://${config.server.host}:${config.server.port}/mcp`
     });
-  });
-  app.post('/api/control', (req, res) => {
-    if (typeof req.body?.paused !== 'boolean') { res.status(400).json({ error: 'paused must be boolean' }); return; }
-    runAs(LOCAL_UI_ACTOR, () => runtime.setPaused(req.body.paused));
-    res.json({ ok: true, paused: runtime.isPaused() });
   });
   app.get('/api/audit/events/:id', (req, res) => {
     const item = runtime.audit.get(req.params.id);
     if (!item) res.status(404).json({ error: 'not found' }); else res.json(item);
-  });
-  const settings = () => {
-    const ambientMouse = runtime.getAmbientMouseState();
-    const profiles = profileSettings(config);
-    return {
-      uiLanguage: config.uiLanguage, clipboardProvider: runtime.getClipboardProviderId(), ambientMouse,
-      ambientMouseEnabled: ambientMouse.enabled, slots: runtime.slots(), ...config.taskSettings,
-      profiles: [...profiles.profiles.values()].map(({ name, label, color, proxy }) => {
-        const route = proxy ?? profiles.fallback;
-        return { name, label, color, proxy: route.kind === 'proxy' ? route.scheme + '://' + route.host + ':' + route.port : route.kind };
-      })
-    };
-  };
-  app.get('/api/settings', (_req, res) => res.json(settings()));
-  app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
-    try {
-      const uiLanguage = req.body?.uiLanguage;
-      const nextSettings = taskSettings(req.body, config.taskSettings, true);
-      if (uiLanguage !== undefined && !languageCodes.includes(uiLanguage)) throw new Error('Unsupported UI language');
-      if (req.body?.clipboardProvider !== undefined) runtime.setClipboardProvider(String(req.body.clipboardProvider));
-      if (typeof req.body?.ambientMouseEnabled === 'boolean') runtime.setAmbientMouseEnabled(req.body.ambientMouseEnabled);
-      if (typeof req.body?.pointerProvider === 'string') runtime.setSlot('pointer', req.body.pointerProvider);
-      for (const [slot, value] of Object.entries(req.body?.slots ?? {})) {
-        if (!(CAPABILITY_SLOTS as readonly string[]).includes(slot) || typeof value !== 'string') throw new Error(`Unknown slot ${slot}`);
-        runtime.setSlot(slot as CapabilitySlot, value);
-      }
-      const path = fromRoot(config.settingsFile);
-      mkdirSync(dirname(path), { recursive: true });
-      const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
-      Object.assign(current, nextSettings);
-      if (current.tasks) Object.assign(current.tasks, { closeTabsOnEnd: nextSettings.tidyOnFinish, idleEndMinutes: nextSettings.idleEndMinutes, forbidCrossTask: nextSettings.forbidCrossTask });
-      current.uiLanguage = uiLanguage ?? config.uiLanguage;
-      const slots = runtime.slots();
-      current.capabilities = { ...current.capabilities, clipboard: slots.clipboard.active, pointer: slots.pointer.active, keyboard: slots.keyboard.active, pacing: slots.pacing.active, idle: slots.idle.active, challengeOcr: slots.ocr.active };
-      current.browser = { ...current.browser, ambientMouse: { ...current.browser?.ambientMouse, enabled: runtime.getAmbientMouseState().enabled } };
-      writeFileSync(path, JSON.stringify(current, null, 2));
-      config.uiLanguage = current.uiLanguage;
-      config.taskSettings = nextSettings;
-      hooks.settingsChanged?.();
-      res.json({ ok: true, ...settings() });
-    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
-  }));
-  app.get('/api/challenges', (_req, res) => res.json(challenges.list()));
-  // For the takeover card only: what the page declares about its controls, as counts (src/browser/declaredControls.ts).
-  app.get('/api/challenges/:id/controls', async (req, res) => {
-    let job;
-    try { job = challenges.get(req.params.id); }
-    catch (error) { res.status(404).json({ error: error instanceof Error ? error.message : String(error) }); return; }
-    const statusNow = () => { try { return challenges.get(req.params.id).status; } catch { return undefined; } };
-    const { status, body } = await controlsForTakeover(job, pageId => runtime.getPage(pageId), statusNow);
-    res.status(status).json(body);
-  });
-  for (const action of ['human_start', 'human_complete', 'cancel'] as const) {
-    app.post(`/api/challenges/:id/${action}`, async (req, res) => {
-      try { res.json(await runAs(LOCAL_UI_ACTOR, () => challenges.command(action, req.params.id, 'Updated from local audit cockpit'))); }
-      catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : String(error) }); }
-    });
-  }
-
-  return new Promise<{ close: () => Promise<void> }>((resolvePromise, reject) => {
-    const http = app.listen(config.server.port, config.server.host, () => {
-      console.log(`Waymark MCP: http://${config.server.host}:${config.server.port}/mcp`);
-      console.log(`Waymark audit: http://${config.server.host}:${config.server.port}/audit`);
-      console.log(`Waymark agents: http://${config.server.host}:${config.server.port}/agents  insights: /insights`);
-      resolvePromise({ close: async () => {
-        clearInterval(sweeper);
-        for (const id of [...sessions.keys()]) closeSession(id);
-        for (const task of tasks.active()) tasks.finish(task.id, 'done');
-        await Promise.allSettled(taskCleanup.values());
-        await new Promise<void>(resolveClose => { http.close(() => resolveClose()); http.closeAllConnections(); });
-      } });
-    });
-    http.once('error', error => { clearInterval(sweeper); reject(error); });
   });
 }
 

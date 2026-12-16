@@ -6,10 +6,22 @@ import type { FileChooser, Locator, Page } from 'playwright-core';
 import { usage, WaymarkError } from '../../errors.js';
 import type { AppConfig } from '../../types.js';
 import { uploadPaths } from './uploadPaths.js';
+import type { ResolvedUploadTarget } from './uploadTarget.js';
 
-export const DEFAULT_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 type Pending = { chooser: FileChooser; owner: string; expires: number };
 type UploadFile = { path: string; name: string; bytes: number };
+
+export function redactUploadError(rawMessage: string, paths: string[]): string {
+  let text = rawMessage.split('\n')[0] ?? '';
+  for (const file of paths) {
+    for (const variant of new Set([file, file.replace(/\\/g, '/'), file.replace(/\//g, '\\')])) {
+      if (variant) text = text.replaceAll(variant, '<file>');
+    }
+  }
+  text = text.replace(/[A-Za-z]:\\[^\s"'`]+/g, '<path>').replace(/\/(?:home|Users|tmp|var|private|mnt|opt)\/[^\s"'`]+/g, '<path>');
+  return text.replace(/\s+/g, ' ').trim().slice(0, 220);
+}
 
 export async function validateFiles(files: string[], config: AppConfig): Promise<UploadFile[]> {
   if (!files.length) return [];
@@ -32,7 +44,7 @@ export async function validateFiles(files: string[], config: AppConfig): Promise
       } finally { await handle.close(); }
     } catch { throw usage(`Upload file ${index + 1} does not exist or is not a readable regular file.`); }
     bytes += entry.bytes;
-    if (bytes > limit) throw usage(`The upload exceeds the configured ${limit}-byte total limit.`);
+    if (bytes > limit) throw usage(`The upload exceeds the configured ${limit}-byte total limit (uploads.maxBytes).`);
     checked.push(entry);
   }
   return checked;
@@ -70,6 +82,43 @@ export class Uploads {
     finally { page.off('filechooser', receive); this.capturing.delete(page); }
   }
 
+  private rethrowSelectionError(error: unknown, paths: string[]): never {
+    if (error instanceof WaymarkError) throw error;
+    // Playwright errors can include the caller's absolute local paths.
+    if ((error as Error)?.name === 'TimeoutError') throw new WaymarkError('TIMEOUT', 'The file picker did not become ready.');
+    const message = error instanceof Error ? error.message : '';
+    if (/not co-located|Cannot transfer files|buffer larger/i.test(message)) throw usage('The browser transport cannot transfer a file this large.');
+    if (/detached|not attached|has been closed/i.test(message)) throw usage('The file input or tab went away. Take a new snapshot.');
+    if (/multiple|single file/i.test(message)) throw usage('This file input accepts only one file.');
+    if (/not an input|not a file input/i.test(message)) throw usage('The selected element is not a file input.');
+    if (/accept|mime|file type/i.test(message)) throw usage('This file input rejected the selected file type.');
+    const detail = redactUploadError(message, paths);
+    throw usage(`File selection failed (${detail || 'unknown error'}). Check that the tab and file picker are still available.`);
+  }
+
+  async selectResolved(
+    page: Page, owner: string, paths: string[], resolved: ResolvedUploadTarget,
+    timeout: number, guard: () => void, pointerInvoke: (pt: { x: number; y: number }) => Promise<void>
+  ): Promise<void> {
+    if (this.capturing.has(page)) throw usage('Another upload picker operation is in progress on this tab.');
+    try {
+      if (resolved.kind === 'input') {
+        guard();
+        await resolved.frame.locator('input[type="file"]').nth(resolved.index).setInputFiles(paths, { timeout });
+        this.forget(page);
+        return;
+      }
+      const { chooser } = await this.intercept(page, owner, () => pointerInvoke({ x: resolved.x, y: resolved.y }), 250);
+      if (!chooser) throw usage('Clicking the matched upload target did not open a file chooser, and no <input type="file"> was found inside it.');
+      guard();
+      if (!chooser.isMultiple() && paths.length > 1) throw usage('This file input accepts only one file.');
+      this.forget(page);
+      await chooser.setFiles(paths, { timeout });
+    } catch (error) {
+      this.rethrowSelectionError(error, paths);
+    }
+  }
+
   async select(page: Page, owner: string, paths: string[], locator: Locator | undefined, timeout: number, guard: () => void) {
     if (this.capturing.has(page)) throw usage('Another upload picker operation is in progress on this tab.');
     let chooser: FileChooser | undefined;
@@ -94,10 +143,7 @@ export class Uploads {
       this.forget(page);
       await chooser.setFiles(paths, { timeout });
     } catch (error) {
-      if (error instanceof WaymarkError) throw error;
-      // Playwright errors can include the caller's absolute local paths.
-      if ((error as Error)?.name === 'TimeoutError') throw new WaymarkError('TIMEOUT', 'The file picker did not become ready.');
-      throw usage('Could not select the files in this input. Check that the input accepts the requested files.');
+      this.rethrowSelectionError(error, paths);
     }
   }
 }

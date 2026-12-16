@@ -37,7 +37,7 @@ export function parsePageRef(value: unknown): ParsedPageRef {
 
 /** Why a tab went away. `key` (the closing caller's session key) stays inside the runtime. */
 export interface CloseReason {
-  kind: 'user' | 'agent' | 'page' | 'crash' | 'reconnect' | 'unknown';
+  kind: 'user' | 'agent' | 'page' | 'crash' | 'reconnect' | 'restart' | 'unknown';
   agent?: string;
   session?: string;
   window?: string;
@@ -58,7 +58,7 @@ export interface Tombstone {
 
 /** Told once, with the next result of the session it concerns. */
 export interface Notice {
-  type: 'tab_closed' | 'tab_crashed';
+  type: 'tab_closed' | 'tab_crashed' | 'tab_restored';
   page: number;
   at: string;
   by?: CloseReason['kind'];
@@ -88,6 +88,7 @@ export function closedMessage(tomb: Tombstone, now = Date.now()): string {
     : by.kind === 'page' ? ' by the page itself (window.close)'
     : by.kind === 'crash' ? ' after its page crashed'
     : by.kind === 'reconnect' ? ' while the browser connection was being restored (the tab was gone afterwards)'
+    : by.kind === 'restart' ? ' when Waymark restarted (not reloaded because it showed a submission result or non-HTTP page)'
     : '';
   const shown = tomb.lastTitle ? `; it showed ${JSON.stringify(tomb.lastTitle)}${tomb.lastUrl ? ` (${tomb.lastUrl})` : ''}` : tomb.lastUrl ? `; it showed ${tomb.lastUrl}` : '';
   return `Unknown or closed page: ${tomb.page}. Tab ${tomb.page} was closed${who} ${ago(tomb.closedAt, now)} ago${shown}.`;

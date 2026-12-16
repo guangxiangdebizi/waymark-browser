@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { AuditLog } from '../audit/AuditLog.js';
-import type { CapabilityManifest } from '../capabilities/CapabilityRegistry.js';
-import type { PointerActor } from './InputActor.js';
+import type { CapabilityManifest, IdleOptions, IdlePlanner, IdleScene, IdleStep, PointerActor, Rect } from '../core/options.js';
+export type { IdleOptions, IdlePlanner, IdleScene, IdleStep, Rect };
 
 /**
  * What an idle planner sees while the agent is thinking. Like pointer models, planners never receive the page:
@@ -9,47 +9,6 @@ import type { PointerActor } from './InputActor.js';
  * steps through its own input pipeline, checks each one again before running it, and undoes them before the agent's
  * next call.
  */
-export interface IdleScene {
-  viewport: { width: number; height: number };
-  pointer: { x: number; y: number };
-  /** Milliseconds since the agent's last call on this page returned. */
-  sinceAgentMs: number;
-  scroll: { y: number; maxY: number };
-  /** What this page allows right now, and why not when it does not. */
-  allow: { click: boolean; scroll: boolean; visit: boolean; reason?: string };
-  /** Points on plain page background or text: nothing interactive under them. */
-  spots: Array<{ x: number; y: number }>;
-  /** Visible blocks of text, for reading sweeps. */
-  text: Rect[];
-  /** Elements that appeared in the agent's last result; a person looks at what just appeared. */
-  fresh: Rect[];
-  /** Same-origin links whose page can be left and returned to. Only present when `allow.visit`. */
-  links: Rect[];
-}
-export interface Rect { x: number; y: number; width: number; height: number }
-
-export type IdleStep =
-  | { type: 'move'; x: number; y: number }
-  | { type: 'pause'; ms: number }
-  | { type: 'click'; x: number; y: number }
-  | { type: 'scroll'; dy: number }
-  | { type: 'visit'; link: number; dwellMs: number };
-
-export interface IdlePlanner {
-  readonly manifest: CapabilityManifest;
-  plan(scene: IdleScene): IdleStep[] | Promise<IdleStep[]>;
-  invoke(scene: IdleScene): Promise<IdleStep[]>;
-  close?(): Promise<void>;
-}
-
-export interface IdleOptions {
-  minPauseMs: number;
-  maxPauseMs: number;
-  marginPx: number;
-  /** URL patterns (substring or /regex/) where idle behaviour never leaves the page, in addition to the built-in list. */
-  protectedSites?: string[];
-}
-
 /** What the runtime tells the controller about a page. */
 export interface IdleHost {
   target(): { id: number; page: Page } | undefined;

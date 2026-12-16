@@ -26,8 +26,20 @@
 | `color` | 标签上标记的颜色（`#rgb` 或 `#rrggbb`），不写会自动挑一个。 |
 | `userDataDir` | 数据放在哪，不写是 `APP/data/electron-profile/profiles/<名字>`。 |
 | `proxy` | 这个 profile 的所有地址都走这个代理：`direct`、`http://host:port`、`https://host:port`、`socks5://host:port`、`socks4://host:port`；要用户名的代理写 `http://用户名:密码@host:port`。见 [proxy.zh-CN.md](proxy.zh-CN.md)。 |
+| `engine` | 可选引擎：`auto`、`electron`、`chrome`、`edge`、`chromium` 或 `firefox`。 |
+| `typing` | 可选打字速度档位（`slow`、`normal`、`fast`、`burst-paste`、`instant`）或自定义节奏对象。 |
 
-改完 profile 要重启 Waymark。配置写错（名字不合法、代理地址解析不了）时，Waymark 会在启动时停下，报出是哪一项设置有问题；不会带着错误配置启动，把流量发错地方。
+手动修改设置文件后要重启 Waymark。配置写错（名字不合法、代理地址解析不了）时，Waymark 会在启动时停下，报出是哪一项设置有问题；不会带着错误配置启动，把流量发错地方。
+
+## 在线更新
+
+`waymark profiles --configure work --proxy direct` 新建或更新名为 `work` 的配置。也可以调用 MCP 工具 `profiles`，参数为 `{"action":"configure","profile":"work","proxy":"direct"}`，或向 `PATCH /api/profiles/work` 提交 `{"proxy":"direct"}`。变更会写入设置文件。还可以修改 `label`、`color` 和 `typing` 速度档位。
+
+**读哪个文件、写哪个文件。** 桌面版使用默认 `settingsFile` 时，启动会读两个文件：先读 `data/settings.json`（兜底文件，兼容旧安装），再读 `data/electron-settings.json`。`profiles` 按名字合并：第二个文件里有的名字整条替换第一个文件里的同名配置，只在第一个文件里的名字照常可用。修改只写入配置的 `settingsFile`（`data/electron-settings.json`，第一次修改时创建），从不写兜底文件；所以桌面文件也有某个名字时，只改兜底文件里的这条不会生效。自定义 `settingsFile` 和 Chromium 服务器模式只读写那一个文件。`waymark profiles` 末尾列出 `--configure` 写入的文件、按顺序读到的文件和被覆盖的名字（MCP `profiles` 的 `settings.writeTarget`、`settings.layers`、`settings.shadowed`；只有名字和路径，不含设置值），`--configure` 的返回里也有 `settingsFile`。
+
+切换代理前，先保存工作，结束活动任务，关闭人工控制的标签页。切换会关闭该配置的运行中标签页并释放对应引擎，不影响其他配置。参数校验失败不会关页；后续写盘失败时，已关闭的页面不会自动重开。代理凭据、分片、默认配置和引擎选择仍需修改文件并重启。
+
+重启后，系统保留已保存的代理任务标签 ID，首次使用时按当前规则选择引擎。未分片实例上也可用 `waymark profiles --park NAME` 驻留释放空闲具名 profile 的浏览器进程，标签在下次访问时懒恢复。
 
 ## 怎么用
 
@@ -51,14 +63,14 @@
 
 隔离的：cookie、localStorage、IndexedDB、缓存、Service Worker、给网站的权限，以及网络出口（这个 profile 或某条规则配了代理时）。走代理时 WebRTC 只能走代理那条路（`disable_non_proxied_udp`），网页没法通过它拿到本机地址。
 
-没隔离的：设备指纹。所有 profile 都跑在同一个浏览器里，UA、语言、时区、屏幕、字体、canvas 和 WebGL 输出都一样。按指纹关联账号的网站，仍然能看出这些账号来自同一个浏览器。给某个 profile 配了国外的代理，它的时区和语言照样会暴露机器实际所在的地方。
+没有隔离：设备指纹（User-Agent、语言、时区、屏幕、Canvas、WebGL）。各 profile 统一呈现本机真实浏览器环境。
 
 ## 数据、删除、改名
 
 - 桌面版里，每个 profile 的数据都在它的 `userDataDir` 里（默认 `APP/data/electron-profile/profiles/<名字>`），也包括它自己的 `waymark-session-cookies.json`；`default` 仍然是 `APP/data/electron-profile/`。
-- Chrome 驱动（`npm start`，由 Playwright 启动 Chrome）下，每个具名 profile 是放在同一位置的一个独立 Chrome profile，第一次用到时才启动。
+- Chrome 驱动（`npm run server`，由 Playwright 启动 Chromium）下，每个具名 profile 是放在同一位置的一个独立 profile，第一次用到时才启动。
 - 从设置里删掉一个 profile 不会删它的数据。已经开着的标签在 Waymark 重启前照常工作；重启以后再按名字要它，会被拒绝，并给出现有 profile 的列表。要删数据就删掉对应的文件夹。给 profile 改名等于新建一个空的：先把旧文件夹改成新名字（或者把 `userDataDir` 指向旧文件夹）。
-- 没用到的 profile 不占资源：它的存储在第一次有标签用它时才打开。
+- 只有标签实际使用某个 profile 时，Waymark 才打开该 profile 的存储。
 
 ## 多个 agent 同时用
 

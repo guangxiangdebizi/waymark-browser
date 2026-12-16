@@ -13,6 +13,30 @@ Waymark itself is an Electron app, so you also need **Node.js 22+**.
 
 The desktop interface supports English (default), Simplified Chinese, Japanese, Korean, Spanish, French, German and Portuguese. Choose **Settings → Language** in the app, or use the selector on the start or audit page. The choice persists across restarts. CLI commands, diagnostics and MCP fields remain in English.
 
+## Repeated calls from Python
+
+Use one client per sequential task instead of spawning the CLI for each command.
+The client connects to an already running Waymark. It uses CLI identity headers and
+session routing, and reuses the HTTP connection for loopback URLs. To continue an
+existing CLI task, use its exact `--agent`, `--session` and endpoint, or the
+corresponding `WAYMARK_AGENT`, `WAYMARK_SESSION` and `WAYMARK_URL` environment variables.
+
+```python
+from waymark_browser import WaymarkClient
+
+with WaymarkClient(agent="report", session="report-run-1") as wm:
+    tab = wm.call("tabs", {"action": "new", "url": "about:blank"})
+    try:
+        for _ in range(100):
+            assert wm.call("evaluate", {"page": tab["id"], "expression": "1+1"})["result"] == 2
+    finally:
+        wm.call("tabs", {"action": "close", "page": tab["id"]})
+```
+
+Use `wm.tools()` for available tools. Connection failures raise
+`waymark_browser.client.WaymarkError`; the client never replays the failed action.
+Leaving the context closes the connection, not the task or any remaining tabs.
+
 ## Quick start
 
 ```bash
@@ -102,17 +126,18 @@ waymark session s:refund-batch-7     # every step, with errors
 waymark stats --days 7               # ddddocr runs, pointer paths, tokens, suggestions
 ```
 
-All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. Every command has examples in `waymark COMMAND --help`. Calls to a Waymark on this machine (127.0.0.1, localhost) never go through a system or `HTTP_PROXY` proxy. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly; the arguments can also be `key=value` (typed by the tool's schema), `key:=json`, `key==text`, `@FILE`, `--args-file FILE` or `-` (stdin), which needs no quoting in PowerShell. PAGE can be left out of page commands (the tab this session used last). `--ascii` (or `WAYMARK_ASCII=1`) prints ASCII-only JSON for consoles that are not UTF-8. Exit codes: 2 bad arguments or no tab, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 other failures.
+All commands accept `--json` for machine-readable output and `--url` (or `WAYMARK_URL`) to target another instance. Every command has examples in `waymark COMMAND --help`. Calls to a Waymark on this machine (127.0.0.1, localhost) never go through a system or `HTTP_PROXY` proxy. `waymark call TOOL '{"json": "args"}'` reaches any MCP tool directly; the arguments can also be `key=value` (typed by the tool's schema), `key:=json`, `key==text`, `@FILE`, `--args-file FILE` or `-` (stdin), which needs no quoting in PowerShell. Likewise `batch --file FILE`, `scripts --save NAME --file FILE`, `eval --file FILE` and `type`/`paste --text-file FILE` read from a file, or from stdin with `-` (UTF-8, or UTF-16 as Windows PowerShell 5 writes it); in PowerShell prefer these to inline JSON and to `@FILE`, which is splatting there. PAGE can be left out of page commands (the tab this session used last). `--ascii` (or `WAYMARK_ASCII=1`) prints ASCII-only JSON for consoles that are not UTF-8. Exit codes: 2 bad arguments or no tab, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 other failures.
 
 | Command | What it does |
 |---|---|
 | `setup [--dir] [--ref \| --archive]` | Install and build the app, using bundled source by default |
 | `start [--port] [--foreground]` / `stop` | Run the desktop app in the background or attached |
-| `status`, `doctor` | Automation state, pending challenges; environment checks |
+| `status`, `doctor` | Automation state, pending challenges; environment checks. `doctor --mcp-endpoint URL` also checks, read only, that the MCP client registered at that local URL reaches the same Waymark process as the CLI, and says how to align them if not |
 | `tabs [--mine]`, `tabs close PAGE`, `open`, `goto`, `back`, `forward`, `reload`, `close` | Tabs and navigation |
 | `snapshot`, `read [--offset N] [--grep P]`, `click`, `hover`, `fill REF=VALUE ...`, `paste`, `press`, `scroll`, `wait` | Page actions by snapshot ref |
 | `eval PAGE EXPRESSION` / `--file F` | Run JavaScript in a page, if the owner allowed page scripts |
 | `auth [SITE...] [--offline] [--refresh] [--account]` | Signed in or not, per site, as the site answers (one GET with its cookies, outside every tab); `--offline` reads cookie metadata only. Never shows cookie values (docs/auth-status.md) |
+| `passwords [--enabled on\|off] [--auto-save on\|off]` | Local desktop preview (Electron and managed direct Chrome/Edge/Chromium). Read or update the protected sign-in and save-by-default switches. Manage accounts in the desktop menu, not through command-line arguments. |
 | `download PAGE URL\|REF [--out FILE\|DIR\|-]`, `downloads [get\|delete ID]` | Download a file into Waymark's downloads folder and, with `--out`, to here (checked by SHA-256); list, fetch or delete saved downloads |
 | `audit`, `trace ID` | Action ledger and the snapshot behind one action |
 | `challenge [action] [id]` | Inspect or advance CAPTCHA jobs |

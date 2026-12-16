@@ -18,8 +18,9 @@
     const strip = $('#strip'), viewport = $('#tabs-viewport'), box = $('#tabs');
     const leftBtn = $('#tabs-left'), rightBtn = $('#tabs-right'), newBtn = $('#new-tab'), allBtn = $('#all-tabs');
     const S = {
-      tabs: [], tasks: new Map(), helps: [], working: new Map(), showWorking: true,
-      collapsed: new Set(store.get('collapsedGroups', [])), remote: new Map(),
+      tabs: [], tasks: new Map(), helps: [], challenges: new Map(), working: new Map(), showWorking: true,
+      collapsed: new Set(store.get('collapsedGroups', [])), userExpanded: new Set(), autoCollapsed: new Set(), remote: new Map(),
+      autoCollapseThreshold: 0, html: '',
       width: IDEAL, overflow: false, locked: false, anchor: null, lead: 0, lockWidth: 0, lockContent: 0, unlockTimer: 0,
       lastActive: null, lastCount: 0, dragId: null, hotId: null, pointer: null, popOpen: false
     };
@@ -43,7 +44,8 @@
       const ended = task ? !['working', 'waiting_human'].includes(task.status) : false;
       // An agent can restyle its own group (tab_groups update): its name and colour win over the defaults.
       const style = task?.group || {};
-      const name = style.name || task?.name || tab?.groupName || '';
+      const taskLabel = task?.name ? (root.AgentLabels?.taskName ? root.AgentLabels.taskName(task.name) : task.name) : '';
+      const name = style.name || taskLabel || tab?.groupName || '';
       const color = HEX.test(style.color || '') ? style.color : C.color(client);
       return { id: groupId, task, client, color, name, ended, label: name ? `${C.label(client)}/${name}` : C.label(client), count: S.tabs.filter(item => item.groupId === groupId).length };
     }
@@ -70,7 +72,21 @@
       for (const id of [...S.remote.keys()]) if (!S.tabs.some(tab => tab.groupId === id)) S.remote.delete(id);
       if (changed) saveCollapsed();
     }
-    const helpFor = tab => S.helps.find(help => (help.status === 'pending' || help.status === 'claimed') && (help.tabId === tab.id || (help.tabId == null && help.taskId && help.taskId === tab.taskId)));
+    function syncAutoCollapse() {
+      const limit = S.autoCollapseThreshold;
+      if (!limit || S.tabs.length < limit) return;
+      let changed = false;
+      for (const id of new Set(S.tabs.map(tab => tab.groupId).filter(Boolean))) {
+        if (S.collapsed.has(id) || S.userExpanded.has(id)) continue;
+        if (S.tabs.some(tab => tab.groupId === id && (tab.active || helpFor(tab)))) continue;
+        S.collapsed.add(id);
+        S.autoCollapsed.add(id);
+        changed = true;
+      }
+      if (changed) saveCollapsed();
+    }
+    const scheduleRender = root.WaymarkPace.paced(() => render(false));
+    const helpFor = tab => S.helps.find(help => (help.status === 'pending' || help.status === 'claimed') && (help.tabId === tab.id || (help.tabId == null && help.taskId && help.taskId === tab.taskId))) || S.challenges.get(tab.id);
     const isWorking = tab => {
       const work = S.working.get(tab.id);
       return Boolean(work && (work.acting || work.takenOver));
@@ -104,7 +120,7 @@
       return `<button class="gchip${collapsed ? ' collapsed' : ''}${group.ended ? ' ended' : ''}${needs ? ' needs' : ''}" data-group="${esc(group.id)}" style="--g:${group.color}" title="${esc(tip)}" aria-expanded="${!collapsed}">
         <span class="gmono" translate="no">${esc(C.meta(group.client.kind).mono)}</span>${group.name ? `<span class="gname">${esc(group.name)}</span>` : ''}${collapsed ? `<span class="gcount">${group.count}</span>` : ''}</button>`;
     }
-    function render() {
+    function render(always = true) {
       // A tab that becomes active inside a collapsed group opens the group (as Chrome does).
       const active = S.tabs.find(tab => tab.active);
       if (active?.groupId && S.collapsed.has(active.groupId) && active.id !== S.lastActive) { S.collapsed.delete(active.groupId); saveCollapsed(); }
@@ -118,9 +134,13 @@
         html.push(tabHtml(tab));
       }
       html.push('<div class="tabs-spacer" id="tabs-spacer" aria-hidden="true"></div>');
-      box.innerHTML = html.join('');
-      box.querySelectorAll('.fav img').forEach(img => img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'glyph', innerHTML: icon('globe') })); }, { once: true }));
-      layout();
+      const next = html.join('');
+      if (always || next !== S.html) {
+        S.html = next;
+        box.innerHTML = next;
+        box.querySelectorAll('.fav img').forEach(img => img.addEventListener('error', () => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'glyph', innerHTML: icon('globe') })); }, { once: true }));
+        layout();
+      }
       renderAllButton();
       if (S.popOpen) renderPop();
     }
@@ -308,8 +328,8 @@
     window.addEventListener('resize', () => { S.locked = false; S.lockWidth = 0; layout(); });
 
     function toggleGroup(id) {
-      if (S.collapsed.has(id)) S.collapsed.delete(id);
-      else if (!collapseGroup(id)) return;
+      if (S.collapsed.has(id)) { S.collapsed.delete(id); S.userExpanded.add(id); }
+      else { S.userExpanded.delete(id); if (!collapseGroup(id)) return; }
       saveCollapsed();
       render();
     }
@@ -425,14 +445,34 @@
     }
 
     return {
-      setTabs(tabs) { S.tabs = tabs; syncRemoteCollapsed(); render(); },
-      setMeta({ tasks, helps, working, showWorking } = {}) {
+      setTabs(tabs) {
+        const shown = list => list.find(tab => tab.active)?.id;
+        // The person switched tabs (agents never do): drawn at once, as is the first list.
+        const switched = shown(tabs) !== shown(S.tabs);
+        S.tabs = tabs;
+        syncRemoteCollapsed();
+        syncAutoCollapse();
+        if (switched) scheduleRender.now(); else scheduleRender();
+      },
+      setMeta({ tasks, helps, challenges, working, showWorking, autoCollapseThreshold } = {}) {
         if (tasks) { S.tasks = tasks; syncRemoteCollapsed(); }
         if (helps) S.helps = helps;
+        if (challenges) S.challenges = new Map(challenges.filter(job => job.tabId != null && ['human_required', 'human_takeover'].includes(job.status)).map(job => [job.tabId, { reason: job.detail }]));
         if (working) S.working = working;
         if (showWorking !== undefined) S.showWorking = showWorking;
-        render();
+        if (typeof autoCollapseThreshold === 'number' && autoCollapseThreshold !== S.autoCollapseThreshold) {
+          S.autoCollapseThreshold = autoCollapseThreshold;
+          if (autoCollapseThreshold === 0) {
+            for (const id of S.autoCollapsed) S.collapsed.delete(id);
+            S.autoCollapsed.clear();
+            saveCollapsed();
+          } else {
+            syncAutoCollapse();
+          }
+        }
+        scheduleRender();
       },
+      flushRender: () => scheduleRender.now(),
       clientOf, groupInfo, helpFor, openPop, closePop, isPopOpen: () => S.popOpen,
       relayout: layout,
       /** For tests and acceptance scripts. */

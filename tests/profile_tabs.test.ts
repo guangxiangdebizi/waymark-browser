@@ -106,6 +106,7 @@ test('navigate with a profile opens its tab there, reuses it, and never moves a 
     assert.equal(profiles[2].proxy, 'http://127.0.0.1:7890');
 
     // The ledger says which profile a tab's steps ran in; default steps carry nothing new.
+    await runtime.audit.flush();
     const ledger = readFileSync(join(directory, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as { pageId?: number; action: string; profile?: string });
     assert.ok(ledger.filter(event => event.pageId === 2 && event.action === 'navigate').every(event => event.profile === 'xhs-a'));
     assert.ok(ledger.filter(event => event.pageId === 1).every(event => event.profile === undefined));

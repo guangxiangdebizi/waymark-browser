@@ -1,0 +1,42 @@
+{
+  "measuredAt": "2026-12-10T07:52:36.332Z",
+  "charsPerToken": 4,
+  "results": [
+    {
+      "tier": "L0_naive_full",
+      "calls": 16,
+      "responseChars": 40501,
+      "durationMs": 22696,
+      "estTokens": 10126,
+      "reductionVsL0Pct": 0,
+      "domMutations": 22
+    },
+    {
+      "tier": "L1_incremental_delta",
+      "calls": 16,
+      "responseChars": 21896,
+      "durationMs": 17938,
+      "estTokens": 5474,
+      "reductionVsL0Pct": 45.9,
+      "domMutations": 22
+    },
+    {
+      "tier": "L2_zero_dom_batch_expect",
+      "calls": 2,
+      "responseChars": 824,
+      "durationMs": 10318,
+      "estTokens": 206,
+      "reductionVsL0Pct": 98,
+      "domMutations": 0
+    },
+    {
+      "tier": "L3_distilled_script_replay",
+      "calls": 2,
+      "responseChars": 874,
+      "durationMs": 11087,
+      "estTokens": 219,
+      "reductionVsL0Pct": 97.8,
+      "domMutations": 0
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+html, body { height: auto; overflow: visible; }
+body { font-size: 14px; overflow-wrap: anywhere; }
+main { width: min(100%, 620px); margin: auto; padding: 14px clamp(14px, 4vw, 24px) 24px; }
+h1, h2, h3, p, dd, dl, ul, fieldset { margin: 0; padding: 0; }
+fieldset { min-width: 0; border: none; }
+header, #preferences label, #save-choice, .actions, li { display: flex; align-items: center; gap: 10px; }
+header { margin-bottom: 10px; }
+header svg { width: 22px; height: 22px; color: var(--accent-text); }
+h1 { font-size: 19px; flex: 1; }
+h2 { font-size: 16px; }
+h3 { font-size: 14px; }
+small, p, dt, #close { color: var(--text-2); font-size: 13px; }
+small { display: block; margin-top: 2px; }
+button {
+  border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface);
+  padding: 6px 11px; min-height: 34px; font-weight: 500; cursor: pointer;
+}
+label, button { -webkit-tap-highlight-color: transparent; }
+button:enabled:active { filter: brightness(.9); }
+#close { border-color: transparent; }
+button.primary { background: var(--accent-text); border-color: transparent; color: var(--surface); }
+button.remove { color: color-mix(in srgb, var(--bad) 82%, var(--text)); }
+#confirm.remove { background: var(--bad-soft); border-color: transparent; }
+@media (hover: hover) {
+  button:not(:disabled):hover { background: var(--surface-2); border-color: var(--text-3); }
+  button.primary:not(:disabled):hover { background: var(--accent); }
+}
+input { accent-color: var(--accent-text); margin: 0; }
+:disabled:is(input,button), label:has(:disabled) span { cursor: default; opacity: .6; }
+#preferences label, #save-choice { justify-content: space-between; cursor: pointer; padding: 10px 0; }
+#preferences label + label { border-top: 1px solid var(--line); }
+[role=switch] {
+  flex: none; appearance: none; width: 38px; height: 22px; background: var(--text-3);
+  border-radius: 16px; padding: 3px; cursor: pointer;
+}
+[role=switch]::before { content: ""; display: block; width: 16px; height: 16px; background: var(--surface); border-radius: 50%; }
+[role=switch]:checked { background: var(--accent-text); }
+[role=switch]:checked::before { transform: translateX(16px); }
+@media (forced-colors: active) { [role=switch] { appearance: auto; } [role=switch]::before { display: none; } }
+#notice, #status, .destination { margin: 10px 0; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
+#notice { line-height: 1.65; }
+#status { color: var(--accent-text); background: var(--accent-soft); }
+#status[data-warn] { color: var(--text); background: var(--warn-soft); border-left: 3px solid var(--warn); }
+.destination { user-select: text; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 6px; font-size: 13px; }
+#saved { margin-top: 16px; }
+#policy { margin: 4px 0 6px; }
+li { flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+li bdi { flex: 1 1 110px; font-weight: 600; }
+li .actions { flex: auto; }
+.actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+#add { margin-top: 12px; width: 100%; color: var(--accent-text); }
+#entry label { display: grid; gap: 4px; font-size: 13px; margin-top: 10px; }
+#entry input:not([type=checkbox]) {
+  font: inherit; color: var(--text); width: 100%; min-width: 0; height: 36px;
+  padding: 6px 9px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface);
+}
+#entry #save-choice { display: flex; gap: 8px; justify-content: start; margin: 3px 0; }
+#remember { width: 17px; height: 17px; cursor: pointer; }
+#entry #details label { margin: 0; }
+#label-hint { margin-top: 5px; }
+#entry .actions { margin-top: 12px; }
+#signin { flex: 1; }
+dialog {
+  padding: 20px; width: min(390px, calc(100% - 32px)); border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); border-radius: 12px; box-shadow: var(--shadow-pop);
+}
+dialog::backdrop { background: rgba(18, 20, 34, .44); }
+dialog p { margin: 12px 0; }
+#subject { color: var(--text); font-weight: 600; }
+@media (pointer: coarse), (max-width: 400px) {
+  button, #entry input:not([type=checkbox]), #entry #save-choice { min-height: 44px; }
+  #entry input:not([type=checkbox]) { font-size: 16px; }
+  li bdi { flex-basis: 100%; }
+  li button { flex: auto; }
+}

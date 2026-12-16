@@ -6,6 +6,25 @@ A profile is browser storage of its own: cookies, local storage, IndexedDB, cach
 
 `default` is the profile Waymark always had (`browser.userDataDir`). Without any configuration it is the only one, and nothing about it changes: same folder, same cookies, same behaviour as 0.7.6.
 
+## Server browser lifetime and storage
+
+Set `browser.openHomeOnStartup` to `false` to start the listener without opening a default browser.
+Listing profiles is read-only and does not start idle browsers.
+The reported `dir` is the profile folder. Edge and Chrome store their browser data in `engine-edge` and
+`engine-chrome` under it. A named profile uses its explicit `userDataDir`, then `browser.profilesRoot/<name>`,
+then `browser.userDataDir/profiles/<name>`. If only the old nested `profilesRoot/profiles/<name>` exists,
+Waymark continues using that folder to preserve signed-in sessions.
+
+On an unsharded instance, run `waymark profiles --park NAME` to release a named profile's browser.
+The MCP action is `profiles {"action":"park","profile":"NAME"}`; the HTTP route is `POST /api/profiles/NAME/park`.
+Finish active work first. Parking keeps eligible tab IDs and addresses, not in-page state or unsaved edits.
+Using a parked tab starts its browser again and loads its address. Desktop shell tabs stay open.
+
+Set `browser.hygiene.externalBrowserIdleMs` to keep a still-connected external browser after the last tab closes
+(default 0: close immediately). `browser.hygiene.maxConcurrentExternalBrowsers` caps external engines per process
+(default 0: no cap). At capacity, the oldest idle browser closes first. If all are busy, opening another
+returns `ENGINE_BUSY` without closing live tabs.
+
 ## Declaring profiles
 
 Add them to the settings file (`APP/data/electron-settings.json` for the desktop app, the file `settingsFile` names otherwise):
@@ -26,8 +45,20 @@ Add them to the settings file (`APP/data/electron-settings.json` for the desktop
 | `color` | Colour of the tab marker (`#rgb` or `#rrggbb`); one is picked when left out. |
 | `userDataDir` | Where the profile's data lives; `APP/data/electron-profile/profiles/<name>` when left out. |
 | `proxy` | Every address of this profile goes through this proxy: `direct`, `http://host:port`, `https://host:port`, `socks5://host:port`, `socks4://host:port`; `http://user:password@host:port` for a proxy that asks for a user name. See [proxy.md](proxy.md). |
+| `engine` | Optional engine override: `auto`, `electron`, `chrome`, `edge`, `chromium`, or `firefox`. |
+| `typing` | Optional typing speed tier (`slow`, `normal`, `fast`, `burst-paste`, `instant`) or custom typing cadence object. |
 
-Restart Waymark after changing profiles. A mistake (an invalid name, a proxy address that does not parse) stops Waymark at startup with a message naming the setting, rather than letting it run with traffic going the wrong way.
+Restart Waymark after editing the file manually. A mistake (an invalid name, a proxy address that does not parse) stops Waymark at startup with a message naming the setting, rather than letting it run with traffic going the wrong way.
+
+## Live updates
+
+`waymark profiles --configure work --proxy direct` creates or updates a named profile. Equivalent: MCP `profiles` with `{"action":"configure","profile":"work","proxy":"direct"}` or `PATCH /api/profiles/work` with `{"proxy":"direct"}`. The settings file retains the result. You can also change `label`, `color` and the `typing` tier.
+
+**Which file is read and which is written.** The desktop app with the default `settingsFile` reads two files at startup: `data/settings.json` first (the fallback, shared with older setups) and `data/electron-settings.json` second. `profiles` merge by name: a name in the second file replaces the first file's entry whole, and names only in the first file stay available. Changes always go to the configured `settingsFile` (`data/electron-settings.json`, created on the first change), never to the fallback, so editing a name in the fallback alone has no effect while the desktop file also has it. A custom `settingsFile`, and the Chromium server, read and write that one file. `waymark profiles` ends with the file `--configure` writes, the files read in order and each shadowed name (MCP `profiles`: `settings.writeTarget`, `settings.layers`, `settings.shadowed`; names and paths only, never values), and `--configure` answers with `settingsFile`.
+
+Save work first. Changing the proxy route closes that profile's live tabs and releases its engine; other profiles keep running. Finish active tasks and close human-controlled tabs first. Invalid settings are rejected before teardown. A later I/O failure can leave the tabs closed. Use the settings file and restart for credentials, shards, the default profile or engine selection.
+
+On restart, saved agent tabs keep their IDs without loading the sites. The first use resolves the current engine rule.
 
 ## Using them
 
@@ -51,14 +82,14 @@ Restart Waymark after changing profiles. A mistake (an invalid name, a proxy add
 
 Separated: cookies, local storage, IndexedDB, cache, service workers, permissions granted to sites, and the network exit when the profile (or a rule) has a proxy. Behind a proxy, WebRTC is kept to the proxied path (`disable_non_proxied_udp`), so a page cannot learn the machine's own address through it.
 
-Not separated: the device fingerprint. All profiles run in the same browser, with the same user agent, language, time zone, screen, fonts and canvas and WebGL output. A site that links accounts by fingerprint can still see that they come from one browser. If you route a profile through a proxy in another country, its time zone and language still say where the machine is.
+Not separated: the device fingerprint (user agent, language, time zone, screen, canvas, WebGL). All profiles present this host machine's own browser environment.
 
 ## Data, removal, renaming
 
 - In the desktop app each profile's data is in `userDataDir` (default `APP/data/electron-profile/profiles/<name>`), including its own `waymark-session-cookies.json`; `default` keeps `APP/data/electron-profile/` as before.
-- With the Chrome driver (`npm start`, Playwright launching Chrome) each named profile is a Chrome profile of its own in the same place, launched when it is first used.
+- With the Chrome driver (`npm run server`, Playwright launching Chromium) each named profile is a browser profile of its own in the same place, launched when it is first used.
 - Removing a profile from the settings does not delete its data. Tabs already open in it keep working until Waymark restarts; after that, asking for the profile by name is refused with the list of profiles there are. Delete the folder to remove the data. Renaming a profile makes a new, empty one: move the old folder to the new name first (or set `userDataDir` to the old folder).
-- An unused profile costs nothing: its storage is opened the first time a tab of it is.
+- Waymark opens a profile's storage only when a tab needs it.
 
 ## Several agents at once
 

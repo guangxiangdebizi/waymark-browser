@@ -23,6 +23,15 @@ jobs:
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != package v$version"; exit 1; }
           npm_version=$(node -p "require('./npm/package.json').version")
           test "v$npm_version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != npm/package.json v$npm_version"; exit 1; }
+      - name: Verify the deployment archive independently of the PyPI wheel
+        run: |
+          python scripts/release_archive.py --out /tmp/waymark.zip
+          unzip -q /tmp/waymark.zip -d /tmp/waymark
+          python -m venv /tmp/archive-cli
+          /tmp/archive-cli/bin/pip install --no-deps /tmp/waymark/cli
+          version=$(node -p "require('./package.json').version")
+          test "$(/tmp/archive-cli/bin/waymark --version)" = "waymark-browser $version"
+          /tmp/archive-cli/bin/python -c 'from waymark_browser import WaymarkClient'
       - run: pip install build twine
       - run: python -m build cli --outdir dist
       - run: python -m twine check --strict dist/*

@@ -1,4 +1,5 @@
-import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { atomicRenameSync } from '../core/atomicWrite.js';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,15 +19,42 @@ export function clientTargets(home = homedir(), env = process.env, platform = pr
   ];
 }
 
-export function clients(tasks: TaskStore, mcp: string) {
+// ~/.claude.json alone can be megabytes and /api/summary asks on every poll: re-parse only when the file changes (#21).
+const configuredCache = new Map<string, { stamp: string; configured: boolean }>();
+
+function isClientConfigured(path: string, field: string): boolean {
+  let stamp: string;
+  try { const info = statSync(path); stamp = `${info.mtimeMs}:${info.size}`; } catch { configuredCache.delete(path); return false; }
+  const cached = configuredCache.get(path);
+  if (cached?.stamp === stamp) return cached.configured;
+  const configured = parseClientConfigured(path, field);
+  configuredCache.set(path, { stamp, configured });
+  return configured;
+}
+
+function parseClientConfigured(path: string, field: string): boolean {
+  try {
+    const text = readFileSync(path, 'utf8');
+    if (field === 'toml') return /^\s*(?:\[+\s*)?mcp_servers\s*\.\s*["']?waymark(?:["']|[.\s\]=])/m.test(text);
+    const errors: ParseError[] = [];
+    const parsed = parseJsonc(text.replace(/^\uFEFF/, '') || '{}', errors, { allowTrailingComma: true }) as Record<string, unknown>;
+    if (errors.length || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const servers = parsed[field];
+    return Boolean(servers && typeof servers === 'object' && !Array.isArray(servers) && Object.hasOwn(servers, 'waymark'));
+  } catch { return false; }
+}
+
+export function clients(tasks: TaskStore, mcp: string, targets = clientTargets()) {
   const latest = tasks.ordered();
-  return clientTargets().map(({ kind, path, root }) => {
+  return targets.map(({ kind, path, root, field }) => {
     const seen = latest.filter(task => task.client.kind === kind || kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(task.client.label));
     const command = kind === 'codex' ? `codex mcp add waymark --url ${mcp}`
       : kind === 'claude-code' ? `claude mcp add --transport http --scope user waymark ${mcp}`
         : kind === 'claude-desktop' || kind === 'workbuddy' ? `waymark mcp --url ${mcp}` : path;
     const label = ({ 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', vscode: 'VS Code', workbuddy: 'WorkBuddy', 'claude-desktop': 'Claude Desktop' } as Record<string, string>)[kind];
-    return { kind, label, configPath: path, installed: seen.length > 0 || existsSync(path) || existsSync(root), connected: seen.some(activeTask),
+    const configured = isClientConfigured(path, field);
+    const active = seen.some(activeTask);
+    return { kind, label, configPath: path, installed: seen.length > 0 || existsSync(path) || existsSync(root), configured, active, connected: configured || active,
       lastSeen: seen.map(task => task.lastActivityAt).sort().at(-1) ?? null, setupCommand: command };
   });
 }
@@ -72,7 +100,7 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
   try {
     writeFileSync(temporary, content, { mode: 0o600, flag: 'wx' });
     if ((existsSync(path) ? readFileSync(path, 'utf8') : undefined) !== original) throw new Error('Client configuration changed during setup; no settings overwritten.');
-    renameSync(temporary, path);
+    atomicRenameSync(temporary, path);
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary);
   }

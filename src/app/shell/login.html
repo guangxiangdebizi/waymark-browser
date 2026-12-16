@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waymark</title>
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="login.css">
+<script defer src="login.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>
+    <h1 data-t="title"></h1>
+    <button id="close" data-t="close"></button>
+  </header>
+  <p id="status" role="status" tabindex="-1" hidden></p>
+  <fieldset id="controls" disabled>
+    <section id="preferences">
+      <label><span><strong data-t="enabled"></strong><small data-t="enabledHint"></small></span>
+        <input id="enabled" type="checkbox" role="switch">
+      </label>
+      <label><span><strong data-t="autoSave"></strong><small data-t="autoSaveHint"></small></span>
+        <input id="autoSave" type="checkbox" role="switch">
+      </label>
+    </section>
+    <p id="notice" hidden></p>
+    <section id="target" hidden>
+      <div class="destination">
+        <h2><bdi id="origin" dir="ltr"></bdi></h2>
+        <dl>
+          <dt data-t="profile"></dt><dd><bdi id="profile"></bdi></dd>
+          <dt data-t="path"></dt><dd><bdi id="path" dir="ltr"></bdi></dd>
+          <dt data-t="action"></dt><dd><bdi id="action" dir="ltr"></bdi></dd>
+        </dl>
+      </div>
+      <div id="saved" hidden>
+        <h3 data-t="accounts"></h3>
+        <p id="policy"></p>
+        <ul id="accounts"></ul>
+      </div>
+      <button id="add" aria-controls="entry" aria-expanded="false" data-t="add"></button>
+      <form id="entry" autocomplete="off" spellcheck="false" hidden>
+        <label><span data-t="user"></span><input id="user" required maxlength="512" autocapitalize="none" autocomplete="off"></label>
+        <label><span data-t="secret"></span><input id="secret" required maxlength="4096" type="password" autocomplete="off"></label>
+        <label id="save-choice"><input id="remember" type="checkbox"><span data-t="remember"></span></label>
+        <div id="details">
+          <label><span data-t="label"></span><input id="label" maxlength="64" autocomplete="off" aria-describedby="label-hint"></label>
+          <small id="label-hint" data-t="saveHint"></small>
+        </div>
+        <div class="actions">
+          <button id="cancel" type="button" data-t="cancel"></button>
+          <button id="signin" type="submit" class="primary" data-t="signin"></button>
+        </div>
+      </form>
+    </section>
+  </fieldset>
+</main>
+<dialog aria-labelledby="question" aria-describedby="explanation">
+  <h2 id="question"></h2>
+  <p><bdi id="subject"></bdi></p>
+  <p id="explanation"></p>
+  <div class="actions">
+    <button id="back" autofocus data-t="cancel"></button>
+    <button id="confirm"></button>
+  </div>
+</dialog>
+</body>
+</html>

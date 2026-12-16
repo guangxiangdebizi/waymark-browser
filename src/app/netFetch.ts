@@ -1,4 +1,4 @@
-import { net, type Session } from 'electron';
+import { net, session, type Session } from 'electron';
 import { Readable } from 'node:stream';
 
 /**
@@ -20,6 +20,43 @@ export interface SessionFetchOptions {
    * ERR_BLOCKED_BY_CLIENT when it is sent again with the answer; such requests go without one.
    */
   dropReferer?: boolean;
+}
+
+export function profileFetch(
+  getSession: (profile: string) => { session: Session; ready: Promise<void> },
+  applyProxy: (session: Session, profile: string) => Promise<void>,
+  needsLogin: (profile: string) => boolean,
+  proxyLogin: SessionFetchOptions['proxyLogin'],
+  anonymous = new Map<string, Promise<Session>>()
+): (profile: string) => typeof fetch {
+  function anonymousSession(profile: string): Promise<Session> {
+    let pending = anonymous.get(profile);
+    if (!pending) {
+      pending = (async () => {
+        const twin = session.fromPartition(`waymark-anonymous-${profile}`);
+        twin.webRequest.onHeadersReceived((details, callback) => {
+          const headers = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([name]) => name.toLowerCase() !== 'set-cookie'));
+          callback({ responseHeaders: headers });
+        });
+        await applyProxy(twin, profile);
+        return twin;
+      })();
+      anonymous.set(profile, pending);
+    }
+    return pending;
+  }
+  return profile => (async (input, init) => {
+    const login = needsLogin(profile);
+    // Cookieless requests (egress geo probes in read-only `profiles` listing, Gecko pre-launch probes, half-open
+    // circuit probes, and unsigned auth comparisons) use the ephemeral anonymous partition so they never materialize
+    // the profile's persistent Electron session or trigger PersonaApplier disk writes.
+    if (init?.credentials !== 'include') {
+      return sessionFetch(await anonymousSession(profile), { proxyLogin, cookieless: login, dropReferer: login })(input, init);
+    }
+    const store = getSession(profile);
+    await store.ready;
+    return sessionFetch(store.session, { proxyLogin, dropReferer: login })(input, init);
+  });
 }
 
 export function sessionFetch(session: Session, options: SessionFetchOptions = {}): typeof fetch {

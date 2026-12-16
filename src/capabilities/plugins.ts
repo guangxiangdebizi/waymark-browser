@@ -2,38 +2,20 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright-core';
-import type { AppConfig } from '../types.js';
-import { fromRoot } from '../config.js';
-import type { CapabilityManifest, CapabilityProvider, CapabilityRegistry } from './CapabilityRegistry.js';
-import type { PointerActor, PointerInput } from '../browser/InputActor.js';
-import { clampDelay, type PacingContext, type PacingModel } from '../browser/Pacing.js';
-import type { IdlePlanner, IdleScene, IdleStep } from '../browser/IdleController.js';
+import { clampDelay, type AppConfig, type BrowserPolicyModel, type CapabilityManifest, type CapabilityProvider, type ContentDiscriminator, type ContentScoreInput, type ContentScoreResult, type IdlePlanner, type IdleScene, type IdleStep, type PacingContext, type PacingModel, type PluginEntry, type PluginSlot, type PointerActor, type PointerInput, type PolicyPlanInput, type PolicyPlanResult, type RiskAssessInput, type RiskAssessResult, type RiskDiscriminator, type TrajectoryModel, type TrajectoryPoint, type TrajectoryRequest, type TypingCadenceOptions, type TypingModel, type TypingPlanRequest, type TypingStep } from '../core/options.js';
+import { ContentDiscriminatorHeuristic, DeclarativePolicyBaseline, RiskDiscriminatorHeuristic } from './providers/discriminators.js';
+import { PluginKeyboard } from './providers/HumanKeyboard.js';
+import { clickPointer, movePointer } from './providers/InputActor.js';
+import { AdaptiveSessionCadence, type CadencePlan, type CadencePlanInput, type SessionCadence } from './providers/SessionCadence.js';
+export type { PluginEntry, PluginSlot, TrajectoryModel, TrajectoryPoint, TrajectoryRequest };
+import { fromRoot } from '../core/paths.js';
+import type { CapabilityRegistry } from './CapabilityRegistry.js';
 
 /** One sample of a pointer path. `dt` is the pause in ms before moving to the next sample. */
-export interface TrajectoryPoint { x: number; y: number; dt?: number }
-
-export interface TrajectoryRequest {
-  from: { x: number; y: number };
-  to: { x: number; y: number };
-  viewport?: { width: number; height: number };
-  purpose: 'click' | 'hover' | 'ambient';
-}
-
 /**
  * A pluggable pointer behaviour model. It only computes a path: the browser executes it
  * through its own input pipeline, so a model never receives the page, cookies or the DOM.
  */
-export interface TrajectoryModel {
-  manifest: { id: string; version?: string; description?: string; runtime?: CapabilityManifest['runtime'] };
-  trajectory(request: TrajectoryRequest): TrajectoryPoint[] | Promise<TrajectoryPoint[]>;
-  /** Button hold time for clicks, in ms. */
-  pressMs?(): number;
-  close?(): Promise<void>;
-}
-
-/** Which slot an external-process plugin fills. Module plugins declare themselves by shape. */
-export type PluginSlot = 'pointer' | 'ocr' | 'pacing' | 'idle';
-
 type ModelManifest = { id: string; version?: string; description?: string; runtime?: CapabilityManifest['runtime'] };
 function manifestOf(model: ModelManifest, fallback: string): CapabilityManifest {
   return { id: model.id, version: model.version ?? '0.0.0', kind: 'action', runtime: model.runtime ?? 'node', dataEgress: 'local-only', description: model.description ?? fallback };
@@ -67,10 +49,6 @@ export class PluginIdle implements IdlePlanner {
   async close(): Promise<void> { await this.model.close?.(); }
 }
 
-export type PluginEntry =
-  | { module: string }
-  | { id: string; command: string[]; kind?: PluginSlot; version?: string; description?: string; timeoutMs?: number };
-
 const MAX_POINTS = 2000;
 const MAX_DT = 250;
 
@@ -92,7 +70,7 @@ export class TrajectoryPointer implements PointerActor {
     await this.move(input, 'click');
     if (input.signal?.aborted) return;
     const hold = Math.max(0, Math.min(400, Number(this.model.pressMs?.() ?? 45)));
-    await input.page.mouse.click(input.x, input.y, { delay: Number.isFinite(hold) ? hold : 45 });
+    await clickPointer(input.page, input.x, input.y, Number.isFinite(hold) ? hold : 45);
   }
 
   async move(input: PointerInput, purpose: TrajectoryRequest['purpose'] = 'hover'): Promise<void> {
@@ -110,11 +88,11 @@ export class TrajectoryPointer implements PointerActor {
     }
     for (const point of points) {
       if (input.signal?.aborted) { this.positions.set(page, point); return; }
-      await page.mouse.move(point.x, point.y);
+      await movePointer(page, point.x, point.y);
       if (point.dt) await page.waitForTimeout(point.dt);
     }
     const last = points.at(-1);
-    if (!last || last.x !== x || last.y !== y) await page.mouse.move(x, y);
+    if (!last || last.x !== x || last.y !== y) await movePointer(page, x, y);
     this.positions.set(page, { x, y });
   }
 
@@ -238,7 +216,83 @@ export function processIdle(entry: ProcessEntry): PluginIdle {
   });
 }
 
+
+export function processContentDiscriminator(entry: ProcessEntry): ContentDiscriminator {
+  const proc = new JsonLineProcess(entry, 3000);
+  const fallback = new ContentDiscriminatorHeuristic();
+  const manifest: CapabilityManifest = { id: entry.id, version: entry.version ?? '0.0.0', kind: 'discriminator', runtime: 'external-process', dataEgress: 'local-only', description: entry.description ?? `External content discriminator: ${entry.command.join(' ')}` };
+  const scoreContent = async (input: ContentScoreInput): Promise<ContentScoreResult> => {
+    try { return await proc.request<ContentScoreResult>({ input }); }
+    catch { return fallback.scoreContent(input); }
+  };
+  return { manifest, scoreContent, invoke: scoreContent, close: async () => proc.close() };
+}
+
+export function processRiskDiscriminator(entry: ProcessEntry): RiskDiscriminator {
+  const proc = new JsonLineProcess(entry, 3000);
+  const fallback = new RiskDiscriminatorHeuristic();
+  const manifest: CapabilityManifest = { id: entry.id, version: entry.version ?? '0.0.0', kind: 'discriminator', runtime: 'external-process', dataEgress: 'local-only', description: entry.description ?? `External risk discriminator: ${entry.command.join(' ')}` };
+  const assessRisk = async (input: RiskAssessInput): Promise<RiskAssessResult> => {
+    try { return await proc.request<RiskAssessResult>({ input }); }
+    catch { return fallback.assessRisk(input); }
+  };
+  return { manifest, assessRisk, invoke: assessRisk, close: async () => proc.close() };
+}
+
+export function processPolicyModel(entry: ProcessEntry): BrowserPolicyModel {
+  const proc = new JsonLineProcess(entry, 5000);
+  const fallback = new DeclarativePolicyBaseline();
+  const manifest: CapabilityManifest = { id: entry.id, version: entry.version ?? '0.0.0', kind: 'policy', runtime: 'external-process', dataEgress: 'local-only', description: entry.description ?? `External policy model: ${entry.command.join(' ')}` };
+  const planSteps = async (input: PolicyPlanInput): Promise<PolicyPlanResult> => {
+    try { return await proc.request<PolicyPlanResult>({ input }); }
+    catch { return fallback.planSteps(input); }
+  };
+  return { manifest, planSteps, invoke: planSteps, close: async () => proc.close() };
+}
+
+/** Reading cadence in another process: `{id, input}` -> plan, `{id, outcome}` -> ack; the built-in plans when it fails. */
+export function processSessionCadence(entry: ProcessEntry): SessionCadence {
+  const proc = new JsonLineProcess(entry, 2000);
+  const fallback = new AdaptiveSessionCadence();
+  const manifest: CapabilityManifest = { id: entry.id, version: entry.version ?? '0.0.0', kind: 'policy', runtime: 'external-process', dataEgress: 'local-only', description: entry.description ?? `External session cadence: ${entry.command.join(' ')}` };
+  const planCadence = async (input: CadencePlanInput): Promise<CadencePlan> => {
+    try { return await proc.request<CadencePlan>({ input }); }
+    catch { return fallback.planCadence(input); }
+  };
+  const recordOutcome: SessionCadence['recordOutcome'] = async outcome => {
+    fallback.recordOutcome(outcome);
+    await proc.request({ outcome }).catch(() => undefined);
+  };
+  return { manifest, planCadence, recordOutcome, invoke: planCadence, close: async () => proc.close() };
+}
+
+/** Typing cadence model in another process (#14): `{id, request}` -> `{id, steps}` or `{id, typing}`. */
+export function processKeyboard(entry: ProcessEntry, baseTyping?: Partial<TypingCadenceOptions>): PluginKeyboard {
+  const proc = new JsonLineProcess(entry, entry.timeoutMs ?? 3000);
+  const model: TypingModel = {
+    manifest: { id: entry.id, version: entry.version, description: entry.description ?? `External keyboard cadence model: ${entry.command.join(' ')}`, runtime: 'external-process' },
+    planTyping: async (request: TypingPlanRequest) => {
+      const reply = await proc.request<{ steps?: TypingStep[]; typing?: Partial<TypingCadenceOptions> }>({ request });
+      if (Array.isArray(reply.steps)) return reply.steps;
+      if (reply.typing && typeof reply.typing === 'object') return reply.typing;
+      throw new Error('keyboard model returned neither steps nor typing config');
+    },
+    close: async () => proc.close()
+  };
+  return new PluginKeyboard(model, baseTyping);
+}
+
 function isTrajectoryModel(value: any): value is TrajectoryModel { return value && typeof value.trajectory === 'function' && value.manifest?.id; }
+function isTypingModel(value: any): value is TypingModel { return value && typeof value.planTyping === 'function' && value.manifest?.id; }
+function wrapSlotItem(item: any): any {
+  if (!item || !item.manifest?.id || typeof item.invoke === 'function') return item;
+  if (typeof item.scoreContent === 'function') return { ...item, invoke: (i: any) => item.scoreContent(i) };
+  if (typeof item.assessRisk === 'function') return { ...item, invoke: (i: any) => item.assessRisk(i) };
+  if (typeof item.planSteps === 'function') return { ...item, invoke: (i: any) => item.planSteps(i) };
+  if (typeof item.planCadence === 'function') return { ...item, invoke: (i: any) => item.planCadence(i) };
+  return item;
+}
+
 function isProvider(value: any): value is CapabilityProvider { return value && typeof value.invoke === 'function' && value.manifest?.id; }
 function isPacingModel(value: any): boolean { return value && typeof value.delay === 'function' && value.manifest?.id; }
 function isIdlePlanner(value: any): boolean { return value && typeof value.plan === 'function' && value.manifest?.id; }
@@ -247,27 +301,38 @@ function isIdlePlanner(value: any): boolean { return value && typeof value.plan 
  * Loads `capabilities.plugins` from config. A module may export (default or `providers`) a TrajectoryModel,
  * a full CapabilityProvider, an array of them, or a factory `({ config }) => ...` returning any of those.
  */
+function buildProcessProvider(entry: ProcessEntry & { kind?: PluginSlot }, fallbackPointer: PointerActor, config?: AppConfig): CapabilityProvider<any, any> {
+  if (entry.kind === 'keyboard') return processKeyboard(entry, config?.browser.typing);
+  if (entry.kind === 'ocr') return new ProcessOcrProvider(entry);
+  if (entry.kind === 'pacing') return processPacing(entry);
+  if (entry.kind === 'idle') return processIdle(entry);
+  if (entry.kind === 'discriminator.content') return processContentDiscriminator(entry);
+  if (entry.kind === 'discriminator.risk') return processRiskDiscriminator(entry);
+  if (entry.kind === 'policy.browser') return processPolicyModel(entry);
+  if (entry.kind === 'session.cadence') return processSessionCadence(entry);
+  return new TrajectoryPointer(new ProcessTrajectoryModel(entry), fallbackPointer);
+}
+
 export async function loadPlugins(config: AppConfig, registry: CapabilityRegistry, fallbackPointer: PointerActor): Promise<string[]> {
   const loaded: string[] = [];
   for (const entry of config.capabilities.plugins ?? []) {
     try {
       if ('command' in entry) {
-        registry.register(entry.kind === 'ocr' ? new ProcessOcrProvider(entry)
-          : entry.kind === 'pacing' ? processPacing(entry)
-          : entry.kind === 'idle' ? processIdle(entry)
-          : new TrajectoryPointer(new ProcessTrajectoryModel(entry), fallbackPointer));
+        registry.register(buildProcessProvider(entry, fallbackPointer, config));
         loaded.push(entry.id);
         continue;
       }
       const module = await import(pathToFileURL(fromRoot(entry.module)).href);
       let exported = module.default ?? module.providers ?? module;
-      if (typeof exported === 'function' && !isTrajectoryModel(exported) && !isProvider(exported)) exported = await exported({ config });
-      for (const item of Array.isArray(exported) ? exported : [exported]) {
+      if (typeof exported === 'function' && !isTrajectoryModel(exported) && !isTypingModel(exported) && !isProvider(exported)) exported = await exported({ config });
+      for (const rawItem of Array.isArray(exported) ? exported : [exported]) {
+        const item = wrapSlotItem(rawItem);
         if (isTrajectoryModel(item)) registry.register(new TrajectoryPointer(item, fallbackPointer));
+        else if (isTypingModel(item)) registry.register(new PluginKeyboard(item, config.browser.typing));
         else if (isPacingModel(item)) registry.register(new PluginPacing(item));
         else if (isIdlePlanner(item)) registry.register(new PluginIdle(item));
         else if (isProvider(item)) registry.register(item);
-        else throw new Error('export a TrajectoryModel ({ manifest, trajectory }), a pacing model ({ manifest, delay }), an idle planner ({ manifest, plan }) or a CapabilityProvider ({ manifest, invoke })');
+        else throw new Error('export a TrajectoryModel ({ manifest, trajectory }), a TypingModel ({ manifest, planTyping }), a pacing model ({ manifest, delay }), an idle planner ({ manifest, plan }) or a CapabilityProvider ({ manifest, invoke })');
         loaded.push(item.manifest.id);
       }
     } catch (error) {

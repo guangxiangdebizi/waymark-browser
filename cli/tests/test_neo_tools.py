@@ -20,6 +20,8 @@ CASES = [
     (["windows", "create", "--site", "http://127.0.0.1:8010"],
      "windows", {"action": "create", "url": "http://127.0.0.1:8010"}),
     (["windows", "close", "--window-id", "15"], "windows", {"action": "close", "windowId": 15}),
+    (["windows", "create", "--site", "file:///D:/report.html", "--allow-local-file"],
+     "windows", {"action": "create", "url": "file:///D:/report.html", "allowLocalFile": True}),
     (["history", "fixture", "--limit", "8"], "history", {"query": "fixture", "limit": 8}),
     (["history", "--scope", "all"], "history", {"scope": "all"}),
     (["read", "--offset", "20", "--limit", "10"], "read", {"format": "text", "offset": 20, "limit": 10}),

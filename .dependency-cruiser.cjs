@@ -3,12 +3,12 @@ const layers = [
   { name: 'audit', path: '^src/audit/' },
   { name: 'capabilities', path: '^src/capabilities/' },
   { name: 'browser', path: '^src/browser/' },
-  { name: 'domain', path: '^src/(?:tasks|challenge|insights)/' },
+  { name: 'domain', path: '^src/(?:tasks|challenge|insights|ecosystem)/' },
   { name: 'adapters', path: '^src/(?:(?:mcp|http|web)/|server\\.ts$)' },
   { name: 'entry', path: '^src/(?:app/|index\\.ts$)' },
 ];
 
-const http = '^src/(?:http/|server\\.ts$)';
+const http = '^src/(?:http/|web/|server\\.ts$)';
 const web = '^src/web/';
 const src = '^src/';
 const mapped = layers.map(layer => layer.path).join('|');

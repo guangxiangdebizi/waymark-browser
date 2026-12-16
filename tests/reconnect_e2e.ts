@@ -57,6 +57,7 @@ assert.ok(chromePort, 'Chrome DevTools endpoint did not come up');
 // The relay: cut() drops every connection (like sleep); freeze() keeps them open but silent (half-open after wake).
 const sockets = new Set<net.Socket>();
 let frozen = false;
+let stallMs = 0;
 const relay = net.createServer(client => {
   const upstream = net.connect(Number(chromePort), '127.0.0.1');
   for (const socket of [client, upstream]) { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => undefined); }
@@ -64,6 +65,11 @@ const relay = net.createServer(client => {
   let mine = false;
   const isFrozen = () => mine;
   forward(client, upstream, isFrozen); forward(upstream, client, isFrozen);
+  if (stallMs) {
+    client.pause();
+    setTimeout(() => client.resume(), stallMs);
+    stallMs = 0;
+  }
   // A connection made before freeze() stays frozen; new ones work.
   (client as any).freeze = () => { mine = true; };
 });
@@ -75,6 +81,9 @@ const freeze = () => { frozen = true; for (const socket of sockets) (socket as a
 let connects = 0;
 const connect = async () => { connects++; const browser = await chromium.connectOverCDP(endpoint); return browser.contexts()[0]; };
 const config: AppConfig = {
+  // The relay is the desktop driver's own context. Server routing would put both tabs outside the relay.
+  mode: 'desktop',
+  profiles: { independent: { engine: 'chromium', proxy: 'direct' } },
   settingsFile: join(directory, 'settings.json'),
   server: { host: '127.0.0.1', port: 0 },
   browser: { executablePath: 'auto', userDataDir: profile, headless: true, settleMs: 20, readLimit: 10000, systemPasteSettleMs: 20, connectionProbeAfterMs: 60000,
@@ -146,6 +155,10 @@ try {
   Object.assign(config.browser.mouse, { minSteps: 2, maxSteps: 3, minDelayMs: 1, maxDelayMs: 2 });
   console.log(`step cut off by a drop: reported as possibly done, not repeated (cut ${ms(cutAt)} into the step, during pointer travel; no click reached the page)`);
 
+  const independent = await runtime.tabs('new', undefined, site + '?external', { profile: 'independent' }) as { id: number };
+  const externalPage = await runtime.getPage(independent.id);
+  assert.equal(runtime.externalEngine(externalPage), 'chromium');
+
   // 3. A tab closed while the connection was down is gone afterwards; the others stay.
   cut();
   await waitFor('the second drop', () => events('browser.disconnected').length === 3);
@@ -155,6 +168,8 @@ try {
   const afterClose = await runtime.tabs('list') as Array<{ id: number }>;
   assert.equal(afterClose.some(t => t.id === other.id), false);
   assert.ok(afterClose.some(t => t.id === tab.id));
+  assert.ok(afterClose.some(t => t.id === independent.id));
+  assert.equal(await runtime.getPage(independent.id), externalPage, 'the unrelated engine never disconnected');
   console.log('tab closed during the outage: removed on reconnect');
 
   // 4. After a quiet spell the connection is open but silent (wake from sleep): it is checked, found dead, replaced.
@@ -170,6 +185,16 @@ try {
   assert.equal(await count(tab.id), 3);
   assert.equal(frozen, true);
   console.log(`silent connection after a quiet spell: detected in ${Date.now() - started} ms and replaced`);
+  // A single call can time out without cancelling the recovery or pruning live siblings (#65).
+  config.browser.connectionProbeAfterMs = 60000;
+  stallMs = 15400;
+  cut();
+  await waitFor('extended stall', () => events('browser.disconnected').length === 5);
+  await assert.rejects(runtime.getPage(tab.id), { code: 'BROWSER_DEGRADED' });
+  await waitFor('extended recovery', () => !runtime.isDegraded(), 7000);
+  assert.equal(await count(tab.id), 3);
+  assert.equal(await runtime.getPage(independent.id), externalPage);
+  console.log('15.4 s CDP stall: original page ID and counter survived the client deadline');
   console.log('RECONNECT E2E PASS: drop + same ids/refs/openers + cut-off step not repeated + closed tab removed + silent connection replaced');
   await direct.close().catch(() => undefined);
 } finally {

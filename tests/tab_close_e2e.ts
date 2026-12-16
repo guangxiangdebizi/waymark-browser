@@ -3,6 +3,7 @@
 // under the id its error names. Run after `npm run build`. Both layouts are run: the runtime inside Electron's main
 // process (as `waymark start` runs it), and Playwright driving Electron from this process (start.ts, the layout of
 // WAYMARK_LEGACY_DRIVER=1).
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -122,7 +123,7 @@ async function inProcess(): Promise<void> {
   const configFile = writeConfig(directory, port);
   const base = `http://127.0.0.1:${port}`;
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: configFile, WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: configFile, WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', chunk => { log += chunk; });
   child.stderr.on('data', chunk => { log += chunk; });

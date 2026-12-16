@@ -20,12 +20,12 @@
     assumptionsTitle: '估算假设', foot: '所有数据只保存在这台电脑上，Waymark 不上传任何记录。',
     col: { agent: 'Agent', sessions: '会话', steps: '动作', rate: '成功率', avgSteps: '平均步数/会话', avgMin: '平均时长(分)', tokens: 'token/会话（估）', identity: '身份来源', host: '站点', nav: '打开', fail: '失败', p50: '加载 p50', p90: '加载 p90', chall: '验证', tool: '工具', calls: '调用', avgMs: '平均耗时', tok: 'token（估）', url: '页面', count: '次数', seq: '步骤', when: '时间', what: '动作', err: '错误' },
     time: { browserSeconds: '浏览器执行', thinkSeconds: 'Agent 思考（调用间隔）', waitSeconds: '等待页面', pacingSeconds: '拟人节奏等待' },
-    save: { tokensSavedCaptcha: '验证码本地识别', tokensSavedDiffs: '动作返回差异而非整页快照', tokensSavedTruncation: '长页面截断未发送', tokensSavedVsScreenshots: '文本快照代替截图', tokensWastedRedundantSnapshots: '重复快照浪费', tokensBrowserIo: '浏览器往返总量', tokensReported: 'Agent 上报的真实用量' },
+    save: { tokensSavedCaptcha: '验证码本地识别', tokensSavedDiffs: '动作返回差异而非整页快照', tokensSavedTruncation: '长页面截断未发送', tokensSavedVsScreenshots: '文本快照代替截图', tokensSavedBatch: '微动作批处理省去往返', tokensWastedRedundantSnapshots: '重复快照浪费', tokensBrowserIo: '浏览器往返总量', tokensReported: 'Agent 上报的真实用量' },
     cat: { stale_ref: '元素引用过期', not_visible: '元素不可见', paused: '被用户暂停', timeout: '超时', network: '网络 / 导航错误', closed_page: '页面已关闭', bad_input: '参数错误', other: '其他' },
     sev: { high: '优先处理', medium: '建议', info: '提示' },
     formula: {
       tokensSavedCaptcha: '本地识别成功数 × AI 识别一次的 token × 无 OCR 时平均尝试次数', tokensSavedDiffs: '每次动作：(该标签页上次快照大小 − 动作返回大小) ÷ 每 token 字符数',
-      tokensSavedVsScreenshots: '每次快照/读取：max(0, 一张截图的 token − 返回的 token)', tokensSavedTruncation: 'read 超出上限而没有发给 agent 的页面文字',
+      tokensSavedVsScreenshots: '每次快照/读取：max(0, 一张截图的 token − 返回的 token)', tokensSavedBatch: '每次 batch 调用：(完成步数 - 1) × 1200 估算省去的大模型往返 token', tokensSavedTruncation: 'read 超出上限而没有发给 agent 的页面文字',
       tokensWastedRedundantSnapshots: '与本会话该标签页上一次快照完全相同的快照大小 ÷ 每 token 字符数', tokensBrowserIo: '每次工具调用的（请求 + 返回）字符数 ÷ 每 token 字符数（截图图片字节不计）'
     },
     ids: { declared: '自报', 'mcp-client': 'MCP 客户端', env: '环境变量', 'user-agent': 'UA 推断', tty: '终端', 'local-ui': '本地界面', system: '系统', unknown: '未知', legacy: '旧记录' },
@@ -63,7 +63,7 @@
     assumptionsTitle: 'Assumptions', foot: 'All data stays on this computer. Waymark uploads nothing.',
     col: { agent: 'Agent', sessions: 'Sessions', steps: 'Actions', rate: 'Success', avgSteps: 'Steps / session', avgMin: 'Avg minutes', tokens: 'Tokens / session (est.)', identity: 'Identified by', host: 'Site', nav: 'Opens', fail: 'Failed', p50: 'Load p50', p90: 'Load p90', chall: 'Challenges', tool: 'Tool', calls: 'Calls', avgMs: 'Avg time', tok: 'Tokens (est.)', url: 'Page', count: 'Times', seq: 'Steps', when: 'When', what: 'Action', err: 'Error' },
     time: { browserSeconds: 'Browser execution', thinkSeconds: 'Agent thinking (gaps between calls)', waitSeconds: 'Waiting for pages', pacingSeconds: 'Human pacing' },
-    save: { tokensSavedCaptcha: 'CAPTCHAs solved locally', tokensSavedDiffs: 'Actions return diffs, not full snapshots', tokensSavedTruncation: 'Long pages cut at the read limit', tokensSavedVsScreenshots: 'Text snapshots instead of screenshots', tokensWastedRedundantSnapshots: 'Wasted on repeated snapshots', tokensBrowserIo: 'Browser I/O in total', tokensReported: 'Reported by agents' },
+    save: { tokensSavedCaptcha: 'CAPTCHAs solved locally', tokensSavedDiffs: 'Actions return diffs, not full snapshots', tokensSavedTruncation: 'Long pages cut at the read limit', tokensSavedVsScreenshots: 'Text snapshots instead of screenshots', tokensSavedBatch: 'Micro-action batching saved turns', tokensWastedRedundantSnapshots: 'Wasted on repeated snapshots', tokensBrowserIo: 'Browser I/O in total', tokensReported: 'Reported by agents' },
     cat: { stale_ref: 'Stale element ref', not_visible: 'Element not visible', paused: 'Paused by user', timeout: 'Timeout', network: 'Network / navigation', closed_page: 'Page closed', bad_input: 'Bad arguments', other: 'Other' },
     sev: { high: 'Fix first', medium: 'Suggestion', info: 'Note' },
     ids: { declared: 'Declared', 'mcp-client': 'MCP client', env: 'Environment', 'user-agent': 'User-Agent', tty: 'Terminal', 'local-ui': 'Local UI', system: 'System', unknown: 'Unknown', legacy: 'Legacy' },
@@ -138,7 +138,7 @@
 
   function render(r) {
     const m = Object.fromEntries(r.metrics.map(x => [x.id, x.value]));
-    const savedTokens = m.tokensSavedCaptcha + m.tokensSavedDiffs + m.tokensSavedTruncation + m.tokensSavedVsScreenshots;
+    const savedTokens = m.tokensSavedCaptcha + m.tokensSavedDiffs + m.tokensSavedTruncation + m.tokensSavedVsScreenshots + (m.tokensSavedBatch || 0);
     const html = [];
     html.push(`<section class="hero">
       <div class="card"><span class="k">${esc(D.steps)}</span><span class="v">${num(m.calls || m.actions)}</span><span class="n">${esc(f(D.stepsNote, m.agents, m.sessions, m.tabs))}</span></div>
@@ -178,7 +178,7 @@
 
     const saveRow = id => { const metric = r.metrics.find(x => x.id === id); return metric ? `<div class="save"><span>${esc(D.save[id])}${metric.estimate ? `<span class="est">${esc(D.estimate)}</span>` : ''}</span><b>${num(metric.value)}</b>${metric.formula ? `<small>${esc((D.formula && D.formula[id]) || metric.formula)}</small>` : ''}</div>` : ''; };
     html.push(`<section class="grid3" style="margin-top:26px">
-      <div class="card box"><h3>${esc(D.savingsTitle)}</h3><p class="lead">${esc(D.savingsLead)}</p>${['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedVsScreenshots', 'tokensSavedTruncation', 'tokensWastedRedundantSnapshots', 'tokensBrowserIo', 'tokensReported'].map(saveRow).join('')}</div>
+      <div class="card box"><h3>${esc(D.savingsTitle)}</h3><p class="lead">${esc(D.savingsLead)}</p>${['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedVsScreenshots', 'tokensSavedBatch', 'tokensSavedTruncation', 'tokensWastedRedundantSnapshots', 'tokensBrowserIo', 'tokensReported'].map(saveRow).join('')}</div>
       <div class="card box"><h3>${esc(D.timeTitle)}</h3><div id="time"></div><h3 style="margin-top:22px">${esc(D.toolsTitle)}</h3><div id="tools"></div></div>
       <div class="card box"><h3>${esc(D.failTitle)}</h3><p class="lead">${esc(D.failLead)}</p><div id="fails"></div>${r.failures.recent.length ? `<h3 style="margin-top:18px">${esc(D.recentFail)}</h3>${r.failures.recent.slice(0, 5).map(x => `<div style="font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)"><a href="/agents?session=${encodeURIComponent(x.sessionKey)}&event=${encodeURIComponent(x.eventId)}">${esc(x.action)}</a> · <span class="muted">${esc(new Date(x.at).toLocaleString())}</span><div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.error)}</div></div>`).join('')}` : ''}</div>
     </section>`);

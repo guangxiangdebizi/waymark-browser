@@ -10,7 +10,8 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { HumanHelp } from '../src/tasks/HumanHelp.js';
 import { describeTab, matchesCloseFilter, partitionTabs } from '../src/tasks/tabs.js';
 import { identifyTaskClient, TASK_DISCONNECT_MS, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
-import { connectClient } from '../src/tasks/clients.js';
+import { clients, connectClient } from '../src/tasks/clients.js';
+import { buildTaskSteps } from '../src/tasks/stepFormat.js';
 
 function temp(t: { after(fn: () => void): void }) {
   const folder = mkdtempSync(join(tmpdir(), 'waymark-backend-'));
@@ -211,4 +212,41 @@ test('client setup preserves JSONC comments and writes the Claude Code HTTP tran
   assert.match(result, /"waymark":[\s\S]*"type": "http"/);
   connectClient('claude-code', mcp, targets);
   assert.deepEqual(JSON.parse(readFileSync(claude, 'utf8')).mcpServers.waymark, { type: 'http', url: mcp });
+});
+
+test('TaskStore.addThumbnail deduplicates & caps at 20, buildTaskSteps cleans noise/failures, clients reflects connectClient', t => {
+  const dir = temp(t);
+  const store = new TaskStore(dir);
+  const client = identifyTaskClient({ name: 'claude-code', version: '2.0' });
+  const task = store.connect('sess-thumb', client, true);
+  for (let i = 1; i <= 25; i++) store.addThumbnail(task.id, `shot-${i}.jpg`);
+  store.addThumbnail(task.id, 'shot-25.jpg');
+  assert.equal(task.thumbnails.length, 20);
+  assert.equal(task.thumbnails[0], 'shot-6.jpg');
+  assert.equal(task.thumbnails[19], 'shot-25.jpg');
+
+  const now = Date.now();
+  const steps = buildTaskSteps([
+    { id: 'e1', timestamp: new Date(now - 2000).toISOString(), action: 'tabs.list', status: 'success' } as any,
+    { id: 'e2', timestamp: new Date(now - 1900).toISOString(), action: 'mcp.call', status: 'success', detail: { tool: 'whoami', ok: true } } as any,
+    { id: 'e3', timestamp: new Date(now - 1800).toISOString(), action: 'navigate', pageId: 1, status: 'started', after: { url: 'https://example.com', title: 'Example' } } as any,
+    { id: 'e4', timestamp: new Date(now - 1700).toISOString(), action: 'navigate', pageId: 1, status: 'success', durationMs: 250, after: { url: 'https://example.com', title: 'Example' } } as any,
+    { id: 'e5', timestamp: new Date(now - 1600).toISOString(), action: 'mcp.call', status: 'success', actor: { tool: 'click' }, detail: { ok: false, error: 'Element detached' } } as any,
+  ], now);
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0].status, 'failure');
+  assert.equal(steps[0].error, 'Element detached');
+  assert.equal(steps[1].status, 'success');
+  assert.equal(steps[1].text, 'Opened the page: Example');
+
+  const cfgPath = join(dir, 'cursor.json');
+  writeFileSync(cfgPath, '{}');
+  const targets = [{ kind: 'cursor', field: 'mcpServers', root: dir, path: cfgPath }];
+  const mcp = 'http://127.0.0.1:19510/mcp';
+  assert.equal(clients(store, mcp, targets)[0].configured, false);
+  assert.equal(clients(store, mcp, targets)[0].connected, false);
+  connectClient('cursor', mcp, targets);
+  const updated = clients(store, mcp, targets)[0];
+  assert.equal(updated.configured, true);
+  assert.equal(updated.connected, true);
 });

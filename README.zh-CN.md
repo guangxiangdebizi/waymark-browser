@@ -169,6 +169,7 @@ waymark tabs --mine             # 只看自己打开的标签页
 waymark read --grep price       # 省略 PAGE：使用本会话上次操作的标签页
 waymark download 2 e9 --out .   # 下载链接指向的文件，取回到本机（docs/downloads.md）
 waymark auth github.com x.com   # 是否仍处于登录状态：直接问站点，而不是看 cookie 名（docs/auth-status.md）
+waymark passwords               # 查看桌面密码本开关（docs/protected-login.zh-CN.md）
 waymark sessions --of codex     # 每个 agent 按会话看它做了什么
 waymark stats                   # 自动化统计、token 估算、改进建议
 ```
@@ -187,8 +188,11 @@ waymark call read page=2 grep==2026                  # == 强制按文本传
 '{"page": 2, "ms": 6000}' | Out-File args.json       # UTF-16 或 UTF-8，有无 BOM 均可
 waymark call wait --args-file args.json              # 或写成 '@args.json'（要加引号：PowerShell 里 @name 是 splatting）
 waymark type --ref e4 --text-file message.txt        # 长文本、带引号或多行的文本
+waymark batch --file steps.json                      # JSON 步骤数组同样可以（scripts --save NAME --file 也行）
+waymark eval 3 --file script.js                      # 脚本里带引号；文件可以是 UTF-8 或 UTF-16（--file - 读 stdin）
 ```
 
+- **更新后有两个 Waymark？** CLI 用 `--url`、`$WAYMARK_URL` 或 9510 端口；MCP 客户端一直用注册时的地址。`waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp`（地址可用 `claude mcp get waymark` 查看）只读地检查两者是否连到同一个进程，并给出对齐办法；它不会停止任何实例，也不会改注册。
 - **退出码说明失败原因**：2 参数错误或缺少标签页，4 用户已暂停，5 标签页已关闭或不存在，6 ref 失效，7 连接中断，1 其他。stderr 上的 `hint:` 行会说明下一步怎么做。
 
 全部命令见 [`cli/README.md`](cli/README.md)。
@@ -198,7 +202,8 @@ waymark type --ref e4 --text-file message.txt        # 长文本、带引号或�
 | 工具 | 用途 |
 |---|---|
 | `grep` | 在快照（`ax`，保留 ref）或可见文字（`content`）里查找；支持正则、大小写、上下文和命中上限 |
-| `upload` | 用文件控件 ref 或待完成的选择器从服务端[允许目录](docs/security.md)选取文件；空数组清空，`uploads.maxBytes` 设置总大小上限 |
+| `profiles` | `waymark profiles --configure work --proxy direct` 更新指定配置。更换路由会关闭该配置的标签页，其他配置继续运行。[接口和限制](docs/profiles.zh-CN.md#在线更新) |
+| `upload` | 用文件控件 ref 或待完成的选择器从服务端[允许目录](docs/security.md)选取文件；空数组清空，总大小默认不超过 2 GiB，可在基础配置或设置文件中用 `uploads.maxBytes` 调整 |
 | `diff` | 按标签比较当前与上一次快照，返回新增、删除和变化行；没有基线时返回整份快照 |
 | `tab_groups` | 列出组，修改本任务组的名称、颜色、折叠状态，将本任务标签移入或移出组 |
 | `save_skill`、`list_skills`、`mark_skill_run` | 把任务步骤保存为 `skills/<name>/SKILL.md`、查看技能和记录使用次数 |

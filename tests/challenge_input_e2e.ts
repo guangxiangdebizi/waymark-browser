@@ -68,6 +68,7 @@ try {
   assert.equal(input('text_image').method, 'merged-frames');
   console.log(`gif: ${input('text_image').frames} frames merged into one before OCR`);
 
+  await audit.flush();
   const ledger = readFileSync('data/challenge-e2e-audit/events.jsonl', 'utf8');
   for (const secret of ['K9P4', 'k9p4', '猫山水']) assert.equal(ledger.includes(secret), false, `answer ${secret} leaked into audit`);
   console.log('CHALLENGE INPUT E2E PASS');

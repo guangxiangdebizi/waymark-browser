@@ -1,39 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { atomicWriteFile, atomicWriteFileSync } from '../core/atomicWrite.js';
 import { WaymarkError } from '../errors.js';
-
-export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'idle' | 'stopped' | 'failed';
-export type LookKind = 'login' | 'captcha' | 'approval' | 'other' | 'error';
-export type TaskClientKind = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'cli' | 'unknown';
-export interface TaskClient { kind: TaskClientKind; label: string; version?: string }
-export interface GroupStyle { name?: string; color?: string; collapsed?: boolean }
-export interface Task {
-  id: string;
-  name: string;
-  client: TaskClient;
-  mcpSession?: string;
-  groupId: string;
-  group?: GroupStyle;
-  profile: string;
-  status: TaskStatus;
-  startedAt: string;
-  endedAt?: string;
-  lastActivityAt: string;
-  currentStep?: string;
-  sites: string[];
-  stats: { actions: number; failed: number; tokensEst: number; secondsSaved: number };
-  needsLook?: { kind: LookKind; reason: string; pageId?: number; since: string; helpId?: string };
-  thumbnails: string[];
-}
+import { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskStatus, type TaskStorePort } from '../core/taskPorts.js';
+export { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskStatus, type TaskStorePort };
 
 const styles: Record<TaskClientKind, [string, string]> = {
   'claude-code': ['Claude Code', '#C36346'], codex: ['Codex', '#267963'], cursor: ['Cursor', '#6454A7'],
   vscode: ['VS Code', '#2176BA'], workbuddy: ['WorkBuddy', '#9C3C86'], cli: ['Waymark CLI', '#6C6D30'],
   unknown: ['Unknown', '#626F7D']
 };
-export const taskColor = (kind: TaskClientKind) => styles[kind][1];
 export function identifyTaskClient(info?: { name?: string; version?: string }, cliHeader?: string): TaskClient {
   const cli = /^cli\/([^\s/]{1,40})$/i.exec(cliHeader ?? '');
   const name = info?.name?.trim() ?? '';
@@ -46,26 +24,48 @@ export function identifyTaskClient(info?: { name?: string; version?: string }, c
   return { kind, label: kind === 'unknown' && name ? name.slice(0, 80) : styles[kind][0], version: cli?.[1] ?? info?.version?.slice(0, 40) };
 }
 
-export const activeTask = (task: Task) => task.status === 'working' || task.status === 'waiting_human';
-export const TASK_IDLE_MS = 15 * 60_000;
-export const TASK_DISCONNECT_MS = 2 * 60_000;
 const taskFile = /^[a-f0-9]{8}\.json$/;
+const strayTemporary = /^\.[a-f0-9]{8}\.json\.(\d+)\.[a-f0-9]{12}\.tmp$/;
+type Stored = { task: Task; named: boolean };
 
-export class TaskStore extends EventEmitter {
+/**
+ * Saves are asynchronous (atomicWriteFile: unique temp file, fsync, rename with retry), so the payload of every save
+ * not yet on disk is kept here, keyed by the file's absolute path. Reads check it before the disk, which keeps the
+ * store read-your-writes consistent across instances of this process (finish() then history() or a new TaskStore over
+ * the same folder). An entry is cleared when its write lands, unless a newer save replaced it meanwhile. On exit, any
+ * payload still pending is written synchronously, so a quick shutdown loses nothing.
+ */
+const pendingPayloads = new Map<string, Stored>();
+let exitHook = false;
+function flushPendingOnExit(): void {
+  for (const [path, stored] of pendingPayloads) {
+    try { atomicWriteFileSync(path, JSON.stringify(stored)); } catch { /* the process is exiting; nothing else to do */ }
+  }
+}
+
+export class TaskStore extends EventEmitter implements TaskStorePort {
   private readonly tasks = new Map<string, Task>();
+  private readonly archived = new Map<string, Stored>();
+  private orderedCache?: Task[];
   private readonly bindings = new Map<string, string>();
   private readonly groups = new Map<string, string>();
   private readonly named = new Set<string>();
   private readonly recentPage = new Map<string, number>();
   private readonly disconnected = new Map<string, number>();
   private readonly inFlight = new Map<string, number>();
+  private readonly writes = new Set<Promise<void>>();
+  private readonly lastWrite = new Map<string, Promise<void>>();
   /** Whether an idle task keeps its tabs and resumes for its session (tidyOnIdle off); set by the server. */
   keepIdle = () => false;
 
+  private readonly sleeps: Array<{ from: number; to: number }> = [];
   constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing') {
     super();
     mkdirSync(directory, { recursive: true });
-    for (const file of readdirSync(directory)) {
+    if (!exitHook) { exitHook = true; process.once('exit', flushPendingOnExit); }
+    for (const file of this.files()) {
+      const stray = strayTemporary.exec(file);
+      if (stray && Number(stray[1]) !== process.pid) rmSync(join(directory, file), { force: true });
       const stored = this.read(file);
       if (stored && activeTask(stored.task)) {
         const { task, named } = stored;
@@ -73,25 +73,38 @@ export class TaskStore extends EventEmitter {
         this.groups.set(task.groupId, task.id);
         if (named) this.named.add(task.id);
         this.finish(task.id, 'done');
+      } else if (stored) {
+        this.archived.set(stored.task.id, stored);
       }
     }
   }
 
-  get(id: string): Task | undefined { return this.tasks.get(id) ?? this.read(`${id}.json`)?.task; }
+  get(id: string): Task | undefined {
+    const active = this.tasks.get(id);
+    if (active) return active;
+    const cached = this.archived.get(id);
+    if (cached) return cached.task;
+    const disk = this.read(`${id}.json`);
+    if (disk) { this.archived.set(id, disk); this.orderedCache = undefined; return disk.task; }
+    return undefined;
+  }
   forSession(session?: string): Task | undefined { const id = session && this.bindings.get(session); return id ? this.get(id) : undefined; }
   active(): Task[] { return [...this.tasks.values()]; }
   ordered(): Task[] {
-    return [...this.history()].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+    this.orderedCache ??= [...this.history()].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+    return [...this.orderedCache];
   }
   page(id: string): number | undefined { return this.recentPage.get(id); }
 
   prune(cutoff: string, withTabs: ReadonlySet<string>): number {
     const bound = new Set(this.bindings.values());
     let removed = 0;
-    for (const task of this.history()) {
+    for (const task of [...this.history()]) {
       if (activeTask(task) || !task.endedAt || task.endedAt >= cutoff || bound.has(task.id) || withTabs.has(task.id)) continue;
-      unlinkSync(join(this.directory, task.id + '.json'));
+      this.removeFile(task.id);
       this.tasks.delete(task.id);
+      this.archived.delete(task.id);
+      this.orderedCache = undefined;
       this.groups.delete(task.groupId);
       this.named.delete(task.id);
       this.recentPage.delete(task.id);
@@ -115,6 +128,8 @@ export class TaskStore extends EventEmitter {
       sites: [], stats: { actions: 0, failed: 0, tokensEst: 0, secondsSaved: 0 }, thumbnails: []
     };
     this.tasks.set(id, task);
+    this.archived.delete(id);
+    this.orderedCache = undefined;
     this.bindings.set(session, id);
     this.groups.set(task.groupId, id);
     this.save(task);
@@ -135,9 +150,11 @@ export class TaskStore extends EventEmitter {
     this.disconnected.delete(target.id);
     target.mcpSession = mcp ? session : undefined;
     if (!activeTask(target)) {
-      if (this.read(`${target.id}.json`)?.named) this.named.add(target.id);
+      if (this.archived.get(target.id)?.named ?? this.read(`${target.id}.json`)?.named) this.named.add(target.id);
       target.status = 'working'; delete target.endedAt;
+      this.archived.delete(target.id);
       this.tasks.set(target.id, target);
+      this.orderedCache = undefined;
       this.groups.set(target.groupId, target.id);
     }
     this.touch(target.id);
@@ -145,10 +162,12 @@ export class TaskStore extends EventEmitter {
   }
 
   private resume(task: Task): Task {
-    if (this.read(`${task.id}.json`)?.named) this.named.add(task.id);
+    if (this.archived.get(task.id)?.named ?? this.read(`${task.id}.json`)?.named) this.named.add(task.id);
     task.status = 'working';
     delete task.endedAt;
+    this.archived.delete(task.id);
     this.tasks.set(task.id, task);
+    this.orderedCache = undefined;
     this.groups.set(task.groupId, task.id);
     this.emit('resumed', task);
     this.touch(task.id);
@@ -196,8 +215,19 @@ export class TaskStore extends EventEmitter {
     task.stats.failed += Number(!!data.failed);
     task.stats.tokensEst += Math.ceil(data.chars / 4);
     task.stats.secondsSaved += Math.max(0, data.secondsSaved ?? 0);
-    if (data.thumbnail && !task.thumbnails.includes(data.thumbnail)) task.thumbnails.push(data.thumbnail);
+    if (data.thumbnail && !task.thumbnails.includes(data.thumbnail)) {
+      task.thumbnails.push(data.thumbnail);
+      if (task.thumbnails.length > 20) task.thumbnails.shift();
+    }
     this.touch(id);
+  }
+
+  addThumbnail(id: string, file: string): void {
+    const task = this.tasks.get(id) ?? this.get(id);
+    if (!task || !file || task.thumbnails.includes(file)) return;
+    task.thumbnails.push(file);
+    if (task.thumbnails.length > 20) task.thumbnails.shift();
+    this.save(task, this.named.has(id) || Boolean(this.archived.get(id)?.named));
   }
 
   look(id: string, needsLook?: Task['needsLook']): void {
@@ -226,6 +256,21 @@ export class TaskStore extends EventEmitter {
     };
   }
 
+  /** The machine slept from `from` to `to` (wall clock). Sleep is not idleness: without this a wake ends every task (#16). */
+  noteSleep(from: number, to: number): void {
+    const gap = to - from;
+    if (!(gap > 0)) return;
+    this.sleeps.push({ from, to });
+    if (this.sleeps.length > 32) this.sleeps.shift();
+    for (const [id, until] of this.disconnected) this.disconnected.set(id, until + gap);
+  }
+
+  private awakeSince(start: number, now: number): number {
+    let slept = 0;
+    for (const { from, to } of this.sleeps) slept += Math.max(0, Math.min(to, now) - Math.max(from, start));
+    return now - start - slept;
+  }
+
   expire(idleMs = TASK_IDLE_MS): void {
     const now = this.now();
     for (const task of this.tasks.values()) {
@@ -233,7 +278,7 @@ export class TaskStore extends EventEmitter {
       const until = this.disconnected.get(task.id);
       if (until !== undefined) {
         if (now >= until) this.finish(task.id, 'done');
-      } else if (idleMs > 0 && now - Date.parse(task.lastActivityAt) >= idleMs) this.finish(task.id, 'idle');
+      } else if (idleMs > 0 && this.awakeSince(Date.parse(task.lastActivityAt), now) >= idleMs) this.finish(task.id, 'idle');
     }
   }
 
@@ -245,27 +290,48 @@ export class TaskStore extends EventEmitter {
     this.disconnected.delete(id);
     if (status !== 'idle' || !this.keepIdle()) this.recentPage.delete(id);
     delete task.needsLook;
-    this.save(task, this.named.has(id) || !!this.read(`${id}.json`)?.named);
+    const isNamed = this.named.has(id) || Boolean(this.archived.get(id)?.named ?? this.read(`${id}.json`)?.named);
     this.tasks.delete(id);
+    this.archived.set(id, { task, named: isNamed });
+    this.orderedCache = undefined;
+    this.save(task, isNamed);
     this.groups.delete(task.groupId);
     this.named.delete(id);
     this.emit('finished', task, closeTabs);
     return task;
   }
 
-  private read(file: string): { task: Task; named: boolean } | undefined {
+  private read(file: string): Stored | undefined {
     if (!taskFile.test(file)) return;
+    const pending = pendingPayloads.get(this.pathOf(file));
+    if (pending) return structuredClone(pending);
     try {
-      const stored = JSON.parse(readFileSync(join(this.directory, file), 'utf8')) as { task: Task; named: boolean };
+      const stored = JSON.parse(readFileSync(join(this.directory, file), 'utf8')) as Stored;
       if (stored.task.id + '.json' === file) return stored;
     } catch { /* keep unreadable files intact */ }
   }
 
+  /** The folder's files plus task files whose first save has not reached the disk yet. */
+  private files(): string[] {
+    const files = new Set(readdirSync(this.directory));
+    const prefix = resolve(this.directory);
+    for (const path of pendingPayloads.keys()) if (resolve(path, '..') === prefix) files.add(path.slice(prefix.length + 1));
+    return [...files];
+  }
+
+  private pathOf(file: string): string { return resolve(this.directory, file); }
+
+  private removeFile(id: string): void {
+    const path = this.pathOf(`${id}.json`);
+    pendingPayloads.delete(path);
+    rmSync(path, { force: true });
+    // A write still in flight would bring the file back when it lands; remove it again once it has.
+    void this.lastWrite.get(path)?.then(() => { if (!pendingPayloads.has(path) && !this.tasks.has(id)) rmSync(path, { force: true }); });
+  }
+
   private *history(): Iterable<Task> {
-    for (const file of readdirSync(this.directory)) {
-      const task = this.tasks.get(file.slice(0, -5)) ?? this.read(file)?.task;
-      if (task) yield task;
-    }
+    for (const task of this.tasks.values()) yield task;
+    for (const [id, stored] of this.archived) if (!this.tasks.has(id)) yield stored.task;
   }
 
   private findGroup(groupId: string): Task | undefined {
@@ -273,11 +339,27 @@ export class TaskStore extends EventEmitter {
   }
 
   private iso(): string { return new Date(this.now()).toISOString(); }
-  private save(task: Task, named = this.named.has(task.id)): void {
-    const file = join(this.directory, `${task.id}.json`);
-    const temporary = file + '.tmp';
-    writeFileSync(temporary, JSON.stringify({ task, named }));
-    renameSync(temporary, file);
+  /** Persist a task without blocking the caller; failures are logged, never thrown (see saveAsync, flush). */
+  save(task: Task, named = this.named.has(task.id)): void { void this.saveAsync(task, named).catch(() => undefined); }
+
+  /** Persist a task; resolves once its content (or a newer save of it) is on disk. */
+  saveAsync(task: Task, named = this.named.has(task.id)): Promise<void> {
+    const path = this.pathOf(`${task.id}.json`);
+    const stored: Stored = { task: structuredClone(task), named };
+    pendingPayloads.set(path, stored);
     this.emit('task', task);
+    const write = atomicWriteFile(path, JSON.stringify(stored)).finally(() => {
+      if (pendingPayloads.get(path) === stored) pendingPayloads.delete(path);
+    });
+    const tracked = write.catch(error => { console.warn(`[waymark] could not save task ${task.id}: ${error instanceof Error ? error.message : String(error)}`); });
+    this.writes.add(tracked);
+    this.lastWrite.set(path, tracked);
+    void tracked.finally(() => { this.writes.delete(tracked); if (this.lastWrite.get(path) === tracked) this.lastWrite.delete(path); });
+    return write;
+  }
+
+  /** Wait until every save made so far has reached the disk (or failed and been logged). */
+  async flush(): Promise<void> {
+    while (this.writes.size) await Promise.all([...this.writes]);
   }
 }

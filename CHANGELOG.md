@@ -1,10 +1,30 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 — High-concurrency multi-agent kernel, multi-engine support, zero-DOM batching, protected sign-in & adaptive UI
 
-- **`tidyOnIdle`: an idle task can keep its tabs.** By default a task that goes quiet for `idleEndMinutes` is still released as before. With `tidyOnIdle: false` its tabs, its group and the session's current tab stay, and the next call from the same session resumes the same task, so scripted readers that pause like people (rests longer than 15 minutes) no longer come back to `PAGE_CLOSED` on every tab.
-- **navigate to a tab that went away opens a replacement.** `navigate {"page": N, "url": ...}` on a tab this session opened that the user, a crash or the page closed opens a new tab in the same profile and says so in `note`; reads and actions on it still get `PAGE_CLOSED`, and a tab the session closed itself is never replaced.
-- **The Python client's `timeout` bounds the whole call.** It applied to each socket read, so a reply that kept trickling in could hold a call for hours. A call that runs out of time raises `WaymarkError` with `code="TIMEOUT"`; `NotRunningError` is left for a Waymark that is not there.
+### High concurrency, responsiveness & lifecycle
+- **Responsive desktop shell under heavy agent load (`src/app/shell/pace.js`):** tab reports coalesce at most every 100 ms and never interrupt a pressed mouse button or active tab switch; agent tabs open in the background without stealing focus (`focusPolicy: 'preserve-user'`).
+- **Per-tab input lanes (`InputLanes`):** desktop tabs accept CDP input concurrently while external engines, server pages and clipboard actions serialize cleanly; popup attribution, stale-state checks and hidden-tab mouse moves no longer block.
+- **Fair navigation admission (`NavigationGate`) & commit-first readiness (`ReadinessWaiter`):** per-profile/session admission queues with bounded `ENGINE_BUSY` back-pressure; navigations wait for commit + `domcontentloaded` / `readyWhen` within `browser.navReadinessMs` and return typed `outcome: "partial"` with `slowResources` when stalled sub-resources hang.
+- **Control-plane / data-plane engine sharding (`engine.shards`):** optional multi-process worker shards (`src/browser/shard/*`) with sticky profile routing, global monotonic page IDs, crash-isolated respawn and PID+start-time `userData` locks (`src/core/userDataLock.ts`).
+- **Sleep/wake & network-change lifecycle (`LifecycleState`):** explicit `starting -> running -> suspended -> resuming -> running | degraded` state machine with `/healthz`, `/readyz`, `BROWSER_RESUMING`, and background reconnection.
+- **On-demand server browsers, idle profile parking & tab caps:** server mode starts browsers on demand; `waymark profiles --park NAME` releases idle named profile browsers while keeping tabs for lazy reload; optional `hygiene.maxTabsPerProfile`, `hygiene.idleAgentTabTtlMs`, `reuseTab` and `/api/health` self-diagnostics (`SelfHealthMonitor`, `ResourceReconciler`).
+- **Async rotating audit writer & atomic state writes:** buffered async `AuditWriter` with size-rotated segments, tail-seek startup, `audit.mode: full | compact | off`, and unified path-coalesced `fsync` writes (`src/core/atomicWrite.ts`) enforced by AST gates.
+
+### Multi-engine, zero-DOM actions & token efficiency
+- **Dynamic multi-engine routing (`ExternalEnginePool`):** run profiles or host rules in native Chrome, Edge, Chromium or Firefox alongside Electron via a zero-`Runtime.enable` CDP proxy (`StealthCdpProxy`), with `LaunchGate` bounded cold-spawn concurrency, co-pilot live mirror tabs and interactive floating handoff bar.
+- **Zero-DOM targeting, `batch` & `expect`:** `act` and `download` accept `{selector, text, role, name, frame, nth, find}` resolved inside an isolated world without mutating page DOM; `batch` executes 1–25 human-jittered micro-actions in one call with post-action `expect` checks.
+- **Incremental perception & declarative scripts:** session-scoped `snapshot {since: "last"}` and conditional `read {ifNoneMatch}`, plus `scripts` to save or distill audit trails into replayable zero-DOM JSON sequences (`benchmarks/tokens/`).
+- **Typed `read` outcomes & `session.cadence`:** 8-way structured `read` classification (`content`, `challenge`, `unavailable`, `login_wall`, `identity_mismatch`, `media_only`, `empty`, `network`), declarative `identityRules`, and swappable `session.cadence` capability slot.
+- **Selectable human typing speed tiers & rich-text stability:** five speed tiers (`slow`, `normal`, `fast`, `burst-paste`, `instant`) with per-call/site/profile overrides, external keyboard cadence plugin support, and zero-DOM-mutation rich-text / `contenteditable` focus and caret handling (`editableTarget.ts`, `pressAction.ts`).
+
+### Security, login, cookies, challenges & ecosystem
+- **Protected desktop sign-in & signed host handback (preview):** opt-in local encrypted vault (`waymark passwords`, `docs/protected-login.md`) for native Electron and direct-route Chrome/Edge/Chromium forms, plus signed host login handback (`docs/host-login.md`).
+- **Read-only local browser cookie discovery & reuse:** discover and import cookies from local Chrome, Edge, Brave, Arc, Vivaldi, Firefox and BrowserOS (`waymark cookies sources|import --from-browser`), with SSO companion domain expansion and anonymous profile isolation.
+- **Structural OTP/CAPTCHA classification & nested iframe sliders:** language-agnostic DOM/frame challenge classifier (`src/challenge/classifier.ts`), pure-JS DOM widget detector (`src/challenge/widgetDetectDom.js`) with two-level nested iframe slider support, and passive-frame false-handoff suppression.
+- **Plugin ecosystem, small-model slots & trace export:** hot-swappable `discriminator.content`, `discriminator.risk`, and `policy.browser` slots, dual-track workflow `PluginRuntime` with circuit breaker, and redacted SFT/DPO `TraceExporter` (`waymark plugin`, `waymark traces`).
+- **Adaptive multi-user UI & Insights console:** declarative `simple` / `standard` / `pro` presets and live module toggles via `/api/ui-config` and MCP `ui_config`, local zero-privacy UI habit suggestions (`UiBehavior`), and integrated `#/insights` console dashboard.
+- **Desktop & CLI ergonomics:** live single-profile `profiles --configure`, 2 GiB local zero-copy CDP uploads + hidden file-input targeting, bounded DOM reads & `RESULT_TOO_LARGE` (`--max-chars`), scoped download referrers, lazy workspace restart recovery, `tidyOnIdle`, persistent Python SDK (`WaymarkClient`), `doctor --mcp-endpoint`, rollout routing and hermetic CLI tests.
 
 ## v0.9.0 — tasks, a new console, a Chrome-style tab strip, human help, and setup without GitHub
 

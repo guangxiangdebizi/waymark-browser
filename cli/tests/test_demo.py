@@ -23,6 +23,13 @@ from unittest.mock import patch
 from waymark_browser import app, cli, demo
 from waymark_browser.client import Client
 
+try:
+    from ._hermetic import REAL_DEFAULT_HOME, ensure_isolated_waymark_home, use_temporary_home
+except ImportError:
+    from _hermetic import REAL_DEFAULT_HOME, ensure_isolated_waymark_home, use_temporary_home
+
+ensure_isolated_waymark_home()
+
 PAUSED = demo.PAUSED_MESSAGE
 
 
@@ -410,6 +417,9 @@ class HelperTests(unittest.TestCase):
 
 
 class SetupArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.home = use_temporary_home(self)
+
     def archive(self, folder):
         path = Path(folder) / "src.tar.gz"
         with tarfile.open(path, "w:gz") as tar:
@@ -454,6 +464,21 @@ class SetupArchiveTests(unittest.TestCase):
         with patch.object(app, "setup") as setup:
             self.assertEqual(cli.main(["setup", "--dir", "x", "--archive", "src.tar.gz", "--no-build"]), 0)
             setup.assert_called_once_with("x", None, True, "src.tar.gz")
+
+    def test_setup_never_touches_real_user_waymark_home(self):
+        real_install = REAL_DEFAULT_HOME / "install.json"
+        before = real_install.read_bytes() if real_install.exists() else None
+        with tempfile.TemporaryDirectory() as temp:
+            source = self.archive(temp)
+            target = Path(temp) / "app"
+            with patch.object(app, "download") as download, contextlib.redirect_stdout(io.StringIO()):
+                app.setup(str(target), None, skip_install=True, archive_path=str(source))
+            download.assert_not_called()
+            self.assertEqual(app.home().resolve(), self.home.resolve())
+            self.assertEqual(app.install_file().resolve(), (self.home / "install.json").resolve())
+            self.assertNotEqual(app.install_file().resolve(), real_install.resolve())
+        after = real_install.read_bytes() if real_install.exists() else None
+        self.assertEqual(after, before)
 
 
 if __name__ == "__main__":

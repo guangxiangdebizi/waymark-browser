@@ -1,3 +1,4 @@
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,7 +52,7 @@ writeFileSync(config, JSON.stringify({
   audit: { directory: join(dir, 'audit') }, challenge: { ocrPrewarm: 'off' }
 }));
 await new Promise<void>(done => reserve.close(() => done()));
-const env = { ...process.env, WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1', WAYMARK_MEMORY_BENCH: '1' };
+const env = { ...desktopEnv(), WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1', WAYMARK_MEMORY_BENCH: '1' };
 const child = spawn(executable, [resolve('dist/app/electron-main.js')], { env, stdio: ['ignore', 'ignore', 'inherit'] });
 const closed = new Promise(done => { child.once('error', done); child.once('exit', done); });
 const at = Date.now();

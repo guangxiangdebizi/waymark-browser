@@ -177,6 +177,7 @@ class CliIoTests(unittest.TestCase):
             (["paste", "e4", "hi"], ("act", {"kind": "paste", "ref": "e4", "value": "hi"})),
             (["paste", "e4"], ("act", {"kind": "paste", "ref": "e4"})),
             (["eval", "document.title"], ("evaluate", {"expression": "document.title", "timeoutMs": 10000})),
+            (["eval", "document.title", "--max-chars", "400000"], ("evaluate", {"expression": "document.title", "timeoutMs": 10000, "maxChars": 400000})),
             (["wait", "--ms", "100"], ("wait", {"for": "time", "value": 100, "timeout": 10000})),
             (["back"], ("navigate", {"action": "back"})),
             (["download", "e9", "--json"], ("download", {"action": "fetch", "ref": "e9"})),
@@ -208,6 +209,56 @@ class CliIoTests(unittest.TestCase):
         self.assertEqual(self.sent(), {"page": 3, "kind": "paste", "ref": "e4", "value": "pasted"})
         with self.assertRaises(SystemExit):
             self.run_cli("type", "both", "--text-file", self.file("x.txt", b"x"))
+
+    # ----- --file / --file - for JSON and scripts (PowerShell quoting, issue #8)
+
+    def test_batch_and_scripts_take_their_steps_from_a_file_or_stdin(self):
+        steps = [{"kind": "click", "ref": "e4"}, {"kind": "type", "ref": "e5", "value": "say \"hi\" 收件箱"}]
+        text = json.dumps(steps, ensure_ascii=False)
+        forms = [
+            ["--file", self.file("utf8.json", text.encode("utf-8"))],
+            ["--file", self.file("bom.json", codecs.BOM_UTF8 + text.encode("utf-8"))],
+            ["--file", self.file("ps5.json", text.encode("utf-16"))],  # Windows PowerShell 5: > and Out-File write UTF-16 with BOM
+            ["@" + self.file("at.json", text.encode("utf-8"))],
+            [text],
+        ]
+        for form in forms:
+            with self.subTest(form=form):
+                self.run_cli("batch", *form)
+                self.assertEqual(self.sent(), {"steps": steps})
+        with patch.object(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8")), encoding="utf-8")):
+            self.run_cli("batch", "--file", "-", "--page", "3")
+        self.assertEqual(self.sent(), {"steps": steps, "page": 3})
+        self.run_cli("scripts", "--save", "greet", "--file", self.file("save.json", text.encode("utf-16")))
+        self.assertEqual(self.sent(), {"action": "save", "name": "greet", "steps": steps})
+        self.run_cli("scripts", "--save", "empty")
+        self.assertEqual(self.sent(), {"action": "save", "name": "empty", "steps": []}, "--save without steps is unchanged")
+
+    def test_json_from_a_file_fails_clearly_before_calling(self):
+        Fake.calls.clear()
+        for argv, expected in ((["batch"], "not both"), (["batch", "[]", "--file", self.file("a.json", b"[]")], "not both"),
+                               (["batch", "[{kind: click}]"], "--file FILE"), (["batch", "--file", self.file("bad.json", b"{oops")], "bad.json"),
+                               (["batch", "--file", os.path.join(self.folder.name, "missing.json")], "cannot read"),
+                               (["batch", "--file", self.file("obj.json", b'{"kind": "click"}')], "JSON array"),
+                               (["scripts", "--save", "x", "--steps", "[]", "--file", self.file("b.json", b"[]")], "not both")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                self.run_cli(*argv)
+            self.assertIn(expected, str(caught.exception))
+        self.assertEqual(Fake.calls, [])
+
+    def test_eval_file_reads_powershell_encodings_and_stdin(self):
+        script = "document.querySelector('a[title=\"收件箱\"]').textContent"
+        for name, data in (("utf8.js", script.encode("utf-8")), ("bom.js", codecs.BOM_UTF8 + script.encode("utf-8")), ("ps5.js", script.encode("utf-16"))):
+            with self.subTest(name=name):
+                self.run_cli("eval", "3", "--file", self.file(name, data))
+                self.assertEqual(self.sent(), {"page": 3, "expression": script, "timeoutMs": 10000})
+        with self.assertRaises(SystemExit) as caught:
+            self.run_cli("eval", "3", "--file", os.path.join(self.folder.name, "missing.js"))
+        self.assertIn("cannot read", str(caught.exception))
+        # A separate process whose locale is not UTF-8 (like a Windows console code page) reads stdin bytes as UTF-8.
+        done = self.process("--url", self.url, "eval", "3", "--file", "-", stdin=script.encode("utf-8"))
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        self.assertEqual(self.sent(), {"page": 3, "expression": script, "timeoutMs": 10000})
 
     # ----- exit codes
 

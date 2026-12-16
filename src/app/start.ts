@@ -1,3 +1,4 @@
+import { desktopEnv } from './desktopEnv.js';
 import { _electron as electron } from 'playwright-core';
 import electronPath from 'electron';
 import { resolve } from 'node:path';
@@ -11,16 +12,17 @@ import { bootRuntime, type ShellBridge } from './boot.js';
 export async function startWaymark() {
   process.env.WAYMARK_CONFIG ??= process.env.AGENT_BROWSER_CONFIG ?? './config/electron.json';
   const config = loadConfig('desktop');
-  const electronApp = await electron.launch({ executablePath: electronPath as unknown as string, args: [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js')], cwd: process.cwd() });
+  const electronApp = await electron.launch({ env: desktopEnv(), executablePath: electronPath as unknown as string, args: [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js')], cwd: process.cwd() });
   await electronApp.firstWindow();
   const shell = <T>(name: string, ...args: unknown[]) => electronApp.evaluate(async (_electron, value) => (globalThis as any).agentShell[value.name](...value.args), { name, args }) as Promise<T>;
   const bridge: ShellBridge = {
-    createTab: (token, profile) => shell('createTab', token, 'about:blank', 'agent', false, profile),
+    createTab: (token, profile) => shell('createAgentTab', token, profile),
     openDirectExternal: (tab, url) => shell('openDirectExternal', tab, url),
     activate: id => shell('activate', id),
     close: id => shell('close', id),
     setOwner: (id, owner) => shell('setOwner', id, owner),
     ownerOf: id => shell('ownerOf', id),
+    openerOf: id => shell('openerOf', id),
     setAgent: (id, label) => shell('setAgent', id, label),
     openWindow: (kind, query) => shell('openWindow', kind, query),
     focusWindow: () => { void shell('focusWindow').catch(() => undefined); },

@@ -46,3 +46,7 @@ packages = ["src/waymark_browser"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/waymark_browser", "tests", "README.md", "LICENSE", "hatch_build.py"]
+
+[tool.pytest.ini_options]
+# The tests exercise this source tree, not a copy installed elsewhere.
+pythonpath = ["src"]

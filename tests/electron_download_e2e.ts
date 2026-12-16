@@ -4,6 +4,7 @@
 // the same SHA-256; the page must not navigate; on Windows the file carries Zone.Identifier ZoneId=3.
 // Run: npm run build && npx tsx tests/electron_download_e2e.ts   (extra Electron flags via WAYMARK_ELECTRON_ARGS,
 // e.g. "--disable-gpu"; the CLI runs with WAYMARK_PYTHON, default python on Windows, python3 elsewhere).
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -20,7 +21,18 @@ const payload = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const COOKIE = 'session=electron-s3ss10n';
 const served: Array<{ path: string; cookie?: string }> = [];
+const cdnRequests: Array<string | undefined> = [];
 const fixture = createServer((req, res) => {
+  if (req.url === 'http://assets.example.test/file.pdf') {
+    cdnRequests.push(req.headers.referer);
+    res.writeHead(200, { 'content-type': 'application/pdf' });
+    return res.end(payload);
+  }
+  if (req.url === 'http://shop.example.test/search?q=private') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.write('<!doctype html><title>Search</title><body>' + 'header '.repeat(300));
+    return setTimeout(() => res.end('<main>Results</main>'), 1000);
+  }
   served.push({ path: req.url!, cookie: req.headers.cookie });
   if (req.url === '/') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': `${COOKIE}; HttpOnly; Path=/` });
@@ -38,6 +50,8 @@ const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
 const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
+config.profiles = { proxied: { proxy: site.slice(0, -1) } };
+config.browser.allowPageScripts = true;
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
 config.browser.ambientMouse.enabled = false;
@@ -46,7 +60,7 @@ config.downloads = { directory: join(directory, 'downloads') };
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
 const base = `http://127.0.0.1:${port}`;
 const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', chunk => { log += chunk; });
 child.stderr.on('data', chunk => { log += chunk; });
@@ -123,6 +137,17 @@ try {
   assert.ok(downloads.every(e => e.actor?.agent === 'waymark-cli' && e.detail?.sha256 === record.sha256));
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   for (const secret of ['electron-s3ss10n', 'link-token-9', payload.subarray(0, 300).toString('base64')]) assert.equal(ledger.includes(secret), false, `${secret} in the ledger`);
+  // One local forward proxy serves two distinct hosts. The header arrives a second before the results.
+  const search = await call('tabs', { action: 'new', profile: 'proxied', url: 'about:blank' });
+  await call('navigate', { page: search.id, url: 'http://shop.example.test/search?q=private', readyWhen: { readable: true } });
+  const content = await call('evaluate', { page: search.id, expression: 'document.querySelector("main")?.textContent' });
+  assert.equal(content.result, 'Results');
+  const inline = await call('evaluate', { page: search.id, expression: '"x".repeat(350000)', maxChars: 350002 });
+  assert.equal(inline.result.length, 350000);
+  const cdn = await call('download', { page: search.id, url: 'http://assets.example.test/file.pdf' });
+  assert.equal(cdn.sha256, sha256(payload));
+  assert.deepEqual(cdnRequests, ['http://shop.example.test/']);
+  console.log('Streaming readiness, 350k inline result and proxied cross-host download passed');
   console.log(`ELECTRON DOWNLOAD E2E PASS: in-process Electron (pid ${child.pid}), HttpOnly-cookie download by ref, CLI copy with the same sha256 ${record.sha256.slice(0, 12)}..., page not navigated, ledger without secrets, ${Date.now() - started} ms`);
 } finally {
   child.kill();

@@ -1,6 +1,6 @@
 ﻿import clipboard from 'clipboardy';
 import type { ClipboardCapability, ClipboardPasteInput } from './ClipboardProvider.js';
-import type { CapabilityManifest } from './CapabilityRegistry.js';
+import type { CapabilityManifest } from '../core/options.js';
 import { primaryModifier } from '../platform.js';
 
 export class SystemClipboardProvider implements ClipboardCapability {

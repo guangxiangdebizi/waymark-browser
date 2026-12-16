@@ -1,3 +1,4 @@
+import { freeLoopbackPort } from './fixtures/freePort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -83,7 +84,7 @@ test('with tidyOnIdle off going idle keeps the tabs; stopping the task still tid
   mkdirSync(join(process.cwd(), 'data'), { recursive: true });
   const root = mkdtempSync(join(process.cwd(), 'data', 'task-idle-'));
   const config = loadConfig();
-  config.server.port = 19000 + Math.floor(Math.random() * 900);
+  config.server.port = await freeLoopbackPort();
   config.taskDirectory = join(root, 'tasks');
   config.taskSettings = { ...config.taskSettings, idleEndMinutes: 0.002, tidyOnFinish: true, tidyOnIdle: false } as typeof config.taskSettings;
   const audit = new AuditLog(root);

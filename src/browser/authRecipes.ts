@@ -1,3 +1,5 @@
+import type { AuthMatcher, AuthRecipe } from '../core/options.js';
+export type { AuthMatcher, AuthRecipe };
 // Site recipes for auth_status (docs/auth-status.md): which address tells a signed-in visitor from a signed-out one,
 // and how to read the answer. A recipe only describes a GET; Waymark sends it with the site's own cookies and never runs
 // the page. The built-in recipes marked verified were checked against signed-in and signed-out profiles on 2026-12-01.
@@ -6,46 +8,6 @@
  * One way a probe response can look. Every field given must match; a list of matchers (loggedIn / loggedOut) matches
  * when any of them does.
  */
-export interface AuthMatcher {
-  /** Status of the response the probe ended on: one code or a list. */
-  status?: number | number[];
-  /**
-   * A redirect (3xx) whose Location, resolved against the request, starts with this: a path such as "/login"
-   * (compared with the path, on any host) or an absolute address such as "https://accounts.google.com/".
-   */
-  redirectTo?: string;
-  /** The address the probe ended on (after the redirects it was allowed to follow) contains this. */
-  urlIncludes?: string;
-  /** The first 256 KB of the body contain this text. */
-  bodyIncludes?: string;
-  /** The first 256 KB of the body do not contain this text. */
-  bodyExcludes?: string;
-  /** The first 256 KB of the body match this regular expression (case-insensitive). */
-  bodyMatches?: string;
-}
-
-export interface AuthRecipe {
-  /** The site, as a host name: github.com. It also covers its subdomains (www.github.com). */
-  site: string;
-  /** Other hosts that belong to the same sign-in (twitter.com for x.com). */
-  aliases?: string[];
-  probe: {
-    /** The one address that is requested: a page only signed-in visitors get. Its host must belong to the site. */
-    url: string;
-    /** Redirects to follow before matching (default 0: the first answer is matched, as most sites redirect to sign-in). */
-    follow?: number;
-    loggedIn: AuthMatcher | AuthMatcher[];
-    loggedOut: AuthMatcher | AuthMatcher[];
-  };
-  /** Cookies that carry the session. Their names (never values) may appear in results. */
-  sessionCookies?: string[];
-  /** Where the account's display name is (returned only with account: true, never written to the ledger). */
-  account?: { meta?: string; regex?: string };
-  /** False until someone checked the recipe against real signed-in and signed-out accounts. */
-  verified?: boolean;
-  note?: string;
-}
-
 /**
  * Built in. Every one is unverified: the addresses and markers are what the sites served when this was written and
  * must be checked against real accounts (docs/auth-status.md lists how). Unverified recipes report confidence

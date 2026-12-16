@@ -14,7 +14,7 @@ const issue23 = () => ({
     default: 'direct',
     rules: [
       { match: ['*.t.me', '*.telegram.org', '*.reddit.com', '*.instagram.com', '*.x.com'], server: 'http://127.0.0.1:7890' },
-      { match: ['*.hannto.com', '*.linux.do'], server: 'direct' }
+      { match: ['*.corp.example', '*.linux.do'], server: 'direct' }
     ]
   }
 });
@@ -69,7 +69,7 @@ test('the PAC script decides like routeFor, and a pattern cannot inject code', (
   const config = issue23();
   const settings = profileSettings(config);
   const script = pacScript(settings.rules, 'DIRECT');
-  for (const url of ['https://t.me/s/durov', 'https://web.telegram.org/', 'https://old.reddit.com/r/x', 'https://linux.do/t/1', 'https://intra.hannto.com/', 'https://www.smzdm.com/', 'https://x.com/home', 'https://notx.com/', 'http://localhost:9510/', 'http://127.0.0.1:9510/home']) {
+  for (const url of ['https://t.me/s/durov', 'https://web.telegram.org/', 'https://old.reddit.com/r/x', 'https://linux.do/t/1', 'https://intra.corp.example/', 'https://www.smzdm.com/', 'https://x.com/home', 'https://notx.com/', 'http://localhost:9510/', 'http://127.0.0.1:9510/home']) {
     const route = routeFor(config, DEFAULT_PROFILE, url);
     assert.equal(runPac(script, url), pacAnswer(route.server), url);
   }

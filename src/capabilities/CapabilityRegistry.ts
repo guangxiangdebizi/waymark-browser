@@ -1,18 +1,5 @@
-﻿export interface CapabilityManifest {
-  id: string;
-  version: string;
-  kind: 'perception' | 'action' | 'challenge' | 'security' | 'recovery' | 'audit';
-  runtime: 'node' | 'python' | 'external-process';
-  dataEgress: 'local-only' | 'remote';
-  description: string;
-}
-
-export interface CapabilityProvider<I = unknown, O = unknown> {
-  manifest: CapabilityManifest;
-  invoke(input: I): Promise<O>;
-  health?(): Promise<{ ok: boolean; detail?: string }>;
-  close?(): Promise<void>;
-}
+import type { CapabilityManifest, CapabilityProvider } from '../core/options.js';
+export type { CapabilityManifest, CapabilityProvider };
 
 export class CapabilityRegistry {
   private providers = new Map<string, CapabilityProvider<any, any>>();

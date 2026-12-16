@@ -5,11 +5,13 @@ API under ``/api``. Responses to MCP POSTs may be plain JSON or an SSE stream.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import ipaddress
 import re
 import socket
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -54,11 +56,11 @@ class WaymarkError(RuntimeError):
 
 # Process exit code for each error code; src/errors.ts has the same table (a test keeps the two in step).
 EXIT_CODES = {
-    "USAGE": 2, "PAGE_REQUIRED": 2, "AMBIGUOUS_PAGE": 2, "PAGE_SCRIPTS_OFF": 2, "UPLOAD_PATH_DENIED": 4,
+    "USAGE": 2, "PAGE_REQUIRED": 2, "AMBIGUOUS_PAGE": 2, "AMBIGUOUS_TARGET": 2, "PAGE_SCRIPTS_OFF": 2, "UPLOAD_PATH_DENIED": 4,
     "PAUSED": 4, "HUMAN_TAKEOVER": 4, "TASK_STOPPED": 4, "TAB_OWNED_BY_OTHER_TASK": 4,
     "PAGE_CLOSED": 5, "PAGE_UNKNOWN": 5,
-    "STALE_REF": 6,
-    "CONNECTION_LOST": 7, "BROWSER_DEGRADED": 7, "UNSUPPORTED": 1,
+    "STALE_REF": 6, "TARGET_NOT_FOUND": 6,
+    "CONNECTION_LOST": 7, "BROWSER_DEGRADED": 7, "BROWSER_RESUMING": 7, "ENGINE_BUSY": 7, "UNSUPPORTED": 1,
     "TIMEOUT": 1, "NAVIGATION_FAILED": 1,
 }
 
@@ -161,6 +163,12 @@ class Client:
         self.session_id: str | None = None
 
     # ----- transport -----
+    def _open(self, request: urllib.request.Request):
+        local = is_loopback(self.url)
+        opener = DIRECT if local else urllib.request.build_opener()
+        timeout = max(self.timeout, 4.0) if sys.platform == "win32" and local else self.timeout
+        return opener.open(request, timeout=timeout)
+
     def _request(self, method: str, path: str, body: Any = None, headers: dict | None = None) -> tuple[int, str, str]:
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.url + path, data=data, method=method)
@@ -172,20 +180,18 @@ class Client:
         # that kept trickling in could hold a call (and the thread making it) for hours.
         deadline = time.monotonic() + self.timeout
         try:
-            opener = DIRECT if is_loopback(self.url) else urllib.request.build_opener()
-            with opener.open(request, timeout=self.timeout) as response:
+            with self._open(request) as response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session and not self.stateless:
                     self.session_id = session
-                return response.status, response.headers.get("Content-Type", ""), read_until(response, deadline).decode("utf-8")
+                data = read_until(response, deadline)
+                if response.status >= 300:
+                    raise http_error(response.status, data)
+                return response.status, response.headers.get("Content-Type", ""), data.decode("utf-8")
         except urllib.error.HTTPError as error:
-            text = error.read().decode("utf-8", "replace")
-            try:
-                message = json.loads(text).get("error") or text
-            except (json.JSONDecodeError, AttributeError):
-                message = text
-            raise WaymarkError(f"HTTP {error.code}: {message}") from None
-        except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout) as error:
+            with error:
+                raise http_error(error.code, error.read()) from None
+        except (urllib.error.URLError, ConnectionError, http.client.HTTPException, TimeoutError, socket.timeout) as error:
             if isinstance(error, (TimeoutError, socket.timeout)) or isinstance(getattr(error, "reason", None), (TimeoutError, socket.timeout)):
                 raise WaymarkError(f"No complete answer from Waymark within {self.timeout:g} s ({path}).", code="TIMEOUT",
                                    data={"timeout": self.timeout}) from None
@@ -243,17 +249,41 @@ class Client:
             self.initialize()
         return self.rpc("tools/list").get("tools", [])
 
+    def read(self, page: Any = None, *, url: str | None = None, profile: str | None = None, requested_url: str | None = None,
+             limit: int | None = None, offset: int | None = None, format: str = "text", if_none_match: str | None = None) -> dict:
+        """Read a page with its typed outcome (content, challenge, unavailable, login_wall, identity_mismatch, media_only,
+        empty, network) and the cadence plan for the next read. With url, the address is opened first."""
+        arguments: dict[str, Any] = {"format": format}
+        for key, value in (("page", page), ("url", url), ("profile", profile), ("requestedUrl", requested_url),
+                           ("limit", limit), ("offset", offset), ("ifNoneMatch", if_none_match)):
+            if value is not None:
+                arguments[key] = value
+        return self.call("read", arguments)
+
     # ----- cockpit API -----
     def api(self, path: str, body: Any = None) -> Any:
         status, _, text = self._request("GET" if body is None else "POST", "/api/" + path.lstrip("/"), body)
         return json.loads(text) if text else None
 
-    def health(self) -> bool:
+    def probe_health(self) -> dict[str, Any] | None:
         try:
             _, _, text = self._request("GET", "/health")
-            return bool(json.loads(text).get("ok"))
+            data = json.loads(text)
+            return data if isinstance(data, dict) and data.get("ok") else None
         except (WaymarkError, json.JSONDecodeError):
-            return False
+            return None
+
+    def health(self) -> bool:
+        return bool(self.probe_health())
+
+
+def http_error(code: int, body: bytes) -> WaymarkError:
+    text = body.decode("utf-8", "replace")
+    try:
+        message = json.loads(text).get("error") or text
+    except (json.JSONDecodeError, AttributeError):
+        message = text
+    return WaymarkError(f"HTTP {code}: {message}")
 
 
 def compact(values: Iterable[str], width: int) -> str:

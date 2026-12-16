@@ -19,7 +19,7 @@ export function mountConsole(app: Express, config: AppConfig): void {
   const mockDir = [join(here, 'mock'), join(here, '..', '..', 'src', 'web', 'mock')].find(dir => existsSync(dir));
   const mcp = () => `http://${config.server.host}:${config.server.port}/mcp`;
 
-  for (const name of ['console.js', 'clients.js']) {
+  for (const name of ['console.js', 'console-insights.js', 'charts.js', 'clients.js']) {
     app.get(`/assets/${name}`, (_req, res) => res.type('application/javascript').send(readFileSync(join(shellDir, name), 'utf8')));
   }
   app.get('/assets/mock/:name', (req, res) => {
@@ -38,6 +38,6 @@ export function mountConsole(app: Express, config: AppConfig): void {
     res.redirect('/home' + (req.query['waymark-window'] === '1' ? '?waymark-window=1' : '') + hash);
   };
   app.get('/agents', into('#/history'));
-  app.get('/insights', into('#/'));
+  app.get('/insights', into('#/insights'));
   app.get('/audit', into('#/history'));
 }

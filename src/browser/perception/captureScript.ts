@@ -7,9 +7,16 @@ const snapshotPrelude = `(() => {
         if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
         const style = getComputedStyle(el);
         if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) <= 0.05) return false;
+        let pastScrollport = false;
         for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
           const ps = getComputedStyle(p);
-          if (!/hidden|clip/.test(ps.overflow + ps.overflowX + ps.overflowY)) continue;
+          const flow = ps.overflow + ps.overflowX + ps.overflowY;
+          // A real scroll container reaches its content by scrolling, so it never clips; note we are now inside its scrollport.
+          if (/auto|scroll/.test(flow) && (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1)) { pastScrollport = true; continue; }
+          if (!/hidden|clip/.test(flow)) continue;
+          // A rounded overflow:hidden wrapper around that scrollport only frames it; the scrollport already governs
+          // what is in view, so don't let the wrapper falsely clip options scrolled within a listbox popup (#6).
+          if (pastScrollport) continue;
           const pr = p.getBoundingClientRect();
           if (Math.min(rect.right, pr.right) - Math.max(rect.left, pr.left) <= 1 || Math.min(rect.bottom, pr.bottom) - Math.max(rect.top, pr.top) <= 1) return false;
         }
@@ -51,8 +58,29 @@ const snapshotPrelude = `(() => {
         }
         if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) return el.checked ? [' checked', ' checked'] : [' unchecked', ' unchecked'];
         if ((el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type)) || el instanceof HTMLTextAreaElement) {
+          if (el instanceof HTMLInputElement && el.type === 'file') {
+            const accept = clean(el.getAttribute('accept') || '');
+            const meta = (accept ? ' accept=' + JSON.stringify(accept) : '') + (el.multiple ? ' multiple' : '');
+            return [(el.value ? ' filled (value hidden)' : ' empty') + meta, (el.value ? ' filled' : ' empty') + meta];
+          }
           if (!el.value) return [' empty', ' empty'];
           return [secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(el.value), ' filled'];
+        }
+        // Custom ARIA combobox/listbox widget: show the selected value and options like a <select>, reading the options
+        // from the associated listbox (aria-controls/aria-owns, or an open [role="listbox"]) so a snapshot lists them (#6).
+        const role = (el.getAttribute('role') || '').toLowerCase();
+        if (role === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox') {
+          const active = el.getAttribute('aria-activedescendant');
+          const own = el.querySelector('[role="listbox"]');
+          const picked = (active && document.getElementById(active)?.textContent) || (own ? '' : (el.value || el.textContent || ''));
+          const selected = clean(picked || el.getAttribute('data-value') || '');
+          const listId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+          const list = (listId && document.getElementById(listId)) || own || document.querySelector('[role="listbox"]');
+          const options = list ? Array.from(list.querySelectorAll('[role="option"]')).map(o => clean(o.getAttribute('aria-label') || o.textContent)).filter(Boolean) : [];
+          const expandedC = el.getAttribute('aria-expanded');
+          const opts = options.length ? ' options=[' + options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '') + ']' : (expandedC ? ' expanded=' + expandedC : '');
+          const state = ' selected=' + JSON.stringify(selected) + opts;
+          return [state, state];
         }
         const expanded = el.getAttribute('aria-expanded');
         return expanded ? [' expanded=' + expanded, ' expanded=' + expanded] : ['', ''];
@@ -75,7 +103,7 @@ const snapshotPrelude = `(() => {
         return parts.join(' ');`;
 
 // seed: refs handed out in frames are numbered on from the page's, so a ref names one element across all frames.
-export const captureScript = (seed: number) => `${snapshotPrelude}
+const captureHelpers = `
       };
       // Inferred names (shown in parentheses): hints the page left for people or developers, never the accessible name.
       const GENERIC = new Set(['icon', 'icons', 'iconfont', 'ico', 'i', 'btn', 'button', 'buttons', 'header', 'toolbar', 'nav', 'navbar', 'bar', 'item', 'link', 'wrap', 'wrapper', 'container', 'box', 'svg', 'img', 'image', 'sprite', 'fa', 'fas', 'far', 'fab', 'fal', 'fad', 'fat', 'solid', 'regular', 'light', 'thin', 'duotone', 'brands', 'sharp', 'fw', 'lg', 'sm', 'xs', 'xl', 'bi', 'ri', 'mdi', 'ti', 'la', 'las', 'lar', 'lab', 'el', 'anticon', 'glyphicon', 'material', 'symbols', 'outlined', 'round', 'rounded', 'filled', 'fill', 'outline', 'line', 'default', 'primary', 'secondary', 'active', 'small', 'large', 'mini', 'inner', 'outer', 'main', 'common', 'global', 'ui', 'js', 'is', 'has']);
@@ -121,19 +149,39 @@ export const captureScript = (seed: number) => `${snapshotPrelude}
         const inferred = inferredName(el);
         return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
       };
+      const fileAnchor = (input) => {
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file' || input.disabled || input.getAttribute('aria-disabled') === 'true') return null;
+        const lbl = (input.labels && input.labels[0]) || input.closest('label');
+        if (lbl && visible(lbl)) return lbl;
+        let p = input.parentElement;
+        for (let depth = 0; p && p !== document.body && p !== document.documentElement && depth < 5; depth++) {
+          if (p.hasAttribute('hidden') || p.getAttribute('aria-hidden') === 'true') return null;
+          if (visible(p)) return p;
+          p = p.parentElement;
+        }
+        return null;
+      };`;
+
+export const captureScript = (seed: number) => `${snapshotPrelude}${captureHelpers}
       const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[role="slider"],[contenteditable="true"],[data-agent-challenge-handle]';
       window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
       const items = [];
       for (const el of Array.from(document.querySelectorAll(selector))) {
         if (el.type === 'hidden') continue;
         // Styled controls hide the real input and draw their own look. A checkbox/radio is clicked through its visible label;
+        // a styled file input inside an active upload container keeps its ref on the <input type="file"> for direct upload;
         // a transparent submit/button laid over a visible button face still takes the click itself.
         let target = el;
+        let uploadHost = null;
         if (!visible(el)) {
           const input = el instanceof HTMLInputElement ? el : null;
           const label = input && ['checkbox', 'radio'].includes(input.type) ? ((input.labels && input.labels[0]) || input.closest('label')) : null;
           const r = el.getBoundingClientRect();
           if (label && visible(label)) target = label;
+          else if (input && input.type === 'file') {
+            uploadHost = fileAnchor(input);
+            if (!uploadHost) continue;
+          }
           else if (!(input && ['submit', 'button'].includes(input.type) && r.width > 1 && r.height > 1 && el.parentElement && visible(el.parentElement))) continue;
         }
         let ref = target.getAttribute('data-agent-ref');
@@ -142,12 +190,16 @@ export const captureScript = (seed: number) => `${snapshotPrelude}
         const grip = el.hasAttribute('data-agent-challenge-handle');
         const role = el.getAttribute('role') || (grip ? 'slider' : el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
         const [state, stored] = stateOf(el);
-        const label = named(el);
+        let label = named(el);
+        if (!label.name && !label.link && uploadHost) {
+          const hostText = clean(nameOf(uploadHost) || fromContent(uploadHost, 0));
+          if (hostText) label = { name: '(upload: ' + hostText + ')', inferred: true };
+        }
         items.push({ ref, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored });
       }
       const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
         .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
-      return { items, headings, document: window.__waymarkDocumentId ||= Math.random().toString(36).slice(2) };
+      return { items, headings, loginCandidate: !!document.querySelector('input[type="password" i]'), document: window.__waymarkDocumentId ||= Math.random().toString(36).slice(2) };
     })()`;
 
-export type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[]; document: string };
+export type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[]; document: string; loginCandidate?: boolean };

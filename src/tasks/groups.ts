@@ -1,13 +1,7 @@
 import { usage, WaymarkError } from '../errors.js';
-import { taskColor, type Task, type TaskStore } from './TaskStore.js';
-
-export function groupStyle(task: Task) {
-  return {
-    groupName: task.group?.name ?? `${task.client.label}/${task.name}`,
-    color: task.group?.color ?? taskColor(task.client.kind),
-    groupCollapsed: task.group?.collapsed ?? false
-  };
-}
+import { groupStyle } from '../core/taskPorts.js';
+import type { TaskStore } from './TaskStore.js';
+export { groupStyle };
 
 export function requireGroup(tasks: TaskStore | undefined, taskId: string | undefined, groupId: string | undefined) {
   const task = taskId ? tasks?.get(taskId) : undefined;

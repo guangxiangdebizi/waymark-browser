@@ -1,3 +1,4 @@
+import { freeLoopbackPort } from './fixtures/freePort.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ await new Promise<void>(r => fixture.listen(0, '127.0.0.1', r));
 const address = fixture.address();
 if (!address || typeof address === 'string') throw new Error('fixture port unavailable');
 const base = `http://127.0.0.1:${address.port}`;
-const mcpPort = 19000 + Math.floor(Math.random() * 1000);
+const mcpPort = await freeLoopbackPort();
 const config: AppConfig = {
   settingsFile: './data/e2e-settings.json',
   server: { host: '127.0.0.1', port: mcpPort },
@@ -41,7 +42,9 @@ try {
   assert.ok(tools.tools.some(t => t.name === 'snapshot'));
   assert.equal(JSON.stringify(tools.tools.find(t => t.name === 'challenge')).includes('human_complete'), false);
   await client.callTool({ name: 'name_session', arguments: { name: 'e2e-real-browser' } });
+  assert.ok(tools.tools.some(tool => tool.name === 'capabilities'));
   const capabilityResult = await client.callTool({ name: 'capabilities', arguments: {} });
+  assert.ok(!capabilityResult.isError);
   assert.match(JSON.stringify(capabilityResult), /challenge\.ocr\.ddddocr/);
   assert.equal((await fetch(`http://127.0.0.1:${mcpPort}/audit`)).status, 200);
   const settings = await fetch(`http://127.0.0.1:${mcpPort}/api/settings`).then(r => r.json());

@@ -57,7 +57,7 @@ test('a file is saved in its own folder with size, hash and type; cookies go onl
   const dir = folder();
   try {
     const store = new DownloadStore({}, dir);
-    const record = await store.fetch({ url: `http://127.0.0.1:${site.port}/start`, cookies: jar({ '127.0.0.1': 'session=first-host', localhost: 'session=second-host' }), userAgent: 'Mozilla/5.0 Test', referer: 'http://127.0.0.1/page' });
+    const record = await store.fetch({ url: `http://127.0.0.1:${site.port}/start`, cookies: jar({ '127.0.0.1': 'session=first-host', localhost: 'session=second-host' }), userAgent: 'Mozilla/5.0 Test', referer: `http://127.0.0.1:${site.port}/page#private` });
     assert.equal(record.name, 'q3 report.pdf');
     assert.equal(record.bytes, body.length);
     assert.equal(record.contentType, 'application/pdf');
@@ -68,7 +68,9 @@ test('a file is saved in its own folder with size, hash and type; cookies go onl
     assert.equal(record.path, join(dir, record.id, 'file', 'q3 report.pdf'));
     if (process.platform !== 'win32') assert.equal(statSync(record.path!).mode & 0o777, 0o600, 'no execute bit, owner only');
     assert.deepEqual(seen.map(s => [s.host, s.cookie]), [['127.0.0.1', 'session=first-host'], ['localhost', 'session=second-host']]);
-    assert.ok(seen.every(s => s.ua === 'Mozilla/5.0 Test' && s.referer === 'http://127.0.0.1/page'));
+    assert.ok(seen.every(s => s.ua === 'Mozilla/5.0 Test'));
+    const origin = `http://127.0.0.1:${site.port}`;
+    assert.deepEqual(seen.map(s => s.referer), [origin + '/page', origin + '/']);
     assert.deepEqual(store.list().map(r => r.id), [record.id]);
     const parts = [await store.read(record.id, 0, 10), await store.read(record.id, 10, 100)];
     assert.deepEqual(Buffer.concat(parts.map(p => Buffer.from(p.base64, 'base64'))), body);

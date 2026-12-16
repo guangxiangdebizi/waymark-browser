@@ -1,9 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { atomicRenameSync, atomicWriteFileSync } from '../core/atomicWrite.js';
 import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { redactUrl } from '../audit/AuditLog.js';
+import type { DownloadOptions } from '../core/options.js';
+import { policyReferrer } from './network/referrer.js';
+export type { DownloadOptions };
 
 /**
  * Downloads (docs/downloads.md): Waymark fetches one explicit http(s) address with the tab's cookies, into its own
@@ -11,19 +15,6 @@ import { redactUrl } from '../audit/AuditLog.js';
  * configures (downloads.scanCommand) checks every file; a file it flags, or one it could not check, is quarantined and
  * never handed out. Without a scanner a file is reported as "not scanned": Waymark makes no claim that it is safe.
  */
-export interface DownloadOptions {
-  /** Folder for downloads (default ./data/downloads): <id>/download.json, <id>/file/<name>, <id>/quarantine/. */
-  directory?: string;
-  /** Largest file accepted, bytes (default 50 MB). */
-  maxBytes?: number;
-  /** Longest a download may take, ms (default 60 s). */
-  timeoutMs?: number;
-  /** A malware scanner run on every file: argv with {file} for the path; exit 0 = no threat found. */
-  scanCommand?: string[];
-  /** Longest a scan may take, ms (default 120 s). */
-  scanTimeoutMs?: number;
-}
-
 export type ScanResult = 'not-scanned' | 'clean' | 'flagged' | 'scan-failed';
 
 export interface DownloadRecord {
@@ -115,9 +106,12 @@ export class DownloadStore {
       let response: Response | undefined;
       for (let hop = 0; ; hop++) {
         const cookie = await input.cookies(url);
+        // Per hop, the Referer the tab itself would send there (network/referrer.ts); a full cross-origin page address
+        // is refused by Chromium's network stack with ERR_BLOCKED_BY_CLIENT (issue #64).
+        const referer = policyReferrer(input.referer, url);
         response = await (input.fetch ?? fetch)(url, {
           redirect: 'manual', signal: abort.signal,
-          headers: { accept: '*/*', ...(input.userAgent ? { 'user-agent': input.userAgent } : {}), ...(input.referer && /^https?:/.test(input.referer) ? { referer: input.referer } : {}), ...(cookie ? { cookie } : {}) }
+          headers: { accept: '*/*', ...(input.userAgent ? { 'user-agent': input.userAgent } : {}), ...(referer ? { referer } : {}), ...(cookie ? { cookie } : {}) }
         });
         if (response.status >= 300 && response.status < 400 && response.headers.get('location')) {
           await response.body?.cancel().catch(() => undefined);
@@ -156,7 +150,7 @@ export class DownloadStore {
         url: redactUrl(url), pageId: input.pageId, createdAt: new Date().toISOString(), scan: 'not-scanned', executable: isExecutableName(name), status: 'saved'
       };
       await this.scan(record, folder);
-      writeFileSync(join(folder, 'download.json'), JSON.stringify(record, null, 2));
+      atomicWriteFileSync(join(folder, 'download.json'), JSON.stringify(record, null, 2));
       return record;
     } catch (error) {
       if (target || existsSync(folder)) rmSync(folder, { recursive: true, force: true });
@@ -175,7 +169,7 @@ export class DownloadStore {
     if (record.scan === 'clean') return;
     const quarantine = join(folder, 'quarantine');
     mkdirSync(quarantine, { recursive: true });
-    renameSync(record.path!, join(quarantine, `${record.name}.quarantined`));
+    atomicRenameSync(record.path!, join(quarantine, `${record.name}.quarantined`));
     record.path = undefined;
     record.status = 'quarantined';
     record.note = record.scan === 'flagged' ? `The scanner reported a problem (exit ${outcome.code}); the file is quarantined and not handed out.` : `The scanner could not check the file (${outcome.error}); the file is quarantined and not handed out.`;

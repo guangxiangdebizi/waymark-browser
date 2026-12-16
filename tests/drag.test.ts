@@ -70,16 +70,17 @@ test('frame addresses: challenge providers, and Tencent\'s drag_ele template', (
 const facts = (over: Partial<PageFacts> = {}): PageFacts => ({ title: '', length: 0, textSignal: false, field: false, widget: false, knownFrame: false, frames: 0, ...over });
 
 /** A page emptied into a frame of a challenge provider; the frame's widget script answers what the test says. */
-function framed(frameUrl: string, widget: unknown) {
+function framed(frameUrl: string, widget: unknown, textSignal = false) {
   const scripts: string[] = [];
   const main = { evaluate: async () => facts({ length: 0, frames: 1 }) };
   const inner = {
-    url: () => frameUrl, isDetached: () => false,
-    evaluate: async (script: string) => { scripts.push(script); return script.includes('knownFrame') ? facts({ length: 30 }) : widget; }
+    url: () => frameUrl, isDetached: () => false, parentFrame: () => main,
+    frameElement: async () => ({ evaluate: async () => true, dispose: async () => {} }),
+    evaluate: async (script: string) => { scripts.push(script); return script.includes('knownFrame') ? facts({ length: 30, textSignal }) : widget; }
   };
   const page = { url: () => 'https://search.smzdm.com/?c=faxian&s=x', mainFrame: () => main, frames: () => [main, inner], isClosed: () => false, waitForLoadState: async () => undefined, evaluate: async () => null };
   const runtime = {
-    setAutomationGuard: () => undefined, setSettledHook: () => undefined, setRecheckHook: () => undefined,
+    setAutomationGuard: () => undefined, setSettledHook: () => undefined, setRecheckHook: () => undefined, setChallengeCloseHook: () => undefined,
     getPage: async () => page, lastSuccessfulActionId: () => 'a1', audit: { record: (event: unknown) => event }
   };
   const config = { server: { host: '127.0.0.1', port: 9510 }, capabilities: { challengeOcr: 'challenge.ocr.ddddocr' }, challenge: { maxOcrAttempts: 1, maxAiAttempts: 2, autoSubmit: true } } as unknown as AppConfig;
@@ -91,11 +92,16 @@ test('a slider inside a captcha frame is a slider, and is tried locally (#18)', 
   const job = await broker.onSettled(1);
   assert.equal(job?.kind, 'slider');
   assert.match(job!.detail, /reads text only/, 'the local attempt ran (the fake provider has no vision) and handed the job to the AI');
-  assert.ok(scripts.some(script => script.includes('const inside = true')), 'a provider\'s frame counts as a widget without challenge words');
+  assert.ok(scripts.some(script => script.includes('"inside":true')), 'a provider\'s frame counts as a widget without challenge words');
 });
 
-test('a captcha frame without a widget Waymark knows stays interactive', async () => {
+test('a visible frame URL without a widget or other signals does not create a job', async () => {
   const { broker } = framed('https://captcha.example/static/other.html', null);
+  assert.equal(await broker.onSettled(1), null);
+});
+
+test('a visible frame with challenge text but an unknown widget stays interactive', async () => {
+  const { broker } = framed('https://captcha.example/static/other.html', null, true);
   const job = await broker.onSettled(1);
   assert.equal(job?.kind, 'interactive');
   assert.equal(job?.status, 'ai_recovery_required');
@@ -109,5 +115,5 @@ test('Tencent\'s drag_ele template goes to the AI with act drag, no local attemp
   assert.equal(job?.ocrAttempts, 0);
   assert.match(job!.detail, /drag_ele/);
   assert.match(job!.detail, /"kind": "drag"/);
-  assert.ok(scripts.some(script => script.includes('const inside = true')), 'its grip is still marked, so a snapshot lists it');
+  assert.ok(scripts.some(script => script.includes('"inside":true')), 'its grip is still marked, so a snapshot lists it');
 });

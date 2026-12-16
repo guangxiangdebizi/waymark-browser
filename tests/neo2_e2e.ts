@@ -1,3 +1,4 @@
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -212,7 +213,7 @@ try {
     const path = join(root, 'config.json');
     await writeFile(path, JSON.stringify(config));
     const child = spawn(electron, [resolve('dist/app/electron-main.js')], {
-      env: { ...process.env, WAYMARK_CONFIG: path, WAYMARK_INPROCESS: '1' }, stdio: 'inherit', windowsHide: true
+      env: { ...desktopEnv(), WAYMARK_CONFIG: path, WAYMARK_INPROCESS: '1' }, stdio: 'inherit', windowsHide: true
     });
     const exited = new Promise(done => { child.once('exit', done); child.once('error', done); });
     dispose = async () => {

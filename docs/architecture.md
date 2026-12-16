@@ -160,3 +160,11 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 
 
 
+
+
+## 5. v0.15.0 架构与生态演进（0 违规 + 全拆分 + AI 飞轮）
+
+- **依赖门禁零豁免**：`.dependency-cruiser-known-violations.json` 已清空为 `[]`，新增 `src/ecosystem/` 归属 `domain` 层；`capabilities` 严格只依赖 `core` / `audit` / `capabilities`，全仓 `lint:arch` 0 违规。
+- **体量门禁收敛**：`BrowserRuntime.ts`、`ChallengeBroker.ts`、`mcp/server.ts#createMcpServer`、`cli/src/waymark_browser/cli.py` 已全部拆分为单文件 ≤ 600 行、单函数 ≤ 80 行的内聚子模块并从 `scripts/size-baseline.json` 移出。
+- **9 个可热插拔能力插槽**：在原有 `pointer` / `keyboard` / `pacing` / `idle` / `ocr` / `clipboard` 基础上新增 `discriminator.content`、`discriminator.risk`、`policy.browser` 三个本地小模型/启发式槽位（支持 ESM `.mjs` 与 JSON-line 外部进程及超时自动降级）。
+- **双轨插件运行时与熔断飞轮**：`src/ecosystem/PluginRuntime.ts` 强制 `read` 轨路由至匿名隔离池并禁止写操作、`write` 轨路由至持久化账号并受小时写频上限、对数正态驻留、`discriminator.content` 预检与 `CircuitBreaker` 自动熔断保护；`TraceExporter.ts` 将脱敏后的审计与快照轨迹导出为标准化 SFT / DPO JSONL 数据集。

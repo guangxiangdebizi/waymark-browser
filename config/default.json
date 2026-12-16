@@ -1,6 +1,9 @@
 {
   "settingsFile": "./data/settings.json",
-  "server": { "host": "127.0.0.1", "port": 9410 },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 9410
+  },
   "browser": {
     "executablePath": "auto",
     "userDataDir": "./data/profile",
@@ -9,16 +12,32 @@
     "readLimit": 30000,
     "systemPasteSettleMs": 150,
     "allowPageScripts": true,
-    "mouse": { "minSteps": 8, "maxSteps": 20, "minDelayMs": 4, "maxDelayMs": 14 },
-    "ambientMouse": { "enabled": true, "minPauseMs": 1200, "maxPauseMs": 3500, "marginPx": 40 }
+    "mouse": {
+      "minSteps": 8,
+      "maxSteps": 20,
+      "minDelayMs": 4,
+      "maxDelayMs": 14
+    },
+    "ambientMouse": {
+      "enabled": true,
+      "minPauseMs": 1200,
+      "maxPauseMs": 3500,
+      "marginPx": 40
+    }
   },
   "capabilities": {
     "pointer": "action.pointer.bezier",
     "keyboard": "action.keyboard.human",
     "challengeOcr": "challenge.ocr.ddddocr",
-    "clipboard": "action.clipboard.virtual"
+    "clipboard": "action.clipboard.virtual",
+    "discriminatorContent": "discriminator.content.heuristic",
+    "discriminatorRisk": "discriminator.risk.heuristic",
+    "policyBrowser": "policy.browser.declarative"
   },
-  "audit": { "directory": "./data/audit", "captureScreenshots": true },
+  "audit": {
+    "directory": "./data/audit",
+    "captureScreenshots": true
+  },
   "challenge": {
     "pythonCommand": "./.venv/Scripts/python.exe",
     "pythonFallback": "python",

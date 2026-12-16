@@ -1,5 +1,5 @@
 ﻿import type { Page } from 'playwright-core';
-import type { CapabilityManifest } from '../capabilities/CapabilityRegistry.js';
+import type { CapabilityManifest } from '../core/options.js';
 
 export interface ClipboardPasteInput { page: Page; text: string }
 export interface ClipboardCapability {

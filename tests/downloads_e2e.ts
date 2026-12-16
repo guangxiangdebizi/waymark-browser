@@ -89,7 +89,7 @@ try {
   await assert.rejects(() => runtime.download(tab.id, { ref: ref('Build file in page') }), /is not a link with an address/);
   await assert.rejects(() => runtime.download(tab.id, { url: '/files/big' }), /larger than the 1000000-byte limit|more than the 1000000-byte limit/);
   await assert.rejects(() => runtime.download(tab.id, { url: 'blob:' + site + '/x' }), /Only http and https/);
-  await assert.rejects(() => runtime.download(tab.id, { url: '/files/tool', ref: 'e1' }), /either url .* or ref/);
+  await assert.rejects(() => runtime.download(tab.id, { url: '/files/tool', ref: 'e1' }), /either url .*, ref, or a target query/);
   runtime.setPaused(true);
   await assert.rejects(() => runtime.download(tab.id, { url: '/files/tool' }), /paused automation/);
   assert.throws(() => runtime.listDownloads(), /paused automation/);
@@ -102,6 +102,7 @@ try {
   const entry = runtime.audit.list(50, e => e.action === 'download' && e.status === 'success').find(e => (e.detail as any).id === report.id)!;
   assert.equal(entry.actor?.agent, 'codex');
   assert.equal((entry.detail as any).sha256, report.sha256);
+  await runtime.audit.flush();
   const ledger = readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8');
   for (const secret of ['s3ss10n-value', 'link-token-123', 'never run', pdf.subarray(0, 200).toString('base64')]) assert.equal(ledger.includes(secret), false, `${secret} in the ledger`);
   // Not a link, over the limit, a blob address. Malformed calls and calls while paused are refused before they start, like other tools.

@@ -319,6 +319,33 @@ class CliIssue6Tests(unittest.TestCase):
         self.assertIn("12: refund in 30 days", out)
         self.assertIn("waymark read 3 --offset 40 --grep 'refund'", out)
 
+    def test_profiles_display_engine_proxy_and_data_dir(self):
+        out = cli.show_profiles([
+            {"name": "default", "tabs": 1, "engine": "electron", "proxy": "direct", "dir": "/tmp/default"},
+            {"name": "work", "tabs": 0, "label": "Work", "engine": "chrome", "proxy": "http://127.0.0.1:7890", "dir": "/tmp/work"},
+        ])
+        self.assertIn("default  1 tab [electron]", out)
+        self.assertIn("network: direct", out)
+        self.assertIn("work     0 tabs (Work) [chrome]", out)
+        self.assertIn("network: http://127.0.0.1:7890", out)
+        self.assertIn("data: /tmp/work", out)
+
+    def test_profiles_display_the_configure_write_target_and_shadowed_names(self):
+        fallback, desktop = "C:\\app\\data\\settings.json", "C:\\app\\data\\electron-settings.json"
+        out = cli.show_profiles([{"name": "shared", "proxy": "direct"}], {
+            "writeTarget": desktop, "writeTargetExists": True,
+            "layers": [{"file": fallback, "profiles": ["shared", "research"]}, {"file": desktop, "profiles": ["shared"]}],
+            "shadowed": [{"profile": "shared", "file": fallback, "by": desktop}]})
+        self.assertIn(f"Settings: profiles --configure writes {desktop}\n", out)
+        self.assertIn(f"read at startup, later wins per profile name: {fallback} -> {desktop}", out)
+        self.assertIn(f"profile shared in {fallback} is replaced by {desktop}", out)
+        only_fallback = cli.show_profiles([], {"writeTarget": desktop, "writeTargetExists": False, "layers": [{"file": fallback, "profiles": []}], "shadowed": []})
+        self.assertIn(f"writes {desktop} (created on the first change)", only_fallback)
+        self.assertIn(f"read at startup, later wins per profile name: {fallback}", only_fallback)
+        single = cli.show_profiles([{"name": "a", "proxy": "direct"}], {"writeTarget": desktop, "writeTargetExists": True, "layers": [{"file": desktop, "profiles": ["a"]}], "shadowed": []})
+        self.assertNotIn("read at startup", single)
+        self.assertNotIn("Settings:", cli.show_profiles([{"name": "a", "proxy": "direct"}]))
+
     def test_screenshot_out_max_width_stdout_and_base64(self):
         FakeWaymark.arguments.clear()
         import tempfile

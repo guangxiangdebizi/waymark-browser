@@ -41,7 +41,9 @@ export function shellTabs(targetIdOf: (page: Page) => Promise<string | undefined
     },
     /** A tab the shell cannot name is closed through its own DevTools target, never just forgotten (tabs close then checks it is gone). */
     async close(page: Page): Promise<void> {
+      const target = await targetIdOf(page);
       const id = await of(page);
+      if (target) byTarget.delete(target);
       if (id === undefined) await page.close(); else await shell.close(id);
     }
   };

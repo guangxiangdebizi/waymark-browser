@@ -1,3 +1,4 @@
+import { freeLoopbackPort } from './fixtures/freePort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -39,7 +40,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
   mkdirSync(join(process.cwd(), 'data'), { recursive: true });
   const root = mkdtempSync(join(process.cwd(), 'data', 'server-prov-'));
   const config = loadConfig();
-  config.server.port = 19000 + Math.floor(Math.random() * 900);
+  config.server.port = await freeLoopbackPort();
   config.taskDirectory = join(root, 'tasks');
   const audit = new AuditLog(root);
   const server = await startServer(config, fakeRuntime(audit) as any, { list: () => [], command: async () => ({}) } as any);
@@ -90,7 +91,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     assert.equal(typeof insights.metric, 'undefined');
     const identity = await fetch(base + '/api/identity', { headers: { 'x-waymark-agent': 'codex' } }).then(r => r.json());
     assert.equal(identity.agent, 'codex');
-    for (const [page, destination] of [['/agents', '/home#/history'], ['/insights', '/home#/'], ['/audit', '/home#/history']]) {
+    for (const [page, destination] of [['/agents', '/home#/history'], ['/insights', '/home#/insights'], ['/audit', '/home#/history']]) {
       const response = await fetch(base + page, { redirect: 'manual' });
       assert.equal(response.status, 302);
       assert.equal(response.headers.get('location'), destination);

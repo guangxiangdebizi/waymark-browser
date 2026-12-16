@@ -199,6 +199,7 @@ test('tabs a call is about: the session\'s own, never a person\'s for an act; cl
     await as(codex, () => runtime.tabs('close', own.id));
     assert.deepEqual(runtime.takeNotices(codex), []);
     assert.equal((await as(codex, () => runtime.resolvePage(undefined, 'read'))).from, 'active');
+    await runtime.audit.flush();
     const ledger = readFileSync(join(directory, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
     assert.ok(ledger.some(event => event.action === 'tabs.closed' && event.pageId === 2 && event.detail.by === 'user' && event.actor.source === 'local-ui'));
     assert.equal(ledger.some(event => event.action === 'tabs.closed' && event.pageId === own.id), false, 'a close through tabs close is already tabs.close');

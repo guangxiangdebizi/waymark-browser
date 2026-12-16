@@ -1,8 +1,9 @@
 import { app } from 'electron';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { atomicWriteFile } from '../core/atomicWrite.js';
 import { cookieUrl, noteCookieRestore, restorable, type CookieRecord, type SessionCookieFile } from '../browser/Cookies.js';
-import { DEFAULT_PROFILE, profileDir } from '../profiles.js';
+import { DEFAULT_PROFILE, profileDataDir } from '../profiles.js';
 import type { AppConfig } from '../types.js';
 
 // Session cookies (no expiry) live only in memory in Chromium, so a restart would log every site out. Like a normal
@@ -10,7 +11,7 @@ import type { AppConfig } from '../types.js';
 // Persistent cookies are flushed to disk promptly as well, so a killed process loses nothing. Each profile keeps its
 // own snapshot in its own folder; the default profile's stays where it always was.
 const SESSION_COOKIE_NAME = 'waymark-session-cookies.json';
-const sessionCookieFile = (config: AppConfig, profile: string) => join(profile === DEFAULT_PROFILE ? app.getPath('userData') : profileDir(config, profile, app.getPath('userData')), SESSION_COOKIE_NAME);
+const sessionCookieFile = (config: AppConfig, profile: string) => join(profile === DEFAULT_PROFILE ? app.getPath('userData') : profileDataDir(config, profile), SESSION_COOKIE_NAME);
 
 export async function restoreSessionCookies(config: AppConfig, store: Electron.Cookies, profile: string): Promise<void> {
   let file: SessionCookieFile | undefined;
@@ -40,9 +41,7 @@ export function keepCookies(config: AppConfig, store: Electron.Cookies, profile:
       sameSite: c.sameSite, hostOnly: c.hostOnly, session: true
     }));
     const target = sessionCookieFile(config, profile);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(`${target}.tmp`, JSON.stringify({ savedAt: Date.now(), cookies: sessionCookies } satisfies SessionCookieFile));
-    renameSync(`${target}.tmp`, target);
+    await atomicWriteFile(target, JSON.stringify({ savedAt: Date.now(), cookies: sessionCookies } satisfies SessionCookieFile));
     await store.flushStore().catch(() => undefined);
   };
   store.on('changed', () => { timer ??= setTimeout(() => { void save().catch(() => undefined); }, 1500); });

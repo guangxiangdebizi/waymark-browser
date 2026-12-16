@@ -99,16 +99,22 @@ try {
   assert.equal(evaluated.result, 's3cr3t-page-value-Form');
   const structured = await runtime.evaluate(form.id, '(async () => ({ links: document.links.length, inputs: [...document.querySelectorAll("input")].map(i => i.id) }))()') as { result: unknown };
   assert.deepEqual(structured.result, { links: 0, inputs: ['name'] });
-  const big = await runtime.evaluate(form.id, '"x".repeat(5000)') as { truncated?: boolean; resultJson?: string; resultLength?: number };
+  const largeScript = '({ text: "x".repeat(350000) })';
+  const big = await runtime.evaluate(form.id, largeScript) as { code: string; truncated: boolean; resultLength: number };
   assert.equal(big.truncated, true);
-  assert.equal(big.resultJson?.length, 1000);
+  assert.equal(big.code, 'RESULT_TOO_LARGE');
+  assert.equal(big.resultLength, 350011);
+  assert.equal('resultJson' in big, false);
+  const largeReply = await runtime.evaluate(form.id, largeScript, { maxChars: big.resultLength }) as { result: unknown };
+  assert.deepEqual(largeReply.result, { text: 'x'.repeat(350000) });
   await assert.rejects(() => runtime.evaluate(form.id, 'new Promise(() => {})', { timeoutMs: 300 }), /did not finish within 300 ms/);
   await assert.rejects(() => runtime.evaluate(form.id, 'throw new Error("boom")'), /boom/);
+  await runtime.audit.flush();
   const stored = ledger();
   assert.equal(stored.includes('s3cr3t-page-value'), false, 'a script result was written to the ledger');
   assert.equal(stored.includes('querySelector("#secret")'), false, 'a script was written to the ledger');
   assert.ok(runtime.audit.list(20, e => e.action === 'evaluate' && e.status === 'success').every(e => typeof (e.detail as any).scriptHash === 'string'));
-  console.log('page scripts: refused by default; when allowed they return JSON, are cut at the read limit and time out; the ledger keeps lengths and hashes only');
+  console.log('page scripts: refused by default; when allowed they return JSON, reject oversized results without slicing JSON and time out; the ledger keeps lengths and hashes only');
 
   // A malformed ref fails before the step waits for anything, and leaves no started entry.
   const before = runtime.audit.list(500).length;

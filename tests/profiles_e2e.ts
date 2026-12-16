@@ -2,6 +2,7 @@
 // directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
 // its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
 // proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -67,7 +68,7 @@ let child: ChildProcess | undefined;
 let log = '';
 async function start(): Promise<void> {
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(electronPath as unknown as string, [...extra, '--host-resolver-rules=MAP x.wm-dead.test 127.0.0.1', resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', chunk => { log += chunk; });
   child.stderr!.on('data', chunk => { log += chunk; });
   const started = Date.now();
@@ -161,6 +162,22 @@ try {
   assert.equal(dead.profile, 'dead');
   assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);
   assert.equal(dead.via, 'profile proxy');
+
+  const settings = () => JSON.parse(readFileSync(config.settingsFile, 'utf8'));
+  const invalid = await fetch(base + '/api/profiles/dead', {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proxy: 'bad://' })
+  });
+  assert.equal(invalid.status, 400);
+  const siblingBefore = await text(tabA);
+  const switched = await call('profiles', { action: 'configure', profile: 'dead', proxy: 'direct' });
+  assert.equal(switched.recycled, true);
+  assert.equal(settings().profiles.dead.proxy, 'direct');
+  assert.equal(await text(tabA), siblingBefore);
+  const direct = await call('tabs', { action: 'new', url: `http://x.wm-dead.test:${site.port}/me`, profile: 'dead' });
+  assert.match(await text(direct.id), /me=nobody/);
+  const changed = (await call('profiles', { profile: 'dead' })).profiles[0];
+  assert.equal(changed.proxy, 'direct');
+  console.log('PROFILE SWITCH PASS: dead proxy to direct, retained sibling');
 
   // Session cookies of every profile come back after a restart (each profile keeps its own copy).
   await new Promise(r => setTimeout(r, 2500));

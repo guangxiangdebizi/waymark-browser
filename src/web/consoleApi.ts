@@ -1,3 +1,5 @@
+import type { ConsoleHumanHelp as HumanHelp } from '../core/ports.js';
+export type { HumanHelp };
 /**
  * The HTTP shapes the 0.9 console and shell read (DESIGN_0.9 section 2), as the frontend understands them. Types only:
  * the backend owns the implementation; src/web/mock/*.json are examples of each response. Fields marked "frontend
@@ -61,23 +63,6 @@ export interface TaskTab { pageId: number; title: string; url: string; favicon?:
 
 /** GET /api/tasks/:id (steps newest first) */
 export interface TaskDetail { task: Task; steps: TaskStep[]; tabs: TaskTab[] }
-
-/** GET /api/human-help, SSE "help" */
-export interface HumanHelp {
-  id: string;
-  taskId: string;
-  taskName: string;
-  client: TaskClient;
-  kind: HelpKind;
-  reason: string;
-  pageId?: number;
-  origin?: string;
-  title?: string;
-  status: 'pending' | 'claimed' | 'resolved' | 'cancelled';
-  createdAt: string;
-  resolvedAt?: string;
-  note?: string;
-}
 
 /** GET /api/summary */
 export interface Summary {

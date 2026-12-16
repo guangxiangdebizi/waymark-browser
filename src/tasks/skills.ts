@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { atomicRenameSync, atomicWriteFileSync } from '../core/atomicWrite.js';
 import { dirname, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Task } from './TaskStore.js';
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
@@ -108,7 +108,7 @@ export class SkillStore {
     try {
       writeFileSync(join(staging, 'SKILL.md'), skillMarkdown(values, sites, actions), { flag: 'wx' });
       writeFileSync(join(staging, 'meta.json'), JSON.stringify(meta), { flag: 'wx' });
-      renameSync(staging, folder);
+      atomicRenameSync(staging, folder);
     } finally { rmSync(staging, { recursive: true, force: true }); }
     return this.get(values.name)!;
   }
@@ -120,12 +120,8 @@ export class SkillStore {
     result.runs++;
     result.lastRunAt = new Date().toISOString();
     const directory = join(this.root, name);
-    const temp = join(directory, `.meta-${randomUUID()}`);
     const { sites, runs, createdAt, lastRunAt, fromTask } = result;
-    try {
-      writeFileSync(temp, JSON.stringify({ sites, runs, createdAt, lastRunAt, fromTask }), { flag: 'wx' });
-      renameSync(temp, join(directory, 'meta.json'));
-    } finally { rmSync(temp, { force: true }); }
+    atomicWriteFileSync(join(directory, 'meta.json'), JSON.stringify({ sites, runs, createdAt, lastRunAt, fromTask }));
     return result;
   }
 }

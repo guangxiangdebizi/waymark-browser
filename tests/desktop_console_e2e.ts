@@ -1,3 +1,4 @@
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -86,7 +87,7 @@ async function titleCheck(shell: Page, selector: string, count: number, errors: 
 const timeout = { timeout: 15_000 };
 try {
   app = await _electron.launch({ executablePath: electron as unknown as string, args: [resolve('dist/app/electron-main.js')],
-    env: { ...process.env, WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' } });
+    env: { ...desktopEnv(), WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' } });
   const child = app.process();
   child.stdout?.on('data', chunk => { log += chunk; });
   child.stderr?.on('data', chunk => { log += chunk; });

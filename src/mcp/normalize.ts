@@ -1,13 +1,12 @@
 import { usage } from '../errors.js';
+import type { WaitKind, WaitSpec } from '../core/ports.js';
+export type { WaitKind, WaitSpec };
 
 /**
  * Lenient tool arguments: the shapes agents actually send are accepted and turned into one canonical form, and the
  * older forms keep working. A call that still cannot be understood fails with a corrected example (code USAGE) instead
  * of a schema error, so the agent's next try is right.
  */
-
-export type WaitKind = 'time' | 'text' | 'noText' | 'selector' | 'url';
-export interface WaitSpec { kind: WaitKind; value: string | number; timeout?: number }
 
 const WAIT_KEYS: Array<[WaitKind, string]> = [['time', 'ms'], ['text', 'text'], ['noText', 'noText'], ['selector', 'selector'], ['url', 'url']];
 const WAIT_EXAMPLE = { ms: 6000 };
@@ -80,6 +79,15 @@ export function scalarText(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (value === null) return '';
   return typeof value === 'string' ? value : String(value);
+}
+
+/** act type/fill/paste with ref + text (without value) treats text as the value to enter (#46). */
+export function normalizeActValue(args: { kind?: string; ref?: string; value?: unknown; text?: unknown }): { value?: string; text?: string } {
+  if (args.value !== undefined && args.value !== null) return { value: scalarText(args.value) };
+  if (args.ref && ['type', 'fill', 'paste'].includes(args.kind ?? '') && typeof args.text === 'string') {
+    return { value: args.text, text: undefined };
+  }
+  return {};
 }
 
 /** act arguments for fill: one field may also come as {kind: "fill", ref, value}, the way click and type take a ref. */

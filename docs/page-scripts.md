@@ -23,9 +23,11 @@ waymark eval 3 '(() => [...document.links].map(a => a.href))()'
 waymark eval 3 --file script.js --timeout 20000     # --file - reads stdin
 ```
 
-MCP: `evaluate { page, expression, timeoutMs? }`. The expression may be an async function call; its result must be
-JSON-serializable and comes back as `result`. A result longer than the read limit comes back as `resultJson` cut to that
-limit, with `truncated: true` and `resultLength`. After `timeoutMs` (default 10 s, at most 30 s) the call fails; the
+MCP: `evaluate { page, expression, timeoutMs?, maxChars? }`. The expression may be an async function call; its result must be
+JSON-serializable and comes back as `result`. Set `maxChars` (`waymark eval --max-chars 400000`) to change the inline
+JSON limit (default: the read limit, maximum: 2,000,000 UTF-16 code units). Larger values return
+`code: "RESULT_TOO_LARGE"`, `truncated: true`, `limit` and `resultLength` without partial JSON or a saved file.
+The script already ran: do not automatically replay an operation with side effects. After `timeoutMs` (default 10 s, at most 30 s) the call fails; the
 script may still be running in the page, since a page script cannot be stopped from outside.
 
 ## What is recorded

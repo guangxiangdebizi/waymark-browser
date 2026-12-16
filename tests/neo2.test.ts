@@ -70,7 +70,7 @@ test('upload validation bounds aggregate bytes and never includes paths in error
     for (const path of denied.slice(1)) await assert.rejects(validateFiles([path], config), { code: 'UPLOAD_PATH_DENIED' });
     config.uploads.allowedRoots = [];
     await assert.rejects(validateFiles([where], config), { code: 'UPLOAD_PATH_DENIED' });
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
 test('upload roots and task policy load from local and runtime configuration', async () => {
@@ -83,13 +83,15 @@ test('upload roots and task policy load from local and runtime configuration', a
     const first = loadConfig('server', paths);
     assert.deepEqual(first.uploads, { allowedRoots: [root], maxBytes: 5 });
     assert.equal(first.taskSettings?.forbidCrossTask, true);
+    await writeFile(settingsFile, JSON.stringify({ uploads: { maxBytes: 536870912 } }));
+    assert.deepEqual(loadConfig('server', paths).uploads, { allowedRoots: [root], maxBytes: 536870912 });
     await writeFile(settingsFile, JSON.stringify({ uploads: { allowedRoots: [] }, tasks: { forbidCrossTask: false } }));
     const second = loadConfig('server', paths);
     assert.deepEqual(second.uploads, { allowedRoots: [], maxBytes: 5 });
     assert.equal(second.taskSettings?.forbidCrossTask, false);
     await writeFile(settingsFile, JSON.stringify({ uploads: { allowedRoots: [''] } }));
     assert.throws(() => loadConfig('server', paths), /uploads.allowedRoots/);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
 test('skills use the task ledger, persist run counts and exclude raw input values and paths', async () => {
@@ -119,5 +121,5 @@ test('skills use the task ledger, persist run counts and exclude raw input value
     assert.equal((await searchHistory(audit, { scope: 'all' }, task.id)).total, 2);
     assert.equal((await searchHistory(audit, { since: '2099-01-01T00:00:00Z' }, task.id)).total, 0);
     await assert.rejects(searchHistory(audit, { scope: 'all' }, task.id, true), { code: 'TAB_OWNED_BY_OTHER_TASK' });
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }); }
 });

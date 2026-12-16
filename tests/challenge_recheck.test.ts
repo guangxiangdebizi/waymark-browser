@@ -13,7 +13,9 @@ test('a page that is a challenge counts; a page that only mentions one does not'
   assert.equal(challengePage(facts({ title: '安全验证 - 豆瓣', length: 3000 })), true, 'a named challenge page may carry help and footer text');
   assert.equal(challengePage(facts({ title: 'Just a moment...', length: 300, textSignal: true })), true, 'a short page with the words');
   assert.equal(challengePage(facts({ title: '打印机吧', length: 20000, textSignal: true, widget: true })), true, 'a visible widget over a long page');
-  assert.equal(challengePage(facts({ title: 'Login', length: 20000, knownFrame: true })), true, 'reCAPTCHA/hCaptcha/Turnstile frames');
+  const candidate = facts({ title: 'Login', length: 20000, knownFrame: true });
+  assert.equal(worthChecking(candidate), true, 'inspect visible provider frames');
+  assert.equal(challengePage(candidate), false, 'a URL is a candidate, not a verdict');
   // Articles and help pages that talk about 验证码 or CAPTCHAs.
   assert.equal(challengePage(facts({ title: '收到验证码短信别慌：五条防骗建议', length: 2400, textSignal: true })), false);
   assert.equal(challengePage(facts({ title: 'How CAPTCHA works - Wikipedia', length: 40000, textSignal: true })), false);
@@ -80,7 +82,7 @@ function harness(start: { url: string; facts: PageFacts; widget?: unknown }) {
   };
   const events: Array<{ action: string; detail?: unknown }> = [];
   const runtime = {
-    setAutomationGuard: () => undefined, setSettledHook: () => undefined, setRecheckHook: () => undefined,
+    setAutomationGuard: () => undefined, setSettledHook: () => undefined, setRecheckHook: () => undefined, setChallengeCloseHook: () => undefined,
     getPage: async () => page, lastSuccessfulActionId: () => 'a1',
     audit: { record: (event: { action: string; detail?: unknown }) => { events.push(event); return event; } }
   };
@@ -185,14 +187,24 @@ test('a challenge inside a frame of an emptied document keeps the job open', asy
   const job = await broker.onSettled(1);
   // The document empties into a frame of another origin, which is read in its own context.
   // The frame answers the cheap look with its facts; it has no widget Waymark works locally (the widget script finds none).
-  const inner = { url: () => 'https://verify.vendor.example/frame', isDetached: () => false, evaluate: async (script: string) => script.includes('knownFrame') ? facts({ title: '验证', length: 40, textSignal: true }) : null };
+  const inner = {
+    url: () => 'https://verify.vendor.example/frame', isDetached: () => false, parentFrame: () => frame,
+    frameElement: async () => ({ evaluate: async () => true, dispose: async () => {} }),
+    evaluate: async (script: string) => script.includes('knownFrame') ? facts({ title: '验证', length: 40, textSignal: true }) : null
+  };
   page.frames = () => [frame, inner];
   state.facts = facts({ title: '', length: 0, frames: 1 });
   const summary = await broker.recheck(1);
   assert.equal(summary?.id, job!.id);
   assert.equal(job!.status, 'ai_recovery_required');
+  const frameOwner = inner.frameElement;
+  inner.frameElement = async () => { throw new Error('frame changed while resolving its owner'); };
+  state.facts = facts({ title: '', length: 64, frames: 1 });
+  assert.equal((await broker.recheck(1))?.status, 'ai_recovery_required');
+  inner.frameElement = frameOwner;
   // Solved inside the frame: the frame now shows results, and the job closes.
   inner.evaluate = async (script: string) => script.includes('knownFrame') ? facts({ title: 'Results', length: 3000 }) : null;
+  // The outer probe key has not changed since the interrupted read; the frame still needs a retry.
   state.facts = facts({ title: '', length: 70, frames: 1 });
   assert.equal((await broker.recheck(1))?.status, 'resolved_unverified');
   assert.equal(job!.status, 'resolved_unverified');

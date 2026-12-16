@@ -182,6 +182,7 @@ waymark tabs --mine                  # only the tabs you opened
 waymark read --grep price            # PAGE left out: the tab this session used last
 waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
 waymark auth github.com x.com        # signed in? asks each site, not the cookie names (docs/auth-status.md)
+waymark passwords                    # desktop protected sign-in settings (docs/protected-login.md)
 waymark sessions --of codex          # what each agent did, session by session
 waymark stats                        # automation counts, tokens, suggestions
 ```
@@ -208,8 +209,11 @@ waymark call read page=2 grep==2026                  # == keeps the value as tex
 '{"page": 2, "ms": 6000}' | Out-File args.json       # UTF-16 or UTF-8, with or without BOM
 waymark call wait --args-file args.json              # or '@args.json' (quoted: @name is splatting in PowerShell)
 waymark type --ref e4 --text-file message.txt        # long text, quotes or several lines
+waymark batch --file steps.json                      # JSON step arrays too (also scripts --save NAME --file)
+waymark eval 3 --file script.js                      # quotes inside a script; files may be UTF-8 or UTF-16 (--file - reads stdin)
 ```
 
+- **Two Waymarks after an update?** The CLI uses `--url`, `$WAYMARK_URL` or port 9510; an MCP client keeps the URL it was registered with. `waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp` (the URL from `claude mcp get waymark`) checks, read only, that both reach the same process and prints how to align them; it stops and re-registers nothing.
 - **Exit codes** say what went wrong: 2 bad arguments or no tab given, 4 paused by the user, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 anything else. A `hint:` line on stderr says what to do next.
 
 See [`cli/README.md`](cli/README.md) for every command.
@@ -237,11 +241,11 @@ Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.
 | `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
 | `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's; `profile` opens a tab in a profile, or lists only its tabs |
 | `navigate` | url / back / forward / reload; returns any detected challenge; `profile` opens the address as that profile |
-| `profiles` | The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
+| `profiles` | Use `action: "configure"` to update a named profile ([live updates](docs/profiles.md#live-updates)). The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
 | `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
 | `read` | Visible text or rendered HTML. Page through long results with `offset` and `limit`; the response includes `totalLength` and, when truncated, `nextOffset`. With no main-document text, reads its frames |
 | `grep` | Find matching snapshot lines with refs (`over: "ax"`) or visible text (`over: "content"`). Supports regex, case, context and a match limit; returns the total before the limit |
-| `upload` | Select files from the server's [allowed upload roots](docs/security.md) using an input/button ref or complete a pending picker. An empty list clears it; the default total limit is 25 MiB (`uploads.maxBytes`) |
+| `upload` | Select files from the server's [allowed upload roots](docs/security.md) using an input/button ref or complete a pending picker. An empty list clears it; the default total limit is 2 GiB (`uploads.maxBytes` in the base config or settings file) |
 | `diff` | Compare this tab with its last capture; returns added, removed and changed lines with refs, or a full snapshot if there is no baseline |
 | `tab_groups` | List groups; rename, recolor, collapse or expand your task group; move your tabs into or out of it |
 | `save_skill`, `list_skills`, `mark_skill_run` | Save a task's reusable steps as `skills/<name>/SKILL.md`, look up saved skills and record their use |
@@ -277,7 +281,7 @@ For the desktop and Chromium server commands and capabilities, see [Quickstart: 
 |---|---|
 | Port, default profile, and audit directory | `config/electron.json` for the desktop app, `config/development.json` for the Chromium server |
 | Owner overrides shared by both modes, such as OCR budget, pacing, and audit screenshots | `config/local.json` |
-| Runtime settings, including current providers, site exceptions, page scripts, and start-page shortcuts | The configured `settingsFile`, `data/settings.json` by default; values here take precedence |
+| Runtime settings, including current providers, site exceptions, page scripts, profiles, and start-page shortcuts | The configured `settingsFile`: `data/electron-settings.json` for the desktop app, `data/settings.json` for the Chromium server; values here take precedence. The desktop app also reads `data/settings.json` first as a fallback; a profile name in both uses the desktop entry, and changes are written only to `settingsFile` ([profiles](docs/profiles.md#live-updates)) |
 | `WAYMARK_PORT`, `WAYMARK_PYTHON`, `WAYMARK_CONFIG`, `WAYMARK_ELECTRON_ARGS` | Environment |
 
 Example start-page shortcuts in `data/settings.json`:

@@ -1,5 +1,7 @@
 import type { AuditEvent } from '../audit/AuditLog.js';
 import { agentLabel } from '../audit/Actor.js';
+import { DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from '../core/options.js';
+export { DEFAULT_ASSUMPTIONS, type EstimateAssumptions };
 
 /**
  * Statistics and findings computed from the ledger. Everything here is derived from local ledger entries; numbers that
@@ -8,39 +10,6 @@ import { agentLabel } from '../audit/Actor.js';
  *
  * To add a metric, push a definition onto METRICS (or call registerMetric); to add a finding, push a rule onto RULES.
  */
-export interface EstimateAssumptions {
-  /** Characters per token for text an agent receives or sends (rough average for mixed English/Chinese pages). */
-  charsPerToken: number;
-  /** Vision tokens one full-page screenshot costs an agent that works from screenshots instead of text snapshots. 0 turns the comparison off. */
-  screenshotTokens: number;
-  /** Tokens an agent spends on one CAPTCHA attempt by itself: image in, reasoning, answer out. */
-  captchaTokensPerAttempt: number;
-  /** Attempts an agent typically needs on a text CAPTCHA without a local OCR model. */
-  captchaAttemptsWithoutOcr: number;
-  /** Seconds a person needs to solve one text CAPTCHA when handed it. */
-  humanSecondsPerCaptcha: number;
-  /** A gap longer than this between two calls of one agent starts a new inferred session. */
-  sessionGapMinutes: number;
-  /** Gaps between calls longer than this are breaks, not thinking time. */
-  thinkCapSeconds: number;
-  /** A navigation slower than this counts as slow. */
-  slowNavigateMs: number;
-  /** How many times a URL or step sequence must recur to count as repetitive. */
-  repeatThreshold: number;
-}
-
-export const DEFAULT_ASSUMPTIONS: EstimateAssumptions = {
-  charsPerToken: 4,
-  screenshotTokens: 1600,
-  captchaTokensPerAttempt: 1500,
-  captchaAttemptsWithoutOcr: 2,
-  humanSecondsPerCaptcha: 20,
-  sessionGapMinutes: 30,
-  thinkCapSeconds: 300,
-  slowNavigateMs: 5000,
-  repeatThreshold: 3
-};
-
 export interface InsightOptions { days?: number; agent?: string; session?: string; now?: number; assumptions?: Partial<EstimateAssumptions> }
 
 /** A step in an agent session after enrichment. */
@@ -224,6 +193,7 @@ export const METRICS: MetricDefinition[] = [
   { id: 'tokensSavedDiffs', group: 'savings', unit: 'tokens', estimate: true, formula: 'per act: (last snapshot size on that tab − act response size) / charsPerToken', compute: ctx => ctx.tokens(diffSavings(ctx)) },
   { id: 'tokensSavedTruncation', group: 'savings', unit: 'tokens', formula: 'page text not sent because read stopped at its limit', compute: ctx => ctx.tokens(sum(ctx.events.filter(e => e.action === 'read').map(e => { const d = e.detail as { textLength?: number; sourceLength?: number }; return Math.max(0, (d?.sourceLength ?? 0) - (d?.textLength ?? 0)); }))) },
   { id: 'tokensSavedVsScreenshots', group: 'savings', unit: 'tokens', estimate: true, formula: 'per snapshot/read: max(0, screenshotTokens − response tokens)', compute: ctx => ctx.assumptions.screenshotTokens ? sum(ctx.events.filter(e => e.action === 'mcp.call' && ['snapshot', 'read'].includes(callOf(e)?.tool ?? '') && callOf(e)?.ok).map(e => Math.max(0, ctx.assumptions.screenshotTokens - ctx.tokens(callOf(e)?.responseChars ?? 0)))) : 0 },
+  { id: 'tokensSavedBatch', group: 'savings', unit: 'tokens', estimate: true, formula: 'micro-action batching: (stepsCompleted - 1) × 1200 tokens per avoided LLM round-trip', compute: ctx => sum(ctx.events.filter(e => e.action === 'batch').map(e => Number((e.detail as { tokensSavedEst?: number })?.tokensSavedEst ?? 0))) },
   { id: 'tokensWastedRedundantSnapshots', group: 'quality', unit: 'tokens', estimate: true, formula: 'snapshots identical to the session\'s previous snapshot of that tab / charsPerToken', compute: ctx => ctx.tokens(sum(redundantSnapshots(ctx).map(r => r.chars))) }
 ];
 
@@ -239,6 +209,9 @@ function diffSavings(ctx: Context): number {
   for (const event of ctx.events) {
     const tab = event.run && event.pageId !== undefined ? `${event.run}:${event.pageId}` : undefined;
     if (event.action === 'snapshot' && tab) lastSnapshot.set(tab, Number((event.detail as { textLength?: number })?.textLength ?? 0));
+    if ((event.action === 'snapshot' || event.action === 'read') && event.status === 'success') {
+      saved += Math.max(0, Number((event.detail as { savedChars?: number })?.savedChars ?? 0));
+    }
     if (isAction(event) && event.action !== 'navigate' && event.status === 'success' && tab && event.actor?.call) pending.set(event.actor.call, tab);
     const call = callOf(event);
     if (call?.tool === 'act' && call.ok && event.actor?.call) {

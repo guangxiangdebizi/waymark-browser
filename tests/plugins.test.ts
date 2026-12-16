@@ -11,12 +11,14 @@ import type { AppConfig } from '../src/types.js';
 function fakePage() {
   const moves: Array<[number, number]> = [];
   const clicks: Array<{ x: number; y: number; delay?: number }> = [];
+  let held: { x: number; y: number; delay?: number } | undefined;
   const page = {
     mouse: {
       move: async (x: number, y: number) => { moves.push([x, y]); },
-      click: async (x: number, y: number, options?: { delay?: number }) => { clicks.push({ x, y, delay: options?.delay }); }
+      down: async () => { const [x, y] = moves.at(-1)!; held = { x, y }; },
+      up: async () => { clicks.push(held!); held = undefined; }
     },
-    waitForTimeout: async () => undefined,
+    waitForTimeout: async (ms: number) => { if (held) held.delay = ms; },
     viewportSize: () => ({ width: 1280, height: 800 })
   };
   return { page: page as any, moves, clicks };
@@ -36,6 +38,7 @@ test('JS trajectory plugin is loaded, registered and drives clicks through its o
   assert.ok(moves.length >= 8, `expected a multi-sample path, got ${moves.length}`);
   assert.deepEqual(moves.at(-1), [600, 400]);
   assert.equal(clicks.length, 1);
+  assert.deepEqual([clicks[0].x, clicks[0].y], [600, 400]);
   assert.ok(clicks[0].delay! >= 55 && clicks[0].delay! <= 120);
 });
 

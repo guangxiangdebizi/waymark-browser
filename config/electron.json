@@ -1,4 +1,5 @@
 {
+  "settingsFile": "./data/electron-settings.json",
   "server": { "port": 9510 },
   "browser": { "headless": false, "userDataDir": "./data/electron-profile" },
   "audit": { "directory": "./data/electron-audit" }

@@ -1,3 +1,4 @@
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
 const app = await _electron.launch({
   executablePath: String(electronPath),
   args: [...(process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean), resolve('tests/fixtures/external-protocol-main.mjs')],
-  env: { ...process.env, WAYMARK_CONFIG: join(dir, 'config.json'), WAYMARK_INPROCESS: '0' }
+  env: { ...desktopEnv(), WAYMARK_CONFIG: join(dir, 'config.json'), WAYMARK_INPROCESS: '0' }
 });
 try {
   await app.firstWindow();

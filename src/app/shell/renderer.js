@@ -28,9 +28,34 @@
 
   const state = {
     tabs: [], info: null, status: null, online: false, tasks: new Map(), helps: [], working: new Map(), settings: { showWorking: true, lockInputWhileWorking: true },
-    events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, insets: '', live: false, editing: false,
+    uiConfig: { preset: 'standard', toolbarActions: 'collapsed', density: 'comfortable', autoCollapseThreshold: 0, modules: { ambientToggle: true }, behavior: { enabled: true } },
+    events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, panelOpenedAt: 0, insets: '', live: false, editing: false,
     controls: new Map()
   };
+  const behaviorQueue = [];
+  let behaviorTimer = 0;
+  function trackBehavior(type, extra = {}) {
+    if (state.uiConfig?.behavior?.enabled === false || !shell.apiPost) return;
+    behaviorQueue.push({ type, concurrentTabs: state.tabs.length, ...extra });
+    if (behaviorTimer) return;
+    behaviorTimer = setTimeout(() => {
+      behaviorTimer = 0;
+      const events = behaviorQueue.splice(0, 50);
+      if (events.length) shell.apiPost('/api/ui-behavior/events', { events }).catch(() => undefined);
+    }, 1200);
+  }
+  function applyUiConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    state.uiConfig = { ...state.uiConfig, ...cfg, modules: { ...state.uiConfig.modules, ...(cfg.modules || {}) } };
+    document.body.dataset.preset = state.uiConfig.preset || 'standard';
+    document.body.dataset.toolbar = state.uiConfig.toolbarActions || 'collapsed';
+    document.body.dataset.density = state.uiConfig.density || 'comfortable';
+    $('#open-console').dataset.tip = t("控制台 (Ctrl+Shift+H)");
+    $('#panel-toggle').dataset.tip = t("AI 面板 (Ctrl+Shift+B)");
+    $('#more').dataset.tip = t("工作台与界面模式");
+    const filters = $('#panel-filters');
+    if (filters) filters.hidden = state.uiConfig.modules?.ambientToggle === false;
+  }
   const active = () => state.tabs.find(tab => tab.active);
   const live = task => task && (task.status === 'working' || task.status === 'waiting_human');
   const pendingHelps = () => state.helps.filter(help => help.status === 'pending' || help.status === 'claimed');
@@ -77,7 +102,7 @@
     menuOpen = true;
     await overlay(true);
     const box = $('#menu-pop');
-    box.innerHTML = items.map((item, index) => `<button role="menuitem" data-menu="${index}">${icon(item.icon)}${esc(item.label)}${item.count ? `<span class="count">${item.count}</span>` : ''}</button>`).join('');
+    box.innerHTML = items.map((item, index) => item.separator ? '<div class="menu-sep"></div>' : item.heading ? `<div class="menu-head">${esc(item.heading)}</div>` : `<button role="menuitem" data-menu="${index}">${icon(item.icon || 'check')}${esc(item.label)}${item.count ? `<span class="count">${item.count}</span>` : ''}</button>`).join('');
     box.hidden = false;
     const rect = anchor.getBoundingClientRect();
     box.style.top = rect.bottom + 6 + 'px';
@@ -99,7 +124,16 @@
 
   /* ---------------- tab strip ---------------- */
   const strip = window.WaymarkTabStrip.create({ shell, t, th, esc, icon, clients: C, overlay, toast, store });
-  function pushMeta() { strip.setMeta({ tasks: state.tasks, helps: pendingHelps(), working: state.working, showWorking: state.settings.showWorking !== false }); }
+  function pushMeta() {
+    strip.setMeta({
+      tasks: state.tasks,
+      helps: pendingHelps(),
+      challenges: openChallenges(),
+      working: state.working,
+      showWorking: state.settings.showWorking !== false,
+      autoCollapseThreshold: Number(state.uiConfig?.autoCollapseThreshold || 0),
+    });
+  }
 
   /* ---------------- toolbar ---------------- */
   function renderToolbar() {
@@ -143,8 +177,8 @@
       pill.classList.add(status === 'waiting_human' ? 'alert' : status === 'working' ? (state.working.get(tab.id)?.acting ? 'busy' : 'ok') : 'idle');
       pill.querySelector('.dot').insertAdjacentHTML('afterend', C.avatar(client, 18));
       pill.querySelector('.dot').hidden = true;
-      text.innerHTML = task ? `<b>${esc(task.name)}</b> · ${esc(STATUS_TEXT[task.status]?.() || task.status)}` : `<b>${esc(C.label(client))}</b> · ${th("打开的标签")}`;
-      pill.title = (task ? t("{0} 的任务“{1}”", [C.label(client), task.name]) + ' · ' + (STATUS_TEXT[task.status]?.() || '') : t("由 {0} 打开", [C.label(client)])) + '\n' + t("点击打开 AI 面板");
+      text.innerHTML = task ? `<b>${esc(L.taskName(task.name))}</b> · ${esc(STATUS_TEXT[task.status]?.() || task.status)}` : `<b>${esc(C.label(client))}</b> · ${th("打开的标签")}`;
+      pill.title = (task ? t("{0} 的任务“{1}”", [C.label(client), L.taskName(task.name)]) + ' · ' + (STATUS_TEXT[task.status]?.() || '') : t("由 {0} 打开", [C.label(client)])) + '\n' + t("点击打开 AI 面板");
       return;
     }
     pill.querySelector('.dot').hidden = false;
@@ -193,13 +227,38 @@
   $('#logo').addEventListener('click', () => openConsole());
   $('#open-console').addEventListener('click', () => openConsole(pendingHelps().length ? '' : ''));
   $('#panel-console').addEventListener('click', () => { const task = active()?.taskId; openConsole(task ? 'history/' + encodeURIComponent(task) : ''); });
-  $('#panel-toggle').addEventListener('click', async () => shell.setPanel(!(await shell.getPanel())));
-  $('#ai-pill').addEventListener('click', async () => { if (!(await shell.getPanel())) await shell.setPanel(true); });
-  $('#more').addEventListener('click', event => openMenu(event.currentTarget, [
-    { icon: 'console', label: t("打开控制台"), count: pendingHelps().length, run: () => openConsole() },
-    { icon: 'panel', label: state.panelOpen ? t("隐藏 AI 面板") : t("显示 AI 面板"), run: () => shell.setPanel(!state.panelOpen) },
-    { icon: 'tabs', label: t("所有标签"), run: () => strip.openPop() }
-  ]));
+  $('#panel-toggle').addEventListener('click', async () => {
+    const next = !(await shell.getPanel());
+    trackBehavior('panel_toggle', { target: next ? 'open' : 'close' });
+    await shell.setPanel(next);
+  });
+  $('#ai-pill').addEventListener('click', async () => { if (!(await shell.getPanel())) { trackBehavior('panel_toggle', { target: 'pill' }); await shell.setPanel(true); } });
+  async function switchPreset(preset) {
+    try {
+      const res = await shell.apiPost('/api/ui-config', { preset });
+      if (res?.config) applyUiConfig(res.config);
+      trackBehavior('preset_change', { target: preset });
+      scheduleRender();
+      toast(t("已切换界面模式"));
+    } catch (error) { toast(t("操作失败：") + (error?.message || error)); }
+  }
+  $('#more').addEventListener('click', event => {
+    trackBehavior('toolbar_menu_open');
+    const cur = state.uiConfig?.preset || 'standard';
+    openMenu(event.currentTarget, [
+      { icon: 'console', label: t("打开控制台"), count: pendingHelps().length, run: () => openConsole() },
+      ...(shell.loginSettings ? [{ icon: 'key', label: t("密码本与登录设置"), run: async () => {
+        if (!await shell.loginSettings()) toast(t("此模式不支持密码本"));
+      } }] : []),
+      { icon: 'panel', label: state.panelOpen ? t("隐藏 AI 面板") : t("显示 AI 面板"), run: () => shell.setPanel(!state.panelOpen) },
+      { icon: 'tabs', label: t("所有标签"), run: () => strip.openPop() },
+      { separator: true },
+      { heading: t("界面模式") },
+      { icon: cur === 'simple' ? 'check' : 'eye', label: t("极简托管模式"), run: () => switchPreset('simple') },
+      { icon: cur === 'standard' ? 'check' : 'console', label: t("标准协同工作台"), run: () => switchPreset('standard') },
+      { icon: cur === 'pro' ? 'check' : 'target', label: t("高并发舰队模式"), run: () => switchPreset('pro') },
+    ]);
+  });
 
   /* ---------------- page zone: takeover bar, ring, capsule ---------------- */
   const HELP_ICON = { login: 'key', captcha: 'shield', approval: 'check', other: 'hand' };
@@ -267,11 +326,11 @@
     const challenge = event.target.closest('[data-challenge-cmd]');
     if (challenge) { challengeCommand(challenge.dataset.challenge, challenge.dataset.challengeCmd); return; }
     const focusJob = event.target.closest('[data-challenge-focus]');
-    if (focusJob) { shell.focusOrigin(focusJob.dataset.challengeFocus).then(found => { if (!found) toast(t("没有找到对应的标签页")); }); return; }
+    if (focusJob) { locateChallenge(openChallenges().find(job => job.id === focusJob.dataset.challengeFocus)); return; }
     const reread = event.target.closest('[data-controls]');
     if (reread) { void loadControls(reread.dataset.controls); renderNeeds(); return; }
     const take = event.target.closest('[data-takeover]');
-    if (take) { takeover(take.dataset.takeover === 'on'); return; }
+    if (take) { trackBehavior('takeover_click', { target: take.dataset.takeover }); takeover(take.dataset.takeover === 'on'); return; }
     const locate = event.target.closest('[data-locate]');
     if (locate) {
       const helpItem = state.helps.find(item => item.id === locate.dataset.locate);
@@ -324,10 +383,15 @@
 
   /* ---------------- side panel ---------------- */
   function applyPanel(open) {
+    if (!open && state.panelOpen && state.panelOpenedAt && Date.now() - state.panelOpenedAt < 1500) {
+      trackBehavior('panel_quick_close', { durationMs: Date.now() - state.panelOpenedAt });
+    }
+    if (open && !state.panelOpen) state.panelOpenedAt = Date.now();
     state.panelOpen = open;
     document.body.classList.toggle('panel-closed', !open);
     $('#panel-toggle').classList.toggle('on', open);
-    if (open) { renderPanel(); loadTimeline(true); }
+    renderPanel();
+    if (open) loadTimeline(true);
   }
   shell.onPanel(applyPanel);
   /* ---------------- challenges (CAPTCHA, bot walls) ---------------- */
@@ -373,7 +437,7 @@
   function challengeCard(job) {
     const steps = stepState(job);
     const actions = [
-      `<button class="btn sm" data-challenge-focus="${esc(job.origin)}">${icon('target')}${th("定位标签页")}</button>`,
+      `<button class="btn sm" data-challenge-focus="${esc(job.id)}">${icon('target')}${th("定位标签页")}</button>`,
       ['detected', 'ai_recovery_required', 'human_required'].includes(job.status) ? `<button class="btn sm primary" data-challenge-cmd="human_start" data-challenge="${esc(job.id)}">${th("我来处理")}</button>` : '',
       job.status === 'human_takeover' ? `<button class="btn sm primary" data-challenge-cmd="human_complete" data-challenge="${esc(job.id)}">${th("我已完成验证")}</button>` : '',
       `<button class="btn sm ghost" data-challenge-cmd="cancel" data-challenge="${esc(job.id)}">${th("取消")}</button>`
@@ -386,9 +450,15 @@
       ${job.status === 'human_takeover' ? controlsHtml(job) : ''}
       <div class="acts">${actions}</div></div>`;
   }
+  function locateChallenge(job) {
+    const id = job && (job.tabId ?? state.tabs.find(tab => tab.pageId === job.pageId)?.id);
+    if (id !== undefined) shell.activate(id);
+    else toast(t("没有找到对应的标签页"));
+  }
+
   async function challengeCommand(id, command) {
     const job = openChallenges().find(item => item.id === id);
-    if (command === 'human_start' && job) await shell.focusOrigin(job.origin);
+    if (command === 'human_start' && job) locateChallenge(job);
     const messages = { human_start: t("AI 已暂停这个页面，请在页面里完成验证"), human_complete: t("已交还 AI 继续任务"), cancel: t("已取消") };
     await post(`/api/challenges/${encodeURIComponent(id)}/${command}`, {}, messages[command]);
     renderAll();
@@ -405,7 +475,7 @@
     box.hidden = !total;
     if (!total) { box.innerHTML = ''; return; }
     box.innerHTML = `<div class="p-title"><b>${th("需要你处理")} · ${total}</b></div>` + jobs.map(challengeCard).join('') + helps.map(help => `<div class="need">
-      <div class="top">${C.avatar(help.client, 18)}<b title="${esc(help.taskName)}">${esc(help.taskName || C.label(help.client))}</b><span class="pill waiting_human">${esc({ login: t("需要登录"), captcha: t("人机验证"), approval: t("需要你确认"), other: t("需要你帮忙") }[help.kind] || help.kind)}</span></div>
+      <div class="top">${C.avatar(help.client, 18)}<b title="${esc(L.taskName(help.taskName))}">${esc(L.taskName(help.taskName) || C.label(help.client))}</b><span class="pill waiting_human">${esc({ login: t("需要登录"), captcha: t("人机验证"), approval: t("需要你确认"), other: t("需要你帮忙") }[help.kind] || help.kind)}</span></div>
       <p>${esc(help.reason)}${help.origin ? ' · ' + esc(C.host(help.origin)) : ''} · ${esc(when(help.createdAt))}</p>
       <div class="acts"><button class="btn sm" data-locate="${esc(help.id)}">${icon('target')}${th("定位标签")}</button>
         ${help.status === 'claimed' ? '' : `<button class="btn sm primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>`}
@@ -422,7 +492,7 @@
       const work = state.working.get(tab.id);
       const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(work?.step || task.currentStep);
       box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}">
-        <div class="head">${C.avatar(client, 20)}<b title="${esc(task.name)}">${esc(task.name)}</b><span class="pill ${esc(task.status)}">${esc(STATUS_TEXT[task.status]?.() || task.status)}</span></div>
+        <div class="head">${C.avatar(client, 20)}<b title="${esc(L.taskName(task.name))}">${esc(L.taskName(task.name))}</b><span class="pill ${esc(task.status)}">${esc(STATUS_TEXT[task.status]?.() || task.status)}</span></div>
         <div class="now"><span title="${esc(step)}">${esc(step || C.label(client))}</span>${live(task) ? `<span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsedText(task.startedAt))}</span>` : ''}</div>
         <div class="acts">
           ${live(task) ? `<button class="btn sm" data-takeover="${work?.takenOver ? 'off' : 'on'}">${icon(work?.takenOver ? 'play' : 'hand')}${work?.takenOver ? th("交还") : th("接管这个页面")}</button>
@@ -438,7 +508,7 @@
     box.innerHTML = `<div class="task-card${paused ? ' paused' : ''}">
       <div class="head"><span class="dot ${state.online ? (paused ? 'warn' : 'ok') : 'bad'}"></span><b>${paused ? th("AI 已暂停，浏览器由你控制") : status?.busy ? th("AI 正在操作浏览器") : th("AI 可以操作浏览器")}</b>
         ${state.online ? `<button class="btn sm${paused ? ' primary' : ''}" id="pause-btn">${icon(paused ? 'play' : 'pause')}${paused ? th("恢复 AI") : th("暂停全部 AI")}</button>` : ''}</div>
-      <p>${tab ? th("这是你自己打开的标签。AI 要在这里点击或输入时，会收到“这是用户的标签”的提醒。") : ''}${status ? ' ' + esc(t("今日 {0} 次动作 · {1} 个标签页", [status.todayActions ?? 0, status.tabs ?? state.tabs.length])) : ''}</p></div>`;
+      <p>${tab?.isHome ? th("你正在查看 Waymark 控制台。AI 打开网页后的实时操作会显示在对应网页标签的侧栏里。") : tab ? th("这是你自己打开的标签。AI 要在这里点击或输入时，会收到“这是用户的标签”的提醒。") : ''}${status ? ' ' + esc(t("今日 {0} 次动作 · {1} 个标签页", [status.todayActions ?? 0, status.tabs ?? state.tabs.length])) : ''}</p></div>`;
   }
   function elapsedText(fromIso) {
     const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(fromIso)) / 1000));
@@ -469,6 +539,10 @@
   function renderTimeline() {
     const box = $('#timeline');
     const tab = active();
+    // Up to 150 rows: drawn again only when one of these changed (the minute is for "x minutes ago").
+    const inputs = [state.online, tab?.id, tab?.url, tab?.taskId, tab?.pageId, state.filter, tab?.taskId ? state.steps.get(tab.taskId) : state.events, Math.floor(Date.now() / 60000)];
+    if (renderTimeline.drawn && inputs.every((value, index) => value === renderTimeline.drawn[index])) return;
+    renderTimeline.drawn = inputs;
     if (!state.online) { box.innerHTML = `<div class="empty"><b>${th("未连接到浏览器内核")}</b>${th("请用 npm run app 启动完整 App")}</div>`; return; }
     let rows;
     if (tab?.taskId) {
@@ -477,7 +551,10 @@
         .map(step => ({ id: step.id, at: step.at, icon: STEP_ICON[step.action] || (step.action?.startsWith('challenge') ? 'shield' : 'globe'), what: L.stepText(step.text), where: step.url ? C.host(step.url) : '', status: step.status, error: step.error, action: step.action }));
     } else {
       const host = tab ? C.host(tab.url) : '';
-      rows = L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list' && (!tab || tab.pageId != null ? event.pageId === tab?.pageId : [event.before?.url, event.after?.url, event.target?.url].some(url => url && C.host(url) === host)))
+      const filtered = tab?.isHome
+        ? L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list')
+        : L.collapseStarted(state.events).filter(event => event.action !== 'tabs.list' && (!tab || tab.pageId != null ? event.pageId === tab?.pageId : [event.before?.url, event.after?.url, event.target?.url].some(url => url && C.host(url) === host)));
+      rows = filtered
         .map(event => { const info = L.describe(event, { home: state.info?.home, api: state.info?.api }); return { id: event.id, at: event.timestamp, icon: info.icon, what: info.what, where: L.place(event, { home: state.info?.home, api: state.info?.api }), status: event.status, error: event.error, action: event.action }; });
     }
     rows = rows.filter(row => (state.filter !== 'failure' || row.status === 'failure') && (state.filter !== 'act' || L.ACT_ACTIONS.includes(row.action) || ['click', 'fill', 'type', 'press', 'select', 'navigate', 'tabs.new'].includes(row.action)));
@@ -495,15 +572,17 @@
     box.innerHTML = html;
   }
   const STEP_ICON = { 'tabs.new': 'tab', 'tabs.close': 'tab', click: 'click', hover: 'hover', fill: 'fill', type: 'key', press: 'key', read: 'read', snapshot: 'snapshot', scroll: 'scroll', wait: 'wait', navigate: 'nav', 'session.named': 'tag' };
+
   function renderPanel() {
+    $('#mcp-dot').className = 'dot ' + (state.online ? (state.status?.degraded ? 'warn' : 'ok') : 'bad');
+    $('#mcp-state').textContent = !state.online ? t("MCP 未连接（App 内核未启动或已退出）") : state.status?.degraded ? t("浏览器内核降级中，正在自动恢复") : t("MCP 在线 · {0}", [state.info?.mcp ?? '']);
+    $('#panel-console').hidden = Boolean(active()?.isHome);
     if (!state.panelOpen) return;
     renderNeeds();
     renderTaskCard();
     document.querySelectorAll('#filter-chips button').forEach(button => button.classList.toggle('on', button.dataset.filter === state.filter));
     $('#show-ambient').checked = state.showAmbient;
     $('#show-ambient').parentElement.hidden = Boolean(active()?.taskId);
-    $('#mcp-dot').className = 'dot ' + (state.online ? (state.status?.degraded ? 'warn' : 'ok') : 'bad');
-    $('#mcp-state').textContent = !state.online ? t("MCP 未连接（App 内核未启动或已退出）") : state.status?.degraded ? t("浏览器内核降级中，正在自动恢复") : t("MCP 在线 · {0}", [state.info?.mcp ?? '']);
     renderTimeline();
   }
   $('#filter-chips').addEventListener('click', event => {
@@ -524,9 +603,14 @@
     renderPageZone();
     renderPanel();
   }
+  const scheduleRender = window.WaymarkPace.paced(renderAll);
+  async function loadUiConfig() {
+    try { applyUiConfig(await shell.apiGet('/api/ui-config')); } catch { applyUiConfig(state.uiConfig); }
+  }
   async function loadStatus() {
     try {
       state.status = await shell.apiGet('/api/status');
+      if (state.status?.uiConfig) applyUiConfig(state.status.uiConfig);
       if (state.status.uiLanguage && I.normalize(state.status.uiLanguage) !== I.locale) {
         const url = new URL(location.href);
         url.searchParams.set('lang', state.status.uiLanguage);
@@ -565,56 +649,60 @@
     const before = active()?.id;
     state.tabs = next;
     strip.setTabs(next);
-    if (state.tabs.some(tab => tab.taskId && !state.tasks.has(tab.taskId) && !loadTasks.asked.has(tab.taskId))) loadTasks().then(renderAll);
-    renderToolbar();
-    renderPageZone();
-    if (active()?.id !== before) { renderPanel(); loadTimeline(true); }
+    if (state.tabs.some(tab => tab.taskId && !state.tasks.has(tab.taskId) && !loadTasks.asked.has(tab.taskId))) loadTasks().then(scheduleRender);
+    if (active()?.id === before) scheduleRender();
+    else {
+      scheduleRender.now();
+      if (before !== undefined) trackBehavior('tab_switch');
+      loadTimeline(true);
+    }
   });
   shell.onCommand(command => {
     if (command === 'focus-address') focusAddress();
     else if (command === 'all-tabs') strip.openPop();
     else if (command === 'open-console') openConsole();
-    else if (typeof command === 'string' && command.startsWith('focus-help:')) {
-      const help = state.helps.find(item => item.id === command.slice(11));
-      const tab = state.tabs.find(item => item.id === help?.tabId) || state.tabs.find(item => help?.taskId && item.taskId === help.taskId);
-      if (tab) shell.activate(tab.id);
-      shell.setPanel(true);
-    }
   });
   // DESIGN 1.4: which tabs an agent is acting on right now (and whether input is locked or the user took over).
   shell.onWork?.(list => {
     state.working = new Map((list || []).map(item => [item.tabId, item]));
-    pushMeta();
-    renderPill();
-    renderPageZone();
-    if (state.panelOpen) renderTaskCard();
+    scheduleRender();
+  });
+  shell.onWindowFocused?.(({ concurrentTabs } = {}) => {
+    const t0 = performance.now();
+    requestAnimationFrame(() => {
+      trackBehavior('window_focus', { concurrentTabs: concurrentTabs ?? state.tabs.length, lagMs: Math.round(performance.now() - t0) });
+    });
   });
   // DESIGN 1.3: open human-help requests, pushed by main (it also raises the system notification).
-  shell.onHumanHelp?.(list => { state.helps = list || []; renderAll(); });
+  shell.onHumanHelp?.(list => { state.helps = list || []; scheduleRender(); });
   let eventTimer;
   shell.onApiEvent?.(event => {
     state.live = true;
-    if (event.type === 'task' && event.data?.id) {
+    if (event.type === 'ui-config' && event.data) {
+      applyUiConfig(event.data);
+      scheduleRender();
+    } else if (event.type === 'task' && event.data?.id) {
       state.tasks.set(event.data.id, event.data);
       if (active()?.taskId === event.data.id) { clearTimeout(eventTimer); eventTimer = setTimeout(() => loadTimeline(true), 300); }
-      renderAll();
+      scheduleRender();
     } else if (event.type === 'help' && event.data?.id) {
       const index = state.helps.findIndex(help => help.id === event.data.id);
       if (index >= 0) state.helps[index] = { ...state.helps[index], ...event.data }; else state.helps.push(event.data);
-      renderAll();
+      scheduleRender();
     } else if (event.type === 'status') {
       state.status = { ...state.status, ...event.data };
-      renderAll();
+      scheduleRender();
     } else if (event.type === 'disconnected') state.live = false;
   });
 
   async function init() {
+    applyUiConfig(state.uiConfig);
     state.info = await shell.info();
     applyPanel(await shell.getPanel());
     state.tabs = await shell.list();
     strip.setTabs(state.tabs);
     renderToolbar();
-    await Promise.all([loadSettings(), loadStatus(), loadTasks()]);
+    await Promise.all([loadUiConfig(), loadSettings(), loadStatus(), loadTasks()]);
     try { state.helps = await shell.apiGet('/api/human-help'); } catch { /* none */ }
     renderAll();
     loadTimeline(true);

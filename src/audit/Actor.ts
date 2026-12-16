@@ -182,6 +182,8 @@ export class IdentityRegistry {
   }
   forgetSession(sessionId: string): void { this.sessions.delete(sessionId); this.declarations.delete(`mcp:${sessionId}`); }
   knows(sessionId: string): boolean { return this.sessions.has(sessionId); }
+  /** Slept time does not age sessions: an overnight sleep must not log every client out (#16). */
+  noteSleep(gapMs: number): void { if (gapMs > 0) for (const entry of this.sessions.values()) entry.lastSeen += gapMs; }
   expire(now = Date.now()): string[] {
     const gone: string[] = [];
     for (const [id, entry] of this.sessions) if (now - entry.lastSeen > IdentityRegistry.SESSION_TTL_MS) { this.sessions.delete(id); this.declarations.delete(`mcp:${id}`); gone.push(id); }

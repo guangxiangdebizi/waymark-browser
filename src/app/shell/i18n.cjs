@@ -5,7 +5,7 @@
   const messages = new Map(rows.map(row => [row[0], row.slice(1)]));
   function normalize(value) {
     const tag = String(value || '').replace(/_/g, '-').toLowerCase();
-    if (tag === 'zh' || tag === 'zh-cn' || tag === 'zh-hans') return 'zh-CN';
+    if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN';
     const base = tag.split('-')[0];
     return Object.hasOwn(languages, base) ? base : 'en';
   }

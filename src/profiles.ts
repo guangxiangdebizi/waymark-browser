@@ -1,6 +1,15 @@
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { AppConfig } from './types.js';
+import { fromRoot } from './core/paths.js';
+import { ENGINE_KINDS, TYPING_SPEED_TIERS, type AppConfig, type ConcreteEngine, type CookieReuseOptions, type EngineKind, type EngineRule, type ProfileOptions, type ProxyOptions, type ProxyRule, type TypingSpeedTier } from './core/options.js';
+export { ENGINE_KINDS, type ConcreteEngine, type CookieReuseOptions, type EngineKind, type EngineRule, type ProfileOptions, type ProxyOptions, type ProxyRule };
 import { WaymarkError } from './errors.js';
+
+export function replaceProfiles(config: AppConfig, profiles: Record<string, ProfileOptions>) {
+  const validated = profileSettings({ ...config, profiles });
+  config.profiles = profiles;
+  checked.set(config, validated);
+}
 
 /**
  * Profiles and proxy routing (issues #23, #24; docs/profiles.md, docs/proxy.md).
@@ -21,23 +30,8 @@ export const DEFAULT_PROFILE = 'default';
 const NAME = /^[a-z0-9_-]{1,32}$/;
 const COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#f08c00', '#0c8599', '#e03131', '#5c7cfa'];
 
-export interface ProfileOptions {
-  /** Shown on the profile's tabs; the name when left out. */
-  label?: string;
-  /** Colour of the profile's tab marker (#rgb or #rrggbb); one from a fixed set when left out. */
-  color?: string;
-  /** Where the profile's data lives; `<browser.userDataDir>/profiles/<name>` when left out. */
-  userDataDir?: string;
-  /** Every address of this profile goes through this proxy: "direct", "http://host:port", "socks5://user:pass@host:port", ... */
-  proxy?: string;
-}
 
-export interface ProxyRule { match: string | string[]; server: string }
-export interface ProxyOptions {
-  /** Where addresses no rule matches go: "system" (the system proxy, the default), "direct" or a proxy address. */
-  default?: string;
-  rules?: ProxyRule[];
-}
+
 
 export type ProxyScheme = 'http' | 'https' | 'socks4' | 'socks5';
 export type ProxyServer =
@@ -120,9 +114,11 @@ function isLoopback(host: string): boolean {
 
 /** Profiles and proxy settings, checked. Built once per configuration (see `profileSettings`). */
 export interface ProfileSettings {
-  profiles: Map<string, Required<Pick<ProfileOptions, 'label' | 'color'>> & { name: string; userDataDir?: string; proxy?: ProxyServer }>;
+  profiles: Map<string, Required<Pick<ProfileOptions, 'label' | 'color'>> & { name: string; userDataDir?: string; proxy?: ProxyServer; engine?: EngineKind }>;
   rules: Array<{ match: string[]; server: ProxyServer }>;
   fallback: ProxyServer;
+  defaultEngine?: EngineKind;
+  engineRules: Array<{ match: string[]; engine: ConcreteEngine }>;
 }
 
 const checked = new WeakMap<object, ProfileSettings>();
@@ -131,7 +127,7 @@ const checked = new WeakMap<object, ProfileSettings>();
  * The configuration's profiles and proxy rules, checked; a mistake throws ProfileConfigError naming the setting.
  * `default` cannot be declared (it is browser.userDataDir; its proxy is proxy.default and proxy.rules).
  */
-export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'>): ProfileSettings {
+export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'> & { browser?: Pick<AppConfig['browser'], 'engine' | 'engineRules'> }): ProfileSettings {
   const known = checked.get(config);
   if (known) return known;
   const profiles: ProfileSettings['profiles'] = new Map();
@@ -148,12 +144,32 @@ export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'>): 
     if (options.label !== undefined && (typeof options.label !== 'string' || !options.label.trim())) throw new ProfileConfigError(`${where}.label: expected text`);
     if (options.color !== undefined && (typeof options.color !== 'string' || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(options.color))) throw new ProfileConfigError(`${where}.color: expected a colour such as "#1c7ed6"`);
     if (options.userDataDir !== undefined && (typeof options.userDataDir !== 'string' || !options.userDataDir.trim())) throw new ProfileConfigError(`${where}.userDataDir: expected a folder`);
+    if (options.engine !== undefined && !ENGINE_KINDS.includes(options.engine)) throw new ProfileConfigError(`${where}.engine: expected one of ${ENGINE_KINDS.join(', ')}`);
+    if (options.typing !== undefined) {
+      const validTier = typeof options.typing === 'string' && (TYPING_SPEED_TIERS as readonly string[]).includes(options.typing);
+      const validObj = typeof options.typing === 'object' && options.typing !== null && !Array.isArray(options.typing) &&
+        (options.typing.tier === undefined || (TYPING_SPEED_TIERS as readonly string[]).includes(options.typing.tier as TypingSpeedTier));
+      if (!validTier && !validObj) throw new ProfileConfigError(`${where}.typing: expected one of ${TYPING_SPEED_TIERS.join(', ')} or a typing cadence object`);
+    }
     profiles.set(name, {
       name, label: (options.label ?? name).trim().slice(0, 24), color: options.color ?? COLORS[index++ % COLORS.length],
       ...(options.userDataDir ? { userDataDir: options.userDataDir } : {}),
-      ...(options.proxy !== undefined ? { proxy: parseProxyServer(options.proxy, `${where}.proxy`) } : {})
+      ...(options.proxy !== undefined ? { proxy: parseProxyServer(options.proxy, `${where}.proxy`) } : {}),
+      ...(options.engine ? { engine: options.engine } : {})
     });
   }
+  const defaultEngine = config.browser?.engine;
+  if (defaultEngine !== undefined && !ENGINE_KINDS.includes(defaultEngine)) throw new ProfileConfigError(`browser.engine: expected one of ${ENGINE_KINDS.join(', ')}`);
+  const engineRules: ProfileSettings['engineRules'] = [];
+  if (config.browser?.engineRules !== undefined && !Array.isArray(config.browser.engineRules)) throw new ProfileConfigError('browser.engineRules: expected a list of {"match": [...], "engine": "chrome"}');
+  (config.browser?.engineRules ?? []).forEach((rule, i) => {
+    const where = `browser.engineRules[${i}]`;
+    if (!rule || typeof rule !== 'object') throw new ProfileConfigError(`${where}: expected {"match": ["*.example.com"], "engine": "chrome"}`);
+    const list = Array.isArray(rule.match) ? rule.match : [rule.match];
+    if (!list.length) throw new ProfileConfigError(`${where}.match: expected at least one host pattern`);
+    if (!ENGINE_KINDS.includes(rule.engine as EngineKind) || (rule.engine as string) === 'auto') throw new ProfileConfigError(`${where}.engine: expected electron, chrome, edge, chromium or firefox`);
+    engineRules.push({ match: list.map((item, j) => checkPattern(item, `${where}.match[${j}]`)), engine: rule.engine });
+  });
   const proxy = config.proxy ?? {};
   if (typeof proxy !== 'object' || Array.isArray(proxy)) throw new ProfileConfigError('proxy: expected {"default": ..., "rules": [...]}');
   const rules: ProfileSettings['rules'] = [];
@@ -168,7 +184,7 @@ export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'>): 
     rules.push({ match: list.map((item, j) => checkPattern(item, `${where}.match[${j}]`)), server });
   });
   const fallback = proxy.default === undefined ? { kind: 'system' as const } : parseProxyServer(proxy.default, 'proxy.default');
-  const settings = { profiles, rules, fallback };
+  const settings = { profiles, rules, fallback, ...(defaultEngine ? { defaultEngine } : {}), engineRules };
   checked.set(config, settings);
   return settings;
 }
@@ -184,12 +200,31 @@ export function checkProfile(config: Pick<AppConfig, 'profiles' | 'proxy'>, name
   throw new WaymarkError('USAGE', `Unknown profile ${JSON.stringify(name)}. Profiles: ${names.join(', ')}. Profiles are declared in the settings file under "profiles" (docs/profiles.md).`, { profiles: names, example: { profile: names[1] ?? DEFAULT_PROFILE } });
 }
 
-/** Where a profile keeps its data. `root` is browser.userDataDir made absolute (the default profile's own folder). */
-export function profileDir(config: Pick<AppConfig, 'profiles' | 'proxy'>, name: string, root: string): string {
+/**
+ * Where a profile keeps its data. `root` is browser.userDataDir made absolute (the default profile's own folder);
+ * `profilesRoot`, when given, is the folder that holds the named profiles' own folders (`<profilesRoot>/<name>`).
+ * A running instance asks profileDataDir, which supplies both from the settings.
+ */
+export function profileDir(config: Pick<AppConfig, 'profiles' | 'proxy'>, name: string, root: string, profilesRoot?: string): string {
   if (name === DEFAULT_PROFILE) return root;
   const profile = profileSettings(config).profiles.get(name);
   if (!profile) throw new ProfileConfigError(`Unknown profile ${name}`);
-  return profile.userDataDir ? resolve(process.cwd(), profile.userDataDir) : join(root, 'profiles', name);
+  if (profile.userDataDir) return resolve(process.cwd(), profile.userDataDir);
+  if (!profilesRoot) return join(root, 'profiles', name);
+  const own = join(profilesRoot, name);
+  // Before #62 a profilesRoot was nested once more (`<profilesRoot>/profiles/<name>`); a profile signed in there keeps it.
+  const nested = join(profilesRoot, 'profiles', name);
+  return !existsSync(own) && existsSync(nested) ? nested : own;
+}
+
+/**
+ * The one folder a profile's data lives in for this instance: its browser storage, every external engine's
+ * `engine-<kind>` folder and the profiles listing all use it. Named profiles live in
+ * `browser.profilesRoot/<name>` when that is set, else in `browser.userDataDir/profiles/<name>`.
+ */
+export function profileDataDir(config: Pick<AppConfig, 'profiles' | 'proxy'> & { browser: Pick<AppConfig['browser'], 'userDataDir' | 'profilesRoot'> }, name: string): string {
+  const { userDataDir, profilesRoot } = config.browser;
+  return profileDir(config, name, fromRoot(userDataDir), profilesRoot ? fromRoot(profilesRoot) : undefined);
 }
 
 /** How an address of this profile is reached (for error messages and the profiles listing; the browser decides by itself). */
@@ -213,7 +248,7 @@ export function routeFor(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile:
 export function proxyPlan(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string, systemAnswer?: string): ProxyPlan {
   const settings = profileSettings(config);
   const own = settings.profiles.get(profile)?.proxy;
-  const single = (server: ProxyServer): ProxyPlan => server.kind === 'direct' ? { mode: 'direct' } : server.kind === 'system' ? { mode: 'system' } : { mode: 'fixed', server };
+  const single = (server: ProxyServer): ProxyPlan => server.kind === 'proxy' ? { mode: 'fixed', server } : { mode: server.kind };
   if (own) return single(own);
   if (!settings.rules.length) return single(settings.fallback);
   if (settings.fallback.kind === 'system' && systemAnswer === undefined) {
@@ -306,13 +341,37 @@ export function describeRoute(route: ProxyRoute): { proxy: string; via: string }
 /** Network errors that mean the proxy, not the site, failed. */
 export const PROXY_ERRORS = /ERR_(PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|SOCKS_CONNECTION_FAILED|SOCKS_CONNECTION_HOST_UNREACHABLE|PROXY_AUTH_UNSUPPORTED|PROXY_AUTH_REQUESTED|PROXY_CERTIFICATE_INVALID|MANDATORY_PROXY_CONFIGURATION_FAILED|NO_SUPPORTED_PROXIES|PROXY_HTTP_1_1_REQUIRED|HTTPS_PROXY_TUNNEL_RESPONSE_REDIRECT)/;
 
-/** What `profiles` lists: names, labels and how they reach the network, never a password. */
-export function describeProfiles(config: Pick<AppConfig, 'profiles' | 'proxy'>, root: string): Array<{ name: string; label: string; color?: string; dir: string; proxy: string }> {
+/** Resolved engine policy for a profile and optional target URL before checking installed host binaries. */
+export function resolveEnginePolicy(config: Pick<AppConfig, 'profiles' | 'proxy' | 'mode'> & { browser?: Pick<AppConfig['browser'], 'engine' | 'engineRules'> }, profile: string, address?: string): EngineKind {
+  const settings = profileSettings(config);
+  const own = settings.profiles.get(profile)?.engine;
+  if (own && own !== 'auto') return own;
+  if (address && address !== 'about:blank') {
+    let host = '';
+    try { host = new URL(address).hostname.replace(/^\[|\]$/g, ''); } catch { host = ''; }
+    if (host && !isLoopback(host)) {
+      const rule = settings.engineRules.find(item => item.match.some(pattern => hostMatches(pattern, host)));
+      if (rule) return rule.engine;
+    }
+  }
+  if (own === 'auto') return 'auto';
+  if (settings.defaultEngine) return settings.defaultEngine;
+  return config.mode === 'desktop' ? 'electron' : 'chromium';
+}
+
+/** What `profiles` lists: names, labels, optional engine policy and how they reach the network, never a password. */
+export function describeProfiles(config: Pick<AppConfig, 'profiles' | 'proxy'> & { browser?: Pick<AppConfig['browser'], 'engine' | 'engineRules'> }, root: string | ((name: string) => string)): Array<{ name: string; label: string; color?: string; dir: string; proxy: string; engine?: EngineKind }> {
+  const dirOf = typeof root === 'string' ? (name: string) => profileDir(config, name, root) : root;
   const settings = profileSettings(config);
   const shared = settings.rules.length ? `proxy.rules (${settings.rules.length}), then ${describeServer(settings.fallback)}` : describeServer(settings.fallback);
   return [...settings.profiles.values()].map(profile => ({
     name: profile.name, label: profile.label, ...(profile.color ? { color: profile.color } : {}),
-    dir: profileDir(config, profile.name, root),
-    proxy: profile.proxy ? describeServer(profile.proxy) : shared
+    dir: dirOf(profile.name),
+    proxy: profile.proxy ? describeServer(profile.proxy) : shared,
+    ...(profile.engine ? { engine: profile.engine } : settings.defaultEngine ? { engine: settings.defaultEngine } : {})
   }));
+}
+
+export function isAnonymousProfile(config: Pick<AppConfig, 'profiles'>, profile: string): boolean {
+  return config.profiles?.[profile]?.cookies?.anonymous === true || /^anon(?:$|[-_])/i.test(profile);
 }

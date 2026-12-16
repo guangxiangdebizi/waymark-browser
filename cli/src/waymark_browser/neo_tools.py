@@ -24,6 +24,13 @@ def add_commands(sub, page_arg, check_ref):
     p = tab_command("upload", "select local files from the server, or clear with no files")
     p.add_argument("files", nargs="*")
     p.add_argument("--ref", type=check_ref)
+    p.add_argument("--selector")
+    p.add_argument("--text")
+    p.add_argument("--role")
+    p.add_argument("--name")
+    p.add_argument("--nth", type=int)
+    p.add_argument("--frame", type=int)
+    p.add_argument("--exact", action="store_true", default=None)
     tab_command("diff", "compare this tab against its last snapshot")
     p = tab_command("tab-groups", "list or change task groups")
     p.add_argument("action", nargs="?", choices=["list", "update", "move", "remove"], default="list")
@@ -47,6 +54,7 @@ def add_commands(sub, page_arg, check_ref):
     p.add_argument("action", nargs="?", choices=["list", "create", "new", "close"], default="list")
     p.add_argument("--window-id", type=int)
     p.add_argument("--site", dest="site_url", help="address for the new window")
+    p.add_argument("--allow-local-file", action="store_true", default=None, help="allow a trusted file:/// HTML preview")
     p.add_argument("--profile")
     p = sub.add_parser("history", help="search recorded browsing history (your task by default)")
     p.add_argument("query", nargs="?")
@@ -58,19 +66,20 @@ def add_commands(sub, page_arg, check_ref):
 
 _FIELDS = {
     "grep": "page pattern over regex case_sensitive context limit",
-    "upload": "page ref files",
+    "upload": "page ref files selector text role name nth frame exact",
     "diff": "page",
     "tab-groups": "action page group_id name color collapsed",
     "save-skill": "name description goal steps notes",
     "list-skills": "name",
     "mark-skill-run": "name",
     "pdf": "page landscape print_background page_size",
-    "windows": "action window_id site_url profile",
+    "windows": "action window_id site_url profile allow_local_file",
     "history": "query since until limit scope",
 }
 _MCP_FIELDS = {
     "case_sensitive": "caseSensitive", "group_id": "groupId", "print_background": "printBackground",
     "page_size": "pageSize", "window_id": "windowId", "site_url": "url",
+    "allow_local_file": "allowLocalFile",
 }
 
 

@@ -14,7 +14,7 @@ const placeholders = (text: string) => [...text.matchAll(/\{\d+\}/g)].map(match 
 
 test('every static label and literal translation call has a catalog entry', () => {
   const keys = new Set((rows as string[][]).map(row => row[0]));
-  for (const path of ['src/app/shell/renderer.js', 'src/app/shell/labels.js', 'src/app/shell/home.js', 'src/app/shell/dashboard.js', 'src/app/electron-main.ts', 'src/app/macos.ts']) {
+  for (const path of ['src/app/shell/renderer.js', 'src/app/shell/labels.js', 'src/app/shell/console.js', 'src/app/shell/home.js', 'src/app/shell/dashboard.js', 'src/app/electron-main.ts', 'src/app/menus.ts', 'src/app/shellNotifications.ts', 'src/app/macos.ts']) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ['t', 'th'].includes(node.expression.getText(source))) {
@@ -25,7 +25,7 @@ test('every static label and literal translation call has a catalog entry', () =
     };
     visit(source);
   }
-  for (const html of [readFileSync('src/app/shell/index.html', 'utf8'), homeHtml(loadConfig()), dashboardHtml()]) {
+  for (const html of [readFileSync('src/app/shell/index.html', 'utf8'), homeHtml({ ...loadConfig(), home: undefined, uiLanguage: 'zh-CN' }).replace(/<span class="qi"[^>]*>[^<]*<\/span>/g, ''), dashboardHtml()]) {
     const pattern = /(?:title|placeholder|aria-label)="([^"<>]*[\p{Script=Han}][^"<>]*)"|(?:^|>)([^<>]*[\p{Script=Han}][^<>]*)(?=<|$)/gu;
     for (const match of html.matchAll(pattern)) {
       const key = (match[1] ?? match[2]).trim();

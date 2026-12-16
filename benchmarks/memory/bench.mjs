@@ -111,7 +111,8 @@ async function waymark() {
   const electronArgs = (args['electron-args'] ?? process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
   const command = inProcess ? [electronBinary, ...electronArgs, 'dist/app/electron-main.js'] : [process.execPath, ...(args['node-args'] ? args['node-args'].split(' ') : []), 'dist/app/launcher.js'];
   result.mode = inProcess ? 'in-process' : 'node-launcher';
-  const child = spawn(command[0], command.slice(1), { cwd: appDir, env: { ...process.env, WAYMARK_CONFIG: join(dir, 'config.json'), ...(inProcess ? { WAYMARK_INPROCESS: '1' } : {}), ...(args.legacy ? { WAYMARK_LEGACY_DRIVER: '1' } : {}), ...(args['electron-args'] ? { WAYMARK_ELECTRON_ARGS: args['electron-args'] } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const { ELECTRON_RUN_AS_NODE: _, ...parent } = process.env;
+  const child = spawn(command[0], command.slice(1), { cwd: appDir, env: { ...parent, WAYMARK_CONFIG: join(dir, 'config.json'), ...(inProcess ? { WAYMARK_INPROCESS: '1' } : {}), ...(args.legacy ? { WAYMARK_LEGACY_DRIVER: '1' } : {}), ...(args['electron-args'] ? { WAYMARK_ELECTRON_ARGS: args['electron-args'] } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   child.stdout.on('data', () => undefined);
   child.stderr.on('data', chunk => { if (args.verbose) process.stderr.write(chunk); });
   rootPid = child.pid;

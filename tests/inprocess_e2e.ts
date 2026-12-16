@@ -1,4 +1,5 @@
 // Production layout: Electron started directly (as `waymark start` does), runtime inside its main process.
+import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -28,7 +29,7 @@ config.audit.directory = join(directory, 'audit');
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
 const base = `http://127.0.0.1:${port}`;
 const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...process.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(electronPath as unknown as string, [...extra, resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', chunk => { log += chunk; });
 child.stderr.on('data', chunk => { log += chunk; });
@@ -82,24 +83,29 @@ try {
   assert.equal(tabs.mine.find((t: any) => t.id === tab.id).openedBy.agent, 'waymark-cli');
   await call('navigate', { page: tab.id, action: 'url', url: site + 'webdriver' });
   assert.match((await call('read', { page: tab.id })).text, /webdriver=false/, 'pages driven over DevTools must not report navigator.webdriver');
-  const tree = await (await fetch(base + '/api/agents?days=1')).json();
-  assert.deepEqual(tree.agents.map((a: any) => a.agent).sort(), ['human', 'waymark-cli']);
   const external = await call('tabs', { action: 'new', url: 'waymark-no-handler://cli-open' });
   assert.ok(external.id, 'an unregistered external target does not fail the CLI open operation');
   await call('navigate', { page: external.id, action: 'url', url: 'waymark-no-handler://cli-navigate' });
   const memory = await (await fetch(base + '/api/memory')).json();
   assert.equal(memory.pid, child.pid, 'the runtime runs inside the Electron main process');
-  await shell.evaluate(async (pageId: number) => {
+  const shellTabId = await shell.evaluate(async (pageId: number) => {
     const ui = (window as any).agentShell;
-    const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
-    await ui.activate(tab.id);
+    return (await ui.list()).find((item: any) => item.pageId === pageId).id;
   }, tab.id);
+  await shell.locator(`#tabs .tab[data-id="${shellTabId}"]`).click();
+  const tree = await (await fetch(base + '/api/agents?days=1')).json();
+  assert.deepEqual(tree.agents.map((a: any) => a.agent).sort(), ['human', 'waymark-cli']);
   const detached = await call('tabs', { action: 'new', url: site });
   await shell.evaluate(async (pageId: number) => {
     const ui = (window as any).agentShell;
     const tab = (await ui.list()).find((item: any) => item.pageId === pageId);
-    await ui.detachTabGroup(tab.id);
+    const btn = Object.assign(document.createElement('button'), { id: 'test-detach-btn', textContent: 'd' });
+    btn.style.cssText = 'position:fixed;top:0;left:0;z-index:99999';
+    btn.addEventListener('click', () => { (window as any).__detachedDone = ui.detachTabGroup(tab.id); });
+    document.body.appendChild(btn);
   }, detached.id);
+  await shell.locator('#test-detach-btn').click();
+  await shell.evaluate(async () => { await (window as any).__detachedDone; document.getElementById('test-detach-btn')?.remove(); });
   const cleaned = await shell.evaluate(async (taskId: string) => await (window as any).agentShell.apiPost(`/api/tasks/${taskId}/stop`, { closeTabs: true }), tab.taskId);
   assert.ok(cleaned.closed.includes(external.id));
   assert.ok(!cleaned.closed.includes(tab.id) && !cleaned.closed.includes(detached.id));
