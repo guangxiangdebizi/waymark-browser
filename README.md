@@ -1,19 +1,36 @@
 <!-- mcp-name: io.github.guangxiangdebizi/waymark-browser -->
-<p align="center"><img src="docs/images/logo.svg" width="72" alt="Waymark logo"></p>
+<div align="center">
 
-<h1 align="center">Waymark Browser</h1>
+<img src="docs/images/logo.svg" width="76" alt="Waymark Browser">
 
-<p align="center"><b>A desktop browser your coding agent drives and you can take over.</b><br>
-Claude Code or Codex works in a real window. Press <i>Pause AI</i> to take the same tab, fix what it got wrong, hand it back, then trace each agent step to the page snapshot it acted on.</p>
+# Waymark Browser
+
+**A desktop browser your coding agent drives — and you can take over anytime.**
+
+Claude Code, Codex or Cursor works inside a real window.<br>
+Press **Pause AI** to take the same tab, fix what went wrong, hand it back, and trace every step to its exact page snapshot.
+
+[![PyPI](https://img.shields.io/pypi/v/waymark-browser.svg?color=5b5bd6)](https://pypi.org/project/waymark-browser/)
+[![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%E2%89%A5%2022-3c873a)](https://nodejs.org)
+[![Languages](https://img.shields.io/badge/UI-8%20languages-555)](docs/localization.md)
+
+**English** · [简体中文](README.zh-CN.md)
+
+[Why Waymark](#why-waymark) · [Workbench](#the-workbench) · [Benchmarks](#benchmarks) · [Quick Start](#quick-start) · [MCP & CLI](#mcp--cli) · [Configuration](#configuration--architecture) · [Security](#security--responsible-use)
+
+</div>
 
 <p align="center">
-<a href="https://pypi.org/project/waymark-browser/"><img src="https://img.shields.io/pypi/v/waymark-browser.svg" alt="PyPI"></a>
-<a href="https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml"><img src="https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
-<a href="README.zh-CN.md">中文</a>
+  <img src="docs/images/handoff-4steps-en.png" width="920" alt="Four steps on Windows: Claude Code fills a mock QA ticket and the tab carries an AI badge, a person pauses it and its next write is refused, the person changes Severity in the same tab, then finds the fill step with its snapshot and SHA-256 in the Agent manager">
 </p>
+<p align="center"><sub>Four steps in one real window: Claude Code fills a mock QA ticket → you press Pause AI and its next write is refused → you edit Severity in the same tab → inspect the action, basis snapshot and SHA-256 in the ledger.</sub></p>
 
-<p align="center"><img src="docs/images/handoff-4steps-en.png" width="860" alt="Four steps on Windows: Claude Code fills a mock QA ticket and the tab carries an AI badge, a person pauses it and its next write is refused, the person changes Severity in the same tab, then finds the fill step with its snapshot and SHA-256 in the Agent manager"></p>
+```bash
+pip install waymark-browser && waymark setup && waymark start
+waymark demo        # opens a local mock QA ticket for a scripted agent; you take over
+```
 
 <p align="center">
 <a href="docs/quickstart/README.md#run-the-local-demo"><b>▶ Run the local demo</b></a> ·
@@ -23,303 +40,437 @@ Claude Code or Codex works in a real window. Press <i>Pause AI</i> to take the s
 <a href="docs/quickstart/macos-codex.md">macOS + Codex</a>
 </p>
 
-    pip install waymark-browser && waymark setup && waymark start
-    waymark demo        # opens a mock QA ticket and lets a scripted agent fill it; you take over
+---
 
-The demo uses a local page with fake data. Nothing is signed in and nothing leaves your machine except what your own agent's model provider receives.
-What Waymark stores locally and how to delete it: [docs/local-data.md](docs/local-data.md).
+## Why Waymark
 
-![Waymark in English: the start page and activity from the bundled local demo](docs/images/en/main.png)
+- **Automation first, AI second, people last**: pointer trajectories, human-paced typing, settling, isolated clipboard and local `ddddocr` CAPTCHA solving run inside the browser at zero token cost. Your agent only makes decisions; you step in only when both give up.
+- **Multi-engine routing with clean protocol stealth**: drive native Electron tabs alongside Chrome, Edge, Chromium or Firefox through a zero-`Runtime.enable` CDP proxy (`StealthCdpProxy`), with zero DOM mutations when targeting elements via `batch` and `expect`.
+- **Built for concurrent agents & isolated profiles**: run Claude Code, Codex, Cursor and scripts side by side. Separate cookies, storage and static proxy rules per profile, with fair `InputLanes`, `NavigationGate`, engine sharding and self-healing tab hygiene.
+- **Every automation step is a pluggable slot**: swap pointer movement, typing cadence, reaction pacing, idle behaviour, OCR, clipboard — or v0.10 small-model slots (content/risk discriminators, policy SLM) — with JS or Python providers, and export redacted SFT/DPO traces.
+- **Full traceability & Adaptive UI**: every click, fill and read records who ran it, which provider executed it, and the SHA-256 of the page snapshot it acted on. Switch between **Simple**, **Standard** and **Pro Fleet** workspace presets — or let your agent adjust the UI live via `ui_config`.
+- **Local-first & MIT open source**: runs on your own machine, listens only on `127.0.0.1`, wraps page content in nonce-tagged untrusted markers, and keeps your data and sessions under your control.
 
-## Automation first. AI second. People last.
+<details>
+<summary><b>How Waymark compares with Playwright MCP, browser-use and cloud agent browsers</b></summary>
 
-Most agent browsers send everything to the model, and when the model gets stuck they send it to a person. Model calls are not free. Every screenshot, retry and "move the mouse a bit" costs tokens, latency and money. Waymark puts a **deterministic automation layer in front of the model**:
+<br>
 
-| Step | Who handles it | Examples |
+| | Playwright MCP / DevTools | browser-use | Cloud Agent Browsers | **Waymark Browser** |
+|---|---|---|---|---|
+| **Human takeover** | Headless or awkward window fights | Manual pause, no shared cockpit | Remote stream, high latency | **Native desktop window · Pause AI lease · same-tab handoff** |
+| **Token efficiency** | Full accessibility/DOM every step | Screenshot + DOM loop | Remote loop | **Incremental `snapshot`/`read`, `batch`/`expect`, distilled `scripts` (up to −98% tokens)** |
+| **Local automation layer** | Raw clicks & instant typing | Programmatic input | Vendor-controlled | **Pluggable pointer, typing, pacing, idle & multi-frame `ddddocr` at 0 token cost** |
+| **Multi-agent provenance** | None | Single-agent log | Vendor cloud logs | **Per-agent / session / tab ledger with basis snapshot SHA-256 & Insights dashboard** |
+| **Multi-engine & profiles** | Single browser context | Single Chromium | Vendor cloud Chrome | **Electron + Chrome / Edge / Chromium / Firefox · isolated profiles & static proxy/PAC** |
+| **Where data lives** | Local | Local | Vendor cloud | **100% local on your machine · MIT open source** |
+
+<sub>Comparison reflects publicly documented defaults. Waymark is an independent MIT project.</sub>
+
+</details>
+
+---
+
+## The Workbench
+
+Waymark pairs a **real desktop browser window** (native tabs, omnibox, shortcuts, real-time AI side panel, floating co-pilot handoff pill) with a **multi-agent web console** at `/home` — available in **8 languages** (English, 简体中文, 日本語, 한국어, Español, Français, Deutsch, Português) with Light and Dark themes.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/v010/en/console-home.png" alt="Console Home: active AI tasks, time and token savings banner, and Needs you human-handoff cards"></td>
+    <td width="50%"><img src="docs/images/v010/en/console-history-dark.png" alt="Dark mode History: every task across Claude Code, Codex, Cursor and VS Code with one-click Make it a skill"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Home & Human Handoff</b>: live agent tasks, saved-token summary, and one-click <i>Take over / Done</i> cards when a site needs you.</sub></td>
+    <td><sub><b>Dark Mode · Multi-Agent History</b>: browse every session across Claude Code, Codex, Cursor and VS Code, or save any workflow as a skill.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/v010/en/console-insights.png" alt="Insights dashboard: AI steps, success rate, browser I/O tokens, local zero-token automation counts and activity heatmap"></td>
+    <td width="50%"><img src="docs/images/v010/en/console-settings.png" alt="Adaptive UI settings: Simple, Standard and Pro Fleet presets, toolbar modes and multi-tab focus protection"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Insights Dashboard</b>: action success rate, estimated browser vs. saved tokens, local zero-token automation counts and activity heatmaps.</sub></td>
+    <td><sub><b>Adaptive UI & Ergonomics</b>: switch between <i>Simple</i>, <i>Standard</i> and <i>Pro Fleet</i> presets, protect active focus, or let agents adjust live via MCP.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/v010/en/console-plugins.png" alt="Automation plugins: switchable JS/Python providers for pointer trajectory, keyboard, pacing, idle behaviour, OCR and clipboard"></td>
+    <td width="50%"><img src="docs/images/en/main.png" alt="Live Electron window: real browser tab alongside the AI activity side panel and Pause AI lease control"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Pluggable Capability Slots</b>: hot-swap built-in or custom JS/Python models for pointer, keyboard, pacing, idle, OCR and clipboard.</sub></td>
+    <td><sub><b>Desktop Shell + Live Side Panel</b>: watch every step as it happens, inspect pending challenges, or press <i>Pause AI</i> to freeze all writes.</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>Console screenshots show the v0.10.0 interface running on its built-in sample dataset (<code>/home?mock=1</code>).</sub></p>
+
+<details>
+<summary><b>1. Automation first → AI second → People last (including multi-frame CAPTCHAs)</b></summary>
+
+<br>
+
+Most agent browsers send every wait, scroll and retry to the LLM. Waymark puts a **deterministic local automation layer** in front of your model:
+
+| Stage | Who handles it | What happens |
 |---|---|---|
-| 1. **Automation** | The browser itself, locally and at no token cost | Pointer paths, waits and settling, scroll-into-view, isolated clipboard, local `ddddocr` on text, animated, slider and click-in-order CAPTCHAs, challenge detection |
-| 2. **AI** | Your agent, only for the decisions that need it, with a fixed retry budget | Which element to click, what to type, recovering from challenges automation could not clear |
-| 3. **People** | You, only when both of the above give up | Hard CAPTCHAs, logins, approvals. The page freezes for automation and the task resumes from its checkpoint |
+| **1. Automation** | The browser itself, locally at 0 token cost | Bézier pointer paths, human-paced typing, settling, scroll-into-view, isolated clipboard, local `ddddocr` on text, animated, slider and click-in-order CAPTCHAs, structural OTP vs. challenge classification |
+| **2. AI** | Your agent, with a bounded retry budget | High-level decisions: which element to act on, what to fill, and recovering from challenges local OCR could not clear |
+| **3. People** | You, only when both give up | Hard CAPTCHAs, sign-ins and approvals. Automation freezes on the tab; once you click **Done**, the task resumes from its checkpoint |
 
-The agent says *click e12*. Everything below that sentence is the browser's job, and the agent's context stays small.
+**Multi-frame CAPTCHA handling**: many challenges hide their answer from a single screenshot — slider gaps appear only while holding the handle, click-in-order prompts play one character at a time, and codes blink across frames. Waymark samples frames, holds the slider handle to diff before/after, orders played prompts, composites blinking frames, and routes them to `ddddocr` (`classification`, `detection`, plus shape fallback). Drags accelerate smoothly, overshoot a few pixels, and pull back. The ledger records frame count and method — never the answer.
 
-## Every automation step is a plugin
+</details>
 
-The automation layer is a set of **capability slots**. Each slot has a built-in default, and you can swap in your own JavaScript module or a process in any language, for example a Python model trained on your own data. You can switch providers at runtime from the side panel or the API. Every ledger entry records which provider and version did the work.
+<details>
+<summary><b>2. Pluggable capability slots & small-model ecosystem</b></summary>
+
+<br>
+
+Every step in the automation layer is a **capability slot** with a built-in default and hot-swappable JS or external-process (Python, Rust, Go…) providers. Plugins only compute results (coordinates → path, image → text); Waymark executes them, so plugins never touch cookies or DOM. A failing or timed-out plugin falls back cleanly to the built-in default.
 
 | Slot | Built-in | Bring your own |
 |---|---|---|
-| **Pointer movement**: every agent click, hover and idle movement | Curved Bézier path | [Minimum-jerk reach with Fitts-law timing](examples/plugins/pointer-minimum-jerk.mjs), [WindMouse in Python](examples/plugins/pointer_model.py), or your own model trained on recorded mouse traces |
-| **Keyboard**: every character the agent types | Human-paced typing: key hold time, uneven gaps, word pauses, corrected typos | Your own typing-cadence model, or `action.keyboard.fast` when speed matters more |
-| **Pacing**: when each agent step starts | Human reaction and reading time, added only when the agent answered faster than a person could | [A fixed think time](examples/plugins/pacing-fixed.mjs), or your own reaction model |
-| **Idle behaviour**: what the pointer does while the agent thinks | Looks at new content, reads, rests, clicks empty page, scrolls and briefly visits links, all undone before the agent's next step | [A line-by-line reader](examples/plugins/idle-reader.mjs), or `idle.drift` to hover only |
-| **CAPTCHA solving**: the first step in the challenge chain | Local `ddddocr` worker | [Any OCR engine or fine-tuned model in a separate process](examples/plugins/ocr_solver.py) |
-| **Clipboard**: where agent copy and paste go | Isolated per-session clipboard; system clipboard on request | Any provider with `read` / `write` / paste |
+| **Pointer movement** | Curved Bézier path | [Minimum-jerk + Fitts-law](examples/plugins/pointer-minimum-jerk.mjs), [Python WindMouse](examples/plugins/pointer_model.py), or a model trained on mouse traces |
+| **Keyboard** | 5-tier human typing (hold time, flight gaps, word pauses, corrected typos) | Custom cadence provider, `action.keyboard.burst`, or `action.keyboard.fast` |
+| **Pacing** | Human reaction & reading window (waits only when AI replies faster than a human) | [Fixed think time](examples/plugins/pacing-fixed.mjs) or custom reaction model |
+| **Idle behaviour** | Adaptive reading, resting, scrolling & safe link glances (fully undone before next step; never leaves checkout/login/forms) | [Line-by-line reader](examples/plugins/idle-reader.mjs) or `idle.drift` (hover only) |
+| **CAPTCHA OCR** | Local `ddddocr` worker (lazy warm + idle unload) | [Any external OCR or fine-tuned solver](examples/plugins/ocr_solver.py) |
+| **Clipboard** | Isolated per-session virtual clipboard (never touches your OS clipboard) | System clipboard switch or custom provider |
+| **Small-model slots (v0.10)** | Rule/heuristic defaults | [Content discriminator](examples/plugins/content-discriminator.mjs), [risk discriminator](examples/plugins/risk-discriminator.mjs), [policy SLM](examples/plugins/browser-policy-slm.py) + redacted SFT/DPO trace export via `traces` |
 
-Many sites look at *how* input arrives: pointer paths, speed profiles, hover and dwell, key hold and press timing. A click that teleports to the centre of a button, or text that appears 60 characters a second with 0 ms key holds, looks nothing like a person, so input behaviour should be a model you control rather than a constant. Plugins only compute results: a path from coordinates, text from an image. Waymark executes them, so a plugin never sees the page, cookies or DOM. A plugin that throws or times out falls back to the built-in, and the agent's action still succeeds. See [docs/plugins.md](docs/plugins.md).
+See [docs/plugins.md](docs/plugins.md) for the full plugin contract.
 
-<p align="center"><img src="docs/images/en/models.png" width="340" alt="Choosing providers for each capability slot in the side panel"></p>
+</details>
 
-## Measured against a published AI-agent detector
+<details>
+<summary><b>3. Multi-engine routing, isolated profiles & static proxy rules</b></summary>
 
-[AgentShield](https://arxiv.org/abs/2610.41181) (IEEE S&P 2027) spots browser agents by how they fill in forms. We gave the
-same model (DeepSeek V4.1 Flash) the paper's task through browser-use and through Waymark, 10 sessions per form, and scored
-them with the paper's own detector (0 = human, 1 = automated):
+<br>
 
-| Form | Humans (paper) | browser-use | Waymark 0.4.0 | Waymark 0.5.0 |
-|---|---|---|---|---|
-| Simple form | 0.03 | 1.00 | **0.00** | **0.00** |
-| Dynamic form, 22 fields revealed one by one | 0.04 | 0.96 | **0.05** | **0.13** |
+- **Dynamic multi-engine pool**: run individual profiles or host rules in **Electron**, native **Chrome**, **Edge**, **Chromium**, or **Firefox** side by side.
+- **Zero-`Runtime.enable` CDP proxy (`StealthCdpProxy`)**: blocks console-stack automation probes across Chromium-family engines while keeping full Playwright actions, cross-origin frames and local file uploads intact.
+- **Isolated browser profiles**: declare named profiles in settings so multiple accounts on the same site stay signed in side by side with separate cookies, `localStorage`, IndexedDB, cache, Service Workers and per-profile static proxies (`http://`, `https://`, `socks5://`, `direct`, `system`) or host-based PAC rules. Proxied profiles automatically enforce WebRTC privacy (`disable_non_proxied_udp`).
+- **Scope note**: this open-source edition keeps manual/static proxy configuration and does **not** include managed multi-proxy subscription pools, automatic egress rotation, or per-profile device fingerprint spoofing — all profiles present the host machine's real browser environment. See [docs/profiles.md](docs/profiles.md) and [docs/proxy.md](docs/proxy.md).
+
+</details>
+
+<details>
+<summary><b>4. High-concurrency shell, Adaptive UI & self-healing hygiene</b></summary>
+
+<br>
+
+- **30-agent responsive shell**: per-tab `InputLanes` + shared focus/clipboard lane, fair per-bucket `NavigationGate`, commit-first `ReadinessWaiter`, async crash-safe `AuditWriter`, `LaunchGate` bounded cold starts, `userDataLock` process locks, and optional multi-process engine sharding (`engine.shards`).
+- **3-stage resource hygiene**: background `ResourceReconciler` prunes orphan pages and DevTools targets (stage 1), parks leaking profile contexts into lazy tabs (stage 2), and restarts over-budget shards (stage 3). Idle profiles can also be parked on demand (`waymark profiles --park NAME`) and wake transparently on their next read.
+- **Adaptive UI & zero-privacy insights**: choose **Simple**, **Standard** or **Pro Fleet** workspace presets, toggle individual modules, switch toolbar density and focus protection, or customize live via the `ui_config` MCP tool without reload. Optional local behavior insights count only UI clicks (never URLs, titles or page content) to suggest decluttering unused panels.
+
+</details>
+
+<details>
+<summary><b>5. Protected desktop sign-in, co-pilot handoff & multi-agent provenance</b></summary>
+
+<br>
+
+- **Protected desktop sign-in (`passwords`)**: opt-in, hardware-sealed local credential vault (`DPAPI` / Keychain / libsecret) with explicit per-account grants and one-shot submit-ref verification — agents never see raw passwords and sites never receive credentials without a matching top-document same-origin POST form. See [docs/protected-login.md](docs/protected-login.md).
+- **Co-pilot mirror tabs & signed host handback**: external Chrome/Edge tabs stream a live interactive mirror inside the Electron shell with a floating handoff bar; host orchestrators can also bind Ed25519-signed handback callbacks ([docs/host-login.md](docs/host-login.md)).
+- **Every step attributed**: Claude Code, Codex, Cursor, WorkBuddy and CLI scripts are identified by declaration, MCP `clientInfo`, or environment markers — never guessed. Open `/agents` (Ctrl+Shift+M) or `/insights` (Ctrl+Shift+D) to trace Agent → Session → Tab → Step with screenshots and basis snapshot hashes ([docs/provenance.md](docs/provenance.md)).
+
+</details>
+
+---
+
+## Benchmarks
+
+### 1. Human-likeness against a published AI-agent detector
+
+[AgentShield](https://arxiv.org/abs/2610.41181) (IEEE S&P 2027) detects browser agents from form-filling dynamics. We ran the same model (DeepSeek V4.1 Flash) on the paper's benchmark through `browser-use` and through Waymark (10 sessions per form) and scored every session with the paper's detector (**0 = human**, **1 = automated**):
+
+| Metric | Humans (paper) | browser-use | Waymark 0.4.0 | Waymark 0.5.0 |
+|---|---:|---:|---:|---:|
+| Simple form detector score | 0.03 | 1.00 | **0.00** | **0.00** |
+| Dynamic form (22 revealed fields) score | 0.04 | 0.96 | **0.05** | **0.13** |
 | Key hold / pointer moves per session (dynamic) | 108 ms / 175 | 11 ms / 0 | 121 ms / 172 | 115 ms / 151 |
-| Median reaction (dynamic) | 3.3 s | 4.8 s | 8.1 s | 6.6 s |
+| Median reaction time (dynamic) | 3.3 s | 4.8 s | 8.1 s | 6.6 s |
 
-All Waymark sessions submitted the form. In 0.5.0 no session falls outside the human range on key timing, pointer
-movement or reaction time, and reaction is closer to a person's. It is still slower than a person: the gap left is the
-LLM round trip.
-Method, caveats and raw data: [docs/benchmark-agentshield.md](docs/benchmark-agentshield.md).
+<sub>All Waymark sessions submitted cleanly; remaining reaction gap vs. humans is the LLM round trip. Methodology and raw logs: [docs/benchmark-agentshield.md](docs/benchmark-agentshield.md).</sub>
 
-## What else you get
+### 2. Token-saving ablation (`npm run bench:tokens`)
 
-- **A real browser window you can use.** Tabs, omnibox, back/forward, context menus and shortcuts all work. The pages the agent works in are ordinary tabs, marked with an `AI` badge.
-- **Eight interface languages.** English (default), Simplified Chinese, Japanese, Korean, Spanish, French, German and Portuguese. Choose **Settings → Language**, or use the selector on the start page or audit page. Your choice is saved across restarts.
-- **MCP endpoint for any agent.** `tabs`, `navigate`, `snapshot`, `read`, `act`, `wait`, `challenge`, `audit`, `capabilities`. Works with Claude Code, Codex, Cursor and anything that speaks MCP over HTTP or stdio.
-- **Many agents, one browser, every step attributed.** Claude Code, Codex, WorkBuddy, scripts and you can work in Waymark at the same time. Each step records which agent did it (and how that was known: declared, MCP clientInfo, the agent's environment, a terminal), which of its sessions and windows, in which tab. The **agent manager** window (Ctrl+Shift+M, `/agents`) browses agent → session → tab → step with screenshots and the snapshot behind each step; tabs an agent opened carry its name. See [docs/provenance.md](docs/provenance.md).
-- **Insights you can act on.** The **insights** window (Ctrl+Shift+D, `/insights`, `waymark stats`) counts what Waymark did for the agents (ddddocr solves, human pointer paths and keystrokes, idle behaviour, CAPTCHAs met), compares agents, estimates browser tokens and the tokens Waymark saved (always labelled as estimates, with the formula), and suggests improvements: redundant snapshots, repeated URLs and step sequences worth scripting, failure hot spots, slow sites.
-- **CAPTCHAs that are not one still image.** Many challenges hide part of the answer from a single screenshot: the slider gap appears only while the handle is held, the prompt plays its characters one after another, the code blinks in one character at a time. Waymark samples frames for these, holds the handle the way a hand does and compares what the press revealed, keeps a played prompt in order, merges a blinking code into one frame, and then gives ddddocr the image (or ordered images) each of its models expects: `classification` reads text, `detection` finds the characters to click, and a shape search covers what the detector misses. Drags ease into the gap, overshoot a few pixels and come back. The ledger records how many frames were taken and which method ran, never the answer.
-- **Traceable actions.** Every navigation, click, fill and read is written to a local ledger. Each entry records the session, before and after URLs, duration, the provider that ran it, and the SHA-256 of the snapshot it was based on. Click any step in the side panel or on `/audit` to see the element the agent targeted.
-- **Isolated input by default.** Agent mouse and keyboard events go only to the target tab. Clipboard operations go to a per-session virtual clipboard, so your system clipboard and cursor stay yours. A global clipboard mode is one switch away.
-- **Idle behaviour you can trust.** While the agent thinks, the pointer behaves like a person deciding: it reads, rests, scrolls and now and then glances at another page. Before the agent's next step everything is undone and the agent finds the page exactly as it left it. Checkout, sign-in, payment and application pages, unsaved forms and your own protected sites are never left.
-- **You hold the lease.** Press *Pause AI* and every agent read and write is refused until you resume.
-- **Untrusted content stays data.** Page-derived tool output is wrapped in nonce-tagged `UNTRUSTED_PAGE_CONTENT` markers. Password values never enter snapshots, and fill values and OCR answers never reach the ledger.
+Measured on Waymark's multi-step benchmark workflow ([benchmarks/tokens/results.json](benchmarks/tokens/results.json)):
 
-<table>
-<tr>
-<td><img src="docs/images/en/challenges.png" alt="English challenge panel showing the bundled local test fixture"></td>
-<td><img src="docs/images/en/audit.png" alt="English audit ledger showing local demo actions"></td>
-</tr>
-<tr>
-<td align="center">CAPTCHA jobs: local OCR → AI → you</td>
-<td align="center">Full audit ledger with search and per-action detail</td>
-</tr>
-</table>
+| Tier | Mode | Tool calls | Response chars | Est. tokens | Reduction vs. L0 | `data-agent-ref` DOM mutations | Duration |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **L0** | Naive full snapshot/read per step | 16 | 40,501 | 10,126 | — | 22 | 22.7 s |
+| **L1** | Incremental delta (`since` / `ifNoneMatch`) | 16 | 21,896 | 5,474 | **−45.9%** | 22 | 17.9 s |
+| **L2** | Zero-DOM targeting + `batch` + `expect` | **2** | 824 | **206** | **−98.0%** | **0** | **10.3 s** |
+| **L3** | Distilled declarative `scripts` replay | **2** | 874 | **219** | **−97.8%** | **0** | 11.1 s |
+
+---
 
 ## Quick start
 
-You need **Node.js 22+** and Python 3.9+. One command installs and starts everything:
+Requires **Node.js 22+** and **Python 3.9+**. Pick your fastest path:
 
 ```bash
-npx waymark-browser                # installs the CLI, ddddocr and the app on first run, then starts it
+# Option A: Python CLI + local ddddocr (recommended)
+pip install waymark-browser
+waymark setup          # builds the app from bundled source into ~/.waymark/app
+waymark start          # launches desktop window; MCP at http://127.0.0.1:9510/mcp
 ```
 
-Or with pip:
-
 ```bash
-pip install waymark-browser        # includes local ddddocr CAPTCHA solving
-waymark setup                      # builds the app from bundled source into ~/.waymark/app
-waymark start                      # opens the browser; MCP at http://127.0.0.1:9510/mcp
+# Option B: One-command npx launcher (installs CLI, ddddocr & app automatically)
+npx waymark-browser
 ```
 
-**Mainland China:** Install the CLI from the Tsinghua PyPI mirror, then run the same setup and start commands:
-
 ```bash
-pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
-python -m waymark_browser setup
-python -m waymark_browser start
-```
-
-The wheel bundles the app source, so setup does not download it from GitHub unless you pass `--ref` or the bundle is absent. `--archive FILE` uses a local source archive. Setup still downloads npm packages and the Electron binary. If either download fails or stalls for 60 seconds, setup retries that step with npmmirror and reports the switch.
-
-From source instead:
-
-```bash
-git clone https://github.com/guangxiangdebizi/waymark-browser && cd waymark-browser
+# Option C: From source
+git clone https://github.com/guangxiangdebizi/waymark-browser.git && cd waymark-browser
 npm ci && npm run app
 ```
 
-On a headless Linux box, wrap it: `xvfb-run -a waymark start --foreground`.
+Then run `waymark demo` to watch a scripted agent fill a local mock QA ticket and practice taking over mid-run. Nothing is signed in and no data leaves your machine.
 
-**Windows:** If Smart App Control blocks pip's `waymark.exe`, use the Python interpreter that installed the package: `python -m waymark_browser setup`, then `python -m waymark_browser start`. This works for every subcommand without changing the security policy. If Electron downloads are blocked, set `$env:ELECTRON_MIRROR` to a trusted Electron mirror in PowerShell before running setup.
+<details>
+<summary><b>🔌 Connect Claude Code, Codex, Cursor or any stdio MCP client</b></summary>
 
-**macOS** (Apple silicon and Intel): install Node.js 22+ first, for example `brew install node`. Homebrew's Python refuses `pip install` outside a virtual environment, so install the CLI with `pipx install waymark-browser` or into a venv; then `waymark setup` and `waymark start` as above. If setup stops with `CERTIFICATE_VERIFY_FAILED` on a python.org Python, run its `Install Certificates.command` once (in `/Applications/Python 3.x/`). The app runs from its build folder rather than as a packaged `.app`, so the Dock shows it as "Electron". Shortcuts use Command: ⌘T / ⌘W new / close tab, ⌘L address bar, ⌘R reload, ⌘[ / ⌘] back / forward, ⌃Tab next tab, ⇧⌘B AI panel, ⌘Q quit; ⌘C / ⌘V / ⌘A / ⌘Z work in pages. Apps started from the Dock (Claude Desktop, for example) do not see your shell's `PATH`: in their stdio config give the full path that `which waymark` prints. An agent's `press` that should select all uses `ControlOrMeta+A` (Command on macOS, Control elsewhere).
+<br>
 
-### Connect your agent
+**Claude Code (HTTP):**
 
 ```bash
-# Claude Code
 claude mcp add --transport http waymark http://127.0.0.1:9510/mcp
 ```
 
+**Codex (`~/.codex/config.toml`):**
+
 ```toml
-# Codex: ~/.codex/config.toml
 [mcp_servers.waymark]
 url = "http://127.0.0.1:9510/mcp"
 ```
 
-For stdio-only clients:
+**Cursor / Claude Desktop / stdio-only clients:**
 
 ```json
 { "mcpServers": { "waymark": { "command": "waymark", "args": ["mcp", "--autostart"] } } }
 ```
 
-For stdio on Windows, use the module entry point if the launcher is blocked. Replace `python` with the interpreter's full path if the MCP client uses a different environment:
+**Windows fallback (if Smart App Control blocks `waymark.exe`):**
 
 ```json
 { "mcpServers": { "waymark": { "command": "python", "args": ["-m", "waymark_browser", "mcp", "--autostart"] } } }
 ```
 
-### Or drive it from the terminal
+<sub>On macOS, Dock-launched apps do not inherit your shell `PATH`; use the full path printed by `which waymark`.</sub>
+
+</details>
+
+<details>
+<summary><b>🌏 Mainland China, Windows, macOS & Linux headless tips</b></summary>
+
+<br>
+
+- **Mainland China**: install the CLI from the Tsinghua PyPI mirror:
+  ```bash
+  pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
+  python -m waymark_browser setup
+  python -m waymark_browser start
+  ```
+  The wheel bundles the app source (no GitHub clone needed unless `--ref` is passed). If npm or Electron downloads stall for 60 s or fail, `waymark setup` automatically retries on `npmmirror`.
+- **Windows**: if Smart App Control blocks pip's `waymark.exe`, invoke `python -m waymark_browser <command>` for every subcommand. To override Electron's mirror in PowerShell, set `$env:ELECTRON_MIRROR` before `setup`.
+- **macOS (Apple Silicon & Intel)**: install Node.js 22+ (`brew install node`) and install the CLI with `pipx install waymark-browser` or a venv. If python.org Python raises `CERTIFICATE_VERIFY_FAILED`, run `Install Certificates.command` once. Shortcuts use Command (`⌘T`, `⌘W`, `⌘L`, `⌘[`, `⌘]`, `⇧⌘B`); agents selecting all should pass `ControlOrMeta+A`.
+- **Headless Linux server**: wrap desktop mode with `xvfb-run -a waymark start --foreground`, or run Chromium server mode directly (`npm run server` — see [desktop vs. server comparison](docs/quickstart/README.md#desktop-app-and-chromium-server)).
+
+</details>
+
+---
+
+## MCP & CLI
+
+Waymark exposes both an **MCP endpoint** (`http://127.0.0.1:9510/mcp` or stdio bridge) and a **full terminal CLI + Python SDK** (`from waymark_browser import WaymarkClient`).
+
+<details>
+<summary><b>⌨️ Everyday CLI commands & PowerShell ergonomics</b></summary>
+
+<br>
 
 ```bash
-waymark open https://example.com     # Opened tab 2
-waymark snapshot 2                   # [ref=e1] a "Learn more"
+waymark open https://example.com                      # Opened tab 2
+waymark snapshot 2                                    # [ref=e1] a "Learn more"
 waymark click 2 e1
 waymark fill 2 e4=Tom e5=tom@example.com
-waymark read 2 --limit 2000          # a long page: --offset N for the next part, --grep WORD for matching lines
-waymark audit                        # the ledger, newest last
-waymark pause                        # agents are refused until `waymark resume`
-waymark --agent codex screenshot 2 --out page.png --max-width 1200   # also works when the app runs elsewhere
-waymark tabs --mine                  # only the tabs you opened
-waymark read --grep price            # PAGE left out: the tab this session used last
-waymark download 2 e9 --out .        # a link's file, brought to this machine (docs/downloads.md)
-waymark auth github.com x.com        # signed in? asks each site, not the cookie names (docs/auth-status.md)
-waymark passwords                    # desktop protected sign-in settings (docs/protected-login.md)
-waymark sessions --of codex          # what each agent did, session by session
-waymark stats                        # automation counts, tokens, suggestions
+waymark read 2 --limit 2000 --offset 0 --grep price   # paged or filtered read
+waymark screenshot 2 --out page.png --max-width 1200  # works over HTTP too
+waymark download 2 e9 --out .                         # SHA-256 verified copy
+waymark auth github.com x.com                         # live session check (never shows cookie values)
+waymark profiles                                      # list profiles, engines and proxy routes
+waymark profiles --configure work --proxy direct      # hot-reconfigure a profile
+waymark profiles --park work                          # park idle profile to free RAM
+waymark passwords                                     # desktop protected sign-in switches
+waymark sessions --of codex                           # trace agent → session → step
+waymark stats                                         # automation counts, tokens & suggestions
+waymark pause / waymark resume                        # take or return the browser lease
 ```
 
-After a restart, `waymark auth` (or the `auth_status` tool with no arguments) is the one call to make first: it says, per site, whether the session is still there as the site sees it, and whether Waymark restored its session cookies. Cookie names can mislead: GitHub keeps `logged_in=yes` for a year while the real session cookie ends much sooner.
+**Windows PowerShell ergonomics**:
+- Every console outputs UTF-8 cleanly (`--ascii` or `WAYMARK_ASCII=1` for GBK/cp1252 pipes).
+- No nested JSON quoting needed — pass typed `key=value` pairs or files:
+  ```powershell
+  waymark call wait page=2 ms=6000
+  waymark call act kind=fill fields.e4=Tom fields.e5=tom@example.com
+  waymark call read page=2 grep==2026                 # == forces plain string
+  waymark type --ref e4 --text-file message.txt       # UTF-8 or PowerShell UTF-16 (--file - reads stdin)
+  waymark batch --file steps.json
+  ```
+- **Two Waymarks after an update?** Run `waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp` to check read-only whether CLI and MCP hit the same process.
+- **Exit codes**: `2` usage / no tab · `4` paused · `5` tab closed · `6` stale ref · `7` connection lost / busy · `1` other failure.
+
+Full CLI & Python SDK reference: [`cli/README.md`](cli/README.md).
+
+</details>
+
+<details>
+<summary><b>🧰 Complete MCP tool reference (25+ tools)</b></summary>
+
+<br>
+
+| Category | Tool | Purpose |
+|---|---|---|
+| **Navigation & Tabs** | `tabs` | `list` / `new` / `active` / `close` with `mine: true` and `profile` scoping |
+| | `navigate` | `url` / `back` / `forward` / `reload`; returns detected challenges; profile-aware |
+| | `tab_groups` | List, rename, recolor, collapse/expand task tab groups and move tabs |
+| | `windows` | List, open and close task-owned desktop windows (desktop mode) |
+| | `history` | Search recorded HTTP(S) visits by title, URL or time range |
+| **Perception** | `snapshot` | Visible interactive elements with `e1`, `e2` refs, inferred icon names, iframe elements & incremental `{since}` |
+| | `read` | Typed visible text or HTML with `offset`/`limit`, `grep`, `{ifNoneMatch}`, and structured outcome classification |
+| | `diff` | Compare current tab against its last snapshot (added/removed/changed lines) |
+| | `grep` | Search snapshot lines with refs (`over: "ax"`) or visible text (`over: "content"`) |
+| | `screenshot` | Save or return inline PNG/JPEG screenshots with `maxWidth` and `fullPage` |
+| **Actions & Automation** | `act` | `click`, `fill`, `select`, `type`, `paste`, `copy`, `press`, `scroll`, `hover`, `drag` — zero-DOM semantic targeting + post-action delta |
+| | `batch` | Execute multi-step micro-actions with inline `expect` assertions in one round trip |
+| | `scripts` | Save, list and replay distilled declarative scripts (`L3` low-token execution) |
+| | `wait` | Wait for `text`, `noText`, `selector`, `url` or `ms` (max 30 s) |
+| | `upload` / `download` / `pdf` | Scoped file uploads (`uploads.allowedRoots`), cookie-scoped SHA-256 downloads, and PDF export |
+| | `evaluate` | Run page JavaScript (off by default unless explicitly enabled by owner) |
+| **Auth, Profiles & Challenges** | `profiles` | Inspect, hot-configure (`action: "configure"`) or park (`action: "park"`) isolated profiles |
+| | `cookies` / `auth_status` | Per-profile cookie export/import, read-only local browser cookie reuse, and live sign-in checks without exposing values |
+| | `challenge` | Inspect or advance local OCR → AI → human verification jobs |
+| **Observability & Ecosystem** | `name_session` / `whoami` | Label agent session (`agent`, `session`, `window`) and verify caller identity |
+| | `audit` / `stats` / `report_usage` | Query action ledger & basis snapshots, view automation/token savings, report real model spend |
+| | `save_skill` / `list_skills` / `mark_skill_run` | Capture reusable browser procedures as `skills/<name>/SKILL.md` |
+| | `capabilities` / `plugins` / `traces` | Inspect/switch capability providers and export redacted SFT/DPO interaction traces |
+| | `ui_config` | Inspect or update Adaptive UI presets, modules and layout live without reload |
+
+</details>
+
+---
+
+## Configuration & architecture
+
+Waymark merges settings in predictable layers: base mode config → shared `config/local.json` → runtime `settingsFile` → environment variables.
+
+<details>
+<summary><b>🏗️ Architecture overview</b></summary>
+
+<br>
 
 ```text
-SITE                  STATE       EXPIRES   HOW
-github.com            logged in   in 13d    GET /settings/profile → 200
-x.com                 logged out  -         GET /home → 302 /i/flow/login
+AI Agent (Claude Code / Codex / Cursor / CLI)
+   │  MCP over HTTP (127.0.0.1:9510/mcp) or stdio bridge
+   ▼
+Waymark Runtime ──────────────────────────────────────────────────────────┐
+   ├── BrowserRuntime    snapshots, zero-DOM targeting, InputLanes,       │
+   │                     NavigationGate, pause lease, ResourceReconciler  │
+   ├── ExternalEngines   Electron WebContentsView + Chrome / Edge /       │
+   │                     Chromium / Firefox via StealthCdpProxy           │
+   ├── ChallengeBroker   structural detect → local ddddocr → AI → human   │
+   ├── Capability Slots  pointer · keyboard · pacing · idle · OCR ·       │
+   │                     clipboard · small-model discriminators (plugins) │
+   ├── AuditWriter       crash-safe events.jsonl + hashed snapshots       │
+   └── Console & Shell   /home · /agents · /insights · Adaptive UI SSE    │
+                                                                          ▼
+                                               Native Desktop Window or Headless Shards
 ```
 
-Every command accepts `--json`, and records who ran it (`--agent`, or detected from the agent's environment; `human` in a terminal). PAGE can be left out: the command then uses the tab this agent session used last, and `goto` opens a new tab when there is none.
+Design notes: [architecture](docs/architecture.md) · [desktop app](docs/desktop-app.md) · [memory & hygiene](docs/memory.md) · [rollout routing](docs/rollout-routing.md) · [design review](docs/design-review.md).
 
-#### Windows and PowerShell
+</details>
 
-- **Output is UTF-8 on every console**, so an emoji or a private-use character in a page title no longer raises `UnicodeEncodeError`. If the program that reads the output decodes it with the console code page (GBK, cp1252...), add `--ascii` or set `WAYMARK_ASCII=1`: JSON then comes with `\uXXXX` escapes and decodes the same everywhere. In Python, read it with `subprocess.run(..., encoding="utf-8")`. An explicit `PYTHONIOENCODING` is respected; characters it cannot hold are escaped.
-- **No JSON quoting needed.** PowerShell drops the inner quotes of `'{"page": 2}'`, so `waymark call` also takes its arguments as `key=value`, typed by the tool's schema, or from a file:
+<details>
+<summary><b>⚙️ Configuration files, fast-input sites & environment variables</b></summary>
 
-```powershell
-waymark call wait page=2 ms=6000                     # page and ms are numbers in the schema
-waymark call act kind=fill fields.e4=Tom fields.e5=tom@example.com   # dotted keys nest
-waymark call read page=2 grep==2026                  # == keeps the value as text
-'{"page": 2, "ms": 6000}' | Out-File args.json       # UTF-16 or UTF-8, with or without BOM
-waymark call wait --args-file args.json              # or '@args.json' (quoted: @name is splatting in PowerShell)
-waymark type --ref e4 --text-file message.txt        # long text, quotes or several lines
-waymark batch --file steps.json                      # JSON step arrays too (also scripts --save NAME --file)
-waymark eval 3 --file script.js                      # quotes inside a script; files may be UTF-8 or UTF-16 (--file - reads stdin)
-```
-
-- **Two Waymarks after an update?** The CLI uses `--url`, `$WAYMARK_URL` or port 9510; an MCP client keeps the URL it was registered with. `waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp` (the URL from `claude mcp get waymark`) checks, read only, that both reach the same process and prints how to align them; it stops and re-registers nothing.
-- **Exit codes** say what went wrong: 2 bad arguments or no tab given, 4 paused by the user, 5 tab closed or unknown, 6 stale ref, 7 connection lost, 1 anything else. A `hint:` line on stderr says what to do next.
-
-See [`cli/README.md`](cli/README.md) for every command.
-
-UI language does not change website content, user input, raw audit records or MCP fields. CLI commands and diagnostics remain in English. See [localization](docs/localization.md) to add or edit translations.
-
-## Build it with us
-
-Waymark Browser is MIT-licensed and built in the open. Three ways in:
-
-1. **Use it:** run `waymark demo` and open a [trial report](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml) wherever it got stuck.
-2. **Write a plugin:** pointer paths, typing cadence, pacing, idle behaviour, CAPTCHA OCR and clipboard are slots for your own model in JavaScript or any language ([docs/plugins.md](docs/plugins.md)).
-3. **Code:** every [ROADMAP](ROADMAP.md) item has a design note; [`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) items are scoped small. Comment to claim one; see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Thanks to @boommelon and @kadou111 for the issues and fixes that shaped 0.6–0.7.
-
-## MCP tools
-
-| Tool | Purpose |
-|---|---|
-| `name_session` | Label the agent session (and optionally declare `agent` and `window`); the name is attached to every ledger entry |
-| `whoami` | How Waymark identifies this caller |
-| `screenshot` | Save a tab's screenshot to the trace folder (or return it inline); `maxWidth` captures it smaller |
-| `stats` | Per-agent work, automation counts, token estimates and suggestions |
-| `report_usage` | Report the model tokens the session spent, shown next to Waymark's estimates |
-| `tabs` | list / new / active / close; tabs an agent opened (also through an action) show `openedBy`; `mine: true` lists only the caller's; `profile` opens a tab in a profile, or lists only its tabs |
-| `navigate` | url / back / forward / reload; returns any detected challenge; `profile` opens the address as that profile |
-| `profiles` | Use `action: "configure"` to update a named profile ([live updates](docs/profiles.md#live-updates)). The browser profiles: separate cookies, storage and proxy per account, so one site can be signed in with several accounts side by side ([docs](docs/profiles.md)); proxies per profile and rules by host ([docs](docs/proxy.md)) |
-| `snapshot` | Elements a person can see, with refs (`e1`, `e2`, ...), labels and state (selected option, checked, `filled value="..."`; secret fields only `filled`). Icon buttons and image links without a name get an inferred one, e.g. `"(icon: search)"`. Elements inside frames when the page has none of its own or a challenge is open; on a verification page, `challenge` with the next step |
-| `read` | Visible text or rendered HTML. Page through long results with `offset` and `limit`; the response includes `totalLength` and, when truncated, `nextOffset`. With no main-document text, reads its frames |
-| `grep` | Find matching snapshot lines with refs (`over: "ax"`) or visible text (`over: "content"`). Supports regex, case, context and a match limit; returns the total before the limit |
-| `upload` | Select files from the server's [allowed upload roots](docs/security.md) using an input/button ref or complete a pending picker. An empty list clears it; the default total limit is 2 GiB (`uploads.maxBytes` in the base config or settings file) |
-| `diff` | Compare this tab with its last capture; returns added, removed and changed lines with refs, or a full snapshot if there is no baseline |
-| `tab_groups` | List groups; rename, recolor, collapse or expand your task group; move your tabs into or out of it |
-| `save_skill`, `list_skills`, `mark_skill_run` | Save a task's reusable steps as `skills/<name>/SKILL.md`, look up saved skills and record their use |
-| `pdf` | Print a tab to a PDF in the server downloads directory; returns the path and byte size |
-| `windows` | List desktop browser windows; open a one-tab window and close windows created by your task. Returns `UNSUPPORTED` in Chromium server mode |
-| `history` | Search recorded HTTP(S) visits by title, URL or time range, newest first. Defaults to this task; `scope: "all"` requires cross-task access |
-| `act` | click, fill, select, type, paste, copy, press, scroll, hover by ref, and drag (ref to ref, by `dx`/`dy`, or between viewport points; refs inside frames too); pointer and keyboard run locally, and the result lists what appeared, disappeared or changed, and any tab the step opened (`opened`) |
-| `wait` | Text, CSS selector or duration (max 30 s) |
-| `evaluate` | Run JavaScript in a page; off unless the owner allows page scripts ([docs](docs/page-scripts.md)) |
-| `download` | Fetch a file by URL or link ref with the tab's cookies into an isolated folder, within size and time limits; never opened; read back in parts ([docs](docs/downloads.md)) |
-| `auth_status` | Signed in or not, per site, as the site itself answers: one GET with the site's cookies outside every tab (recipes for GitHub, Google, X, Claude, and, unverified so far, Bilibili, Xiaohongshu, Douyin, Zhihu and Taobao; add your own), or cookie metadata only; never cookie values; per profile ([docs](docs/auth-status.md)) |
-| `challenge` | Inspect or advance OCR → AI → human challenge jobs |
-| `audit` | Read the ledger and the snapshot behind any action |
-| `capabilities` | Registered local providers (pointer, keyboard, clipboard, OCR) with versions and data-egress flags |
-
-## How it fits together
-
-```text
-AI agent ──MCP──▶ Waymark runtime ─────────────▶ Electron WebContentsView tabs
-                    │  BrowserRuntime   snapshots, refs, actions, pause lease
-                    │  ChallengeBroker  detect → ddddocr → AI budget → human
-                    │  Capability slots pointer · keyboard · CAPTCHA/OCR · clipboard, built-in or plugin
-                    └  AuditLog         events.jsonl + hashed snapshots → side panel & /audit
-```
-
-The Electron shell owns the window, tabs and side panel. The runtime drives tabs through Playwright's Electron channel. The same runtime can also drive a stock Chrome profile (`npm run dev`) as a reference adapter. Design notes are in [`docs/`](docs) (Chinese): [architecture](docs/architecture.md), [requirements](docs/requirements.md), [desktop app](docs/desktop-app.md), [BrowserOS neo compatibility](docs/neo-compatibility.md) and the [design review](docs/design-review.md).
-
-For the desktop and Chromium server commands and capabilities, see [Quickstart: Desktop app and Chromium server](docs/quickstart/README.md#desktop-app-and-chromium-server).
-
-## Configuration
+<br>
 
 | Setting | Where |
 |---|---|
-| Port, default profile, and audit directory | `config/electron.json` for the desktop app, `config/development.json` for the Chromium server |
-| Owner overrides shared by both modes, such as OCR budget, pacing, and audit screenshots | `config/local.json` |
-| Runtime settings, including current providers, site exceptions, page scripts, profiles, and start-page shortcuts | The configured `settingsFile`: `data/electron-settings.json` for the desktop app, `data/settings.json` for the Chromium server; values here take precedence. The desktop app also reads `data/settings.json` first as a fallback; a profile name in both uses the desktop entry, and changes are written only to `settingsFile` ([profiles](docs/profiles.md#live-updates)) |
-| `WAYMARK_PORT`, `WAYMARK_PYTHON`, `WAYMARK_CONFIG`, `WAYMARK_ELECTRON_ARGS` | Environment |
+| Port, default profile, audit directory | `config/electron.json` (desktop) · `config/development.json` (Chromium server) |
+| Shared owner overrides (OCR budget, pacing, audit screenshots, `uploads.allowedRoots`) | `config/local.json` |
+| Runtime settings (active providers, profiles, proxy rules, UI config, start-page quick links) | `data/electron-settings.json` (desktop, falls back to `data/settings.json`) · `data/settings.json` (server) |
+| Runtime overrides | `WAYMARK_PORT` · `WAYMARK_CONFIG` · `WAYMARK_PYTHON` · `WAYMARK_CHROME` · `WAYMARK_ELECTRON_ARGS` · `WAYMARK_LANG` |
 
-Example start-page shortcuts in `data/settings.json`:
-
-```json
-{ "home": { "quickLinks": [ { "name": "Docs", "url": "https://docs.example.com", "color": "#0c8484" } ] } }
-```
-
-Typing is human-paced everywhere by default. For your own sites without bot checks, list them (URL substring or
-`/regex/`) to type with the fast keyboard there; text is still typed key by key:
+**Fast typing on your own sites** (human-paced typing is default everywhere; list URL substrings or `/regex/` for sites without bot checks):
 
 ```json
 { "browser": { "fastInputSites": ["intranet.example.com", "/^http:\\/\\/localhost:3000\\//"] } }
 ```
 
-## Responsible use
+**Start-page shortcuts** in `data/settings.json`:
 
-Waymark exists to take repetitive, low-value work off people on sites they are allowed to automate. Local OCR covers simple text-image challenges, and input models make automated sessions behave consistently. Neither is a guarantee against any particular site's bot protection. Respect each site's terms. When a challenge needs a person, Waymark stops and asks you. A `resolved_unverified` challenge only means that stage ended, so verify the business result before continuing.
+```json
+{ "home": { "quickLinks": [{ "name": "Docs", "url": "https://docs.example.com", "color": "#0c8484" }] } }
+```
 
-The control API listens on `127.0.0.1` only. It refuses cross-origin and non-JSON writes so that other web pages cannot toggle settings.
+</details>
 
-## Status
+---
 
-Early but used daily. Implemented: the desktop shell, the MCP tools above, pluggable pointer, keyboard, pacing and idle models, the isolated clipboard, the challenge pipeline, the ledger, the CLI and an eight-language UI. Next slots: scrolling, and slider or click-order challenge solvers. Planned: installers and auto-update, a full accessibility tree and iframe refs, file upload and download, screenshots, a password vault and profile import, and a tamper-evident ledger.
+## Security & responsible use
 
-## Development
+- **Localhost-only control surface**: the HTTP/MCP server listens only on `127.0.0.1` and rejects cross-origin and non-JSON writes so web pages cannot tamper with settings.
+- **Untrusted page content stays data**: every page-derived tool output is wrapped in nonce-tagged `UNTRUSTED_PAGE_CONTENT` markers; password values never enter snapshots; fill values and OCR answers never reach the audit ledger.
+- **You keep the kill switch**: press **Pause AI** in the window (or `waymark pause`) to immediately refuse every agent read and write until you resume.
+- **Respect site terms**: Waymark automates repetitive work on sites you are authorized to use. Local OCR and human-paced input make automation consistent; neither guarantees bypassing any site's protections. Always verify outcomes after `resolved_unverified`.
+
+<details>
+<summary><b>🔒 Local storage, protected sign-in & data deletion</b></summary>
+
+<br>
+
+- Everything Waymark stores stays on your machine (profiles, audit ledger, optional screenshots, local UI counters). See [docs/local-data.md](docs/local-data.md) for exact paths and one-step cleanup.
+- Protected desktop sign-in is opt-in, stores credentials sealed with OS key protection, never prints secrets to CLI/MCP/logs, and fails closed on form or origin mismatch ([docs/protected-login.md](docs/protected-login.md)).
+- File uploads are strictly constrained to `uploads.allowedRoots`; downloads are hashed (SHA-256), never auto-executed, and quarantined if flagged by a configured scanner ([docs/downloads.md](docs/downloads.md), [docs/security.md](docs/security.md)).
+
+</details>
+
+---
+
+## Build it with us
+
+Waymark Browser is MIT-licensed and developed in the open:
+
+1. **Try it**: run `waymark demo` and file a [trial report](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml) anywhere it stumbled.
+2. **Write a plugin**: plug your own JS or Python models into pointer, keyboard, pacing, idle, OCR, clipboard or small-model slots ([docs/plugins.md](docs/plugins.md)).
+3. **Contribute**: check the [Roadmap](ROADMAP.md) and [`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue) list; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Thanks to @boommelon and @kadou111 for the issues and fixes that helped shape Waymark.
+
+<details>
+<summary><b>🛠️ Development & test commands</b></summary>
+
+<br>
 
 ```bash
 npm ci
-npm run build && npm test          # unit tests
-npm run app                        # launch the desktop app
-npm run test:electron              # end-to-end against the running app
-npm run test:idle                  # idle behaviour and restore against headless Chrome
-cd cli && python -m unittest discover -s tests
+npm run build && npm run lint:arch && npm run lint:size
+npm test                           # TypeScript unit tests
+npm run app                        # launch desktop app
+npm run test:electron:isolated     # isolated Electron MCP end-to-end test
+npm run test:profiles              # multi-profile & proxy routing E2E
+npm run bench:tokens               # reproduce L0–L3 token ablation benchmark
+cd cli && python -m unittest discover -s tests -v
 ```
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+</details>
 
-## License
+---
 
-[MIT](LICENSE)
+[Changelog](CHANGELOG.md) · [CLI & SDK](cli/README.md) · [Plugins](docs/plugins.md) · [Profiles](docs/profiles.md) · [Proxy](docs/proxy.md) · [Protected Sign-In](docs/protected-login.md) · [Local Data](docs/local-data.md) · [MIT License](LICENSE)
