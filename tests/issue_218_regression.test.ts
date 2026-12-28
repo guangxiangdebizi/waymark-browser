@@ -77,6 +77,33 @@ test('#218: modules that are due together overlap, page plans run beside them, a
   assert.equal(store.history(ids[2]).length, 1);
 });
 
+test('two watched folders do not keep scanning each other while the module lane is full', async t => {
+  const { dir, store, scheduler, works, due, ended } = setup(t, { modules: { atOnce: () => 1 } });
+  const busy = staying(), scans: Array<(changed: boolean) => void> = [];
+  works.set('busy', busy.work);
+  due(jobPlan('busy'));
+  const ids = ['one', 'two'].map(name => {
+    works.set(name, async () => []);
+    const id = due(jobPlan(name, { watch: join(dir, name) })), start = Date.now() - 1000;
+    const prior = store.claim(id, start, true, 60_000)!;
+    store.complete(id, prior.run, { status: 'succeeded', message: 'previous run' }, start);
+    return id;
+  });
+  scheduler.folders.look = () => new Promise(resolve => scans.push(resolve));
+  try {
+    scheduler.tick();
+    scheduler.tick();
+    assert.equal(scans.length, 2);
+    for (const finish of scans) finish(true);
+    await Promise.resolve();
+    assert.deepEqual(ids.map(id => scheduler.waiting.get(id)?.code), ['MODULES_FULL', 'MODULES_FULL']);
+    assert.equal(scans.length, 2, 'each completed check leaves the other folder alone');
+  } finally { busy.go(); }
+  await until('both watched modules to start', () => ids.every(id => store.history(id).length === 2));
+  for (const id of ids) assert.equal((await ended(id)).status, 'succeeded');
+  assert.equal(scans.length, 2, 'the freed worker can use the checks already made');
+});
+
 test('#218: three run at once by default; another number holds from the next start on and ends nothing', async t => {
   for (const [set, expected] of [[undefined, 3], [1, 1], [2, 2], [5, 5]] as const) await t.test(`set to ${set}`, async t => {
     let atOnce = set;
