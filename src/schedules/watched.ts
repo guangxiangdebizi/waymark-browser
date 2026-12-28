@@ -29,11 +29,15 @@ export class WatchedFolders {
   /** How many looks are under way. */
   get looking(): number { return [...this.answers.values()].filter(answer => answer === undefined).length; }
 
-  /** The answer of a look that has ended, once; undefined while one is under way, which this starts. */
+  /** A new clock poll needs fresh answers. A slow look still in progress serves both polls. */
+  refresh() {
+    for (const [key, answer] of this.answers) if (answer !== undefined) this.answers.delete(key);
+  }
+
+  /** Keep each answer until the next poll, or two waiting schedules can repeatedly start each other's checks. */
   changed(path: string, since: number): boolean | undefined {
     const key = `${since} ${path}`, answer = this.answers.get(key);
-    if (answer !== undefined) this.answers.delete(key);
-    else if (!this.answers.has(key)) {
+    if (!this.answers.has(key)) {
       this.answers.set(key, undefined);
       void this.look(path, since).then(found => { this.answers.set(key, found); this.ready(); });
     }

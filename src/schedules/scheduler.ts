@@ -110,8 +110,8 @@ export class Scheduler {
     poll();
   }
 
-  /** A look that nobody waits for. */
-  private lookAgain() { if (!this.stopping) try { this.tick(); } catch { /* next poll retries */ } }
+  /** A worker or a folder check finished. Reuse this poll's answers while dispatching what can run now. */
+  private lookAgain() { if (!this.stopping) try { this.dispatch(); } catch { /* next poll retries */ } }
   /** Why one more run of this kind has to wait. */
   private full(plan: Plan): string | undefined {
     const places = placesFor(plan), busy = [...this.active.values()].filter(run => run.places === places).length;
@@ -122,6 +122,11 @@ export class Scheduler {
   get waiting(): ModuleLane['waiting'] { return this.modules.waiting; }
 
   tick() {
+    this.folders.refresh();
+    this.dispatch();
+  }
+
+  private dispatch() {
     if (this.stopping || this.onRequest || !this.ready()) return;
     const now = this.now();
     if (now - this.looked > UNWATCHED_MS) this.watched = now;
