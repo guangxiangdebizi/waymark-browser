@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { throwIfUserAborted } from './abortRegistry.js';
+import { callSignal } from './callSignal.js';
 
 /**
  * What tasks that work with one account have to know of each other (#187): who holds what, who changed what, and who
@@ -103,7 +105,7 @@ export class SharedWork {
   private readonly lastCall = new Map<string, number>();
   /** Per task: the changes it has heard of, and in which call. */
   private readonly heard = new Map<string, Map<string, string>>();
-  private readonly running = new Map<string, { taskId: string; taskName: string; what: string; done: Promise<void> }>();
+  private readonly running = new Map<string, { taskId: string; taskName: string; what: string; waiters: Set<() => void> }>();
 
   /** `alive`: whether a task still runs, as far as this process can tell. */
   constructor(private readonly alive: (taskId: string) => boolean = () => true, private readonly now: () => number = Date.now) {}
@@ -146,16 +148,32 @@ export class SharedWork {
 
   /** One act with an effect on one thing at a time: the next one on the same thing waits and then looks at what became of it. */
   async turn(key: string, holder: { taskId: string; taskName: string; what: string }, limitMs: number): Promise<(() => void) | { taskName: string; what: string }> {
+    const signal = callSignal();
     for (const until = this.now() + limitMs; ;) {
+      // A caller may have left just as the previous holder finished. Never grant it an unattended turn.
+      throwIfUserAborted(signal);
       const other = this.running.get(key);
       if (!other) break;
       if (this.now() >= until) return other;
-      await Promise.race([other.done, new Promise(resolve => setTimeout(resolve, Math.max(1, until - this.now())))]);
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', wake);
+          other.waiters.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, Math.max(1, until - this.now()));
+        other.waiters.add(wake);
+        signal?.addEventListener('abort', wake, { once: true });
+      });
     }
-    let end!: () => void;
-    const entry = { ...holder, done: new Promise<void>(resolve => { end = resolve; }) };
+    const entry = { ...holder, waiters: new Set<() => void>() };
     this.running.set(key, entry);
-    return () => { if (this.running.get(key) === entry) this.running.delete(key); end(); };
+    return () => {
+      if (this.running.get(key) !== entry) return;
+      this.running.delete(key);
+      for (const wake of entry.waiters) wake();
+    };
   }
 
   private lapsed(claim: Claim): boolean {
