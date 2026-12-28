@@ -1,5 +1,7 @@
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
 import { agentLabel } from '../audit/Actor.js';
+import { readerZone } from '../core/readerClock.js';
+import { localTime } from '../core/tableExport.js';
 import { DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from '../core/options.js';
 export { DEFAULT_ASSUMPTIONS, type EstimateAssumptions };
 
@@ -10,7 +12,7 @@ export { DEFAULT_ASSUMPTIONS, type EstimateAssumptions };
  *
  * To add a metric, push a definition onto METRICS (or call registerMetric); to add a finding, push a rule onto RULES.
  */
-export interface InsightOptions { days?: number; agent?: string; session?: string; now?: number; assumptions?: Partial<EstimateAssumptions> }
+export interface InsightOptions { days?: number; timezone?: string; agent?: string; session?: string; now?: number; assumptions?: Partial<EstimateAssumptions> }
 
 /** A step in an agent session after enrichment. */
 export interface Step { event: AuditEvent; agent: string; sessionKey: string; tab?: string; host?: string }
@@ -126,7 +128,6 @@ const percentile = (values: number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 };
 const round = (value: number, digits = 0) => { const f = 10 ** digits; return Math.round(value * f) / f; };
-const dayOf = (timestamp: string) => { const d = new Date(timestamp); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 interface CallDetail { tool?: string; ok?: boolean; durationMs?: number; requestChars?: number; responseChars?: number; args?: Record<string, unknown> }
 const callOf = (event: AuditEvent) => event.action === 'mcp.call' ? event.detail as CallDetail : undefined;
@@ -400,13 +401,48 @@ export interface InsightReport {
   recommendations: Recommendation[];
 }
 
+/** Group daily charts, the heatmap and exported daily rows by the same reader clock. */
+function activityByTime(events: AuditEvent[], tokens: Context['tokens'], from: string, to: string, timezone?: string) {
+  const daily = new Map<string, InsightReport['daily'][number]>();
+  // The range is elapsed time. Enumerate its calendar dates separately: a local day can be 23 or 25 hours.
+  const clock = localTime(readerZone({ uiTimezone: timezone }));
+  const first = Date.parse(clock(from).slice(0, 10)), last = Date.parse(clock(to).slice(0, 10));
+  for (let t = first; t <= last; t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    daily.set(day, { day, calls: 0, actions: 0, failures: 0, challenges: 0, ocr: 0, tokens: 0, agents: {} });
+  }
+  const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0) as number[]);
+  // The ledger uses UTC timestamps. Many consecutive events share a minute and need only one zone conversion.
+  let minute = '', date = '', weekday = 0, hour = 0;
+  for (const event of events) {
+    const at = event.timestamp.slice(0, 16);
+    if (at !== minute) {
+      minute = at;
+      const local = clock(event.timestamp);
+      date = local.slice(0, 10);
+      weekday = new Date(date).getUTCDay();
+      hour = Number(local.slice(11, 13));
+    }
+    const day = daily.get(date);
+    const call = callOf(event);
+    if (day) {
+      if (call) { day.calls++; day.tokens += tokens((call.requestChars ?? 0) + (call.responseChars ?? 0)); const agent = agentOf(event); day.agents[agent] = (day.agents[agent] ?? 0) + 1; }
+      if (isAction(event)) { day.actions++; if (event.status === 'failure') day.failures++; }
+      if (event.action === 'challenge.detected') day.challenges++;
+      if (event.action === 'challenge.ocr_running') day.ocr++;
+    }
+    if (call || isAction(event) && !event.actor?.call) heatmap[weekday][hour]++;
+  }
+  return { daily: [...daily.values()], heatmap };
+}
+
 /** Compute the full report. Pure: give it ledger events (oldest first) and options. */
 export function computeInsights(allEvents: AuditEvent[], options: InsightOptions = {}): InsightReport {
   const assumptions = { ...DEFAULT_ASSUMPTIONS, ...options.assumptions };
   const now = options.now ?? Date.now();
   const days = options.days && options.days > 0 ? options.days : 30;
-  const from = new Date(now - days * 86400000).toISOString();
-  let events = withFailedCalls(allEvents.filter(e => e.timestamp >= from && e.action !== 'trace.screenshot'));
+  const from = new Date(now - days * 86400000).toISOString(), to = new Date(now).toISOString();
+  let events = withFailedCalls(allEvents.filter(e => e.timestamp >= from && e.timestamp <= to && e.action !== 'trace.screenshot'));
   let steps = assignSessions(events, assumptions.sessionGapMinutes);
   if (options.agent) {
     steps = steps.filter(step => step.agent === options.agent);
@@ -444,21 +480,7 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
     entry.tokensPerSession = Math.round(entry.tokensEstimated / entry.sessions);
   }
 
-  const daily = new Map<string, InsightReport['daily'][number]>();
-  for (let t = Date.parse(from); t <= now; t += 86400000) { const day = dayOf(new Date(t).toISOString()); daily.set(day, { day, calls: 0, actions: 0, failures: 0, challenges: 0, ocr: 0, tokens: 0, agents: {} }); }
-  const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0) as number[]);
-  const stepById = new Map(steps.map(s => [s.event.id, s]));
-  for (const event of events) {
-    const day = daily.get(dayOf(event.timestamp));
-    const call = callOf(event);
-    if (day) {
-      if (call) { day.calls++; day.tokens += tokens((call.requestChars ?? 0) + (call.responseChars ?? 0)); const agent = agentOf(event); day.agents[agent] = (day.agents[agent] ?? 0) + 1; }
-      if (isAction(event)) { day.actions++; if (event.status === 'failure') day.failures++; }
-      if (event.action === 'challenge.detected') day.challenges++;
-      if (event.action === 'challenge.ocr_running') day.ocr++;
-    }
-    if (call || isAction(event) && !stepById.get(event.id)?.event.actor?.call) { const d = new Date(event.timestamp); heatmap[d.getDay()][d.getHours()]++; }
-  }
+  const { daily, heatmap } = activityByTime(events, tokens, from, to, options.timezone);
 
   const siteMap = new Map<string, InsightReport['sites'][number] & { durations: number[]; agentSet: Set<string> }>();
   const site = (host: string) => { let s = siteMap.get(host); if (!s) { s = { host, navigations: 0, actions: 0, failures: 0, challenges: 0, humanHandoffs: 0, p50NavigateMs: 0, p90NavigateMs: 0, agents: [], durations: [], agentSet: new Set() }; siteMap.set(host, s); } return s; };
@@ -529,10 +551,10 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
   for (const event of events) if (idleRan(event)) for (const step of (event.detail as { steps?: string[] })?.steps ?? []) idleSteps[step] = (idleSteps[step] ?? 0) + 1;
 
   const report: InsightReport = {
-    generatedAt: new Date(now).toISOString(), range: { from, to: new Date(now).toISOString(), days }, filter: { agent: options.agent, session: options.session },
+    generatedAt: to, range: { from, to, days }, filter: { agent: options.agent, session: options.session },
     assumptions, metrics, metric,
     agents: [...agentMap.values()].sort((a, b) => b.calls + b.actions - a.calls - a.actions),
-    sessions: sessionList, daily: [...daily.values()], heatmap, sites, slowPages,
+    sessions: sessionList, daily, heatmap, sites, slowPages,
     failures: {
       byCategory: [...categories.entries()].map(([category, v]) => ({ category, ...v })).sort((a, b) => b.count - a.count),
       byAction: [...byAction.entries()].map(([action, count]) => ({ action, count })).sort((a, b) => b.count - a.count),
