@@ -120,7 +120,7 @@ async function buildSummaryPayload(
   const savedSeconds = rawAll.reduce((total, task) => total + taskSecondsSaved(task), 0);
   const savedTokens = await readSavedTokens(config, runtime, saved);
   const connectedMap = new Map(active.map(task => [task.client.kind + ':' + task.client.label, task.client]));
-  for (const client of clients(tasks, mcp)) {
+  for (const client of clients(tasks, mcp, undefined, config.access?.mode === 'token')) {
     if (client.configured) connectedMap.set(client.kind + ':' + client.label, { kind: client.kind as Task['client']['kind'], label: client.label });
   }
   const dayAgo = Date.now() - 24 * 3600_000;

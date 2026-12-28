@@ -115,3 +115,43 @@ test('the console asks over its own route: told first, moved when it says so', a
     removeDir(dir);
   }
 });
+
+test('an empty or disabled entry is not a connection and an attempted move cannot overwrite it', t => {
+  const { write, read, client, targets } = home(t);
+  for (const { kind, field } of targets) {
+    for (const [issue, text] of [
+      ['invalid', field === 'toml' ? '[mcp_servers.waymark]\nstartup_timeout_sec = 10\n' : JSON.stringify({ [field]: { waymark: {} } })],
+      ['disabled', field === 'toml' ? `[mcp_servers.waymark]\nenabled = false\nurl = "${OLD}"\n`
+        : JSON.stringify({ [field]: { waymark: { disabled: true, url: OLD } } })]
+    ]) {
+      write(kind, text);
+      const status = client(kind);
+      assert.deepEqual([status.setupIssue, status.configured, status.connected, status.elsewhere], [issue, false, false, undefined], kind);
+      assert.throws(() => connectClient(kind, HERE, targets, false, true), /no file changed/i);
+      assert.equal(read(kind), text);
+    }
+  }
+});
+
+test('broken JSON and incomplete registrations are reported without modifying the original file', t => {
+  const { write, read, client, targets } = home(t);
+  for (const text of ['{"mcpServers":', '{"mcpServers":[]}', '{"mcpServers":{"waymark":null}}',
+    '{"mcpServers":{"waymark":{"url":""}}}', '{"mcpServers":{"waymark":{"command":"waymark","args":["mcp","--url"]}}}']) {
+    write('cursor', text);
+    assert.equal(client('cursor').setupIssue, 'invalid');
+    assert.throws(() => connectClient('cursor', HERE, targets), /no file changed/i);
+    assert.equal(read('cursor'), text);
+  }
+});
+
+test('Codex bridge moves the live argument, not a commented-out address or a fallback of another server', t => {
+  const { write, read, client, targets } = home(t);
+  const text = `[mcp_servers."waymark"]\r\n# args = ["mcp", "--url", "${HERE}"]\r\ncommand = "waymark"\r\nargs = [\r\n  "mcp", "--url", "${OLD}#use",\r\n]\r\n[mcp_servers.second]\r\nurl = "${OLD}"\r\n`;
+  write('codex', text);
+  assert.equal(client('codex').elsewhere, OLD);
+  const result = connectClient('codex', HERE, targets, false, true);
+  assert.equal(readFileSync(result.backup!, 'utf8'), text);
+  assert.equal(read('codex'), text.replace(':9510/mcp#use', ':9561/mcp#use'));
+  assert.equal(client('codex').configured, true);
+  assert.equal(connectClient('codex', HERE, targets).changed, false);
+});

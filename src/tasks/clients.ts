@@ -22,48 +22,65 @@ export function clientTargets(home = homedir(), env = process.env, platform = pr
 
 /** Where Waymark's entry in a file points: the address and where it stands in the entry; null for one that names none (it
  *  goes where the command line goes). Without an entry: undefined. `said` is the whole word it stands in. */
-type Entry = { address: string; said: string; at: (string | number)[] } | null | undefined;
+type Entry = { address: string; said: string; at: (string | number)[]; start?: number } | null | undefined;
+interface Registration { entry?: Entry; issue?: 'invalid' | 'disabled'; needsBridge?: boolean }
 
 // ~/.claude.json alone can be megabytes and /api/summary asks on every poll: re-parse only when the file changes (#21).
-const entryCache = new Map<string, { stamp: string; entry: Entry }>();
+const entryCache = new Map<string, { stamp: string; registration: Registration }>();
 
-function readEntry(path: string, field: string): Entry {
+function readEntry(path: string, field: string): Registration {
   let stamp: string;
-  try { const info = statSync(path); stamp = `${info.mtimeMs}:${info.size}`; } catch { entryCache.delete(path); return undefined; }
+  try { const info = statSync(path); stamp = `${info.ino}:${info.ctimeMs}:${info.mtimeMs}:${info.size}`; }
+  catch (error) { entryCache.delete(path); return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { issue: 'invalid' }; }
   const cached = entryCache.get(path);
-  if (cached?.stamp === stamp) return cached.entry;
-  let entry: Entry;
-  try { entry = parseEntry(readFileSync(path, 'utf8'), field); } catch { entry = undefined; }
-  entryCache.set(path, { stamp, entry });
-  return entry;
+  if (cached?.stamp === stamp) return cached.registration;
+  let registration: Registration;
+  try { registration = parseEntry(readFileSync(path, 'utf8'), field); } catch { registration = { issue: 'invalid' }; }
+  entryCache.set(path, { stamp, registration });
+  return registration;
 }
 
 const TOML_ENTRY = /^\s*(?:\[+\s*)?mcp_servers\s*\.\s*["']?waymark(?:["']|[.\s\]=])/m;
 
-/** The part of a Codex config between the header of Waymark's table and the next one; undefined when it is written in another form. */
-function tomlTable(text: string): { start: number; body: string } | undefined {
+/** Match the ordinary Codex table. Keep unknown forms intact and preserve offsets when ignoring comments. */
+function codexEntry(text: string): Registration {
+  if (!TOML_ENTRY.test(text)) return {};
   const header = /^[ \t]*\[\s*mcp_servers\s*\.\s*(?:waymark|"waymark"|'waymark')\s*\]/m.exec(text);
-  if (!header) return undefined;
+  if (!header) return { entry: null };
   const start = header.index + header[0].length, rest = text.slice(start), end = rest.search(/^[ \t]*\[+\s*[\w"']/m);
-  return { start, body: end < 0 ? rest : rest.slice(0, end) };
+  const body = (end < 0 ? rest : rest.slice(0, end)).replace(/"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*/g, word => word.startsWith('#') ? ' '.repeat(word.length) : word);
+  if (/^[ \t]*enabled\s*=\s*false\b/m.test(body)) return { issue: 'disabled' };
+  const url = /^[ \t]*url\s*=\s*["']([^"'\n]+)["']/m.exec(body);
+  if (url?.[1].trim()) {
+    const address = url[1], hasHeaders = /http_headers|bearer_token/.test(text);
+    return { entry: { address, said: address, at: ['url'], start: start + url.index + url[0].indexOf(address) }, needsBridge: !hasHeaders };
+  }
+  if (!/^[ \t]*command\s*=\s*["'][^"'\s]/m.test(body)) return { issue: 'invalid' };
+  const arg = /["']--url(?:["']\s*,\s*["']|=)([^"'\n]+)["']/.exec(body);
+  if (!arg) return { entry: null };
+  const address = arg[1];
+  return { entry: { address, said: address, at: ['args'], start: start + arg.index + arg[0].indexOf(address) } };
 }
 
-function parseEntry(text: string, field: string): Entry {
-  if (field === 'toml') {
-    if (!TOML_ENTRY.test(text)) return undefined;
-    const body = tomlTable(text)?.body ?? '';
-    const url = /^[ \t]*url\s*=\s*["']([^"'\n]+)/m.exec(body)?.[1], address = url ?? /["']--url(?:["']\s*,\s*["']|=)([^"'\n]+)/.exec(body)?.[1];
-    return address ? { address, said: address, at: [url ? 'url' : 'args'] } : null;
-  }
+function parseEntry(text: string, field: string): Registration {
+  if (field === 'toml') return codexEntry(text);
   const errors: ParseError[] = [];
   const parsed = parseJsonc(text.replace(/^\uFEFF/, '') || '{}', errors, { allowTrailingComma: true }) as Record<string, Record<string, unknown> | undefined> | undefined;
-  const servers = errors.length ? undefined : parsed?.[field];
-  if (!servers || typeof servers !== 'object' || !Object.hasOwn(servers, 'waymark')) return undefined;
-  const { url, args } = (servers.waymark ?? {}) as { url?: unknown; args?: unknown };
-  if (typeof url === 'string') return { address: url, said: url, at: ['url'] };
+  if (errors.length || !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { issue: 'invalid' };
+  const servers = parsed[field];
+  if (servers === undefined) return {};
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return { issue: 'invalid' };
+  if (!Object.hasOwn(servers, 'waymark')) return {};
+  const value = servers.waymark;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { issue: 'invalid' };
+  const { url, args, command, enabled, disabled } = value as Record<string, unknown>;
+  if (enabled === false || disabled === true) return { issue: 'disabled' };
+  if (typeof url === 'string' && url.trim()) return { entry: { address: url, said: url, at: ['url'] }, needsBridge: lacksToken(value) };
+  if (typeof command !== 'string' || !command.trim()) return { issue: 'invalid' };
   const words = Array.isArray(args) ? args.map(String) : [], next = words.indexOf('--url') + 1, joined = words.findIndex(word => word.startsWith('--url='));
-  if (next && words[next]) return { address: words[next], said: words[next], at: ['args', next] };
-  return joined < 0 ? null : { address: words[joined].slice('--url='.length), said: words[joined], at: ['args', joined] };
+  if (next && !words[next]?.trim() || joined >= 0 && !words[joined].slice('--url='.length).trim()) return { issue: 'invalid' };
+  if (next) return { entry: { address: words[next], said: words[next], at: ['args', next] } };
+  return { entry: joined < 0 ? null : { address: words[joined].slice('--url='.length), said: words[joined], at: ['args', joined] } };
 }
 
 /** Clients that only start programs; with tokens required, the others get the bridge too: it finds the token, and none is copied into their files (#112). */
@@ -80,11 +97,12 @@ export function clients(tasks: TaskStore, mcp: string, targets = clientTargets()
         : usesBridge(kind, token) ? bridge : path;
     const label = ({ 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', vscode: 'VS Code', workbuddy: 'WorkBuddy', 'claude-desktop': 'Claude Desktop' } as Record<string, string>)[kind];
     // An entry for another Waymark is no connection to this one: it may be gone, and then the client reaches nobody (#49).
-    const entry = readEntry(path, field), elsewhere = entry && !sameWaymark(entry.address, mcp) ? entry.address.replace(/[?#].*$/, '') : undefined;
-    const configured = entry !== undefined && !elsewhere;
+    const { entry, issue, needsBridge } = readEntry(path, field), elsewhere = entry && !sameWaymark(entry.address, mcp) ? entry.address.replace(/[?#].*$/, '') : undefined;
+    const setupIssue = issue ?? (token && needsBridge && !elsewhere ? 'update' : undefined);
+    const configured = entry !== undefined && !elsewhere && !setupIssue;
     const active = seen.some(activeTask);
     return { kind, label, configPath: path, installed: seen.length > 0 || existsSync(path) || existsSync(root), configured, active, connected: configured || active,
-      ...(elsewhere ? { elsewhere } : {}), lastSeen: seen.map(task => task.lastActivityAt).sort().at(-1) ?? null, setupCommand: command };
+      ...(elsewhere ? { elsewhere } : {}), ...(setupIssue ? { setupIssue } : {}), lastSeen: seen.map(task => task.lastActivityAt).sort().at(-1) ?? null, setupCommand: command };
   });
 }
 
@@ -95,17 +113,16 @@ const lacksToken = (entry: unknown): boolean => {
 };
 
 /** The file with Waymark's entry at another address: its host and port change, every other character stays. */
-function moveEntry(text: string, field: string, { said, at, address }: NonNullable<Entry>, mcp: string): string {
+function moveEntry(text: string, field: string, { said, at, address, start }: NonNullable<Entry>, mcp: string): string {
   const moved = movedTo(said, mcp);
   let content: string;
   if (field === 'toml') {
-    const { start, body } = tomlTable(text)!, first = body.search(at[0] === 'url' ? /^[ \t]*url\s*=/m : /["']--url/), place = start + body.indexOf(said, first);
-    content = text.slice(0, place) + moved + text.slice(place + said.length);
+    content = text.slice(0, start!) + moved + text.slice(start! + said.length);
   } else {
     const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '', plain = text.slice(bom.length);
     content = bom + applyEdits(plain, modify(plain, [field, 'waymark', ...at], moved, {}));
   }
-  if (parseEntry(content, field)?.address !== movedTo(address, mcp)) throw new Error('Could not preserve a valid configuration; no file changed.');
+  if (parseEntry(content, field).entry?.address !== movedTo(address, mcp)) throw new Error('Could not preserve a valid configuration; no file changed.');
   return content;
 }
 
@@ -115,15 +132,18 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
   if (!target) throw new Error('Unknown client');
   const { path, field } = target;
   const original = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-  const entry = original === undefined ? undefined : parseEntry(original, field), away = entry && !sameWaymark(entry.address, mcp) ? entry : undefined;
+  const { entry, issue, needsBridge } = original === undefined ? {} : parseEntry(original, field);
+  if (issue === 'disabled') throw new Error('Waymark is disabled in this client. Enable it in the client settings; no file changed.');
+  if (issue) throw new Error('Invalid client configuration or missing Waymark address or command; no file changed.');
+  const away = entry && !sameWaymark(entry.address, mcp) ? entry : undefined;
   if (away && !move) return { ok: true, changed: false, path, backup: null, elsewhere: away.address.replace(/[?#].*$/, '') };
   let content: string;
   // An address with a token of the other Waymark is of no use at one that asks for its own: that entry is written anew below.
   if (away && !(token && away.at[0] === 'url')) content = moveEntry(original!, field, away, mcp);
   else if (field === 'toml') {
     const text = original ?? '';
-    if (TOML_ENTRY.test(text)) {
-      if (away || token && /^\s*\[mcp_servers\.["']?waymark["']?\][^[]*^\s*url\s*=/m.test(text) && !/http_headers|bearer_token/.test(text)) throw new Error('This entry has no token of this Waymark, which asks for one. Run: codex mcp remove waymark, then connect again; no file changed.');
+    if (entry !== undefined) {
+      if (away || token && needsBridge) throw new Error('This entry has no token of this Waymark, which asks for one. Run: codex mcp remove waymark, then connect again; no file changed.');
       return { ok: true, changed: false, path, backup: null };
     }
     if (/^\s*["']?mcp_servers["']?\s*=/m.test(text)) throw new Error('Cannot append to an inline mcp_servers table; no file changed.');
@@ -136,7 +156,7 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
     if (errors.length || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a JSON object; no file changed.');
     const servers = (value[field] ?? {}) as Record<string, unknown>;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error(`Expected ${field} to be an object; no file changed.`);
-    if (Object.hasOwn(servers, 'waymark') && !away && !(token && lacksToken(servers.waymark))) return { ok: true, changed: false, path, backup: null };
+    if (entry !== undefined && !away && !(token && needsBridge)) return { ok: true, changed: false, path, backup: null };
     // An entry that is only brought up to date for tokens keeps the tools it had: no profile in its address is every tool.
     const before = (servers.waymark as { url?: string } | undefined)?.url;
     const waymark = usesBridge(kind, token) ? { command: 'waymark', args: bridgeArguments(mcp, before) }
@@ -158,6 +178,7 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
     writeFileSync(temporary, content, { mode: 0o600, flag: 'wx' });
     if ((existsSync(path) ? readFileSync(path, 'utf8') : undefined) !== original) throw new Error('Client configuration changed during setup; no settings overwritten.');
     atomicRenameSync(temporary, path);
+    entryCache.delete(path);
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary);
   }

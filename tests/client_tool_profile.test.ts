@@ -103,3 +103,17 @@ test('a profile is added to an address beside what it says already, and only onc
     ['http://[::1]:9510/mcp', 'http://[::1]:9510/mcp?profile=extended']
   ]) assert.equal(withToolProfile(address), expected);
 });
+
+test('a direct registration that needs updating is reported consistently by the console and the summary', () => atHome('token', async (s, paths, connect) => {
+  const token = s.master();
+  const client = async () => (await s.send('/api/clients', { token })).body.clients.find((item: { kind: string }) => item.kind === 'cursor');
+  const connected = async () => (await s.send('/api/summary', { token })).body.connected.some((item: { kind: string }) => item.kind === 'cursor');
+  mkdirSync(dirname(paths.cursor), { recursive: true });
+  writeFileSync(paths.cursor, JSON.stringify({ mcpServers: { waymark: { url: `${s.base}/mcp` } } }));
+  const stale = await client();
+  assert.deepEqual([stale.setupIssue, stale.configured, stale.connected, await connected()], ['update', false, false, false]);
+  assert.equal((await connect('cursor')).changed, true);
+  const updated = await client();
+  assert.deepEqual([updated.setupIssue, updated.configured, updated.connected, await connected()], [undefined, true, true, true]);
+  assert.equal((await connect('cursor')).changed, false);
+}));
