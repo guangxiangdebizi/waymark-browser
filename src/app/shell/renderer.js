@@ -438,12 +438,14 @@
     if (!tab) return;
     if (!shell.takeover) { toast(t("当前内核还不支持接管")); return; }
     try {
-      await shell.takeover(tab.id, on);
-      const work = state.working.get(tab.id) || { tabId: tab.id, taskId: tab.taskId };
-      state.working.set(tab.id, { ...work, takenOver: on, acting: false });
+      const before = state.working;
+      const accepted = await shell.takeover(tab.id, on);
+      if (active()?.id !== tab.id) return;
+      if (accepted !== true) { toast(t("操作失败：") + (on ? t("接管") : t("交还"))); return; }
+      // A new work list may already show another hold, e.g. a task-wide pause after a tab handback.
+      if (state.working !== before && Boolean(state.working.get(tab.id)?.takenOver) !== on) return;
       toast(on ? t("已接管：AI 在这个页面上暂停，读取不受影响") : t("已交还给 AI"));
-      renderAll();
-    } catch (error) { toast(t("操作失败：") + (error?.message || error)); }
+    } catch (error) { if (active()?.id === tab.id) toast(t("操作失败：") + (error?.message || error)); }
   }
   let stopArmed = null;
   async function stopTask(id) {
