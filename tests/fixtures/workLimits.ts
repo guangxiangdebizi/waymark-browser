@@ -345,6 +345,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'browser/engine/stealthWorlds.ts: PATIENCE_MOST_MS = 3000',
     'browser/engine/stealthWorlds.ts: RETRY_MOST_MS = 2000',
     'browser/media/uploadTarget.ts: Math.min(timeoutMs, 1200)',
+    'browser/netlog/leaving.ts: Math.min(CLOSING_MS, Math.max(HOLD_MS, Math.ceil(2 * (performance.now() - asked))))',
     'browser/network/adaptiveResolvers.ts: MAX_HOSTS = 4',
     'browser/session/ConnectionManager.ts: MAX_ISOLATED_HUNG_TARGETS = 2',
     'browser/session/ConnectionManager.ts: Math.min(REATTACH_POLL_MS, recoveryRemainingMs(signal, REATTACH_POLL_MS))',
