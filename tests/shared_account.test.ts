@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after, before, beforeEach } from 'node:test';
 import { LOCAL_UI_ACTOR, runAs } from '../src/audit/Actor.js';
+import { withCallSignal } from '../src/core/callSignal.js';
 import { bearsOn, HOLD_MS, SharedWork, type Change, type Work } from '../src/core/sharedWork.js';
 import type { TaskStore } from '../src/tasks/TaskStore.js';
 import { sharedSite } from './fixtures/sharedSite.js';
@@ -102,6 +103,32 @@ test('double submit: two tasks publish the same post', async () => {
   assert.deepEqual(state.posts, ['Big news']);
   assert.equal([first, second].filter(reply => reply.ok).length, 1);
   assert.equal([first, second].filter(told).length, 1);
+});
+
+test('a shared act that finishes preparing after cancellation gives its turn back', { timeout: 60_000 }, async () => {
+  const page = await open(a, '/new'), { data } = await a.call('whoami');
+  await fill(a, page, 'Delayed');
+  const shared = h.runtime.guards.shared, begin = shared.begin;
+  const ready = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>(), caller = new AbortController();
+  shared.begin = async function (...args) {
+    const act = await begin.apply(this, args);
+    ready.resolve();
+    await resume.promise;
+    return act;
+  };
+  try {
+    const running = runAs({ agent: 'claude-code', source: 'declared', transport: 'mcp-http', taskId: data.taskId },
+      () => withCallSignal(caller.signal, () => h.runtime.act({ page, kind: 'click', name: 'Publish' })));
+    await Promise.race([ready.promise, running]);
+    caller.abort();
+    await assert.rejects(running, { code: 'USER_ABORTED' });
+  } finally {
+    shared.begin = begin;
+    resume.resolve();
+  }
+  const retry = await click(a, page, 'Publish');
+  assert.ok(retry.ok, retry.text);
+  assert.deepEqual(state.posts, ['Delayed']);
 });
 
 test('stale basket: one task empties the basket another is paying for', async () => {

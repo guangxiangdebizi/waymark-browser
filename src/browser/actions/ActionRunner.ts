@@ -140,7 +140,16 @@ export class ActionRunner {
     let act: SharedAct | undefined, ran = false;
     const shared = guarded ? this.guards?.shared : undefined;
     const actor = currentActor(), before = new Answering(page, this.patience(input, callSignal()));
-    const pre = await before.within(async () => guarded ? await withCallSignal(before.signal, () => this.runPreActionGuards(page, input, shared && { begin: async (assessment, facts) => { act = await shared.begin(page, input, assessment, facts); }, recheck: async () => await act?.recheck() })) : {})
+    const checks: SharedCheck | undefined = shared && {
+      begin: async (assessment, facts) => {
+        const prepared = await shared.begin(page, input, assessment, facts);
+        // The guard can finish after the caller has already left and its cleanup has run.
+        if (before.over) { await prepared?.end(false); before.check(); }
+        act = prepared;
+      },
+      recheck: async () => await act?.recheck()
+    };
+    const pre = await before.within(async () => guarded ? await withCallSignal(before.signal, () => this.runPreActionGuards(page, input, checks)) : {})
       .catch(async error => { await act?.end(false); throw isNoAnswer(error) ? notSent(error, { dispatched: 'none' }) : error; }).finally(() => before.end());
     const abortReg = this.guards?.aborts.register({ pageId: input.page, taskId: actor?.taskId, callId: actor?.call });
     const watch = new Answering(page, this.patience(input, combineSignals(callSignal(), abortReg?.signal)));
