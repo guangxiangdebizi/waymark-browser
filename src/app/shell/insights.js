@@ -209,34 +209,46 @@
   const colorSlots = new Map();
   const colorOf = agent => { if (!colorSlots.has(agent)) colorSlots.set(agent, SERIES(colorSlots.size)); return colorSlots.get(agent); };
 
+  let revision = 0;
   async function load() {
+    const mine = ++revision;
     const query = new URLSearchParams({ days: String(state.days) });
     if (state.agent) query.set('agent', state.agent);
     let report;
-    try { report = await fetch('/api/insights?' + query).then(r => r.json()); }
-    catch (error) { $('#main').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+    try {
+      const response = await fetch('/api/insights?' + query);
+      if (!response.ok) throw new Error(t('读取失败'));
+      report = await response.json();
+    }
+    catch (error) { if (mine !== revision) return; $('#main').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+    if (mine !== revision) return;
     if (!state.agent) {
       state.agentsSeen = report.agents.map(a => ({ agent: a.agent, label: a.label }));
       [...report.agents].sort((a, b) => a.agent.localeCompare(b.agent)).forEach(a => colorOf(a.agent));
+    }
+    if (state.agent && !state.agentsSeen.some(a => a.agent === state.agent)) {
+      state.agentsSeen.push({ agent: state.agent, label: report.agents.find(a => a.agent === state.agent)?.label || state.agent });
     }
     $('#agent').innerHTML = `<option value="">${esc(D.allAgents)}</option>` + state.agentsSeen.map(a => `<option value="${esc(a.agent)}"${a.agent === state.agent ? ' selected' : ''}>${esc(a.label)}</option>`).join('');
     render(report);
   }
 
   function render(r) {
+    C.hideTip();
     const m = Object.fromEntries(r.metrics.map(x => [x.id, x.value]));
-    const savedTokens = m.tokensSavedCaptcha + m.tokensSavedDiffs + m.tokensSavedTruncation + m.tokensSavedVsScreenshots + (m.tokensSavedBatch || 0);
+    const reported = C.reportedUsage(r, m.tokensReported, num);
+    const savedTokens = C.savedTokens(m);
     const html = [];
     html.push(`<section class="hero">
       <div class="card"><span class="k">${esc(D.steps)}</span><span class="v">${num(m.calls || m.actions)}</span><span class="n">${esc(f(D.stepsNote, m.agents, m.sessions, m.tabs))}</span></div>
-      <div class="card with-ring">${C.ring(m.successRate, m.successRate >= 90 ? 'var(--ok)' : m.successRate >= 70 ? 'var(--warn)' : 'var(--bad)')}<div style="display:flex;flex-direction:column;gap:4px"><span class="k">${esc(D.success)}</span><span class="v">${m.actions ? m.successRate + '%' : '—'}</span><span class="n">${esc(f(D.successNote, num(m.actions), num(m.failures)))}</span></div></div>
-      <div class="card"><span class="k">${esc(D.tokens)}<span class="est">${esc(D.estimate)}</span></span><span class="v">${num(m.tokensBrowserIo)}</span><span class="n">${esc(f(D.tokensNote, m.tokensReported ? num(m.tokensReported) : '—'))}</span></div>
-      <div class="card"><span class="k">${esc(D.saved)}<span class="est">${esc(D.estimate)}</span></span><span class="v">${num(savedTokens)}</span><span class="n">${esc(f(D.savedNote, dur(m.secondsSavedCaptcha)))}</span></div>
+      <div class="card with-ring">${m.actions ? C.ring(m.successRate, m.successRate >= 90 ? 'var(--ok)' : m.successRate >= 70 ? 'var(--warn)' : 'var(--bad)') : ''}<div style="display:flex;flex-direction:column;gap:4px"><span class="k">${esc(D.success)}</span><span class="v">${m.actions ? m.successRate + '%' : '—'}</span><span class="n">${esc(f(D.successNote, num(m.actions), num(m.failures)))}</span></div></div>
+      <div class="card"><span class="k">${esc(D.tokens)}<span class="est">${esc(D.estimate)}</span></span><span class="v">${num(m.tokensBrowserIo)}</span><span class="n">${esc(f(D.tokensNote, reported))}</span></div>
+      <div class="card"><span class="k">${esc(D.saved)}<span class="est">${esc(D.estimate)}</span></span><span class="v">${num(savedTokens)}</span><span class="n">${m.secondsSavedCaptcha ? esc(f(D.savedNote, dur(m.secondsSavedCaptcha))) : ''}</span></div>
     </section>`);
 
     const auto = (icon, value, key, note) => `<div class="auto"><div class="ic">${I[icon]}</div><div class="v">${esc(value)}</div><div class="k">${esc(key)}</div><div class="n">${esc(note)}</div></div>`;
     html.push(`<h2>${esc(D.automationTitle)}</h2><p class="lead">${esc(D.automationLead)}</p><section class="autos">
-      ${auto('ocr', num(m.ocrRuns), D.ocr, f(D.ocrNote, num(m.ocrSolved), m.ocrSuccessRate))}
+      ${auto('ocr', num(m.ocrRuns), D.ocr, m.ocrRuns ? f(D.ocrNote, num(m.ocrSolved), m.ocrSuccessRate) : '—')}
       ${auto('pointer', num(m.pointerPaths), D.pointer, f(D.pointerNote, num(m.pointerClicks)))}
       ${auto('keys', num(m.humanKeystrokes), D.keys, D.keysNote)}
       ${auto('idle', num(m.idleMoves), D.idle, f(D.idleNote, num(m.idleScrolls), num(m.idleVisits), num(m.idleBehaviours)))}
@@ -254,20 +266,20 @@
     html.push(`<h2>${esc(D.recsTitle)}</h2><p class="lead">${esc(D.recsLead)}</p>`);
     html.push(r.recommendations.length ? `<section class="recs">${r.recommendations.map(rec => {
       const text = D.rec[rec.id] || [rec.id, ''];
-      const sessions = rec.evidence?.sessions?.length ? `<div class="ev"><a href="/agents?session=${encodeURIComponent(rec.evidence.sessions[0])}">${t('查看相关会话 →')}</a></div>` : '';
+      const sessions = rec.evidence?.sessions?.length ? `<div class="ev"><a href="/legacy/agents?session=${encodeURIComponent(rec.evidence.sessions[0])}">${t('查看相关会话 →')}</a></div>` : '';
       return `<div class="card rec ${rec.severity}"><div class="sev">${esc(D.sev[rec.severity])}</div><h4>${named(text[0], rec.params)}</h4><p>${named(text[1], rec.params)}</p>${sessions}</div>`;
     }).join('')}</section>` : `<div class="card empty">${esc(D.noRecs)}</div>`);
 
     html.push(`<h2>${esc(D.agentsTitle)}</h2><p class="lead">${esc(D.agentsLead)}</p><div class="card box" style="overflow:auto">${r.agents.length ? `<table class="t"><thead><tr><th>${D.col.agent}</th><th class="num">${D.col.sessions}</th><th class="num">${D.col.steps}</th><th class="num">${D.col.rate}</th><th class="num">${D.col.avgSteps}</th><th class="num">${D.col.avgMin}</th><th class="num">${D.col.tokens}</th><th>${D.col.identity}</th></tr></thead><tbody>${r.agents.map(a => `<tr>
-      <td><span style="display:inline-flex;align-items:center;gap:8px"><i class="swatch" style="background:${colorOf(a.agent)}"></i><a href="/agents?agent=${encodeURIComponent(a.agent)}">${esc(a.label)}</a></span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td>
+      <td><span style="display:inline-flex;align-items:center;gap:8px"><i class="swatch" style="background:${colorOf(a.agent)}"></i><a href="/legacy/agents?agent=${encodeURIComponent(a.agent)}">${esc(a.label)}</a></span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td>
       <td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${a.avgStepsPerSession}</td><td class="num">${a.avgSessionMinutes}</td><td class="num">${num(a.tokensPerSession)}</td>
       <td>${Object.entries(a.identity).map(([k, v]) => `<span class="tag ${esc(k)}">${esc(D.ids[k] || k)} ${v}</span>`).join('')}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">—</div>`}</div>`);
 
-    const saveRow = id => { const metric = r.metrics.find(x => x.id === id); return metric ? `<div class="save"><span>${esc(D.save[id])}${metric.estimate ? `<span class="est">${esc(D.estimate)}</span>` : ''}</span><b>${num(metric.value)}</b>${metric.formula ? `<small>${esc((D.formula && D.formula[id]) || metric.formula)}</small>` : ''}</div>` : ''; };
+    const saveRow = id => { const metric = r.metrics.find(x => x.id === id); return metric ? `<div class="save"><span>${esc(D.save[id])}${metric.estimate ? `<span class="est">${esc(D.estimate)}</span>` : ''}</span><b>${id === 'tokensReported' ? reported : num(metric.value)}</b>${metric.formula ? `<small>${esc((D.formula && D.formula[id]) || metric.formula)}</small>` : ''}</div>` : ''; };
     html.push(`<section class="grid3" style="margin-top:26px">
       <div class="card box"><h3>${esc(D.savingsTitle)}</h3><p class="lead">${esc(D.savingsLead)}</p>${['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedVsScreenshots', 'tokensSavedBatch', 'tokensSavedTruncation', 'tokensWastedRedundantSnapshots', 'tokensBrowserIo', 'tokensReported'].map(saveRow).join('')}</div>
       <div class="card box"><h3>${esc(D.timeTitle)}</h3><div id="time"></div><h3 style="margin-top:22px">${esc(D.toolsTitle)}</h3><div id="tools"></div></div>
-      <div class="card box"><h3>${esc(D.failTitle)}</h3><p class="lead">${esc(D.failLead)}</p><div id="fails"></div>${r.failures.recent.length ? `<h3 style="margin-top:18px">${esc(D.recentFail)}</h3>${r.failures.recent.slice(0, 5).map(x => `<div style="font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)"><a href="/agents?session=${encodeURIComponent(x.sessionKey)}&event=${encodeURIComponent(x.eventId)}">${esc(x.action)}</a> · <span class="muted">${esc(new Date(x.at).toLocaleString())}</span><div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.error)}</div></div>`).join('')}` : ''}</div>
+      <div class="card box"><h3>${esc(D.failTitle)}</h3><p class="lead">${esc(D.failLead)}</p><div id="fails"></div>${r.failures.recent.length ? `<h3 style="margin-top:18px">${esc(D.recentFail)}</h3>${r.failures.recent.slice(0, 5).map(x => `<div style="font-size:12.5px;padding:6px 0;border-bottom:1px solid var(--line)"><a href="/legacy/agents?session=${encodeURIComponent(x.sessionKey)}&event=${encodeURIComponent(x.eventId)}">${esc(x.action)}</a> · <span class="muted">${esc(window.WaymarkI18n.at(x.at))}</span><div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.error)}</div></div>`).join('')}` : ''}</div>
     </section>`);
 
     html.push(`<h2>${esc(D.repeatTitle)}</h2><p class="lead">${esc(D.repeatLead)}</p><section class="grid2">
@@ -279,18 +291,10 @@
     html.push(`<h2>${esc(D.sitesTitle)}</h2><p class="lead">${esc(D.sitesLead)}</p><div class="card box" style="overflow:auto">${r.sites.length ? `<table class="t"><thead><tr><th>${D.col.host}</th><th class="num">${D.col.nav}</th><th class="num">${D.col.steps}</th><th class="num">${D.col.fail}</th><th class="num">${D.col.p50}</th><th class="num">${D.col.p90}</th><th class="num">${D.col.chall}</th><th>${D.col.agent}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + ' s' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + ' s' : '—'}</td><td class="num">${s.challenges}</td><td>${s.agents.map(a => `<i class="swatch" title="${esc(a)}" style="background:${colorOf(a)};margin-right:3px"></i>`).join('')}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">—</div>`}</div>`);
 
     html.push(`<h2>${esc(D.assumptionsTitle)}</h2><div class="card box assume">${Object.entries(r.assumptions).map(([k, v]) => `<span>${esc(D.assume[k] || k)}: <b>${esc(v)}</b></span>`).join('')}</div>`);
-    html.push(`<p class="foot">${esc(D.foot)} · ${esc(new Date(r.generatedAt).toLocaleString())}</p>`);
+    html.push(`<p class="foot">${esc(D.foot)} · ${esc(window.WaymarkI18n.at(r.generatedAt))}</p>`);
     $('#main').innerHTML = html.join('');
 
-    // Daily columns, one series per agent (top 7 by volume + Other), fixed color per agent.
-    const agentIds = [...new Set(r.daily.flatMap(d => Object.keys(d.agents)))];
-    const totals = Object.fromEntries(agentIds.map(a => [a, r.daily.reduce((s, d) => s + (d.agents[a] || 0), 0)]));
-    agentIds.sort((a, b) => totals[b] - totals[a]);
-    const shown = agentIds.slice(0, 7), rest = agentIds.slice(7);
-    const label = id => (r.agents.find(a => a.agent === id)?.label) || (id === 'waymark' ? 'Waymark' : id);
-    const series = shown.map(a => ({ name: label(a), color: colorOf(a), values: r.daily.map(d => d.agents[a] || 0) }));
-    if (rest.length) series.push({ name: t('其他'), color: 'var(--text-3)', values: r.daily.map(d => rest.reduce((s, a) => s + (d.agents[a] || 0), 0)) });
-    if (!series.length) series.push({ name: D.steps, color: 'var(--series-1)', values: r.daily.map(d => d.actions) });
+    const series = C.dailySeries(r.daily, r.agents, colorOf, t('其他'), D.steps);
     $('#trend-legend').innerHTML = series.length > 1 ? series.map(s => `<span><i class="swatch" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('') : '';
     const dayLabel = day => { const [, mm, dd] = day.split('-'); return `${Number(mm)}/${Number(dd)}`; };
     C.columns($('#trend'), { labels: r.daily.map(d => dayLabel(d.day)), series, format: num, emptyText: '—' });

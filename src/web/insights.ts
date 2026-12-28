@@ -47,11 +47,24 @@ h2{font-size:17px;font-weight:650;margin:34px 0 4px;letter-spacing:-.2px}
 .mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
 .seq{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px;color:var(--text-2);word-break:break-word}
 @media(max-width:1100px){.hero,.autos{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2,.grid3,.recs{grid-template-columns:1fr}.assume{grid-template-columns:1fr 1fr}}
+#agent{max-width:100%}
+#trend,#heat{overflow-x:auto}
+#heat .heat{min-width:320px}
+.viz-tip{max-width:calc(100vw - 16px);overflow-wrap:anywhere}
+@media(max-width:600px){
+  main,.top{padding:14px}
+  .top{position:static;gap:8px}
+  .hero,.autos,.assume{grid-template-columns:minmax(0,1fr)}
+  .box,.hero .card,.auto{padding:16px;overflow-wrap:anywhere}
+  #range button,#agent,#to-agents{min-height:44px}
+  .grid2,.grid3,.recs{grid-template-columns:minmax(0,1fr)}
+  .legend span{min-width:0;overflow-wrap:anywhere}
+}
 </style></head><body>
 <header class="top"><div class="logo">W</div><div><h1 data-i="title"></h1><div class="sub" data-i="subtitle"></div></div><div class="spacer"></div>
 <div class="seg" id="range"><button data-days="1">24h</button><button data-days="7" class="on">7d</button><button data-days="30">30d</button><button data-days="90">90d</button></div>
 <select id="agent"></select>
-<a class="pill" href="/agents" id="to-agents" data-i="openManager"></a>
+<a class="pill" href="/legacy/agents" id="to-agents" data-i="openManager"></a>
 </header>
 <main id="main"><div class="empty" data-i="loading"></div></main>
 <script src="/assets/i18n/${lang}.js"></script>

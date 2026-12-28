@@ -68,6 +68,8 @@ A separate window (or `http://127.0.0.1:9510/agents` in any browser, or `waymark
 
 ## Insights (`/insights`, Ctrl+Shift+D)
 
+In the console, select a time range and click an agent in the daily chart legend or the comparison table. When more than seven agents made calls, the remaining agents count towards **Other**. Open a recent failure to see the step in the agent manager. Export and full screen both follow the selected period and agent.
+
 A dashboard for people (`waymark dashboard`, or `waymark stats` in the terminal):
 
 - **Headline**: AI steps, action success rate, browser I/O tokens (estimate), tokens Waymark saved (estimate).

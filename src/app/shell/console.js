@@ -514,19 +514,22 @@
 
   /* ---------------- insights ---------------- */
   async function viewInsights(token) {
+    const view = $('#view');
     paint(token, `<h1 class="page">${th("数据面板")}</h1><div class="skeleton" style="height:120px;margin-top:20px"></div><div class="skeleton"></div>`);
-    const q = new URLSearchParams({ days: String(S.insights.days) });
-    if (S.insights.agent) q.set('agent', S.insights.agent);
-    const report = await api.get('/api/insights?' + q);
-    if (!current(token)) return;
-    if (!S.insights.agent) S.insights.agentsSeen = (report.agents || []).map(a => ({ agent: a.agent, label: a.label }));
-    window.WaymarkConsoleInsights?.render($('#view'), report, S.insights, patch => {
-      Object.assign(S.insights, patch);
-      viewInsights(S.renderToken).catch(failed);
-    }, { ic, openMenu, toast, failed });
-    places.dress($('#view'), token);
-    const { savedSeconds = 0, savedTokens = 0 } = S.summary || {};
-    if (savedSeconds || savedTokens) $('.ins-head')?.insertAdjacentHTML('afterend', `<div class="saved"><b>${esc(savedText(savedSeconds))}</b><span>${th("帮你省下的时间")}</span><button class="icon-btn" data-act="saved-info" aria-label="${th("“省下的时间”怎么算")}" title="${th("“省下的时间”怎么算")}">${ic('info')}</button>${savedTokens ? `<span class="tok-pill">${esc(t("约省 {0} Token", [new Intl.NumberFormat(I.locale).format(savedTokens)]))}</span>` : ''}</div>`);
+    const load = async (patch = {}) => {
+      const state = S.insights = { ...S.insights, ...patch };
+      const q = new URLSearchParams({ days: String(state.days) });
+      if (state.agent) q.set('agent', state.agent);
+      const latest = () => current(token) && state === S.insights;
+      let report;
+      try { report = await api.get('/api/insights?' + q); }
+      catch (error) { if (latest()) view.innerHTML = errorBox(error); return; }
+      if (!latest()) return;
+      if (!state.agent) state.agentsSeen = (report.agents || []).map(a => ({ agent: a.agent, label: a.label }));
+      window.WaymarkConsoleInsights.render(view, report, state, change => load(change).catch(failed), { ic, openMenu, toast, failed, dateTime });
+      places.dress(view, token);
+    };
+    await load();
   }
 
   /* ---------------- history ---------------- */
