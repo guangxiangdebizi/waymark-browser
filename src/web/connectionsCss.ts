@@ -7,7 +7,7 @@ export const connectionsCss = `
 .cx .mcp-card .t{margin:0}
 .cx .copyline{min-width:0}
 .cx .copyline code{display:block;min-height:40px;height:auto;padding:10px 12px;white-space:normal;overflow-wrap:anywhere;user-select:all}
-.cx .copyline .btn{height:auto;flex:none}
+.cx .copyline .btn{height:auto;min-height:40px;flex:none}
 .cx-note{grid-column:2;font-size:var(--fs-s);color:var(--text-3);margin:0}
 .cx-tools .search{flex:1;min-width:0}
 .cx-tools .input{width:100%}

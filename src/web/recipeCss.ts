@@ -57,8 +57,8 @@ export const recipeCss = `
 .rc-days{flex:1 1 100%}
 .rc-form textarea.input{height:auto;min-height:6.4rem;padding:8px 12px;line-height:1.5;resize:vertical}
 .rc-days summary,.rc-older summary{width:fit-content;color:var(--text-2);font-size:var(--fs-s);cursor:pointer}
-.rc-days summary::before,.rc-older summary::before,.sc-behind>summary::before{content:"";display:inline-block;width:6px;height:6px;margin:0 9px 2px 2px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}
-.rc-days[open] summary::before,.rc-older[open] summary::before,.sc-behind[open]>summary::before{transform:rotate(45deg)}
+.rc-days summary::before,.rc-older summary::before,.sc-behind>summary::before,.ins-more>summary::before{content:"";display:inline-block;width:6px;height:6px;margin:0 9px 2px 2px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}
+.rc-days[open] summary::before,.rc-older[open] summary::before,.sc-behind[open]>summary::before,.ins-more[open]>summary::before{transform:rotate(45deg)}
 .rc-older{border-top:1px solid var(--line);padding:10px 0}
 .rc-days .sc-days{max-width:26rem;margin-top:6px}
 .rc-choices>div{display:flex;flex-wrap:wrap;gap:6px}
