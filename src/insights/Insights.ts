@@ -45,7 +45,7 @@ export interface SessionSummary {
 export const isIdle = (action: string) => action === 'mouse.ambient' || action.startsWith('idle.');
 /** Idle behaviour that ran. Debug lines (a tick skipped on a loading page, a budget cut-off already in its own line) are diagnostics, not behaviour. */
 const idleRan = (event: AuditEvent) => isIdle(event.action) && event.status !== 'debug';
-const ACTIONS = new Set(['navigate', 'click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type']);
+const ACTIONS = new Set(['navigate', 'click', 'fill', 'press', 'scroll', 'hover', 'paste', 'copy', 'select', 'type', 'drag']);
 export const isAction = (event: AuditEvent) => ACTIONS.has(event.action) && (event.status === 'success' || event.status === 'failure');
 
 export function hostOf(url?: string): string | undefined {
@@ -55,17 +55,24 @@ export function hostOf(url?: string): string | undefined {
 const pathOf = (url?: string) => { try { const parsed = new URL(url ?? ''); return parsed.host + parsed.pathname.replace(/\/\d+(?=\/|$)/g, '/:n'); } catch { return undefined; } };
 const placeOf = (event: AuditEvent) => event.after?.url ?? event.before?.url ?? (event.target as { url?: string } | undefined)?.url;
 
+// Agent sessions can span restarts. A short call id names a call within one run of the browser.
+export const ledgerCallKey = (event: AuditEvent) => event.actor?.call ? `${event.run ?? ''}:${event.actor.call}` : undefined;
+
 /**
  * A tool call can fail before the browser does anything (a stale ref, a bad argument): then only its mcp.call entry
  * exists. For counting, such a call stands for the failed action it tried, carrying the call entry's id.
  */
 export function withFailedCalls(events: AuditEvent[]): AuditEvent[] {
   const acted = new Set<string>();
-  for (const event of events) if (event.actor?.call && (isAction(event) || event.status === 'started')) acted.add(event.actor.call);
+  for (const event of events) {
+    const key = ledgerCallKey(event);
+    if (key && (isAction(event) || event.status === 'started')) acted.add(key);
+  }
   const out: AuditEvent[] = [];
   for (const event of events) {
     const call = event.action === 'mcp.call' ? event.detail as { tool?: string; ok?: boolean; error?: string; args?: { kind?: string } } : undefined;
-    if (call && call.ok === false && (call.tool === 'act' || call.tool === 'navigate') && event.actor?.call && !acted.has(event.actor.call)) {
+    const key = call && ledgerCallKey(event);
+    if (call && call.ok === false && (call.tool === 'act' || call.tool === 'navigate') && key && !acted.has(key)) {
       out.push({ ...event, action: call.tool === 'act' ? String(call.args?.kind ?? 'act') : 'navigate', status: 'failure', error: call.error, detail: { fromCall: true } });
     }
     out.push(event);
@@ -202,7 +209,7 @@ export const METRICS: MetricDefinition[] = [
   { id: 'tokensSavedCaptcha', group: 'savings', unit: 'tokens', estimate: true, formula: 'ocrSolved × captchaTokensPerAttempt × captchaAttemptsWithoutOcr', compute: ctx => savings(ctx).tokensSavedCaptcha },
   { id: 'secondsSavedCaptcha', group: 'savings', unit: 'seconds', estimate: true, formula: 'ocrSolved × humanSecondsPerCaptcha', compute: ctx => ocrResolved(ctx) * ctx.assumptions.humanSecondsPerCaptcha },
   { id: 'tokensSavedDiffs', group: 'savings', unit: 'tokens', estimate: true, formula: 'per act: (last snapshot size on that tab − act response size) / charsPerToken', compute: ctx => savings(ctx).tokensSavedDiffs },
-  { id: 'tokensSavedTruncation', group: 'savings', unit: 'tokens', formula: 'page text not sent because read stopped at its limit', compute: ctx => savings(ctx).tokensSavedTruncation },
+  { id: 'tokensSavedTruncation', group: 'savings', unit: 'tokens', estimate: true, formula: 'page text not sent because read stopped at its limit', compute: ctx => savings(ctx).tokensSavedTruncation },
   { id: 'tokensSavedVsScreenshots', group: 'savings', unit: 'tokens', estimate: true, formula: 'per snapshot/read: max(0, screenshotTokens − response tokens)', compute: ctx => savings(ctx).tokensSavedVsScreenshots },
   { id: 'tokensSavedBatch', group: 'savings', unit: 'tokens', estimate: true, formula: 'micro-action batching: (stepsCompleted - 1) × 1200 tokens per avoided LLM round-trip', compute: ctx => savings(ctx).tokensSavedBatch },
   { id: 'tokensWastedRedundantSnapshots', group: 'quality', unit: 'tokens', estimate: true, formula: 'snapshots identical to the session\'s previous snapshot of that tab / charsPerToken', compute: ctx => ctx.tokens(sum(redundantSnapshots(ctx).map(r => r.chars))) }
@@ -236,13 +243,13 @@ class TokenSavings {
       if (status === 'success') this.diffChars += Math.max(0, Number(d?.savedChars ?? 0));
       if (action === 'read') this.truncatedChars += Math.max(0, (d?.sourceLength ?? 0) - (d?.textLength ?? 0));
     }
-    if (status === 'success' && actor?.call && event.run && event.pageId !== undefined && action !== 'navigate' && isAction(event)) {
-      this.pending.set(`${event.run}:${actor.call}`, `${event.run}:${event.pageId}`);
+    const key = event.run && ledgerCallKey(event);
+    if (status === 'success' && key && event.pageId !== undefined && action !== 'navigate' && isAction(event)) {
+      this.pending.set(key, `${event.run}:${event.pageId}`);
     }
     if (action !== 'mcp.call') return;
     const call = callOf(event);
     // A terminal call, even a failed one, closes its action. Short call ids can recur across runs.
-    const key = event.run && actor?.call ? `${event.run}:${actor.call}` : undefined;
     const tab = key && this.pending.get(key);
     if (key) this.pending.delete(key);
     if (!call?.ok) return;

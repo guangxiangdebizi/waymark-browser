@@ -27,7 +27,10 @@ test('the first summary streams all five savings estimates and excludes the next
   const audit = { visit: async (from: string, fn: (e: AuditEvent) => void) => { assert.equal(from, since); rows.forEach(fn); } } as AuditLog;
   const expected = { tokensSavedCaptcha: 180, tokensSavedDiffs: 18, tokensSavedTruncation: 1, tokensSavedVsScreenshots: 28, tokensSavedBatch: 12 };
   const report = computeInsights(rows.slice(0, -1), { now: Date.parse(until), assumptions });
-  for (const [key, value] of Object.entries(expected)) assert.equal(report.metric(key), value, key);
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(report.metric(key), value, key);
+    assert.equal(report.metrics.find(item => item.id === key)?.estimate, true, key);
+  }
   assert.equal(await savedTokensInWindow(audit, since, until, assumptions), 239);
 });
 

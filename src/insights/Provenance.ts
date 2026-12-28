@@ -1,6 +1,6 @@
 import type { AuditEvent } from '../audit/AuditLog.js';
 import { agentLabel } from '../audit/Actor.js';
-import { assignSessions, computeInsights, isIdle, withFailedCalls, type SessionSummary, DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from './Insights.js';
+import { assignSessions, computeInsights, isIdle, ledgerCallKey, withFailedCalls, type SessionSummary, DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from './Insights.js';
 
 /** Agent → session → tab → step: the hierarchy the management window browses. */
 export interface ProvenanceTree {
@@ -47,11 +47,14 @@ export function sessionDetail(rawEvents: AuditEvent[], key: string, options: { i
   session.key = key;
   const tabKeys = new Set(mine.map(s => s.tab).filter((tab): tab is string => Boolean(tab)));
   const calls = new Map<string, { tool?: string; responseChars?: number }>();
-  for (const step of mine) if (step.event.action === 'mcp.call' && step.event.actor?.call) calls.set(step.event.actor.call, step.event.detail as { tool?: string; responseChars?: number });
+  for (const { event } of mine) {
+    const id = ledgerCallKey(event);
+    if (event.action === 'mcp.call' && id) calls.set(id, event.detail as { tool?: string; responseChars?: number });
+  }
   const ids = new Set(mine.map(s => s.event.id));
   const timeline = events.filter(event => (ids.has(event.id) && event.action !== 'mcp.call' && event.action !== 'tabs.list' && event.action !== 'trace.screenshot')
     || (options.idle && isIdle(event.action) && tabKeys.has(`${event.run}:${event.pageId}`) && event.timestamp >= session.start && event.timestamp <= session.end))
-    .map(event => { const call = event.actor?.call ? calls.get(event.actor.call) : undefined; return call ? { ...event, tool: call.tool, responseChars: call.responseChars } : event; });
+    .map(event => { const id = ledgerCallKey(event), call = id && calls.get(id); return call ? { ...event, tool: call.tool, responseChars: call.responseChars } : event; });
   const tabs: SessionDetail['tabs'] = [];
   for (const tab of tabKeys) {
     const [run, page] = tab.split(':');
