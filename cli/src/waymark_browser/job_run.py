@@ -273,6 +273,12 @@ class Run:
                 stale.unlink(missing_ok=True)
             return {"closed": not left, "left": left, **note}
         except Exception as error:  # noqa: BLE001 - whatever goes wrong here must not cost the receipt
+            # Listing descendants can fail while our own child is already exiting after the quit request.
+            # Reap it if it exits promptly. Its exit alone cannot certify that the whole process tree closed.
+            try:
+                self.owned.process.wait(timeout=min(3.0, CLOSING))
+            except (OSError, subprocess.TimeoutExpired):
+                pass
             return {"closed": False, "left": [], **note, "closing": f"Could not check what is left: {error}"}
         finally:
             self.data_lock.free()
