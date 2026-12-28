@@ -9,7 +9,7 @@ import type { ServerHooks } from '../core/ports.js';
 import { activeTask, type Task, type TaskStore } from './TaskStore.js';
 import { openHelp, type HelpRequest, type HumanHelp } from './HumanHelp.js';
 import { attachHostLogin } from './hostLogin.js';
-import { clients, connectClient } from './clients.js';
+import { clientDirectory, clientMatches, configuredClients, connectClient } from './clients.js';
 import { withToolProfile } from './clientAddress.js';
 import { describeTab, type TaskTab } from './tabs.js';
 import { installSkills, skillLength } from './skillInstall.js';
@@ -120,8 +120,8 @@ async function buildSummaryPayload(
   const savedSeconds = rawAll.reduce((total, task) => total + taskSecondsSaved(task), 0);
   const savedTokens = await readSavedTokens(config, runtime, saved);
   const connectedMap = new Map(active.map(task => [task.client.kind + ':' + task.client.label, task.client]));
-  for (const client of clients(tasks, mcp)) {
-    if (client.configured) connectedMap.set(client.kind + ':' + client.label, { kind: client.kind as Task['client']['kind'], label: client.label });
+  for (const client of configuredClients(mcp, config.access?.mode === 'token')) {
+    connectedMap.set(client.kind + ':' + client.label, { kind: client.kind as Task['client']['kind'], label: client.label });
   }
   const dayAgo = Date.now() - 24 * 3600_000;
   const recentCli = rawAll.find(task => task.client.kind === 'cli' && Date.parse(task.lastActivityAt) >= dayAgo);
@@ -235,7 +235,7 @@ function attachTaskRoutes(
     const count = Math.max(1, Math.min(500, Math.trunc(Number(limit) || 50)));
     const allowed = typeof status === 'string' ? new Set(status.split(',').map(item => item.trim())) : undefined;
     const [beforeAt, beforeId] = typeof before === 'string' ? before.split('|') : [];
-    const matches = tasks.ordered().filter(task => (!allowed || allowed.has(task.status)) && (!client || task.client.kind === client) && (!profile || task.profile === profile) &&
+    const matches = tasks.ordered().filter(task => (!allowed || allowed.has(task.status)) && (!client || typeof client === 'string' && clientMatches(task.client, client)) && (!profile || task.profile === profile) &&
       (needsLook !== 'true' || !!task.needsLook) && (!beforeAt || task.startedAt < beforeAt || task.startedAt === beforeAt && !!beforeId && task.id < beforeId) &&
       (!query || [task.name, task.client.label, ...task.sites].some(field => field.toLowerCase().includes(query))));
     const last = matches[count - 1];
@@ -337,7 +337,7 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     res.json({ ...summary, needsLook: help.list().filter(openHelp).map(decorateHelp) });
   });
   const needsToken = () => config.access?.mode === 'token';
-  app.get('/api/clients', (_req, res) => res.json({ mcp, clients: clients(tasks, mcp, undefined, needsToken()) }));
+  app.get('/api/clients', (_req, res) => res.json(clientDirectory(tasks, mcp, needsToken())));
   app.post('/api/clients/:kind/connect', (req, res) => {
     try {
       const result = connectClient(req.params.kind, mcp, undefined, needsToken(), req.body?.move === true);

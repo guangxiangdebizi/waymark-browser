@@ -255,8 +255,20 @@
       const area = Object.assign(document.createElement('textarea'), { value: text });
       area.style.position = 'fixed'; area.style.opacity = '0';
       document.body.append(area); area.select();
-      try { document.execCommand('copy'); } catch { /* nothing else to try */ }
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { /* let the person select the text below */ }
       area.remove();
+      if (!copied) {
+        const existing = document.querySelector('#layer:not([hidden]) pre');
+        if (existing && existing.textContent === text) {
+          const range = document.createRange();
+          range.selectNodeContents(existing);
+          window.getSelection().removeAllRanges();
+          window.getSelection().addRange(range);
+          toast(t('复制失败，请手动复制。'));
+        } else await dialog({ title: t('复制失败，请手动复制。'), body: `<pre translate="no">${esc(text)}</pre>` });
+        return;
+      }
     }
     toast(message || t("已复制"));
   }
@@ -631,37 +643,12 @@
   }
 
   /* ---------------- connected AI ---------------- */
+  const connections = window.WaymarkConnections({ api, S, ic, copy, dateTime, dialog, failed, openMenu, current, paint, renderNav,
+    skillCard: () => `<div class="card manual"><span class="ico">${ic('bookmark')}</span><div class="txt"><b>${th("教 AI 省着用 Waymark")}</b><div class="sub">${th("给 Claude Code、Codex、Cursor、Antigravity 装一份说明：几步并成一次、只读需要的行、卡住时叫你。平时不占它的上下文，用到时才读。你改过的那份不会被覆盖。")}</div></div>
+        <button class="btn" data-act="install-skills">${ic('plus')}${th("安装说明")}</button></div>` });
   async function viewAgents(token) {
-    paint(token, `<h1 class="page">${th("已连接的 AI")}</h1><p class="lede">${th("这些 AI 可以用 Waymark 替你浏览网页。连接之后重启一次那个 AI，它就能看到 Waymark。")}</p><div class="skeleton"></div>`);
-    const data = S.clients = await api.get('/api/clients');
-    renderNav();
-    if (!current(token)) return;
-    paint(token, agentsHtml(data));
-  }
-  function agentsHtml(data) {
-    const clients = data.clients || [];
-    const connected = clients.filter(client => client.connected);
-    const others = clients.filter(client => !client.connected);
-    const row = client => {
-      const status = client.connected ? t("已连接 · 最近活动 {0}", [client.lastSeen ? L.when(client.lastSeen) : '—'])
-        : client.elsewhere ? t("登记在另一个地址 {0}，不是这个 Waymark", [client.elsewhere.replace(/^https?:\/\/|\/mcp\/?$/g, '')])
-        : client.installed ? t("已安装，还没连接 Waymark") : t("这台电脑上没有找到");
-      const action = client.connected ? `<span class="state">${ic('check')}${th("已连接")}</span>`
-        : client.installed ? `<button class="btn primary sm" data-act="connect" data-kind="${esc(client.kind)}"${client.elsewhere ? ' data-move' : ''}>${client.elsewhere ? th("改到这里") : th("一键连接")}</button>`
-        : `<span class="state off">${th("未安装")}</span>`;
-      return `<div class="client"><span class="logo-box">${C.avatar(client, 30)}</span><div class="txt"><b>${esc(client.label || C.meta(client.kind).label)}</b><span>${esc(status)}</span></div>${action}
-        <button class="icon-btn" data-act="client-menu" data-kind="${esc(client.kind)}" aria-label="${th("更多操作")}">${ic('more')}</button></div>`;
-    };
-    return `<h1 class="page">${th("已连接的 AI")}</h1><p class="lede">${th("这些 AI 可以用 Waymark 替你浏览网页。连接之后重启一次那个 AI，它就能看到 Waymark。")}</p>
-      <div class="card mcp-card"><div class="t"><span class="ico">${ic('link')}</span>${th("Waymark 的 MCP 地址")}</div>
-        <div class="copyline"><code translate="no">${esc(data.mcp)}</code><button class="btn" data-act="copy" data-text="${esc(data.mcp)}">${ic('copy')}${th("复制")}</button></div></div>
-      ${connected.length ? `<h2 class="sec count-head">${th("已连接")}<span>${esc(t("{0} 个", [connected.length]))}</span></h2><div class="card list">${connected.map(row).join('')}</div>` : ''}
-      ${others.length ? `<h2 class="sec">${th("可以连接")}</h2><div class="card list">${others.map(row).join('')}</div>` : ''}
-      <div class="card manual"><span class="ico">${ic('bookmark')}</span><div class="txt"><b>${th("教 AI 省着用 Waymark")}</b><div class="sub">${th("给 Claude Code、Codex、Cursor、Antigravity 装一份说明：几步并成一次、只读需要的行、卡住时叫你。平时不占它的上下文，用到时才读。你改过的那份不会被覆盖。")}</div></div>
-        <button class="btn" data-act="install-skills">${ic('plus')}${th("安装说明")}</button></div>
-      <div class="card manual"><span class="ico">${ic('grid')}</span><div class="txt"><b>${th("用的是别的 AI？")}</b><div class="sub">${th("只要它支持 MCP（HTTP 传输），手动连接只需要两步。")}</div>
-        <ol><li>${th("复制上面的 MCP 地址。")}</li><li>${th("在那个 AI 的 MCP 配置里加一项，名字写 waymark，类型选 HTTP：")}<pre translate="no">{ "mcpServers": { "waymark": { "url": "${esc(data.mcp)}" } } }</pre></li></ol></div>
-        <button class="btn" data-act="copy" data-text='${esc(`{ "mcpServers": { "waymark": { "url": "${data.mcp}" } } }`)}'>${ic('copy')}${th("复制配置")}</button></div>`;
+    paint(token, `<h1 class="page">${th("已连接的 AI")}</h1><div class="skeleton"></div>`);
+    await connections.load(token);
   }
 
   /* ---------------- what an account is asked for ---------------- */
@@ -762,14 +749,7 @@
     copy: el => copy(el.dataset.text || '', el.dataset.msg),
     shot: (el, event) => { event.preventDefault(); if (el.dataset.shot) lightbox(shotUrl(el.dataset.shot)); },
     'all-steps': () => { S.detailShowAll = true; $('#view').innerHTML = taskHtml(S.detail); },
-    async connect(el) {
-      el.disabled = true;
-      try {
-        const result = await api.post(`/api/clients/${encodeURIComponent(el.dataset.kind)}/connect`, 'move' in el.dataset ? { move: true } : {});
-        await dialog({ title: t("已连接 {0}", [C.meta(el.dataset.kind).label]), body: `<p>${esc(result?.message || t("已把 Waymark 写进它的 MCP 配置（原文件已备份）。"))}</p><p>${th("重启一次这个 AI，它就能看到 Waymark。")}</p>` });
-        route();
-      } catch (error) { failed(error); el.disabled = false; }
-    },
+    ...connections.actions,
     async 'install-skills'(el) {
       const SAID = { installed: () => t("已装好"), updated: () => t("已更新"), current: () => t("已经是最新的"), shared: () => t("和别的 AI 共用一份，不用再装"), kept: () => t("你改过这份，没有动它"), failed: () => t("没有写进去") };
       el.disabled = true;
@@ -784,15 +764,6 @@
         await dialog({ title: t("AI 的使用说明"), body: `<dl class="stored nt-skills">${clients.map(item => `<div><dt><b>${esc(item.label)}</b></dt><dd>${esc((SAID[item.status] || SAID.failed)())}</dd><code class="prof-path" translate="no">${esc(item.path)}</code></div>`).join('')}</dl><p style="margin-top:12px">${th("重启这些 AI，或新开一个会话，它们就能找到。")}</p>` });
       } catch (error) { failed(error); }
       el.disabled = false;
-    },
-    'client-menu': el => {
-      const client = S.clients?.clients.find(item => item.kind === el.dataset.kind);
-      if (!client) return;
-      openMenu(el, [
-        client.setupCommand ? { label: t("复制配置"), icon: 'copy', run: () => copy(client.setupCommand) } : null,
-        { label: t("手动设置步骤"), icon: 'steps', run: () => dialog({ title: t("手动连接 {0}", [client.label]), body: `<p>${esc(client.configPath ? t("把下面的内容加到 {0}：", [client.configPath]) : t("把下面的内容加到它的 MCP 配置里："))}</p><pre translate="no">${esc(client.setupCommand || `{ "mcpServers": { "waymark": { "url": "${S.clients.mcp}" } } }`)}</pre><p style="margin-top:12px">${th("保存后重启这个 AI。")}</p>` }) },
-        client.connected ? { label: t("查看它做过的任务"), icon: 'history', run: () => { location.hash = '#/history?client=' + encodeURIComponent(client.kind); } } : null
-      ].filter(Boolean));
     },
     'skill-menu': el => {
       const skill = S.skills?.find(item => item.name === el.dataset.skill);
@@ -1052,7 +1023,9 @@
     api.get('/api/summary').then(summary => { S.summary = summary; renderNav(); }).catch(() => undefined);
     home.slow().then(renderNav);
     void instances.look();
-    api.get('/api/clients').then(data => { S.clients = data; renderNav(); }).catch(() => undefined);
+    if (S.route.name !== 'agents') api.get('/api/clients').then(data => {
+      if (!S.clients) { S.clients = data; renderNav(); }
+    }).catch(() => undefined);
     api.get('/api/human-help').then(data => { S.helps = (data || []).filter(help => help.status === 'pending' || help.status === 'claimed'); renderNav(); }).catch(() => undefined);
     api.get('/api/settings').then(settings => {
       S.settings = settings;
@@ -1236,7 +1209,7 @@
       if (parts[0] === 'profiles' && parts[1] && parts[2] === 'open-tab') return { ok: true, id: 99, profile: decodeURIComponent(parts[1]) };
       if (parts[0] === 'clients' && parts[2] === 'connect') {
         const client = db.clients.clients.find(item => item.kind === parts[1]) || notFound();
-        client.connected = true; client.lastSeen = now();
+        client.connected = client.configured = true; delete client.elsewhere;
         return { ok: true, message: t("已把 Waymark 写进 {0}（原文件已备份为 .bak）。", [client.configPath || 'MCP config']) };
       }
       return notFound();

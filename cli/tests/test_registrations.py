@@ -49,7 +49,7 @@ class Home(unittest.TestCase):
         self.project, self.other = self.home / "work" / "a", self.home / "work" / "b"
         (self.project / "src" / "deep").mkdir(parents=True)
         self.other.mkdir()
-        kept = {key: value for key, value in os.environ.items() if key not in ("WAYMARK_HOME", "WAYMARK_URL", "WAYMARK_APP_DIR", "CODEX_HOME", "XDG_CONFIG_HOME")}
+        kept = {key: value for key, value in os.environ.items() if key not in ("WAYMARK_HOME", "WAYMARK_URL", "WAYMARK_APP_DIR", "CODEX_HOME", "COPILOT_HOME", "XDG_CONFIG_HOME")}
         kept["WAYMARK_URL"] = f"http://127.0.0.1:{self.live}"  # so that a real one at 9510 does not matter here
         for item in (patch.dict(os.environ, {**kept, "APPDATA": str(self.home / "AppData")}, clear=True), patch.object(Path, "home", return_value=self.home), patch.object(Path, "cwd", return_value=self.project / "src" / "deep")):
             item.start()
@@ -131,6 +131,99 @@ class Finding(Home):
         self.put("work/a/.mcp.json", {"mcpServers": {"waymark": {"url": self.url(self.live)}}})
         found = registrations.find()
         self.assertEqual((found.unreadable, len(found.registrations)), ([("cursor", broken)], 1), "one that does not name Waymark is not ours to mention")
+
+    def test_current_clients_use_their_own_fields_and_repair_only_the_local_address(self):
+        # Several clients keep their MCP configuration among unrelated settings, including copies of the same URL.
+        before = self.url(self.dead)
+        settings = "AppData/Zed" if registrations.sys.platform == "win32" else ".config/zed"
+        configs = {
+            "qwen-code": (".qwen/settings.json", "mcpServers", "httpUrl"),
+            "gemini-cli": (".gemini/settings.json", "mcpServers", "httpUrl"),
+            "kiro": (".kiro/settings/mcp.json", "mcpServers", "url"),
+            "antigravity": (".gemini/config/mcp_config.json", "mcpServers", "serverUrl"),
+            "zed": (f"{settings}/settings.json", "context_servers", "url"),
+            "copilot-cli": (".copilot/mcp-config.json", "mcpServers", "url"),
+            "opencode": (".config/opencode/opencode.jsonc", "mcp", "url"),
+            "windsurf": (".codeium/windsurf/mcp_config.json", "mcpServers", "serverUrl"),
+            "kimi-cli": (".kimi/mcp.json", "mcpServers", "url"),
+            "qoder": (".qoder/settings.json", "mcpServers", "url"),
+            "lm-studio": (".lmstudio/mcp.json", "mcpServers", "url"),
+        }
+        files = {}
+        for kind, (filename, field, key) in configs.items():
+            entry = {key: before + "?profile=extended"}
+            if kind in ("opencode", "copilot-cli", "qoder"):
+                entry["type"] = "remote" if kind == "opencode" else "http"
+            text = json.dumps({"recent": before, field: {"waymark": entry, "other": {key: "https://other.example/mcp"}}})
+            if kind in ("zed", "opencode"):
+                text = '\ufeff{\r\n  // ' + before + '\r\n' + text[1:-1] + ',\r\n}\r\n'
+            files[kind] = self.put(filename, text)
+        original = {kind: file.read_bytes() for kind, file in files.items()}
+        found = registrations.find()
+        self.assertEqual({item.client: item.path for item in found.registrations},
+                         {kind: (field, "waymark", key) for kind, (_, field, key) in configs.items()})
+        rows, _ = endpoints.registration_rows(self.url(self.live), instances.health(self.url(self.live)),
+                                              found, self.home / ".waymark")
+        self.assertTrue(all(client in rows[0][1] for client in configs))
+        code, out = self.run_cli("clients", "repair", "--from", str(self.dead), "--to", str(self.live))
+        self.assertEqual((code, out.count("changed: ")), (0, len(files)), out)
+        for kind, file in files.items():
+            with self.subTest(kind=kind):
+                expected = original[kind].replace((before + "?").encode(), (self.url(self.live) + "?").encode())
+                self.assertEqual(file.read_bytes(), expected)
+                [backup] = file.parent.glob(file.name + ".waymark-*.bak")
+                self.assertEqual(backup.read_bytes(), original[kind])
+        self.assertEqual({item.port for item in registrations.find().registrations}, {self.live})
+
+    def test_opencode_command_arrays_and_user_config_root(self):
+        here = self.home / "config elsewhere"
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(here)}):
+            path = self.put(here / "opencode/opencode.json", {"mcp": {"waymark": {
+                "type": "local", "command": ["waymark", "mcp", "--url", self.url(self.dead), "--profile", "core"]}}})
+            [item] = registrations.find().registrations
+            self.assertEqual((item.client, item.file, item.path), ("opencode", path, ("mcp", "waymark", "command", 3)))
+            [change] = registrations.move([item], self.live)
+            self.assertTrue(change["changed"])
+            self.assertEqual(json.loads(path.read_bytes())["mcp"]["waymark"]["command"][3], self.url(self.live))
+            preferred = self.put(here / "opencode/opencode.jsonc", {"mcp": {"waymark": {
+                "type": "local", "command": ["waymark", "mcp", "--url=" + self.url(self.dead)]}}})
+            [item] = registrations.find().registrations
+            self.assertEqual((item.file, item.port), (preferred, self.dead))
+            for platform in ("linux", "darwin", "win32"):
+                paths = {name: file for name, file, _ in registrations.user_files(self.home, platform, os.environ)}
+                base = self.home / "AppData/Zed" if platform == "win32" else here / "zed"
+                self.assertEqual(paths["zed"], base / "settings.json")
+                self.assertEqual(paths["opencode"], preferred)
+
+    def test_repair_preserves_disabled_and_unrelated_entries_and_warns_for_direct_addresses(self):
+        dead = self.url(self.dead)
+        target = self.waymark("0.36.0", access="token")
+        path = self.put(".qwen/settings.json", {
+            "mcpServers": {"waymark": {"httpUrl": dead}, "waymark-old": {"disabled": True, "httpUrl": dead}},
+            "projects": {"example": {"mcpServers": {"waymark": {"httpUrl": dead}}}},
+        })
+        self.put(".config/opencode/opencode.json", {"mcp": {"waymark": {"enabled": False, "url": dead}}})
+        self.put(".gemini/settings.json", {"mcpServers": {"waymark": {"httpUrl": "https://remote.example/mcp"}}})
+        self.put(".kiro/settings/mcp.json", {"mcpServers": {"waymark": {"command": "waymark", "args": ["mcp"]}}})
+        [item] = registrations.find().registrations
+        self.assertEqual(item.client, "qwen-code")
+        code, out = self.run_cli("clients", "repair", "--from", str(self.dead), "--to", str(target), "--client", "qwen-code")
+        self.assertEqual(code, 0, out)
+        self.assertIn("asks for a token", out)
+        self.assertEqual(path.read_text().count(dead), 2)
+        self.assertEqual(json.loads(path.read_bytes())["mcpServers"]["waymark"]["httpUrl"], self.url(target))
+
+    def test_ambiguous_endpoints_are_not_rewritten(self):
+        url = self.url(self.dead)
+        ambiguous = self.put(".qwen/settings.json", {"mcpServers": {
+            "waymark-a": {"httpUrl": url, "url": url},
+            "waymark-b": {"command": "waymark", "args": ["mcp"], "httpUrl": url}}})
+        before = ambiguous.read_bytes()
+        self.put(".gemini/settings.json", {"mcpServers": {"waymark": {"url": url}}})
+        [item] = registrations.find().registrations
+        self.assertEqual((item.client, item.path), ("gemini-cli", ("mcpServers", "waymark", "url")))
+        self.assertEqual(self.run_cli("clients", "repair", "--from", str(self.dead), "--to", str(self.live))[0], 0)
+        self.assertEqual(ambiguous.read_bytes(), before)
 
     def test_the_files_are_the_ones_the_console_writes(self):
         source = Path(__file__).resolve().parents[2] / "src" / "tasks" / "clients.ts"

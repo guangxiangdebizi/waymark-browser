@@ -1,9 +1,11 @@
+import { additionalClients, type AdditionalClient } from './clientKinds.js';
 import type { PageSummary } from './options.js';
 export { taskDefaults, taskSettings, type TaskSettings } from './options.js';
 
 export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'idle' | 'stopped' | 'failed';
 export type LookKind = 'login' | 'captcha' | 'approval' | 'other' | 'error';
-export type TaskClientKind = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'cli' | 'unknown';
+type BuiltinClient = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'cli' | 'unknown';
+export type TaskClientKind = BuiltinClient | AdditionalClient;
 export interface TaskClient { kind: TaskClientKind; label: string; version?: string }
 export interface GroupStyle { name?: string; color?: string; collapsed?: boolean }
 export interface Task {
@@ -25,13 +27,16 @@ export interface Task {
   thumbnails: string[];
 }
 
-const styles: Record<TaskClientKind, [string, string]> = {
+const styles: Record<BuiltinClient, [string, string]> = {
   'claude-code': ['Claude Code', '#C36346'], codex: ['Codex', '#267963'], cursor: ['Cursor', '#6454A7'],
   vscode: ['VS Code', '#2176BA'], workbuddy: ['WorkBuddy', '#9C3C86'], cli: ['Waymark CLI', '#6C6D30'],
   unknown: ['Unknown', '#626F7D']
 };
 
-export const taskColor = (kind: TaskClientKind) => styles[kind][1];
+export const taskColor = (kind: TaskClientKind) => Object.hasOwn(additionalClients, kind)
+  ? additionalClients[kind as AdditionalClient].color : (styles[kind as BuiltinClient] ?? styles.unknown)[1];
+export const taskClientName = (kind: TaskClientKind) => Object.hasOwn(additionalClients, kind)
+  ? additionalClients[kind as AdditionalClient].label : (styles[kind as BuiltinClient] ?? styles.unknown)[0];
 export const activeTask = (task: Task) => task.status === 'working' || task.status === 'waiting_human';
 export const TASK_IDLE_MS = 15 * 60_000;
 export const TASK_DISCONNECT_MS = 2 * 60_000;

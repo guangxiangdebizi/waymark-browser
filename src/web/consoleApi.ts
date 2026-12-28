@@ -7,7 +7,7 @@ export type { HumanHelp };
  */
 
 export type TaskStatus = 'working' | 'waiting_human' | 'done' | 'idle' | 'stopped' | 'failed';
-export type ClientKind = 'claude-code' | 'codex' | 'cursor' | 'vscode' | 'workbuddy' | 'claude-desktop' | 'cli' | 'unknown';
+export type ClientKind = import('../core/taskPorts.js').TaskClientKind | 'claude-desktop';
 export type HelpKind = 'login' | 'captcha' | 'approval' | 'other';
 
 export interface TaskClient { kind: ClientKind; label: string; version?: string }
@@ -77,9 +77,9 @@ export interface Summary {
   degraded?: boolean;
 }
 
-export interface ClientInfo { kind: ClientKind; label: string; installed: boolean; connected: boolean; lastSeen?: string; setupCommand?: string; configPath?: string; /** The address of another Waymark, when its file names that one. */ elsewhere?: string }
+export interface ClientInfo { kind: ClientKind; label: string; installed: boolean; connected: boolean; lastSeen?: string; configured?: boolean; active?: boolean; setupIssue?: 'invalid' | 'disabled' | 'update'; setupConfig?: string; installUrl?: string; setupCommand?: string; configPath?: string; /** The address of another Waymark, when its file names that one. */ elsewhere?: string }
 /** GET /api/clients (frontend assumption: wrapped with the MCP address) */
-export interface Clients { mcp: string; clients: ClientInfo[] }
+export interface Clients { mcp: string; clients: ClientInfo[]; imports?: ClientInfo[]; manual?: string }
 
 /** GET /api/storage: the last count at once, true at `countedAt`; none yet right after a start. While `counting`, a newer one is on its way. */
 export interface Storage { counting: boolean; countedAt?: string; totalBytes?: number; screenshotsBytes?: number; recordingsBytes?: number; auditBytes?: number; /** Files that runs of schedules left. */ resultsBytes?: number; /** Answers of sites as the strategies got them (collecting.keepRawDays). */ answersBytes?: number; historyDays?: number }

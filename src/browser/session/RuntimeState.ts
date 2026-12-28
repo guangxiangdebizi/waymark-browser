@@ -19,7 +19,7 @@ import { limitMs } from '../../core/deadline.js';
 import { fromRoot } from '../../core/paths.js';
 import type { DryRunPreview, PrivilegedRequest } from '../../core/safetyTypes.js';
 import type { UiConfigStore } from '../../core/uiConfig.js';
-import type { CloseFilter, HumanHelpPort, TabOwnership, TaskStorePort } from '../../core/taskPorts.js';
+import { taskColor, type CloseFilter, type HumanHelpPort, type TabOwnership, type TaskStorePort } from '../../core/taskPorts.js';
 import { WaymarkError } from '../../errors.js';
 import { checkProfile, DEFAULT_PROFILE, profileNames } from '../../profiles.js';
 import { AgentPointerOverlay, type AgentPointerPosition } from '../AgentPointer.js';
@@ -436,8 +436,7 @@ export class RuntimeState {
     const task = caller?.taskId ? this.tasks?.get(caller.taskId) : undefined;
     if (task && caller?.call && this.onWork) {
       const page = this.page(pageId);
-      const colors: Record<string, string> = { 'claude-code': '#C36346', codex: '#267963', cursor: '#6454A7', vscode: '#2176BA', workbuddy: '#9C3C86', cli: '#6C6D30', unknown: '#626F7D' };
-      const event = { page, tabId: pageId, taskId: task.id, client: task.client.label, color: colors[task.client.kind] ?? '#626F7D' };
+      const event = { page, tabId: pageId, taskId: task.id, client: task.client.label, color: taskColor(task.client.kind) };
       this.work.set(caller.call, event);
       this.onWork({ type: 'work:start', workId: caller.call, tabId: pageId, taskId: task.id, client: event.client, color: event.color }, page);
     }

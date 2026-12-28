@@ -15,8 +15,8 @@ const KINDS = ['claude-code', 'codex', 'cursor', 'vscode', 'workbuddy', 'claude-
 /** The real server, with a home directory in which none of the clients is set up yet. */
 async function atHome(access: 'token' | undefined, work: (s: Server, paths: Record<string, string>, connect: (kind: string) => Promise<any>) => Promise<void>) {
   const home = mkdtempSync(join(tmpdir(), 'waymark-home-'));
-  const before = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'XDG_CONFIG_HOME', 'CODEX_HOME'].map(name => [name, process.env[name]]));
-  Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData'), XDG_CONFIG_HOME: join(home, '.config'), CODEX_HOME: join(home, '.codex') });
+  const before = Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'XDG_CONFIG_HOME', 'CODEX_HOME', 'COPILOT_HOME'].map(name => [name, process.env[name]]));
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData'), XDG_CONFIG_HOME: join(home, '.config'), CODEX_HOME: join(home, '.codex'), COPILOT_HOME: join(home, '.copilot') });
   const s = await accessServer({ access }), token = access ? s.master() : undefined;
   try {
     const { clients } = (await s.send('/api/clients', { token })).body;
@@ -103,3 +103,48 @@ test('a profile is added to an address beside what it says already, and only onc
     ['http://[::1]:9510/mcp', 'http://[::1]:9510/mcp?profile=extended']
   ]) assert.equal(withToolProfile(address), expected);
 });
+
+test('a direct registration that needs updating is reported consistently by the console and the summary', () => atHome('token', async (s, paths, connect) => {
+  const token = s.master();
+  const client = async () => (await s.send('/api/clients', { token })).body.clients.find((item: { kind: string }) => item.kind === 'cursor');
+  const connected = async () => (await s.send('/api/summary', { token })).body.connected.some((item: { kind: string }) => item.kind === 'cursor');
+  mkdirSync(dirname(paths.cursor), { recursive: true });
+  writeFileSync(paths.cursor, JSON.stringify({ mcpServers: { waymark: { url: `${s.base}/mcp` } } }));
+  const stale = await client();
+  assert.deepEqual([stale.setupIssue, stale.configured, stale.connected, await connected()], ['update', false, false, false]);
+  assert.equal((await connect('cursor')).changed, true);
+  const updated = await client();
+  assert.deepEqual([updated.setupIssue, updated.configured, updated.connected, await connected()], [undefined, true, true, true]);
+  assert.equal((await connect('cursor')).changed, false);
+}));
+
+test('a file registration and an observed task are different stages of getting connected', () => atHome(undefined, async (s, paths, connect) => {
+  const get = async (kind: string) => {
+    const { clients, imports } = (await s.send('/api/clients')).body;
+    return [...clients, ...imports].find(item => item.kind === kind);
+  };
+  assert.equal((await connect('qwen-code')).changed, true);
+  const written = await get('qwen-code');
+  assert.deepEqual([written.configured, written.active, written.lastSeen], [true, false, null]);
+  for (const [kind, client] of [['qwen-code', 'qwen-cli-mcp-client-waymark'], ['qwen-work', 'QwenWork'], ['cherry-studio', 'Cherry Studio']]) {
+    const json = kind === 'qwen-code' ? readFileSync(paths[kind], 'utf8') : (await get(kind)).setupConfig;
+    const entry = JSON.parse(json).mcpServers.waymark, endpoint = new URL(entry.httpUrl ?? entry.url);
+    assert.equal(endpoint.origin, s.base);
+    assert.equal(endpoint.searchParams.get('profile'), 'extended');
+    const path = endpoint.pathname + endpoint.search;
+    const init = await s.send(path, { headers: { accept: 'application/json, text/event-stream' },
+      body: { jsonrpc: '2.0', method: 'initialize', id: 1, params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: client, version: '1' } } } });
+    const session = init.headers.get('mcp-session-id');
+    assert.ok(session);
+    const headers = { accept: 'application/json, text/event-stream', 'mcp-session-id': session, 'mcp-protocol-version': '2025-03-26' };
+    await s.send(path, { headers, body: { jsonrpc: '2.0', method: 'notifications/initialized' } });
+    const reply = await s.send(path, { headers, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tabs', arguments: { action: 'list' } } } });
+    assert.ok(reply.body.result && !reply.body.result.isError);
+    const after = await get(kind);
+    assert.equal(after.active, true, kind);
+    assert.ok(after.lastSeen);
+    const list = (await s.send('/api/tasks?client=' + kind)).body.tasks;
+    assert.deepEqual(list.map((task: { client: { kind: string } }) => task.client.kind), [kind]);
+    await s.send(path, { method: 'DELETE', headers });
+  }
+}));

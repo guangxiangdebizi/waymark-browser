@@ -9,8 +9,8 @@ from ..client import WaymarkError, base_url
 
 def add_clients_parser(sub) -> None:
     parser = sub.add_parser("clients", help="which MCP clients of this computer are registered, and whether a Waymark answers there",
-                            description="Without an action: every registration found in the files of Claude Code, Codex, Cursor, VS Code, WorkBuddy and "
-                                        "Claude Desktop, those of the project folders known here included. Reads only Waymark's own entries and changes nothing.")
+                            description="Without an action: list Waymark registrations in supported clients' settings and known project folders. "
+                                        "Reads only Waymark's own entries and changes nothing.")
     actions = parser.add_subparsers(dest="operation")
     repair = actions.add_parser("repair", help="register clients whose address reaches no Waymark at one that runs",
                                 description="Changes the port in Waymark's entries and nothing else in these files. A copy of each file is kept beside it.",
@@ -49,7 +49,7 @@ def _repair(args, found: registrations.Found, answers: dict[int, dict]) -> tuple
     chosen = [item for item in found.registrations if item.port != target and (not args.client or item.client in args.client)
               and (item.port == args.source if args.source else item.port not in answers and not item.starts)]
     rows = registrations.move(chosen, target, dry_run=args.dry_run)
-    token = answers[target].get("access") == "token" and any(item.path[-1] == "url" for item in chosen)
+    token = answers[target].get("access") == "token" and any(item.path[-1] in registrations.ADDRESS_FIELDS for item in chosen)
     return {"to": target, "files": rows, **({"token": True} if token else {})}, int(any("error" in row for row in rows))
 
 

@@ -14,6 +14,7 @@ import { notificationCss } from './notificationCss.js';
 import { resultCss } from './resultCss.js';
 import { scheduleCss } from './scheduleCss.js';
 import { searchCss } from './searchCss.js';
+import { connectionsCss } from './connectionsCss.js';
 import { settingsCss } from './settingsCss.js';
 import { plazaCss } from './plazaCss.js';
 import { recipeCss } from './recipeCss.js';
@@ -39,7 +40,7 @@ export interface ConsoleOptions {
 }
 
 /** What the page is made of, in the order it is read. consoleRoutes.ts serves each. */
-export const CONSOLE_SCRIPTS = ['i18n.cjs', 'labels.js', 'clients.js', 'charts.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-results.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-recipes.js', 'console-state.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console.js'];
+export const CONSOLE_SCRIPTS = ['i18n.cjs', 'labels.js', 'clients.js', 'console-clients.js', 'charts.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-results.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-recipes.js', 'console-state.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console.js'];
 /** i18n/<locale>.js is the one language's catalog, written by consoleRoutes.ts from src/app/shell/i18n/<locale>.json. */
 const SCRIPTS = (locale: string) => [`i18n/${locale}.js`, ...CONSOLE_SCRIPTS];
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
@@ -417,5 +418,5 @@ html[data-width=wide] .view{max-width:1380px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* A finger needs 44 px, and a phone zooms into a field whose text is smaller than 16 px. */
 @media(pointer:coarse){.btn,.btn.sm,.copyline .btn,.icon-btn,.seg button{min-height:44px;min-width:44px}.input,.select,.search .input,.home-head .search .input{min-height:44px;font-size:var(--fs-l)}.home-head .search .input{border-radius:var(--round)}.setting .seg{flex-wrap:wrap}}
-${placesCss}${listCss}${homeCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}
+${connectionsCss}${placesCss}${listCss}${homeCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}
 `;

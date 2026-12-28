@@ -7,24 +7,20 @@ import { atomicWriteFile, atomicWriteFileSync } from '../core/atomicWrite.js';
 import { stillRuns } from '../core/callers.js';
 import { eachInTurn } from '../core/files.js';
 import { WaymarkError } from '../errors.js';
-import { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskReach, type TaskStatus, type TaskStorePort } from '../core/taskPorts.js';
+import { additionalClients, clientKinds } from '../core/clientKinds.js';
+import { taskClientName, activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskReach, type TaskStatus, type TaskStorePort } from '../core/taskPorts.js';
 export { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskStatus, type TaskStorePort };
 
-const styles: Record<TaskClientKind, [string, string]> = {
-  'claude-code': ['Claude Code', '#C36346'], codex: ['Codex', '#267963'], cursor: ['Cursor', '#6454A7'],
-  vscode: ['VS Code', '#2176BA'], workbuddy: ['WorkBuddy', '#9C3C86'], cli: ['Waymark CLI', '#6C6D30'],
-  unknown: ['Unknown', '#626F7D']
-};
 export function identifyTaskClient(info?: { name?: string; version?: string }, cliHeader?: string): TaskClient {
   const cli = /^cli\/([^\s/]{1,40})$/i.exec(cliHeader ?? '');
   const name = info?.name?.trim() ?? '';
   const rules: [TaskClientKind, RegExp][] = [
     ['claude-code', /^(?:claude[-_ ]code|claude-cli)$/i], ['codex', /^codex(?:[-_ ].+)?$/i],
-    ['cursor', /^cursor(?:[-_ ].+)?$/i], ['vscode', /^(?:vs[-_ ]?code|visual studio code)(?:[-_ ].+)?$/i],
+    ['cursor', /^cursor(?:[-_ ].+)?$/i], ['vscode', /^(?:vs[-_ ]?code|visual[-_ ]studio[-_ ]code)(?:[-_ ].+)?$/i],
     ['workbuddy', /^work[-_ ]?buddy(?:[-_ ].+)?$/i], ['cli', /^waymark[-_ ]cli$/i]
   ];
-  const kind = cli ? 'cli' : rules.find(([, pattern]) => pattern.test(name))?.[0] ?? 'unknown';
-  return { kind, label: kind === 'unknown' && name ? name.slice(0, 80) : styles[kind][0], version: cli?.[1] ?? info?.version?.slice(0, 40) };
+  const kind = cli ? 'cli' : rules.find(([, pattern]) => pattern.test(name))?.[0] ?? clientKinds.find(key => additionalClients[key].name.test(name)) ?? 'unknown';
+  return { kind, label: kind === 'unknown' && name ? name.slice(0, 80) : taskClientName(kind), version: cli?.[1] ?? info?.version?.slice(0, 40) };
 }
 
 const taskFile = /^[a-f0-9]{8}\.json$/;
