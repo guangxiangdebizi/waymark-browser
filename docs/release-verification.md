@@ -76,6 +76,13 @@ lockfile says is not checked; run `npm ci` first.
 The release workflow records its checks on Linux only, so the list of a release says that they did not run on Windows and macOS
 for this commit unless records from there are added.
 
+## One tree for both repositories
+
+Waymark is developed in one repository and published in another. A release is the same files squashed into one commit, and nothing is
+patched on the way: `git diff <development commit> <release tag>` has to be empty. A correction found while a release is
+prepared goes into the development repository first, then into the release. Anything that may not be published does not belong
+in either.
+
 ## Before a release: upgrade the releases people have
 
 Unit tests replace the processes; what an upgrade loses shows only with real ones. On Windows, build the new release first. Set `$OldAppFolder` to an existing installation that supports the Windows upgrade script.

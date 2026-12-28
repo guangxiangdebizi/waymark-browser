@@ -427,7 +427,6 @@ def prepare(directory: Path, port: int | None) -> tuple[list, dict]:
         for candidate in (
             sys.executable,
             str(home() / "venv" / Path(*rel_py)),
-            str(Path.home() / ".recruit-assistant" / "venv" / Path(*rel_py)),
         ):
             if Path(candidate).is_file() and has_ddddocr(candidate):
                 env["WAYMARK_PYTHON"] = candidate
