@@ -234,7 +234,7 @@ from .cli_format import (
     describe_restore, describe_shot, drag_arguments, examples, is_mine, number,
     point_arguments, scroll_arguments,
     opened_by, parse_fields, read_script, save_download, show_audit, show_auth,
-    show_downloads, show_read, show_session, show_snapshot, show_status, show_tabs, show_task_tabs, tab_error,
+    show_downloads, show_read, show_session, show_snapshot, show_status, show_tabs, show_task_tabs, tab_error, write_output,
 )
 from .cli_extra import run_extra
 from .cli_parsers import build_parser as _build_parser
@@ -541,8 +541,7 @@ def run(args: argparse.Namespace) -> int:
             return 0
         if args.output:
             import base64
-            with open(args.output, "wb") as handle:
-                handle.write(base64.b64decode(shot.pop("base64")))
+            write_output(args.output, [base64.b64decode(shot.pop("base64"), validate=True)])
             shot["savedTo"] = args.output
         emit(shot if as_json else describe_shot(shot), as_json)
     elif command == "download":

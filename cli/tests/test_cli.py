@@ -7,6 +7,7 @@ import json
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -480,6 +481,52 @@ class CliIssue6Tests(unittest.TestCase):
                 self.assertFalse(os.path.exists(os.path.join(folder, "tampered.pdf")))
             finally:
                 TAMPERED["value"] = False
+
+    def test_download_does_not_overwrite_a_file_created_during_the_save(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "report.pdf"
+            # Another save finishes while this writer prepares the destination folder.
+            def other_save(*args, **kwargs):
+                target.write_bytes(b"the other report")
+
+            record = {"id": "fixture", "bytes": 3, "sha256": hashlib.sha256(b"new").hexdigest()}
+            with patch("os.makedirs", side_effect=other_save), patch.object(Client, "call", return_value={"done": True, "base64": "bmV3"}):
+                with self.assertRaisesRegex(WaymarkError, "--force"):
+                    cli.save_download(Client(self.url), record, str(target), False)
+            self.assertEqual(target.read_bytes(), b"the other report")
+
+    def test_failed_overwrite_keeps_the_old_file_and_removes_the_temporary(self):
+        def interrupted():
+            yield b"only the first part"
+            raise OSError("disk full")
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "report.csv"
+            for replace in (False, True):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    cli.write_output(str(target), interrupted(), replace=replace)
+                self.assertEqual(list(target.parent.iterdir()), [])
+            target.write_bytes(b"previous")
+            with self.assertRaisesRegex(OSError, "disk full"):
+                cli.write_output(str(target), interrupted())
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(list(target.parent.iterdir()), [target])
+            if os.name == "posix":
+                target.chmod(0o640)
+            cli.write_output(str(target), [b"new", b" report"])
+            self.assertEqual(target.read_bytes(), b"new report")
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+
+    def test_invalid_screenshot_does_not_erase_the_previous_image(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "image.png"
+            target.write_bytes(b"previous")
+            for invalid in ("a", "!!!!"):
+                with patch.object(Client, "call", return_value={"base64": invalid}):
+                    with self.assertRaises(ValueError):
+                        self.run_cli("screenshot", "3", "--out", str(target))
+                self.assertEqual(target.read_bytes(), b"previous")
 
     def test_quarantined_download_is_never_written_and_fails(self):
         import tempfile
