@@ -76,7 +76,8 @@ export function gridOf({ name, rows, columns = [] }: TableSheet): Grid {
   while (header.length < width) header.push('');
   if (body.length > MAX_ROWS || width > MAX_COLUMNS) throw usage(`A spreadsheet holds ${MAX_ROWS} rows and ${MAX_COLUMNS} columns; "${name}" has ${body.length} and ${width}. Nothing was written. Export it in parts.`);
   return { name, header, rows: body.map(row => {
-    if (Array.isArray(row)) return Array.from({ length: width }, (_, at) => cellOf(row[at]));
+    // Only an all-list table has positional columns. In a mixed table a list belongs in the value cell.
+    if (lists && Array.isArray(row)) return Array.from({ length: width }, (_, at) => cellOf(row[at]));
     return keys.map(key => {
       const value = isRecord(row) ? (Object.hasOwn(row, key) ? row[key] : undefined) : key === 'value' ? row : undefined;
       return cellOf(value === undefined ? value : shown.get(key)?.(value) ?? value);

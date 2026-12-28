@@ -121,6 +121,16 @@ test('lists under a first row of names, single values and rows that differ are t
   assert.deepEqual(exportTable('xlsx', { title: 't', rows: [] }).rows, 0);
 });
 
+test('an array mixed with other row types stays intact under value in every table format', () => {
+  const input = { title: 'Items', rows: [{ item: 'Tea' }, [10, 20, 30], 7] };
+  const file = (format: typeof TABLE_FORMATS[number]) => exportTable(format, input).bytes;
+  assert.equal(file('csv').toString(), '\uFEFFitem,value\r\nTea,\r\n,"[10,20,30]"\r\n,7\r\n');
+  assert.match(file('md').toString(), /\|  \| \\\[10,20,30\\\] \|/);
+  const sheet = unzip(file('xlsx')).get('xl/worksheets/sheet1.xml')!;
+  assert.match(sheet, /<row r="3"><c r="B3"[^>]*><is><t[^>]*>\[10,20,30\]<\/t>/);
+  assert.deepEqual(JSON.parse(file('json').toString()), input);
+});
+
 test('LibreOffice opens a Chinese title and 10,000 rows, and calculates nothing', { skip: !office && 'LibreOffice is not installed' }, t => {
   const dir = temporary(t), rows = Array.from({ length: 10_000 }, (_, n) => ({ 编号: n + 1, 商品: `商品 ${n} 号`, 价格: n / 4, 备注: ATTACKS[n % ATTACKS.length].trim() }));
   const input: TableInput = { title: '每日价格监控：全部商品', rows };
@@ -272,6 +282,10 @@ test('an agent saves the rows it collected with download, and finds the way with
   assert.equal((await downloads.list()).length, 1, 'a refused call leaves nothing');
   assert.deepEqual(recorded.filter(({ action }) => action === 'download.table').map(({ detail }) => detail!.rows), [1]);
   assert.doesNotMatch(JSON.stringify(recorded), /茶/, 'the ledger counts the rows and does not keep them');
+  const mixed = await call('download', { action: 'table', format: 'csv', rows: [[1, 2, 3], { item: 'Coffee' }] });
+  assert.equal(readFileSync(mixed.path, 'utf8'), '\uFEFFvalue,item\r\n"[1,2,3]",\r\n,Coffee\r\n');
+  assert.equal(mixed.rows, 2);
+  assert.doesNotMatch(JSON.stringify(recorded), /Coffee/);
   const listed = (await client.listTools()).tools.find(({ name }) => name === 'download')!;
   assert.match(listed.description!, /table saves rows as xlsx/);
   assert.equal(listed.inputSchema.properties!.rows, undefined, 'a rare field is not in the list every agent reads');
