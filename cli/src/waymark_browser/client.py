@@ -125,6 +125,10 @@ def asked_seconds(message: Any) -> float:
     asked = [value for value in [*(arguments.get(key) for key in TIME_ARGUMENTS), *nested, timed] if isinstance(value, (int, float)) and not isinstance(value, bool)]
     if params.get("name") == "read" and isinstance(arguments.get("scrolls"), int):
         asked.append(arguments["scrolls"] * SCROLL_MS)
+    # Like the server, convert an absolute Unix time to the remaining milliseconds for this call.
+    deadline = arguments.get("deadlineAt")
+    if isinstance(deadline, (int, float)) and not isinstance(deadline, bool):
+        asked.append(deadline - int(time.time() * 1000))
     longest = max(asked, default=0)
     # A socket takes no longer wait than a C int of milliseconds.
     return min(longest / 1000 + MARGIN_SECONDS, 2_000_000.0) if longest > 0 else 0.0
