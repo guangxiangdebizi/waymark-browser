@@ -51,7 +51,10 @@
 
     function connected() {
       const all = new Map();
-      for (const client of [...S.summary?.connected || [], ...(S.clients?.clients || []).filter(client => client.connected)]) all.set(`${client.kind}:${client.label}`, client);
+      for (const client of [...S.summary?.connected || [], ...(S.clients?.clients || []).filter(client => client.connected), ...(S.clients?.imports || []).filter(client => client.active)]) {
+        const key = /^(claude[-_ ]desktop|claude-ai)$/i.test(client.label) ? 'claude-desktop' : client.kind === 'unknown' ? client.kind + ':' + client.label : client.kind;
+        all.set(key, client);
+      }
       return [...all.values()];
     }
     /** Nobody is connected yet: that is the first thing to do, so it stands second and says so. */

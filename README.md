@@ -62,6 +62,8 @@ For non-sensitive feedback, [open an issue](https://github.com/guangxiangdebizi/
 
 <p align="center"><img src="docs/images/handoff-4steps-en.png" width="920" alt="Claude Code fills a sample ticket. A person takes the tab over, changes Severity and checks the fill step in Agent manager."></p>
 
+**More AI apps.** Search [Connected agents](docs/client-setup.md) for QwenWork, Cherry Studio, Gemini CLI, Kimi Code CLI, LM Studio and other clients. The directory distinguishes a saved configuration from an active task.
+
 <details>
 <summary><b>Connect manually over Model Context Protocol (MCP)</b></summary>
 

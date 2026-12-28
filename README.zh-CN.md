@@ -62,6 +62,8 @@ Python 安装包已附带应用源码。`waymark setup` 会下载依赖和 Elect
 
 <p align="center"><img src="docs/images/handoff-4steps-zh.png" width="920" alt="Claude Code 填写模拟工单。用户接管标签页，改了严重程度，再去管理中心核对填写步骤。"></p>
 
+**连接更多 AI。** 在[已连接的 AI](docs/client-setup.zh-CN.md)里搜索千问办公、Cherry Studio、Gemini CLI、Kimi Code CLI、LM Studio 等应用，分别查看配置状态和实际活动。
+
 <details>
 <summary><b>通过模型上下文协议（MCP）手动接入</b></summary>
 

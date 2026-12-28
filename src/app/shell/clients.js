@@ -9,10 +9,26 @@
     cursor: { label: 'Cursor', color: '#4b5563', mono: 'Cu' },
     vscode: { label: 'VS Code', color: '#2f80ed', mono: 'VS' },
     workbuddy: { label: 'WorkBuddy', color: '#7c5cff', mono: 'WB' },
+    'qwen-code': { label: 'Qwen Code', color: '#6552D1', mono: 'QC' },
+    'gemini-cli': { label: 'Gemini CLI', color: '#2761B2', mono: 'GC' },
+    'kiro': { label: 'Kiro', color: '#8249BC', mono: 'Ki' },
+    'antigravity': { label: 'Antigravity', color: '#2857AA', mono: 'AG' },
+    'zed': { label: 'Zed', color: '#3A6580', mono: 'Ze' },
+    'copilot-cli': { label: 'GitHub Copilot CLI', color: '#404858', mono: 'GH' },
+    'opencode': { label: 'OpenCode', color: '#444B5A', mono: 'OC' },
+    'windsurf': { label: 'Windsurf', color: '#13706C', mono: 'Wi' },
+    'kimi-cli': { label: 'Kimi Code CLI', color: '#32425A', mono: 'Ki' },
+    qoder: { label: 'Qoder CLI', color: '#207450', mono: 'Qo' },
+    'lm-studio': { label: 'LM Studio', color: '#6553AE', mono: 'LM' },
+    'qwen-work': { label: 'QwenWork', color: '#5045BB', mono: 'QW' },
+    'cherry-studio': { label: 'Cherry Studio', color: '#BE3653', mono: 'CS' },
+    'trae': { label: 'TRAE', color: '#167552', mono: 'Tr' },
+    'codebuddy': { label: 'CodeBuddy', color: '#315ECD', mono: 'CB' },
+    'cline': { label: 'Cline', color: '#435671', mono: 'Cl' },
     cli: { label: 'Waymark CLI', color: '#64748b', mono: '>_' },
     unknown: { label: 'AI', color: '#94a3b8', mono: 'AI' }
   };
-  const ORDER = ['claude-code', 'codex', 'cursor', 'vscode', 'workbuddy', 'claude-desktop', 'cli', 'unknown'];
+  const ORDER = ['claude-code', 'codex', 'cursor', 'vscode', 'workbuddy', 'claude-desktop', 'qwen-code', 'gemini-cli', 'kiro', 'antigravity', 'zed', 'copilot-cli', 'opencode', 'windsurf', 'kimi-cli', 'qoder', 'lm-studio', 'qwen-work', 'cherry-studio', 'trae', 'codebuddy', 'cline', 'cli', 'unknown'];
   const meta = kind => KINDS[kind] || KINDS.unknown;
   /** The client of a task, a tab or a help request: { kind, label } with the label the server gave, else ours. */
   const label = client => (client && client.label) || meta(client && client.kind).label;

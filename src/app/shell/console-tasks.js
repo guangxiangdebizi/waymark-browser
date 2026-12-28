@@ -30,7 +30,7 @@
       text: task => [taskName(task.name), task.name, C.label(task.client), ...(task.sites || []), task.profile].join(' '),
       filters: [
         { id: 'live', label: t('进行中'), test: live }, { id: 'needs', label: t('需要看一下'), alarm: true, test: task => Boolean(task.needsLook) }, { id: 'failed', label: t('失败'), test: task => task.status === 'failed' },
-        ...C.ORDER.filter(kind => kind !== 'unknown').map(kind => ({ id: 'ai-' + kind, label: C.meta(kind).label, test: task => task.client?.kind === kind }))
+        ...C.ORDER.filter(kind => kind !== 'unknown').map(kind => ({ id: 'ai-' + kind, label: C.meta(kind).label, test: task => task.client?.kind === kind || kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(task.client?.label) }))
       ],
       groups: [{ id: 'day', label: t('日期'), of: task => L.dayLabel(task.startedAt), asFound: true }, { id: 'ai', label: 'AI', of: task => C.label(task.client) }, { id: 'account', label: t('账号'), of: task => task.profile || '' }], group: 'day', sort: '-start', near: true,
       act: () => ({ id: 'steps', label: t('查看每一步'), icon: 'arrow' }),
