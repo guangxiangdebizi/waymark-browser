@@ -136,6 +136,27 @@ export function searchJobs({ open, fits, say, out }: Stage): Record<string, (bro
     await context.close();
   };
 
+  for (const form of ['desktop', 'phone'] as const) jobs[`search: reopening ignores stale lists on ${form}`] = async browser => {
+    const { page, context } = await open(browser, form, 1, 'home');
+    // Complete the first list load after the next opening has already shown newer rows.
+    await page.evaluate(`window.pending = [];
+      const kind = { route: 'tabs', title: 'Tabs', columns: [], name: row => row.label, text: () => '' };
+      WaymarkList.findable.splice(0, WaymarkList.findable.length, {
+        route: 'tabs', icon: 'tabs', daily: true,
+        load: () => new Promise(done => pending.push(label => done({ kind, rows: [{ id: label, label }] })))
+      });`);
+    const openSearch = () => form === 'desktop' ? page.keyboard.press('Control+K') : page.locator('.hm-find').click();
+    await openSearch();
+    await page.locator('.fd [data-shut]').click();
+    await openSearch();
+    await page.locator('.fd input').fill('Fixture');
+    await page.evaluate("pending[1]('Fixture new')");
+    assert.equal(await chosen(page), 'Fixture new');
+    await page.evaluate("pending[0]('Fixture old')");
+    assert.equal(await chosen(page), 'Fixture new');
+    await context.close();
+  };
+
   jobs['search: older tasks come from the server, below, without moving anything'] = async browser => {
     const { page, context, served } = await open(browser, 'desktop', 4, 'home');
     void served;
