@@ -76,12 +76,12 @@ interface ScrollGuard {
 /** Sends the wheel and follows `offsets` until they rest. */
 async function wheelAndMeasure(page: Page, delta: Point, model: ScrollModel | undefined, point: Point, offsets: () => Promise<Point | undefined>, guard?: ScrollGuard): Promise<ScrollResult> {
   const before = await offsets();
-  let kept = false, continued = false;
+  let kept = false, continued = false, turns = 0;
   const catchUp = async (sent: Point) => {
     if (guard && before && !kept) kept = !await guard.waitAt({ x: before.x + sent.x, y: before.y + sent.y });
   };
   await noteSending();
-  await deliverScroll(page, delta.x, delta.y, 'action', model, undefined, undefined, point, guard && (async sent => {
+  await deliverScroll(page, delta.x, delta.y, 'action', model, undefined, guard ? undefined : () => { turns++; }, point, guard && (async sent => {
     await catchUp(sent);
     continued = await guard.stillOver();
     return continued;
@@ -90,8 +90,12 @@ async function wheelAndMeasure(page: Page, delta: Point, model: ScrollModel | un
   // After a burst, the old picture can also look like a settled scroll just one turn short.
   if (continued) await catchUp(delta);
   const start = Date.now(), rest = limitMs(REST_MS), same = (a?: Point, b?: Point) => a?.x === b?.x && a?.y === b?.y;
+  // Without a target there is no per-turn guard. A partial burst can look still while the last turn is in flight.
+  // Give it the same short window as a wheel that has not started. The page may have kept a turn or reached an edge.
+  const short = (moved: number, wanted: number) => moved * wanted >= 0 && Math.abs(moved) + 1 < Math.abs(wanted);
+  const pending = (at: Point) => same(before, at) || turns > 1 && before && (short(at.x - before.x, delta.x) || short(at.y - before.y, delta.y));
   let last: Point | undefined, now = await offsets();
-  while (now && Date.now() - start < rest && (!same(last, now) || same(before, now) && Date.now() - start < START_MS)) {
+  while (now && Date.now() - start < rest && (!same(last, now) || pending(now) && Date.now() - start < START_MS)) {
     await page.waitForTimeout(LOOK_MS);
     last = now;
     now = await offsets();

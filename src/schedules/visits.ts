@@ -141,7 +141,12 @@ export class RunVisits implements Visitor {
     const stays = [...this.stays.values()];
     this.stays.clear();
     // Sites it is on are left, which starts their gap. A turn still to come is given up by `forget`, so nobody waits for it here.
-    for (const { leave } of stays) leave?.(this.rules.now());
+    // A failed ledger write must not skip the other sites' gaps or strand any pending turns.
+    const errors: unknown[] = [];
+    for (const { leave } of stays) {
+      try { leave?.(this.rules.now()); } catch (error) { errors.push(error); }
+    }
     this.rules.pacer.forget(this);
+    if (errors.length) throw errors[0];
   }
 }

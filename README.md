@@ -13,7 +13,7 @@ You can also track changes on public pages without writing code.
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.40.2](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
+**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.40.3](docs/releases/v0.40.3.md) · [From 0.10](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
 
 </div>
 
@@ -234,6 +234,7 @@ Dates are from the version commits. See the [changelog](CHANGELOG.md) for detail
 | 0.40.0 | 2026-12-27 | Add network rules and keep a separate current tab for each program |
 | 0.40.1 | 2026-12-27 | Fix Excel exports and links to individual posts |
 | 0.40.2 | 2026-12-28 | Find results by run ID, keep scrolling in the right pane and page through large replies |
+| 0.40.3 | 2026-12-28 | Open sites with a service worker again after leaving them, and eleven fixes by a contributor |
 
 </details>
 
@@ -300,7 +301,7 @@ Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep
 
 [CI](.github/workflows/ci.yml) runs the app's unit tests on Linux and Windows and Chrome checks on Linux, macOS and Windows. Linux also runs Electron under a virtual display and replays the demo. macOS includes desktop startup, shutdown, downloads and agent history. On macOS the unit tests run [once a week](.github/workflows/macos-unit.yml). A few still fail there and are [listed openly](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22). The Windows Electron checks cover startup and external protocols.
 
-The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.40.2/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
+The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.40.3/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
 
 With Waymark running and agents idle, run `waymark verify --offline --report-dir ./verify` to replay the handoff and check local access. Profile isolation needs two profiles. Check `not_verified` for skipped checks.
 

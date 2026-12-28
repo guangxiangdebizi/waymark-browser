@@ -87,10 +87,10 @@ type Send = (method: string, params: Record<string, unknown>, sid: string) => vo
  * Chrome keeps some overrides for a whole page or a whole renderer process, and drops them when any session leaves, not
  * only the one that set them (measured on 159): the platform of a page when a guest detaches, the connection type of a
  * process when a guest or another tab of it does, the time zone and locale of a process when the tab that held them
- * closes. The owners that stay set theirs again.
+ * closes or the service worker that held them ends. The owners that stay set theirs again.
  */
 export function restoreIdentity(owners: TargetOwners, persona: DevicePersona | undefined, left: Pick<SessionState, 'guestOf' | 'type'>, typeOf: (sid: string) => string, send: Send): void {
-  if (!persona || (left.type !== 'page' && left.type !== 'iframe')) return;
+  if (!persona || !['page', 'iframe', 'service_worker'].includes(left.type)) return;
   if (left.guestOf && !otherPlatform(persona)) return;
   for (const sid of left.guestOf ? [left.guestOf] : owners.sessions()) {
     const type = typeOf(sid);

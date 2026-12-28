@@ -18,6 +18,8 @@ before(async () => { if (chrome) probe = await probeRuntime(); });
 after(async () => { await probe?.close(); });
 
 type Profile = 'computer' | 'phone' | 'mac';
+// The computer fixture follows the host. Only the Mac and phone fixtures choose a platform of their own.
+const expectsMac = (profile: Profile) => profile === 'mac' || (profile === 'computer' && process.platform === 'darwin');
 async function on(profile: Profile) {
   const tab = await probe.open(profile), { text } = await probe.runtime.snapshot(tab.id);
   const ref = (name: string) => new RegExp(`\\[ref=(e\\d+)\\][^\\n]*"${name}`).exec(text)![1];
@@ -51,7 +53,7 @@ test('on a phone an editor that cannot be cleared is reported, and nothing is ad
 test('shortcuts are those of the system the page believes to be on', live, async () => {
   for (const profile of ['computer', 'mac'] as const) {
     const { act, ref, shown, page } = await on(profile);
-    assert.equal(/Mac/.test(await page.evaluate('navigator.platform') as string), profile === 'mac');
+    assert.equal(/Mac/.test(await page.evaluate('navigator.platform') as string), expectsMac(profile));
     await act({ kind: 'fill', fields: [{ ref: ref('Code'), value: 'new' }] });
     assert.equal(await page.inputValue('#code'), 'new', `${profile}: an editor with keys of its own`);
     // The browser itself still does what the shortcut stands for, whatever computer it runs on.
@@ -114,7 +116,7 @@ test('what an agent and a person at takeover send is well formed, on a computer,
       await page.waitForFunction('seen.length > 0', null, { timeout: 5000 });
       await page.waitForTimeout(50);
       const seen = await events();
-      assert.deepEqual(inputFaults(seen, { input: touch ? 'touch' : 'mouse', mac: profile === 'mac' }), [], `${profile}, ${name}`);
+      assert.deepEqual(inputFaults(seen, { input: touch ? 'touch' : 'mouse', mac: expectsMac(profile) }), [], `${profile}, ${name}`);
       counts.push(`${name} ${seen.length}`);
     }
     t.diagnostic(`${profile}: ${counts.join(', ')}`);

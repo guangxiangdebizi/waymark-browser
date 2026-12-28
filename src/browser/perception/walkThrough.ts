@@ -159,7 +159,7 @@ export class Walk {
     for (let round = 0; at && (at.at.y > at.reach.top + 1 || Math.abs(at.at.x - leftmost(at)) > 1); round++) {
       if (round && (Date.now() > half || this.over() === 'scrolls')) break;
       await this.move({ y: at.reach.top, x: leftmost(at) }, round > 0);
-      at = await this.settled({ around: true });
+      at = await this.settled({ around: true }, half);
     }
     this.freshAt = Date.now();
     return at && (await this.look({ around: true }));
@@ -207,7 +207,7 @@ export class Walk {
   }
 
   /** Looks until the page has drawn this place, and what it asked for to do so has come. */
-  private async settled(options: { from?: number; around?: boolean }): Promise<Look | undefined> {
+  private async settled(options: { from?: number; around?: boolean }, topDeadline?: number): Promise<Look | undefined> {
     const since = Date.now();
     let before: Look | undefined, stillSince = since;
     for (;;) {
@@ -216,7 +216,11 @@ export class Walk {
       if (!before || !alike(before, look) || (this.asked?.answeredAt ?? 0) > stillSince) stillSince = now;
       // On a computer that is busy, everything takes longer, the page's own work too.
       const calm = this.asked?.answeredAt ? Math.max(CALM_MS, 4 * (now - asked)) : 1;
-      const still = !asking && now - stillSince >= calm && (!isBlank(look, !this.flat) || waited >= MORE_MS);
+      // Reverse lists can debounce the request for older rows. A quiet frame at their top is not the end yet.
+      // As soon as new rows extend the range above us, let toTop follow them.
+      const awaitingOlder = topDeadline !== undefined && look.reach.top < 0 && look.at.y <= look.reach.top + 1
+        && now < topDeadline && waited < MORE_MS;
+      const still = !asking && !awaitingOlder && now - stillSince >= calm && (!isBlank(look, !this.flat) || waited >= MORE_MS);
       if (still || waited >= MORE_MS * 2 && !asking || Date.now() >= this.limits.endsAt) {
         const { mark } = this, met = mark && placeOf(mark, look, mark.from);
         if (mark && met !== undefined && (mark.at === undefined || Math.abs(met - mark.from) <= Math.abs(mark.at - mark.from))) mark.at = met;

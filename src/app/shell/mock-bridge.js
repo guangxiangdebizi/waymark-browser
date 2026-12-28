@@ -193,7 +193,7 @@
     openConsole: () => { const home = tabs.find(item => item.isHome); if (home) activate(home.id); else newTab(); return later(); },
     setPageInsets: next => { insets = { ...insets, ...next }; drawPage(); return later(); },
     overlay: open => { page.style.visibility = open ? 'hidden' : 'visible'; return later(open ? page.dataset.shot || null : null); },
-    takeover: (tabId, on) => { const now = working.get(tabId) || { tabId, taskId: tabs.find(item => item.id === tabId)?.taskId }; working.set(tabId, { ...now, takenOver: on, acting: false }); emit('work', [...working.values()]); return later(); },
+    takeover: (tabId, on) => { const now = working.get(tabId) || { tabId, taskId: tabs.find(item => item.id === tabId)?.taskId }; working.set(tabId, { ...now, takenOver: on, acting: false }); emit('work', [...working.values()]); return later(true); },
     onTabs: sub('tabs'), onPanel: sub('panel'), onCommand: sub('command'), onWork: sub('work'), onHumanHelp: sub('help'), onApiEvent: sub('api'),
     /** Test hooks. */
     __mock: { tabs: () => tabs, close, activate, newTab, emit }

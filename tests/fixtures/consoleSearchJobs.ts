@@ -40,8 +40,8 @@ export function searchJobs({ open, fits, say, out }: Stage): Record<string, (bro
     await page.locator('.wl-pane [data-do=open]').focus();
     await page.keyboard.press('Control+K');
     await page.keyboard.type('order export');
-    // Older matches are appended after a pause. Exercise wraparound with a stable last row.
-    await page.locator('.fd-kind[data-kind=history-more]').waitFor();
+    // What the server finds is added below; the last row is the last one only when all of it is there.
+    for (let had = -1, now = await rows(page).count(); now !== had; now = await rows(page).count()) { had = now; await page.waitForTimeout(300); }
     const first = await chosen(page);
     await page.keyboard.press('ArrowDown');
     assert.notEqual(await page.locator('.fd-row[aria-selected=true]').getAttribute('data-key'), await rows(page).first().getAttribute('data-key'));
