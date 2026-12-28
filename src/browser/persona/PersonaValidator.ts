@@ -162,7 +162,8 @@ function checkScreenAndHardware(persona: DevicePersona, options: PersonaValidati
       actual: options.windowSize, expected: { availWidth: s.availWidth, availHeight: s.availHeight }
     });
   }
-  if (s.dpr <= 0 || (persona.os === 'macOS' && s.dpr < 2)) {
+  // An external display on macOS can use 1x. Keep rejecting fractional scaling below 2x.
+  if (s.dpr <= 0 || (persona.os === 'macOS' && s.dpr !== 1 && s.dpr < 2)) {
     issues.push({ code: 'INVALID_SCREEN_BOUNDS', field: 'screen.dpr', message: `screen DPR ${s.dpr} is inconsistent with ${persona.os}`, actual: s.dpr });
   }
   if (!isChromeDeviceMemoryBucket(persona.deviceMemory)) {

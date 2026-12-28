@@ -58,11 +58,13 @@ test('two real Chromium windows read back separate tiles',async()=>{
     assert.ok(result.complete,JSON.stringify(result));
     assert.ok(actual[0].left!+actual[0].width!<=actual[1].left! || actual[0].top!+actual[0].height!<=actual[1].top!);
     const cdp=await first.context().newCDPSession(first);
+    // Chromium's Display::SetScale uses integer scales on macOS. Keep a second screen with a different scale.
+    const devicePixelRatio=process.platform==='darwin'?2:1.5;
     const {screenInfo}=await cdp.send('Emulation.addScreen',{left:800,top:0,width:1600,height:1000,
-      devicePixelRatio:1.5,workAreaInsets:{left:0,top:24,right:0,bottom:0}});
+      devicePixelRatio,workAreaInsets:{left:0,top:24,right:0,bottom:0}});
     const multi=await arrangeWindows([first,second],'grid');
     console.log('second screen',screenInfo.devicePixelRatio,multi.windows[1].bounds);
-    assert.equal(screenInfo.devicePixelRatio,1.5);
+    assert.equal(screenInfo.devicePixelRatio,devicePixelRatio);
     // At a scale of 1.5 a window ends on a whole pixel of the screen, which can be one less here.
     const whole={x:screenInfo.availLeft,y:screenInfo.availTop,width:screenInfo.availWidth,height:screenInfo.availHeight}, bounds=multi.windows[1].bounds!;
     for(const side of ['x','y','width','height'] as const) assert.ok(Math.abs(bounds[side]-whole[side])<=1,JSON.stringify([bounds,whole]));
