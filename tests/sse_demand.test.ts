@@ -38,3 +38,31 @@ test('no idle task lookup, hooks get original objects, one frame serves all conn
   assert.equal(lookups, 2);
   assert.equal(encodes, 1);
 });
+
+test('a slow client stops receiving events and heartbeats as soon as its stream ends', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const hub = createSseHub({});
+  let attach!: (req: unknown, res: Response) => void;
+  hub.attachRoute({ get: (_: string, handler: typeof attach) => { attach = handler; } } as Express, () => ({}));
+  const client = () => {
+    const stream = Object.assign(new EventEmitter(), {
+      frames: [] as string[], writableLength: 0, ends: 0,
+      set() { return this; }, flushHeaders() {},
+      write(frame: string) { this.frames.push(frame); return !this.writableLength; },
+      end() { this.ends++; } // close comes later, once the outstanding writes have drained
+    });
+    attach(undefined, stream as unknown as Response);
+    return stream;
+  };
+  const slow = client(), fast = client();
+  slow.writableLength = 300 * 1024;
+  hub.emit('task', {});
+  hub.emit('summary', {});
+  t.mock.timers.tick(15_000);
+  assert.equal(slow.ends, 1);
+  assert.equal(slow.frames.length, 2, 'only the greeting and the task');
+  assert.equal(fast.frames.length, 4, 'the other tab also gets the summary and heartbeat');
+  fast.emit('close');
+  hub.emitLazy('task', () => assert.fail('no subscribers remain'));
+  slow.emit('close');
+});
