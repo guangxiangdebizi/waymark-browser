@@ -36,7 +36,7 @@ test('macOS gets an Edit and app menu, traffic lights inside the tab strip, and 
   const menu = applicationMenu('darwin', key => key)!;
   const roles = items(menu).map(item => item.role).filter(Boolean);
   for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'quit', 'hide', 'minimize']) assert.ok(roles.includes(role as never), role);
-  // Cmd+W closes a tab (electron-main.ts shortcut()); a Close item would close the window and quit Waymark.
+  // Cmd+W closes a tab (desktopMain.ts shortcut()); a Close item would close the window and quit Waymark.
   assert.equal(roles.includes('close'), false);
   assert.equal(items(menu).some(item => item.accelerator), false, 'only the roles\' standard keys');
   const german = items(applicationMenu('darwin', key => I.create('de').t(key))!).map(item => item.label);

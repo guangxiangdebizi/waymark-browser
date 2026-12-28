@@ -4,6 +4,7 @@ import hashlib
 import os
 import io
 import json
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -110,6 +111,8 @@ class FakeWaymark(BaseHTTPRequestHandler):
                 {"name": "xhs-a", "label": "XHS A", "color": "#e8590c", "dir": "/app/data/electron-profile/profiles/xhs-a", "proxy": "http://user:***@10.0.0.2:3128", "tabs": 2}]})
         elif body["params"]["name"] == "download":
             result = envelope(fake_download(body["params"]["arguments"]))
+        elif body["params"]["arguments"].get("save"):
+            result = envelope({"page": 3, "url": "https://x.test/", "file": DOWNLOADS["20261130T020304-1a2b3c4d"], "resultLength": 9})
         elif body["params"]["name"] == "read":
             args = body["params"]["arguments"]
             result = envelope({"pageId": args["page"], "text": "12: refund in 30 days", "sourceLength": 50000, "truncated": True, "nextOffset": 40, "matches": 3})
@@ -135,6 +138,18 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = cli.run(cli.build_parser().parse_args(["--url", self.url, *argv]))
         return code, out.getvalue()
+
+    def test_eval_and_read_bring_a_result_of_any_size_into_a_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for command in (["eval", "3", "window.rows"], ["read", "3", "--html"]):
+                target = os.path.join(folder, command[0])
+                code, out = self.run_cli(*command, "--out", target)
+                self.assertEqual(code, 0)
+                self.assertIn("written here", out)
+                with open(target, "rb") as handle:
+                    self.assertEqual(handle.read(), DOWNLOAD)
+                with self.assertRaisesRegex(WaymarkError, "--force"):
+                    self.run_cli(*command, "--out", target)
 
     def test_sse_and_envelope_parsing(self):
         messages = parse_messages('event: message\ndata: {"id": 1}\n\ndata: {"id": 2}\n\n', "text/event-stream")
@@ -319,16 +334,70 @@ class CliIssue6Tests(unittest.TestCase):
         self.assertIn("12: refund in 30 days", out)
         self.assertIn("waymark read 3 --offset 40 --grep 'refund'", out)
 
-    def test_profiles_display_engine_proxy_and_data_dir(self):
+    def test_profiles_display_egress_and_tun_independently(self):
         out = cli.show_profiles([
-            {"name": "default", "tabs": 1, "engine": "electron", "proxy": "direct", "dir": "/tmp/default"},
-            {"name": "work", "tabs": 0, "label": "Work", "engine": "chrome", "proxy": "http://127.0.0.1:7890", "dir": "/tmp/work"},
+            {"name": "default", "proxy": "direct", "systemTun": ["Clash"], "egress": {
+                "domestic": "192.0.2.1", "international": "203.0.113.9", "mismatch": True}},
+            {"name": "test", "proxy": "pool:auto", "poolNode": "node-test", "egress": {
+                "domestic": None, "international": "203.0.113.9", "mismatch": None}},
+            {"name": "later", "proxy": "pool:named", "poolNode": "REJECT", "nodeExit": {"node": "REJECT", "label": None}},
         ])
-        self.assertIn("default  1 tab [electron]", out)
-        self.assertIn("network: direct", out)
-        self.assertIn("work     0 tabs (Work) [chrome]", out)
-        self.assertIn("network: http://127.0.0.1:7890", out)
-        self.assertIn("data: /tmp/work", out)
+        self.assertIn("pool:named (no node now; it gets one when it opens a page)", out)
+        self.assertNotIn("REJECT", out)
+        self.assertIn("China 192.0.2.1 | International 203.0.113.9 [different exits]", out)
+        self.assertIn("system TUN: Clash; direct traffic follows system routing", out)
+        self.assertIn("pool:auto (node-test)", out)
+        self.assertIn("China unavailable | International 203.0.113.9", out)
+        self.assertEqual(out.count("[different exits]"), 1)
+
+    def test_profiles_display_who_shares_an_exit(self):
+        out = cli.show_profiles([
+            {"name": "a", "proxy": "http://127.0.0.1:7001", "sharedExit": {"id": "x", "with": ["b", "c"], "measured": True, "overLimit": True}},
+            {"name": "d", "proxy": "system", "sharedExit": {"id": "y", "with": ["default"], "measured": False}},
+            {"name": "e", "proxy": "http://127.0.0.1:7002"},
+        ])
+        self.assertIn("same exit as: b, c - seen from one address, so they share a site's limits and pauses; more than network.maxProfilesPerExit allows", out)
+        self.assertIn("same exit as: default - on one route, so they share a site's limits and pauses\n", out)
+        self.assertEqual(out.count("same exit as"), 2)
+
+    def test_profiles_display_the_identity_the_engine_applied(self):
+        out = cli.show_profiles([
+            {"name": "fresh", "proxy": "direct", "geoAlignment": "aligned",
+             "identity": {"mode": "persona", "reason": "fresh-profile", "engine": "electron", "applied": True,
+                          "lastAppliedAt": "2026-12-10T08:00:00.000Z", "engineChrome": "156.0.8078.96"},
+             "persona": {"visitorId": "21a7dff088784c149c0e", "os": "macOS", "screen": "1728x1117@2", "timezone": "Asia/Tokyo", "locale": "ja-JP"},
+             "egress": {"domestic": "192.0.2.1", "international": "203.0.113.9", "mismatch": True, "countries": {"domestic": "CN", "international": "JP"}}},
+            {"name": "legacy", "proxy": "direct", "geoAlignment": "host",
+             "identity": {"mode": "host", "reason": "not-launched", "decision": "legacy-identity", "engine": "electron", "applied": False}},
+        ])
+        self.assertIn("identity: persona (fresh-profile) · applied on electron Chrome 156.0.8078.96 at 2026-12-10T08:00:00.000Z · geo aligned", out)
+        self.assertIn("identity: host (legacy-identity) · not launched [electron] · geo host", out)
+        self.assertIn("China 192.0.2.1 (CN) | International 203.0.113.9 (JP) [different exits]", out)
+        self.assertEqual(out.count("persona: "), 1)
+
+    def test_profiles_display_the_label_of_a_pool_node_beside_its_exit(self):
+        def line(**node):
+            return cli.show_profiles([{"name": "shop", "proxy": "pool:auto", "nodeExit": {"node": "Tokyo 01", **node}}])
+        self.assertIn("node: Tokyo 01 is labelled JP but leaves in HK - the profile follows HK from its next start", line(label="JP", measured="HK", status="mismatch"))
+        self.assertIn("node: Tokyo 01 leaves in JP, as labelled", line(label="JP", measured="JP", status="match"))
+        self.assertIn("its exit has not been measured yet", line(label="JP", status="unknown"))
+
+    def test_profiles_display_the_observed_route_beside_an_explicit_geo(self):
+        def item(name, status, observed=None, countries=None):
+            route = {"configured": "US", "status": status, "countries": countries or {"domestic": None, "international": None}}
+            return {"name": name, "proxy": "direct", "geoAlignment": "explicit", "observedRoute": {**route, **({"observed": observed} if observed else {})},
+                    "identity": {"mode": "persona", "reason": "not-launched", "decision": "fresh-profile", "engine": "electron", "applied": False}}
+        out = cli.show_profiles([
+            item("same", "match", "US"), item("moved", "mismatch", "JP"),
+            item("split", "split", countries={"domestic": "CN", "international": "US"}), item("blind", "unknown"),
+            {"name": "plain", "proxy": "direct"},
+        ])
+        self.assertEqual(out.count("geo explicit"), 4, "the selection itself is shown unchanged")
+        self.assertIn("observed route: US, as configured", out)
+        self.assertIn("observed route: JP, configured US - traffic leaves elsewhere", out)
+        self.assertIn("observed route: split (China CN | International US), configured US - which side sites see is unknown", out)
+        self.assertIn("observed route: unknown (no probe named a country), configured US", out)
+        self.assertEqual(out.count("observed route:"), 4)
 
     def test_profiles_display_the_configure_write_target_and_shadowed_names(self):
         fallback, desktop = "C:\\app\\data\\settings.json", "C:\\app\\data\\electron-settings.json"

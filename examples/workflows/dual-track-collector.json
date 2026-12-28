@@ -1,0 +1,8 @@
+{
+  "id": "dual-track-collector",
+  "version": "1.0.0",
+  "description": "Demonstrates dual-track profile routing (anonymous read track + gated persistent write track)",
+  "module": "./dual-track-collector.mjs",
+  "tracks": { "writeProfile": "personal", "anonPool": ["anon_pool_a", "anon_pool_b"] },
+  "guardrails": { "maxWritesPerHour": 10, "maxReadsPerRun": 20 }
+}

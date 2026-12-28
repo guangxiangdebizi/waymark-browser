@@ -8,7 +8,7 @@ import json
 import sys
 from typing import Callable, TextIO
 
-from .client import Client, NotRunningError, WaymarkError
+from .client import AnswerLostError, Client, NotRunningError, WaymarkError
 
 
 def serve(client: Client, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout, on_down: Callable[[], bool] | None = None) -> int:
@@ -30,6 +30,8 @@ def serve(client: Client, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout
         try:
             try:
                 replies = client.post_rpc(message)
+            except AnswerLostError:
+                raise  # sent once already: the client decides whether to repeat it
             except NotRunningError:
                 if not (on_down and on_down()):
                     raise

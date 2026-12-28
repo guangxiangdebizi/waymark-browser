@@ -1,4 +1,6 @@
 import { runtimeBuildInfo } from '../../core/buildInfo.js';
+import type { SecretsHealth } from '../../core/secrets/SecretStore.js';
+import type { MemoryReport } from './MemoryGovernor.js';
 import type { ReconcilerStats, TargetCensus } from './ResourceReconciler.js';
 import type { LagSummary, ProcessMetric, SelfHealthMonitor } from './SelfHealthMonitor.js';
 
@@ -15,6 +17,8 @@ export interface ShardHealthSummary {
   eventLoopLagMs?: LagSummary;
   cdpRttP90Ms?: number;
   lastHeartbeatAt?: string;
+  /** Its worker and all its browsers (#100). */
+  memoryMb?: number;
 }
 
 export interface HealthReport {
@@ -38,10 +42,19 @@ export interface HealthReport {
   perSessionOpenP90Ms: Record<string, number>;
   shards: ShardHealthSummary[];
   reconciler: ReconcilerStats;
+  /** Memory pressure and what each profile's browser uses (#100); absent when it could not be measured. */
+  memory?: Omit<MemoryReport, 'shards'>;
+  /** How stored passwords and sessions are protected (#113). */
+  secrets?: SecretsHealth;
+  /** External browsers that owe an answer for a second or more; after `browserSilentMs` they are ended (#224). */
+  unresponsive?: SilentBrowser[];
   source: 'app-metrics' | 'cdp';
 }
 
+export interface SilentBrowser { profile: string; engine: string; silentMs: number }
+
 export interface HealthInputs {
+  unresponsive?: SilentBrowser[];
   degraded: boolean;
   busy: number;
   livePages: number;
@@ -49,6 +62,8 @@ export interface HealthInputs {
   census: TargetCensus;
   shards: ShardHealthSummary[];
   reconciler: ReconcilerStats;
+  memory?: MemoryReport;
+  secrets?: SecretsHealth;
 }
 
 function countByType(metrics: ProcessMetric[]): Record<string, number> {
@@ -78,6 +93,8 @@ export function buildHealthReport(input: HealthInputs): HealthReport {
     ? metrics.map(({ type, pid, memory }) => ({ type, pid, workingSetKb: memory?.workingSetSize, privateKb: memory?.privateBytes }))
     : Object.entries(processCounts).map(([type, count]) => ({ type, count }));
   const build = runtimeBuildInfo();
+  const { shards: memoryOfShards, ...rest } = input.memory ?? {};
+  const memory = input.memory && rest as Omit<MemoryReport, 'shards'>;
   return {
     ok: !input.degraded,
     ...build,
@@ -94,8 +111,11 @@ export function buildHealthReport(input: HealthInputs): HealthReport {
     cdpRttP90Ms: input.monitor.cdpRttP90Ms(),
     openP90Ms: input.monitor.openP90Ms(),
     perSessionOpenP90Ms: input.monitor.perSessionOpenP90Ms(),
-    shards: input.shards,
+    shards: memoryOfShards ? input.shards.map(shard => ({ ...shard, memoryMb: memoryOfShards.find(item => item.id === shard.id)?.memoryMb })) : input.shards,
     reconciler: { ...input.reconciler },
+    ...(memory ? { memory } : {}),
+    ...(input.secrets ? { secrets: input.secrets } : {}),
+    ...(input.unresponsive?.length ? { unresponsive: input.unresponsive } : {}),
     source: metrics ? 'app-metrics' : 'cdp'
   };
 }

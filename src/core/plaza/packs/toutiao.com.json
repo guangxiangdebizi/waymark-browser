@@ -1,0 +1,69 @@
+{
+  "kind": "site-pack",
+  "id": "site.toutiao.com",
+  "version": "0.2.0",
+  "name": "toutiao.com",
+  "description": "What is hot on Toutiao now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "头条",
+      "zh-TW": "頭條",
+      "en": "Toutiao"
+    },
+    "origins": [
+      "https://www.toutiao.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "toutiao.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "头条热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+            "rows": {
+              "response": "/hot-event/hot-board/",
+              "path": "data"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "ClusterIdStr",
+          "title": "Title",
+          "url": {
+            "template": "https://www.toutiao.com/trending/{ClusterIdStr}/"
+          },
+          "heat": "HotValue (count)",
+          "label": "LabelDesc"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    },
+    "boards": {
+      "beijing": {
+        "title": "头条北京",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      },
+      "shanghai": {
+        "title": "头条上海",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      }
+    }
+  }
+}

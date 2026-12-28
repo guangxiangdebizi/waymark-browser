@@ -48,7 +48,7 @@ Left out, it checks the sites with a recipe that have cookies in the browser, an
 - `session` (when signed in, or in `cookies` mode): for a recipe site, the name of its session cookie, whether it is
   persistent (`expiresAt`, `expiresIn`) or a browser-session cookie, and `serverExpiry: "unknown"`: a cookie's expiry is
   an upper bound, the server may end the session sooner. Other sites get counts only (`cookies`, `sessionLike`).
-- `cookieRestore` comes once, on the first call after Waymark starts: when the desktop app put back the session cookies
+- `cookieRestore` comes once, on the first call after Waymark starts: when it put back the session cookies
   it keeps across restarts (`browser.persistSessionCookies`), from a snapshot how old, and how many. `snapshot: "none"`,
   `"stale"` (older than 30 days, not used) or `"disabled"` says why nothing came back.
 - Answers are reused for 60 seconds; `refresh: true` asks again. Answers that were not `logged_in`/`logged_out` are not reused.
@@ -77,11 +77,15 @@ Left out, it checks the sites with a recipe that have cookies in the browser, an
 
 Built in: `github.com`, `google.com` (myaccount.google.com), `x.com` (and twitter.com), `claude.ai`, all checked
 against signed-in and signed-out profiles on 2026-12-01; and `bilibili.com`, `xiaohongshu.com`, `douyin.com`,
-`zhihu.com`, `taobao.com`, written from the answers these sites are documented to give and marked `verified: false`
+`zhihu.com`, `taobao.com`, `youtube.com`, `reddit.com`, `weibo.com` (and weibo.cn), written from the answers these sites are documented to give and marked `verified: false`
 until they are checked with real accounts (see below). A recipe marked `verified: false` reports confidence
 `medium`. Add or replace recipes in the settings file (`data/electron-settings.json`); a recipe there for a built-in
 site replaces it, and counts as verified unless it says `"verified": false`. Invalid recipes are left out and listed
 in `warnings`.
+
+The built-in recipes are the `signIn` probes of the built-in site packs (`src/core/plaza/packs/<site>.json`). A newer
+version of a site pack installed from the plaza corrects a probe without a Waymark release, and a rollback undoes it
+([plaza.md](plaza.md#site-packs)).
 
 ```json
 {
@@ -111,7 +115,8 @@ in `warnings`.
 
 Find a page or API call that only a signed-in visitor gets, open it in a Waymark tab signed in and signed out, and
 note what differs: the status, a redirect to a sign-in page, or a field in the JSON. For example, Weibo's mobile site
-answers `https://m.weibo.cn/api/config` with `"login":true` or `"login":false`:
+answers `https://m.weibo.cn/api/config` with `"login":true` or `"login":false` (the built-in `weibo.com` recipe reads
+the same call; a recipe of your own for `weibo.cn` takes its place):
 
 ```json
 {
@@ -134,6 +139,11 @@ answer reports `unknown` with the request it made (`GET /api/config → 200 (mat
 change. Leave `verified` out (or set it to `true`) once both checks pass.
 
 Both matchers matching, or neither, gives `unknown` with a note to check the recipe.
+
+The first `auth_status` after a start has `cookieRestore`: how many session cookies came back, and `rejectedCount` with
+`rejected` (domain, path, name and reason, never a value) when the browser refused some, for example `SameSite=None`
+without `Secure`. While some are refused, every call reports it, and the snapshot keeps the refused cookies instead of
+dropping them at the next save, for at most 30 days.
 
 ### Verifying a recipe
 
@@ -160,7 +170,7 @@ What to look for per site:
 Not yet checked (`verified: false`); what each recipe expects, so a check knows what to compare:
 
 - **bilibili.com**: `GET https://api.bilibili.com/x/web-interface/nav`, the call the site's navigation bar makes. Signed
-  in: `"isLogin":true` with the name in `uname`. Signed out: `{"code":-101,"message":"账号未登录","data":{"isLogin":false,...}}`.
+  in: `"isLogin":true` with the name in `uname`. When signed out, the API returns a Chinese message meaning “Account not signed in” in this response, `{"code":-101,"message":"账号未登录","data":{"isLogin":false,...}}`.
   Session cookie `SESSDATA`. A 412 (rate limit) is `unknown`.
 - **xiaohongshu.com**: `GET https://edith.xiaohongshu.com/api/sns/web/v2/user/me`. It answers visitors too, so the
   recipe reads `data.guest`: `false` signed in (name in `nickname`), `true` signed out, or `code: -101`. `web_session`
@@ -172,7 +182,14 @@ Not yet checked (`verified: false`); what each recipe expects, so a check knows 
   `sessionid`, `sessionid_ss`. Check that a never-used creator centre still answers with `user` when signed in.
 - **zhihu.com**: `GET https://www.zhihu.com/api/v4/me`. Signed in: 200 with `url_token` and `name`. Signed out: 401.
   Session cookie `z_c0`. A 403 (Zhihu's request signing or risk control) is `unknown`, never signed out.
-- **taobao.com**: `GET https://i.taobao.com/my_taobao.htm` (我的淘宝). Signed in: 200. Signed out: a redirect to
+- **taobao.com**: `GET https://i.taobao.com/my_taobao.htm` (My Taobao). Signed in: 200. Signed out: a redirect to
   `https://login.taobao.com/` (`member/login.jhtml` or `havanaone/login/...`). Session cookie `unb`; `cna`, `_m_h5_tk`
-  and similar are set for every visitor. A redirect anywhere else (a newer 我的淘宝 address, a security check) is
+  and similar are set for every visitor. A redirect anywhere else (a newer My Taobao address, a security check) is
   `unknown` and shows where it went.
+- **youtube.com**: `GET https://www.youtube.com/account`. Signed in: 200. Signed out: a redirect to
+  `https://accounts.google.com/` (ServiceLogin). Session cookies `__Secure-3PSID`, `SID`, `LOGIN_INFO`.
+- **reddit.com**: `GET https://www.reddit.com/api/me.json`. Signed in: 200 with an account object (`"kind": "t2"`) and
+  the name in `name`. Signed out: 200 with `{}`. Session cookies `reddit_session`, `token_v2`. A 403 (Reddit refusing
+  the client) is `unknown`, never signed out.
+- **weibo.com**: `GET https://m.weibo.cn/api/config`. Signed in: `"login":true`; signed out: `"login":false`. Session
+  cookie `SUB`. An owner's recipe for `weibo.cn` is used before this one.

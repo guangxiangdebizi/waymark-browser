@@ -1,0 +1,211 @@
+RootWebArea "Agent 调度与 Token 监控工作台 - 控制台" url=https://console.example.net/overview
+  generic#1
+    complementary#2
+      button#3 name="折叠导航栏"
+        StaticText "导航分组"
+      navigation#4 name="侧边菜单"
+        list#5
+          listitem#6
+            link#7 url=/console/overview
+              StaticText "运行总览"
+          listitem#8
+            link#9 url=/console/agents
+              StaticText "Agent 会话"
+          listitem#10
+            link#11 url=/console/tasks
+              StaticText "调度任务"
+          listitem#12
+            link#13 url=/console/snapshots
+              StaticText "快照缓存"
+          listitem#14
+            link#15 url=/console/challenges
+              StaticText "验证码队列"
+          listitem#16
+            link#17 url=/console/ocr
+              StaticText "本地 OCR 节点"
+          listitem#18
+            link#19 url=/console/audit
+              StaticText "审计账本"
+          listitem#20
+            link#21 url=/console/policies
+              StaticText "权限策略"
+          listitem#22
+            link#23 url=/console/quotas
+              StaticText "额度监控"
+          listitem#24
+            link#25 url=/console/models
+              StaticText "模型路由"
+          listitem#26
+            link#27 url=/console/plugins
+              StaticText "能力插槽插件"
+          listitem#28
+            link#29 url=/console/webhooks
+              StaticText "Webhook 事件"
+          listitem#30
+            link#31 url=/console/tokens
+              StaticText "Token 统计"
+          listitem#32
+            link#33 url=/console/latency
+              StaticText "时延分布"
+          listitem#34
+            link#35 url=/console/errors
+              StaticText "异常诊断"
+          listitem#36
+            link#37 url=/console/settings
+              StaticText "系统设置"
+    main#38
+      banner#39
+        heading[level=1]#40
+          StaticText "集群运行时总览"
+        generic#41
+          textbox#42 name="过滤运行日志"
+          combobox#43 name="时间窗口" options=["最近 1 小时", "最近 24 小时", "最近 7 天"]
+          button#44
+          button#45 name="刷新面板"
+            StaticText "刷新"
+          button#46 name="暂停全部自动化"
+            StaticText "暂停 AI"
+      region#47
+        generic#48
+          heading[level=2]#49
+            StaticText "活跃浏览器会话"
+          paragraph#50
+            StaticText "24"
+          paragraph#51
+            StaticText "较昨日 +14%"
+        generic#52
+          heading[level=2]#53
+            StaticText "24h 平均 Token 降耗"
+          paragraph#54
+            StaticText "93.4%"
+          paragraph#55
+            StaticText "对比全量 A11y 树"
+        generic#56
+          heading[level=2]#57
+            StaticText "本地 OCR 命中率"
+          paragraph#58
+            StaticText "88.2%"
+          paragraph#59
+            StaticText "零模型 Token 泄露"
+        generic#60
+          heading[level=2]#61
+            StaticText "审计账本完整性"
+          paragraph#62
+            StaticText "100%"
+          paragraph#63
+            StaticText "SHA-256 逐帧校验"
+      region#64
+        heading[level=3]#65
+          StaticText "近 14 日上下文 Token 节省趋势"
+        img#66 "Token savings trend chart" primitives=29
+      region#67
+        heading[level=3]#68
+          StaticText "近期任务审计回执"
+        generic#69
+          generic#70
+            generic#71
+              StaticText "Worker-01"
+            generic#72
+              StaticText "完成任务 #T-801 · 节省 Token 91.1%"
+          generic#73
+            button#74
+            button#75
+        generic#76
+          generic#77
+            generic#78
+              StaticText "Worker-02"
+            generic#79
+              StaticText "完成任务 #T-802 · 节省 Token 91.2%"
+          generic#80
+            button#81
+            button#82
+        generic#83
+          generic#84
+            generic#85
+              StaticText "Worker-03"
+            generic#86
+              StaticText "完成任务 #T-803 · 节省 Token 91.3%"
+          generic#87
+            button#88
+            button#89
+        generic#90
+          generic#91
+            generic#92
+              StaticText "Worker-04"
+            generic#93
+              StaticText "完成任务 #T-804 · 节省 Token 91.4%"
+          generic#94
+            button#95
+            button#96
+        generic#97
+          generic#98
+            generic#99
+              StaticText "Worker-05"
+            generic#100
+              StaticText "完成任务 #T-805 · 节省 Token 91.5%"
+          generic#101
+            button#102
+            button#103
+        generic#104
+          generic#105
+            generic#106
+              StaticText "Worker-06"
+            generic#107
+              StaticText "完成任务 #T-806 · 节省 Token 91.6%"
+          generic#108
+            button#109
+            button#110
+        generic#111
+          generic#112
+            generic#113
+              StaticText "Worker-07"
+            generic#114
+              StaticText "完成任务 #T-807 · 节省 Token 91.7%"
+          generic#115
+            button#116
+            button#117
+        generic#118
+          generic#119
+            generic#120
+              StaticText "Worker-08"
+            generic#121
+              StaticText "完成任务 #T-808 · 节省 Token 91.8%"
+          generic#122
+            button#123
+            button#124
+        generic#125
+          generic#126
+            generic#127
+              StaticText "Worker-09"
+            generic#128
+              StaticText "完成任务 #T-809 · 节省 Token 91.0%"
+          generic#129
+            button#130
+            button#131
+        generic#132
+          generic#133
+            generic#134
+              StaticText "Worker-10"
+            generic#135
+              StaticText "完成任务 #T-810 · 节省 Token 91.1%"
+          generic#136
+            button#137
+            button#138
+        generic#139
+          generic#140
+            generic#141
+              StaticText "Worker-11"
+            generic#142
+              StaticText "完成任务 #T-811 · 节省 Token 91.2%"
+          generic#143
+            button#144
+            button#145
+        generic#146
+          generic#147
+            generic#148
+              StaticText "Worker-12"
+            generic#149
+              StaticText "完成任务 #T-812 · 节省 Token 91.3%"
+          generic#150
+            button#151
+            button#152

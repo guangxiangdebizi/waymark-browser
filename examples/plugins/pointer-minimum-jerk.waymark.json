@@ -1,0 +1,18 @@
+{
+  "kind": "capability",
+  "id": "pointer.minimum-jerk",
+  "version": "1.0.0",
+  "name": "Minimum-jerk pointer",
+  "description": "Minimum-jerk reach with Fitts-law duration and slight overshoot.",
+  "author": "Waymark examples",
+  "files": [
+    "pointer-minimum-jerk.mjs"
+  ],
+  "capability": {
+    "slot": "pointer",
+    "provider": "action.pointer.minimum-jerk",
+    "runtime": "node",
+    "dataEgress": "local-only",
+    "module": "pointer-minimum-jerk.mjs"
+  }
+}

@@ -1,0 +1,380 @@
+{
+  "kind": "site-pack",
+  "id": "site.bilibili.com",
+  "version": "0.2.0",
+  "name": "Bilibili",
+  "description": "Bilibili: what is popular now, the newest works of a creator, a single video, what was published about a word, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "B站",
+      "zh-TW": "B站",
+      "en": "Bilibili"
+    },
+    "origins": [
+      "https://www.bilibili.com",
+      "https://search.bilibili.com",
+      "https://space.bilibili.com",
+      "https://api.bilibili.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, exits in JP and KR; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "bilibili.com"
+    ],
+    "short": [
+      "b23.tv"
+    ],
+    "addresses": [
+      {
+        "match": "^space\\.bilibili\\.com/(\\d+)",
+        "purpose": "creator.works",
+        "inputs": {
+          "creatorId": "$1"
+        }
+      },
+      {
+        "match": "^(?:www\\.|m\\.)?bilibili\\.com/video/(BV\\w{10})",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "signIn": {
+      "site": "bilibili.com",
+      "probe": {
+        "url": "https://api.bilibili.com/x/web-interface/nav",
+        "loggedIn": {
+          "status": 200,
+          "bodyMatches": "\"isLogin\"\\s*:\\s*true"
+        },
+        "loggedOut": [
+          {
+            "bodyMatches": "\"isLogin\"\\s*:\\s*false"
+          },
+          {
+            "bodyMatches": "\"code\"\\s*:\\s*-101\\b"
+          }
+        ]
+      },
+      "sessionCookies": [
+        "SESSDATA"
+      ],
+      "account": {
+        "regex": "\"uname\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "verified": false,
+      "note": "The navigation bar's own call. Signed out: code -101 with data.isLogin false; signed in: code 0 with data.isLogin true and data.uname."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "code": 0,
+              "message": "0",
+              "data": {
+                "isLogin": true,
+                "mid": 2,
+                "uname": "碧诗"
+              }
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 200,
+            "json": {
+              "code": -101,
+              "message": "账号未登录",
+              "data": {
+                "isLogin": false
+              }
+            }
+          }
+        ]
+      },
+      "rows": {
+        "creator.works": {
+          "bvid": "BV1xx411c7mD",
+          "mid": 2,
+          "title": "示例作品",
+          "pubdate": 1766102400,
+          "duration": "3:21",
+          "play": 1520,
+          "like": 88,
+          "favorites": 12,
+          "review": 9,
+          "danmaku": 31
+        }
+      }
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "creatorId": "string",
+          "creatorName": "string"
+        },
+        "routes": [
+          {
+            "id": "search-by-name",
+            "surface": "search",
+            "open": "https://search.bilibili.com/video?keyword={creatorName}&order=pubdate",
+            "rows": {
+              "state": "__pinia.searchTypeResponse.searchTypeResponse.result"
+            },
+            "keepWhen": {
+              "mid": "{creatorId}"
+            },
+            "note": "Newest first, so flops are included. The index may miss works, and a renamed creator returns nothing.",
+            "lastVerified": "2026-12-19",
+            "verifiedAs": "signed out, exits in JP and KR",
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-19",
+              "note": "Plain clients get a captcha page instead of robots.txt."
+            }
+          },
+          {
+            "id": "creator-page",
+            "surface": "creator",
+            "open": "https://space.bilibili.com/{creatorId}/upload/video",
+            "rows": {
+              "response": "/x/space/wbi/arc/search",
+              "path": "data.list.vlist"
+            },
+            "fields": {
+              "id": "bvid",
+              "title": "title",
+              "url": {
+                "template": "https://www.bilibili.com/video/{bvid}"
+              },
+              "author": "author",
+              "published": "created (unix s)",
+              "views": "play (count)",
+              "comments": "comment (count)",
+              "danmaku": "video_review (count)",
+              "text": "description"
+            },
+            "about": {
+              "rows": {
+                "response": "/x/relation/stat",
+                "path": "data"
+              },
+              "fields": {
+                "name": {
+                  "page": "title",
+                  "match": "^(.+?)(?:的个人空间|投稿视频)"
+                },
+                "followers": "follower (count)"
+              }
+            },
+            "note": "Its newest works, for whom only the address is known. One page for each creator and visit, at the pace of a person.",
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, CA",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-19",
+              "note": "Disallowed for crawlers that robots.txt does not list."
+            }
+          }
+        ],
+        "fields": {
+          "id": "bvid",
+          "title": "title",
+          "published": "pubdate (unix s)",
+          "duration": "duration (mm:ss)",
+          "views": "play",
+          "likes": "like",
+          "favourites": "favorites",
+          "comments": "review",
+          "danmaku": "danmaku",
+          "url": {
+            "template": "https://www.bilibili.com/video/{bvid}"
+          },
+          "author": "author"
+        }
+      },
+      "hot.list": {
+        "title": "B站热门",
+        "routes": [
+          {
+            "id": "popular",
+            "surface": "api",
+            "open": "https://api.bilibili.com/x/web-interface/popular?ps=50&pn=1",
+            "rows": {
+              "response": "/x/web-interface/popular",
+              "path": "data.list"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "bvid",
+          "title": "title",
+          "url": {
+            "template": "https://www.bilibili.com/video/{bvid}"
+          },
+          "author": "owner.name",
+          "published": "pubdate (unix s)",
+          "views": "stat.view (count)",
+          "likes": "stat.like (count)",
+          "comments": "stat.reply (count)",
+          "favourites": "stat.favorite (count)",
+          "shares": "stat.share (count)",
+          "coins": "stat.coin (count)",
+          "danmaku": "stat.danmaku (count)",
+          "duration": "duration (number)",
+          "category": [
+            "tname",
+            "tnamev2"
+          ],
+          "text": "desc"
+        },
+        "expect": {
+          "minRows": 10,
+          "counters": [
+            "views"
+          ]
+        }
+      },
+      "work": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "page",
+            "surface": "video",
+            "open": "https://www.bilibili.com/video/{id}/",
+            "rows": {
+              "state": "__INITIAL_STATE__.videoData"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, BR"
+          },
+          {
+            "id": "view",
+            "surface": "api",
+            "open": "https://api.bilibili.com/x/web-interface/view?bvid={id}",
+            "rows": {
+              "response": "/x/web-interface/view",
+              "path": "data"
+            },
+            "warm": "https://www.bilibili.com/",
+            "enabled": false,
+            "note": "Refused for nearly everybody who comes through a proxy.",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in BR; 1 of 28 visits were let in"
+          }
+        ],
+        "fields": {
+          "id": "bvid",
+          "title": "title",
+          "url": {
+            "template": "https://www.bilibili.com/video/{bvid}"
+          },
+          "author": "owner.name",
+          "published": "pubdate (unix s)",
+          "views": "stat.view (count)",
+          "likes": "stat.like (count)",
+          "comments": "stat.reply (count)",
+          "favourites": "stat.favorite (count)",
+          "shares": "stat.share (count)",
+          "coins": "stat.coin (count)",
+          "danmaku": "stat.danmaku (count)",
+          "duration": "duration (number)",
+          "category": [
+            "tname",
+            "tnamev2"
+          ],
+          "text": "desc"
+        }
+      },
+      "search.works": {
+        "inputs": {
+          "word": "string"
+        },
+        "routes": [
+          {
+            "id": "newest",
+            "surface": "search",
+            "open": "https://search.bilibili.com/video?keyword={word}&order=pubdate",
+            "rows": {
+              "state": "__pinia.searchTypeResponse.searchTypeResponse.result"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, DE"
+          }
+        ],
+        "fields": {
+          "id": "bvid",
+          "title": "title (html)",
+          "url": {
+            "template": "https://www.bilibili.com/video/{bvid}"
+          },
+          "author": "author",
+          "published": "pubdate (unix s)",
+          "views": "play (count)",
+          "likes": "like (count)",
+          "comments": "review (count)",
+          "favourites": "favorites (count)",
+          "text": "description"
+        },
+        "expect": {
+          "times": [
+            "published"
+          ]
+        }
+      }
+    },
+    "refusals": [
+      {
+        "when": "body code -352 or -412, or title contains 412",
+        "scope": "surface",
+        "match": {
+          "codes": [
+            -352,
+            -412,
+            -509,
+            -799
+          ],
+          "titleContains": "412"
+        }
+      }
+    ],
+    "gone": [
+      {
+        "codes": [
+          -404,
+          62002,
+          62004
+        ]
+      }
+    ]
+  }
+}

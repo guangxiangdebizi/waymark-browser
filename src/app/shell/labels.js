@@ -87,6 +87,20 @@
     return (title ? title + ' · ' : '') + host(url);
   }
 
+  /**
+   * Who set a run of a schedule off, or stopped it (src/schedules/starter.ts): [in a word, as a sentence]. A record from
+   * before 0.37 says only whether it was by hand.
+   */
+  function starter(by) {
+    const name = by?.name, whole = { console: t("你在控制台启动"), cli: t("你在命令行启动") };
+    return ({
+      clock: () => [t("到点"), t("到点自动运行")], 'catch-up': () => [t("补跑"), t("错过了时间，之后补跑")],
+      person: () => [t("你"), whole[by.via] || t("你启动的")], agent: () => [name || 'AI', t("{0} 启动", [name || 'AI'])],
+      trigger: () => [name || t("程序"), name ? t("用“{0}”的令牌启动", [name]) : by.via === 'cli' ? t("由命令行程序启动") : t("由这台电脑上的程序启动")]
+    }[by?.by] || (() => ['', '']))();
+  }
+  const stopper = by => by?.by === 'person' ? t("你停的") : by ? t("{0} 停的", [starter(by)[0]]) : '';
+
   function describe(event, ctx = {}) {
     const target = event.target || {};
     const detail = event.detail || {};
@@ -125,10 +139,41 @@
       case 'settings.pacing': return { icon: 'gear', what: t("操作节奏切换为 ") + detail.provider };
       case 'settings.idle': return { icon: 'gear', what: t("空闲行为切换为 ") + detail.provider };
       case 'settings.ambientMouse': return { icon: 'gear', what: t("自主鼠标游走") + ' · ' + (detail.enabled ? t("开启") : t("关闭")) };
+      case 'settings.idle_gating': return { icon: 'gear', what: t("更新了空闲行为的保护设置") };
+      case 'idle.skip': return { icon: 'mouse', what: detail.reason === 'live console' ? t("识别到在线控制台，已停止空闲行为") : t("跳过了一次空闲行为") };
+      case 'page.dialog': return { icon: 'tab', what: t(detail.repeated ? "网页反复弹出对话框" : { alert: "网页弹出提示", confirm: "网页请求确认", prompt: "网页请求输入", beforeunload: "离开网页前的确认" }[detail.type] || "网页弹出提示")
+        + (detail.message ? ` “${detail.message}”` : '') + (detail.repeated ? ` × ${detail.repeated}` : ` · ${t({ accepted: "已接受", dismissed: "已拒绝", closed: "已自行关闭" }[detail.answer] || "已拒绝")}`) };
+      case 'settings.instance': return { icon: 'gear', what: detail.name ? t('把 {0} 端口的 Waymark 叫做“{1}”', [detail.port, detail.name]) : t('去掉了 {0} 端口的 Waymark 的名字', [detail.port]) };
       case 'settings.control': return { icon: 'gear', what: detail.paused ? t("用户暂停了 AI") : t("用户恢复了 AI") };
+      case 'safety.confirm': return { icon: 'shield', what: t("你回答了 AI 的确认请求") + ' · ' + ({ allow: t("允许"), deny: t("拒绝"), 'deny-takeover': t("已拒绝并接管"), timeout: t("没人回答，当作不同意"), cancelled: t("已取消") }[detail.decision] || detail.decision) };
+      case 'tasks.claim': return { icon: 'tag', what: detail.object ? t("占用了 ") + detail.object : t("你改了一项占用") };
+      case 'tasks.conflict': return { icon: 'shield', what: t("发现别的任务也在用，先停下没有提交") };
+      case 'safety.site_risk': return { icon: 'shield', what: t("网站好像在限制访问，已记录") };
+      case 'control.changed': return { icon: 'gear', what: t("你接手过，AI 停下了接手前的旧操作") };
       case 'settings.ui_config': return { icon: 'gear', what: t("更新了界面模式与适配配置") };
       case 'settings.ui_behavior_cleared': return { icon: 'gear', what: t("清空了本机界面习惯统计") };
       case 'system/lifecycle': return { icon: 'power', what: t("系统生命周期状态切换") + (detail.state ? ` · ${detail.state}` : '') };
+      case 'system/stalled': return { icon: 'power', what: t(detail.cause === 'memory' ? "这台电脑内存不足，Waymark 停顿了 {0} 秒" : "这台电脑太忙，Waymark 停顿了 {0} 秒", [Math.round((detail.lostMs || 0) / 1000)]) };
+      case 'audit.retention': return { icon: 'gear', what: t(detail.folder === 'screens' ? "已删除 {0} 张最旧的截图（{1}）" : detail.folder === 'schedules' ? "已删除 {0} 次旧定时运行的结果文件（{1}）" : "已删除 {0} 份最旧的页面快照（{1}）", [detail.removed || 0, detail.setting || '']) };
+      case 'cdp.external.lease': return { icon: 'power', what: t("外部程序开始驱动这个配置") };
+      case 'cdp.external.navigate': return { icon: 'nav', what: t("外部程序打开了页面") + (detail.url ? ' · ' + host(detail.url) : '') };
+      case 'cdp.external.input': return { icon: 'click', what: t("外部程序操作了页面") };
+      case 'cdp.external.script': return { icon: 'globe', what: t("外部程序执行了脚本") };
+      case 'cdp.external.upload': return { icon: 'clip', what: t("外部程序选择了文件") };
+      case 'cdp.external.cookies': return { icon: 'globe', what: t("外部程序读写了 Cookie") };
+      case 'cdp.external.command': return { icon: 'globe', what: t("外部程序发送了浏览器指令") };
+      case 'cdp.external.end': return { icon: 'power', what: t("外部程序已结束") };
+      case 'signin.use': return { icon: 'key', what: ({ signed_in: t("用保存的登录进入了 {0}", [detail.site]), refused: t("{0} 没接受保存的登录", [detail.site]), needs_code: t("{0} 还要验证码，等你来填", [detail.site]) }[detail.outcome] || t("在 {0} 填了保存的登录，结果不明", [detail.site])) };
+      case 'signin.save': return { icon: 'key', what: t("保存了 {0} 的登录", [detail.site]) };
+      case 'signin.edit': case 'signin.settings': return { icon: 'key', what: t("你改了保存的登录") };
+      case 'schedule.run': return { icon: 'globe', what: t("定时任务“{0}”开始运行", [detail.name]) + ' · ' + starter(detail.startedBy)[1] };
+      case 'schedule.stop': return { icon: 'globe', what: t("停止了定时任务“{0}”", [detail.name]) + ' · ' + stopper(detail.stoppedBy) };
+      case 'schedule.save': return { icon: 'gear', what: detail.created ? t("新建了定时任务“{0}”", [detail.name]) : t("修改了定时任务“{0}”", [detail.name]) };
+      case 'schedule.pause': return { icon: 'gear', what: t("暂停了定时任务“{0}”", [detail.name]) };
+      case 'schedule.resume': return { icon: 'gear', what: t("恢复了定时任务“{0}”", [detail.name]) };
+      case 'schedule.trash': return { icon: 'gear', what: t("把定时任务“{0}”移到了回收站", [detail.name]) };
+      case 'schedule.restore': return { icon: 'gear', what: t("从回收站还原了定时任务“{0}”", [detail.name]) };
+      case 'schedule.purge': return { icon: 'gear', what: t("彻底删除了定时任务“{0}”", [detail.name]) };
       case 'browser.launch': return { icon: 'power', what: t("浏览器启动") };
       default:
         if (event.action.startsWith('challenge.')) {
@@ -177,6 +222,9 @@
   const STEP_VERBS = {
     'Connected the AI client': t("连接了 AI 客户端"), 'Named the task': t("给任务命名"), 'Opened a tab': t("新建标签页"),
     'Closed a tab': t("关闭标签页"), 'Switched tabs': t("切换标签页"), 'Accessed a tab owned by another task': t("动了其他任务的标签"),
+    'Claimed an object': t("占用了 ").trim(), 'Stopped because another task uses this too': t("发现别的任务也在用，先停下没有提交"),
+    'Asked for your yes': t("你回答了 AI 的确认请求"), 'Noticed that the site limits access': t("网站好像在限制访问，已记录"),
+    'Stopped an old call: a person had taken control since it began': t("你接手过，AI 停下了接手前的旧操作"),
     'Opened the page': t("打开页面"), 'Read the page': t("读取页面"), 'Inspected the page': t("查看页面"), 'Captured a screenshot': t("截图"),
     Clicked: t("点击"), 'Filled a field': t("填写输入框"), 'Typed into a field': t("输入文字"), 'Selected an option': t("选择下拉选项"),
     'Pressed a key': t("按键"), Scrolled: t("滚动"), Hovered: t("悬停"), Dragged: t("拖动"),
@@ -186,6 +234,13 @@
     'Managed tab groups': t("管理标签组"), 'Saved a skill': t("保存技能"), 'Looked up skills': t("查阅技能"),
     'Recorded a skill run': t("记录技能使用"), 'Saved the page as PDF': t("页面存为 PDF"), 'Managed browser windows': t("管理浏览器窗口"),
     'Searched browsing history': t("搜索浏览记录"),
+    'Started a schedule': t("启动定时任务"), 'Stopped a schedule': t("停止定时任务"), 'Changed a schedule': t("修改定时任务"), 'Paused a schedule': t("暂停定时任务"), 'Resumed a schedule': t("恢复定时任务"),
+    'Moved a schedule to the trash': t("把定时任务移到回收站"), 'Restored a schedule': t("从回收站还原定时任务"), 'Deleted a schedule for good': t("彻底删除定时任务"),
+    // Other programs over a DevTools lease (src/tasks/stepLabels.ts)
+    'An external program took over the profile': t("外部程序开始驱动这个配置"), 'An external program opened a page': t("外部程序打开了页面"),
+    'An external program used the page': t("外部程序操作了页面"), 'An external program ran scripts': t("外部程序执行了脚本"),
+    'An external program chose files': t("外部程序选择了文件"), 'An external program used cookies': t("外部程序读写了 Cookie"),
+    'An external program sent a browser command': t("外部程序发送了浏览器指令"), 'The external program is done': t("外部程序已结束"),
     // MCP calls no browser event covers keep the tool's name
     'Ran page script': t("执行页面脚本"),
     'Checked profile': t("检查环境配置"),
@@ -219,10 +274,11 @@
 
   function taskName(name) {
     if (!name) return '';
+    if (name === 'External program (DevTools)') return t("外部程序（DevTools）");
     if (name === 'Browsing') return t("浏览网页");
     if (name.startsWith('Browsing ')) return t("浏览 {0}", [name.slice(9)]);
     return name;
   }
 
-  root.AgentLabels = { esc, icon, host, place, describe, stepText, taskName, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
+  root.AgentLabels = { esc, icon, host, starter, stopper, place, describe, stepText, taskName, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
 })(typeof window !== 'undefined' ? window : globalThis);

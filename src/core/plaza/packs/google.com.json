@@ -1,0 +1,57 @@
+{
+  "kind": "site-pack",
+  "id": "site.google.com",
+  "version": "1.0.0",
+  "name": "Google",
+  "description": "Google: how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "origins": [],
+    "lastVerified": "2026-12-01",
+    "verifiedAs": "signed-in and signed-out profiles",
+    "signIn": {
+      "site": "google.com",
+      "probe": {
+        "url": "https://myaccount.google.com/",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": [
+          {
+            "redirectTo": "/intro"
+          },
+          {
+            "redirectTo": "https://accounts.google.com/"
+          }
+        ]
+      },
+      "sessionCookies": [
+        "SID",
+        "__Secure-1PSID",
+        "__Secure-3PSID"
+      ],
+      "verified": true,
+      "note": "accounts.google.com/ListAccounts answers 400 to a plain GET, signed in or not."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "body": "<!doctype html><title>Google Account</title>"
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 302,
+            "location": "https://myaccount.google.com/intro"
+          },
+          {
+            "status": 302,
+            "location": "https://accounts.google.com/ServiceLogin"
+          }
+        ]
+      }
+    }
+  }
+}

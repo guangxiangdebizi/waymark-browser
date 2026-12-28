@@ -2,7 +2,7 @@ import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -12,6 +12,7 @@ import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
 import type { WaymarkError } from '../src/errors.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issues #23 and #24 in the runtime: tabs bound to profiles, the profile asked of the shell for tabs it did not make,
 // cookies per profile, and proxy failures that name the proxy.
@@ -39,6 +40,7 @@ const rejection = async (work: () => Promise<unknown>) => await work().then(() =
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-profile-tabs-'));
   const config = { ...loadConfig('desktop', { form: './config/electron.json', quiet: true }) };
+  config.browser.engine = 'electron';
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   config.audit.captureScreenshots = false; // the fake pages here cannot take screenshots
@@ -71,7 +73,7 @@ function setup() {
   });
   /** A tab opened by a page of a profile (window.open): the shell put it in the opener's profile. */
   const appear = (url: string, profile: string) => { const page = new FakePage(`T${++targets}`, url); profileOfTarget.set(page.target, profile); pages.push(page); context.emit('page', page); return page; };
-  const done = async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); };
+  const done = async () => { await runtime.close(); removeDir(directory); };
   return { runtime, appear, cookieCalls, directory, done };
 }
 
@@ -124,7 +126,8 @@ test('cookies of a named profile come from the shell; default stays on the DevTo
     assert.deepEqual(fromA.cookies.map(cookie => cookie.domain), ['xhs-a.test']);
     assert.equal(fromA.profile, 'xhs-a');
     await runtime.cookies('import', { profile: 'xhs-b', cookies: [{ name: 'sid', value: 'v', domain: '.xhs.test' }] });
-    assert.deepEqual(cookieCalls.map(([profile, op]) => `${profile} ${op}`), ['xhs-a get', 'xhs-b set']);
+    // The import reads the jar back to check what the browser kept (#87).
+    assert.deepEqual(cookieCalls.map(([profile, op]) => `${profile} ${op}`), ['xhs-a get', 'xhs-b set', 'xhs-b get']);
   } finally { await done(); }
 });
 

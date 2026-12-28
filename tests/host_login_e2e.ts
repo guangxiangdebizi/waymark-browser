@@ -24,7 +24,7 @@ const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const profile = join(directory, 'profile'), config = join(directory, 'config.json');
 writeFileSync(config, JSON.stringify({
   server: { port }, settingsFile: join(directory, 'settings.json'), browser: { userDataDir: profile },
-  audit: { directory: join(directory, 'audit') },
+  audit: { directory: join(directory, 'audit') }, network: { checkEgress: false },
   taskDirectory: join(directory, 'tasks'), challenge: { ocrPrewarm: 'off' }, proxy: { default: 'direct' }
 }));
 const child = spawn(electron as unknown as string, [resolve('dist/app/electron-main.js')], {

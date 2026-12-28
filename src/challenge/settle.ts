@@ -8,6 +8,8 @@ export interface PageFacts {
   widget: boolean;
   knownFrame: boolean;
   frameCheck?: boolean;
+  /** Something in this document can be worked: a field, a button, a canvas, a frame. Links lead elsewhere and do not count. */
+  controls?: boolean;
   frames: number;
   interstitial?: boolean;
   strongSignal?: boolean;
@@ -20,7 +22,7 @@ export interface PageFacts {
 export function probeKey(url: string, facts: PageFacts): string {
   return [
     url, facts.title, facts.textSignal, facts.field, facts.widget, facts.knownFrame,
-    facts.interstitial, facts.strongSignal, facts.captchaImage, facts.otpForm, facts.otpOnly,
+    facts.interstitial, facts.strongSignal, facts.captchaImage, facts.controls, facts.otpForm, facts.otpOnly,
     facts.frames, Math.floor(facts.length / 64)
   ].join('\n');
 }

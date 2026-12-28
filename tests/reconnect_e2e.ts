@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { BrowserRuntime, CONNECTION_LOST } from '../src/browser/BrowserRuntime.j
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import type { InputActor } from '../src/browser/InputActor.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #6 item 10: "Electron page target not found" until a restart, after sleep/wake. Like the Electron app, the
 // runtime attaches to a browser's own DevTools endpoint (here Chrome's, through a local TCP relay this test can cut
@@ -84,9 +85,10 @@ const config: AppConfig = {
   // The relay is the desktop driver's own context. Server routing would put both tabs outside the relay.
   mode: 'desktop',
   profiles: { independent: { engine: 'chromium', proxy: 'direct' } },
+  network: { checkEgress: false },
   settingsFile: join(directory, 'settings.json'),
   server: { host: '127.0.0.1', port: 0 },
-  browser: { executablePath: 'auto', userDataDir: profile, headless: true, settleMs: 20, readLimit: 10000, systemPasteSettleMs: 20, connectionProbeAfterMs: 60000,
+  browser: { engine: 'electron', executablePath: 'auto', userDataDir: profile, headless: true, settleMs: 20, readLimit: 10000, systemPasteSettleMs: 20, connectionProbeAfterMs: 60000,
     ambientMouse: { enabled: false, minPauseMs: 1000, maxPauseMs: 2000, marginPx: 40 }, mouse: { minSteps: 2, maxSteps: 3, minDelayMs: 1, maxDelayMs: 2 } },
   capabilities: { pointer: 'action.pointer.bezier', keyboard: 'action.keyboard.fast', pacing: 'action.pacing.off', challengeOcr: 'challenge.ocr.ddddocr', clipboard: 'action.clipboard.virtual' },
   audit: { directory: join(directory, 'audit'), captureScreenshots: false },
@@ -104,24 +106,28 @@ try {
   const tab = await runAs(agent, () => runtime.tabs('new', undefined, site)) as { id: number };
   const other = await runtime.tabs('new', undefined, site + '?other') as { id: number };
   const snap = await runtime.snapshot(tab.id);
-  const button = Object.values(snap.refs).find(ref => ref.name === 'Count')!.ref;
+  let button = Object.values(snap.refs).find(ref => ref.name === 'Count')!.ref;
   await runtime.act({ page: tab.id, kind: 'click', ref: button });
   assert.equal(await count(tab.id), 1);
   await new Promise(r => setTimeout(r, 300));   // target ids are looked up in the background
 
-  // 1. Sleep: the connection drops. The next calls wait for the reconnect and find the same tabs and refs.
+  // 1. Sleep: the connection drops. The next calls wait for the reconnect and find the same tabs.
   cut();
   await waitFor('the drop to be noticed', () => events('browser.disconnected').length === 1);
   const again = await runtime.snapshot(tab.id);
   assert.equal(again.pageId, tab.id);
-  assert.ok(Object.values(again.refs).some(ref => ref.ref === button && ref.name === 'Count'), 'the ref still names the same button');
+  // Refs belong to the connection that gave them out (#103): the new look has new ones, and an old one never means anything else.
+  const before = button;
+  button = Object.values(again.refs).find(ref => ref.name === 'Count')!.ref;
+  assert.ok(!Object.hasOwn(again.refs, before), 'no element got the number of an earlier one');
+  await assert.rejects(runtime.act({ page: tab.id, kind: 'click', ref: before }), (error: any) => error.code === 'STALE_REF' || /snapshot/.test(error.message));
   await runtime.act({ page: tab.id, kind: 'click', ref: button });
   assert.equal(await count(tab.id), 2, 'one click, counted once');
   const listed = await runtime.tabs('list') as Array<{ id: number; url: string; openedBy?: { agent: string } }>;
   assert.equal(listed.find(t => t.id === tab.id)?.openedBy?.agent, 'codex', 'the opener survives');
   assert.ok(listed.some(t => t.id === other.id && t.url.endsWith('?other')));
   assert.equal(events('browser.reconnect').find(e => e.status === 'success')?.detail?.kept, listed.length);
-  console.log(`dropped connection: reconnected (${connects - 1}x), ${listed.length} tabs kept their ids, refs and openers`);
+  console.log(`dropped connection: reconnected (${connects - 1}x), ${listed.length} tabs kept their ids and openers`);
 
   // 2. A step running when the connection drops fails with a clear message, and is not repeated.
   // The drop has to land inside the click and before the press, on any machine. A fixed 250 ms timer did not do that:
@@ -178,6 +184,7 @@ try {
   freeze();
   const started = Date.now();
   const probed = await runtime.snapshot(tab.id);
+  button = Object.values(probed.refs).find(ref => ref.name === 'Count')!.ref;
   assert.equal(probed.pageId, tab.id);
   assert.ok(Date.now() - started < 15000);
   assert.equal(events('browser.unresponsive').length, 1);
@@ -187,15 +194,15 @@ try {
   console.log(`silent connection after a quiet spell: detected in ${Date.now() - started} ms and replaced`);
   // A single call can time out without cancelling the recovery or pruning live siblings (#65).
   config.browser.connectionProbeAfterMs = 60000;
-  stallMs = 15400;
+  stallMs = 20900; // just longer than a call waits
   cut();
   await waitFor('extended stall', () => events('browser.disconnected').length === 5);
   await assert.rejects(runtime.getPage(tab.id), { code: 'BROWSER_DEGRADED' });
-  await waitFor('extended recovery', () => !runtime.isDegraded(), 7000);
+  await waitFor('extended recovery', () => !runtime.isDegraded(), 20000);
   assert.equal(await count(tab.id), 3);
   assert.equal(await runtime.getPage(independent.id), externalPage);
-  console.log('15.4 s CDP stall: original page ID and counter survived the client deadline');
-  console.log('RECONNECT E2E PASS: drop + same ids/refs/openers + cut-off step not repeated + closed tab removed + silent connection replaced');
+  console.log('20.9 s CDP stall: original page ID and counter survived the client deadline');
+  console.log('RECONNECT E2E PASS: drop + same ids/openers, new refs + cut-off step not repeated + closed tab removed + silent connection replaced');
   await direct.close().catch(() => undefined);
 } finally {
   await runtime.close();
@@ -209,6 +216,6 @@ try {
   await chromeExited;
   // Chrome's helper processes can still be writing to the profile after the browser exits; a leftover temp folder
   // must not fail a run whose checks all passed.
-  try { rmSync(directory, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 }); }
+  try { removeDir(directory); }
   catch (error) { console.warn(`temporary profile left behind: ${(error as Error).message}`); }
 }

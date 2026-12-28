@@ -1,0 +1,8 @@
+{
+  "synthetic": { "items": 60, "rates": [0.05, 1], "seed": 1 },
+  "warmupDays": 14,
+  "days": 14,
+  "visitsPerDay": 30,
+  "maxAgeDays": 14,
+  "delayDays": 0
+}

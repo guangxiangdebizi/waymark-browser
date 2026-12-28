@@ -1,7 +1,7 @@
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import electron from 'electron';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Agents acting at the same time, each in its own hidden tab of the desktop app (one input lane per tab).
 //  1. Issue #5: two tabs are filled at once, and each gets its own text and nothing else.
@@ -32,7 +33,7 @@ assert.notEqual(port, 9510);
 const base = `http://127.0.0.1:${port}`, config = join(data, 'config.json');
 writeFileSync(config, JSON.stringify({
   settingsFile: join(data, 'settings.json'), taskDirectory: join(data, 'tasks'), server: { host: '127.0.0.1', port }, audit: { directory: join(data, 'audit') },
-  browser: { userDataDir: join(data, 'profile'), ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
+  browser: { userDataDir: join(data, 'profile'), ambientMouse: { enabled: false }, inputRules: [{ origin: '*', tier: 'standard_web' }] }, challenge: { ocrPrewarm: 'off' }
 }));
 
 const app = spawn(electron as unknown as string, [resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' }, stdio: 'ignore' });
@@ -108,5 +109,5 @@ try {
   fixture.closeAllConnections();
   fixture.close();
   await sleep(500);
-  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  removeDir(data);
 }

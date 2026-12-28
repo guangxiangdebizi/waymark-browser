@@ -1,7 +1,8 @@
+import { removeDir } from './fixtures/removeDir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,7 +69,7 @@ test('Issue #8: discovers Chrome/Edge/BrowserOS/Firefox stores and exposes metad
 
 test('Issue #8: Windows DPAPI + AES-256-GCM v10 SQLite extraction, v20 skip count, anon_pool guard, and zero cookie logging', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wm-cookie-test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDir(dir));
   const dbPath = join(dir, 'Cookies');
   const localStatePath = join(dir, 'Local State');
   const key = randomBytes(32);

@@ -1,228 +1,202 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { atomicWriteFile } from '../atomicWrite.js';
-
-/** Main-process only. The scope names the form fields, never their contents. */
-export interface LoginScope {
-  profile: string;
-  partition?: string;
-  origin: string;
-  path: string;
-  action: string;
-  username: string;
-  password: string;
-}
+import type { VaultStorage } from './vaultStorage.js';
 
 export interface LoginSecret { user: string; secret: string }
 
-interface Cipher {
-  isAsyncEncryptionAvailable(): Promise<boolean>;
-  getSelectedStorageBackend?(): string;
-  encryptStringAsync(value: string): Promise<Buffer>;
-  decryptStringAsync(value: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
+/** One saved sign-in: an account of one site (its exact origin) in one profile. `user` is empty where a site asks for a password alone. */
+export interface SavedAccount extends LoginSecret {
+  id: string;
+  profile: string;
+  origin: string;
+  savedAt: string;
+  /** The last sign-in that worked, whoever typed it. The latest one of a site is the one that is used. */
+  signedInAt?: string;
+  /** The last use for a task, and the task's name. */
+  usedAt?: string;
+  usedBy?: string;
+  paused?: boolean;
+  /** The site did not take it. It is not tried again until a person signs in there or says so. */
+  refusedAt?: string;
 }
 
-const fieldName = z.string().min(1).max(512).regex(/^[^\p{Cc}]+$/u);
-const scopeSchema = z.object({
-  profile: z.string().regex(/^[a-z0-9_-]{1,32}$/),
-  partition: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  origin: z.string().max(2048),
-  path: z.string().max(4096),
-  action: z.string().max(6144),
-  username: fieldName,
-  password: fieldName
-}).refine(scope => {
-  try {
-    const origin = new URL(scope.origin), action = new URL(scope.action);
-    return origin.protocol === 'https:' && origin.origin === scope.origin &&
-      action.origin === scope.origin && action.origin + action.pathname === scope.action &&
-      scope.path.startsWith('/') && !scope.path.startsWith('//') &&
-      new URL(scope.path, origin).pathname === scope.path && scope.username !== scope.password;
-  } catch { return false; }
+/** What may be shown of a saved sign-in: never the password, and the account only in part. */
+export interface AccountInfo extends Omit<SavedAccount, 'user' | 'secret'> { account: string; current: boolean }
+
+const plain = (max: number) => z.string().max(max).regex(/^[^\r\n\0]*$/);
+const origin = z.string().max(2048).refine(text => { try { const url = new URL(text); return url.protocol === 'https:' && url.origin === text; } catch { return false; } });
+const profile = z.string().regex(/^[a-z0-9_-]{1,32}$/);
+const time = z.string().max(40);
+const accountSchema = z.strictObject({
+  id: z.uuidv4(), profile, origin, user: plain(512), secret: plain(4096).min(1), savedAt: time,
+  signedInAt: time.optional(), usedAt: time.optional(), usedBy: z.string().max(200).optional(), paused: z.boolean().optional(), refusedAt: time.optional()
+});
+const vaultSchema = z.strictObject({ version: z.literal(2), accounts: z.array(accountSchema) });
+
+/** Format 1, up to 0.33: accounts belonged to one form, named by its path, target and field names. */
+const oldSchema = z.object({
+  version: z.literal(1),
+  groups: z.array(z.object({
+    scope: z.object({ profile, origin }),
+    accounts: z.array(z.object({ id: z.uuidv4(), user: plain(512).min(1), secret: plain(4096).min(1) })),
+    selection: z.string().nullable().optional()
+  }))
 });
 
-const secretSchema = z.object({
-  user: z.string().min(1).max(512).regex(/^[^\r\n\x00]+$/).refine(text => !!text.trim()),
-  secret: z.string().min(1).max(4096).regex(/^[^\r\n\x00]+$/)
-});
-const labelSchema = z.string().trim().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}]+$/u);
-const normalized = (text: string) => text.normalize('NFKC').toLowerCase();
-const idSchema = z.uuidv4();
-const groupSchema = z.strictObject({
-  scope: scopeSchema,
-  accounts: z.array(z.strictObject({ id: idSchema, label: labelSchema, ...secretSchema.shape })).min(1),
-  // undefined: auto-pick only if unique. null: explicitly off, even with one account.
-  selection: idSchema.nullable().optional()
-});
-type Group = z.infer<typeof groupSchema>;
-
-function labelsSafe(accounts: Group['accounts']): boolean {
-  const labels = new Set(accounts.map(account => normalized(account.label)));
-  return labels.size === accounts.length && accounts.every(({ user, secret }) => {
-    const name = normalized(user), password = normalized(secret);
-    for (const label of labels) if (label.includes(name) || label.includes(password)) return false;
-    return true;
-  });
-}
-
-const scopeKey = (s: LoginScope) => JSON.stringify([s.profile, s.partition, s.origin, s.path, s.action, s.username, s.password]);
-const vaultSchema = z.strictObject({ version: z.literal(1), groups: z.array(groupSchema) }).refine(({ groups }) => {
-  const scopes = new Set<string>(), ids = new Set<string>();
-  for (const group of groups) {
-    const key = scopeKey(group.scope);
-    if (scopes.has(key) || !labelsSafe(group.accounts)) return false;
-    scopes.add(key);
-    const names = new Set<string>();
-    for (const account of group.accounts) {
-      if (ids.has(account.id) || names.has(account.user)) return false;
-      ids.add(account.id);
-      names.add(account.user);
-    }
-    if (group.selection && !group.accounts.some(a => a.id === group.selection)) return false;
+/** Reads either format. Nobody loses an account: the forms of one site become one list, and a switched-off form stays paused. */
+export function parseVault(text: string, now = new Date().toISOString()): { accounts: SavedAccount[]; old: boolean } {
+  const data = JSON.parse(text) as { version?: unknown };
+  if (data.version !== 1) return { accounts: vaultSchema.parse(data).accounts, old: false };
+  const accounts = new Map<string, SavedAccount>();
+  for (const { scope, accounts: own, selection } of oldSchema.parse(data).groups) for (const account of own) {
+    const chosen = selection === account.id, key = JSON.stringify([scope.profile, scope.origin, account.user]);
+    const known = accounts.get(key);
+    // The same account on two forms of a site: the password somebody chose there counts.
+    if (known && !chosen) continue;
+    accounts.set(key, { ...account, profile: scope.profile, origin: scope.origin, savedAt: known?.savedAt ?? now, ...(chosen ? { signedInAt: now } : {}), ...(selection === null ? { paused: true } : {}) });
   }
-  return true;
-});
-
-function chosen(group?: Group): string | undefined {
-  if (!group || group.selection === null) return undefined;
-  return group.selection ?? (group.accounts.length === 1 ? group.accounts[0].id : undefined);
+  return { accounts: [...accounts.values()], old: true };
 }
 
-function validate<T>(schema: z.ZodType<T>, value: unknown): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Error('LOGIN_VAULT_INVALID');
-  return parsed.data;
+/** Enough of an account name to tell two apart, and not enough to use it. */
+export function maskAccount(user: string): string {
+  const [, name, domain] = /^([^@]+)(@.+)$/.exec(user) ?? [undefined, user, ''], chars = [...name];
+  if (!chars.length) return '';
+  const first = chars.length > 7 ? 3 : chars.length > 3 ? 2 : 1, last = domain || chars.length < 8 ? 0 : 2;
+  return `${chars.slice(0, first).join('')}***${last ? chars.slice(-last).join('') : ''}${domain}`;
 }
 
-// The desktop holds the user-data lock. Serialize read-modify-write across callers in that instance.
-const queue = new Map<string, Promise<void>>();
-async function serialize<T>(file: string, work: () => Promise<T>): Promise<T> {
-  const pending = (queue.get(file) ?? Promise.resolve()).then(work);
-  const tail = pending.then(() => {}, () => {});
-  queue.set(file, tail);
-  try { return await pending; }
-  finally { if (queue.get(file) === tail) queue.delete(file); }
-}
+const rank = (account: SavedAccount) => account.signedInAt ?? account.savedAt;
+/** The accounts of one place, the one that is used first. */
+const ordered = (accounts: SavedAccount[], where: { profile: string; origin: string }) =>
+  accounts.filter(item => item.profile === where.profile && item.origin === where.origin).sort((a, b) => rank(b).localeCompare(rank(a)));
 
-async function readOptional(file: string): Promise<Buffer | undefined> {
-  try { return await readFile(file); }
-  catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw err;
-  }
-}
-
+/**
+ * The saved sign-ins of an instance, in one sealed file. Main process and engine shards read the same file: it is read
+ * again whenever it has changed, and every change goes through one queue.
+ */
 export class LoginVault {
   private readonly file: string;
-  constructor(file: string, private readonly cipher: Cipher) {
-    this.file = resolve(file);
-  }
+  private cached?: { mark: string; accounts: SavedAccount[] };
+  private queue: Promise<unknown> = Promise.resolve();
 
+  constructor(file: string, private readonly storage: VaultStorage, private readonly now = () => new Date()) { this.file = resolve(file); }
+
+  /** Whether secrets can be kept at all on this computer now. */
   async available(): Promise<boolean> {
-    try { await serialize(this.file, () => this.read()); return true; }
-    catch { return false; }
+    try { await this.storage.ready(); await this.read(); return true; } catch { return false; }
   }
 
-  private async read(): Promise<{ groups: Group[]; rotate: boolean }> {
+  private mark(): string {
+    try { const { mtimeMs, size } = statSync(this.file); return `${mtimeMs}:${size}`; } catch { return ''; }
+  }
+
+  private async read(): Promise<SavedAccount[]> {
+    const mark = this.mark();
+    if (!mark) return [];
+    if (this.cached?.mark === mark) return this.cached.accounts;
     try {
-      if (!await this.cipher.isAsyncEncryptionAvailable()) throw new Error();
-      const backend = this.cipher.getSelectedStorageBackend?.();
-      if (backend === 'basic_text' || (process.platform === 'linux' && (!backend || backend === 'unknown'))) throw new Error();
-      const bytes = await readOptional(this.file);
-      if (bytes === undefined) return { groups: [], rotate: false };
-      if (!bytes.length) throw new Error();
-      const { result, shouldReEncrypt } = await this.cipher.decryptStringAsync(bytes);
-      const { groups } = vaultSchema.parse(JSON.parse(result));
-      return { groups, rotate: shouldReEncrypt };
+      await this.storage.ready();
+      const kept = await this.storage.read(this.file), accounts = kept ? parseVault(kept.text, this.now().toISOString()).accounts : [];
+      this.cached = { mark, accounts };
+      return accounts;
     } catch { throw new Error('LOGIN_VAULT_UNAVAILABLE'); }
   }
 
-  private async write(groups: Group[]): Promise<void> {
-    try {
-      const bytes = await this.cipher.encryptStringAsync(JSON.stringify({ version: 1, groups }));
-      if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error();
-      await atomicWriteFile(this.file, bytes, { mode: 0o600 });
-    } catch { throw new Error('LOGIN_VAULT_UNAVAILABLE'); }
-  }
-
-  private async run<T>(scope: LoginScope, mode: 'read' | 'validate' | 'write', fn: (match: Group | undefined, groups: Group[]) => T): Promise<T> {
-    const key = scopeKey(validate(scopeSchema, scope));
-    return serialize(this.file, async () => {
-      const { groups, rotate } = await this.read();
-      if (rotate && mode === 'read') await this.write(groups);
-      const result = fn(groups.find(group => scopeKey(group.scope) === key), groups);
-      if (mode === 'write') await this.write(groups);
+  private change<T>(edit: (accounts: SavedAccount[]) => T): Promise<T> {
+    const work = this.queue.then(async () => {
+      const accounts = structuredClone(await this.read()), result = edit(accounts);
+      try {
+        await this.storage.ready();
+        await this.storage.write(this.file, JSON.stringify(vaultSchema.parse({ version: 2, accounts })));
+      } catch { throw new Error('LOGIN_VAULT_UNAVAILABLE'); }
+      this.cached = { mark: this.mark(), accounts };
       return result;
     });
+    this.queue = work.catch(() => undefined);
+    return work;
   }
 
-  list(scope: LoginScope): Promise<Array<{ id: string; label: string; selected: boolean }>> {
-    return this.run(scope, 'read', group => {
-      const selected = chosen(group);
-      return group?.accounts.map(({ id, label }) => ({ id, label, selected: id === selected })) ?? [];
+  /** At the start: brings a file of an older release to the present form and seals it with the shared secret store. */
+  async adopt(): Promise<void> {
+    if (!this.mark()) return;
+    await this.storage.ready();
+    const kept = await this.storage.read(this.file);
+    if (kept && (kept.reseal || parseVault(kept.text).old)) await this.change(() => undefined);
+  }
+
+  async list(): Promise<AccountInfo[]> {
+    const accounts = await this.read();
+    return accounts.map(({ user, secret: _secret, ...rest }) => ({ ...rest, account: maskAccount(user), current: ordered(accounts, rest)[0]?.id === rest.id }));
+  }
+
+  /**
+   * The account to sign in with: the one last signed in with, or the one a page already names. One that is paused or
+   * was refused is not replaced by another account, which nobody asked for.
+   */
+  async usable(where: { profile: string; origin: string }, named?: string): Promise<SavedAccount | undefined> {
+    const accounts = ordered(await this.read(), where);
+    const account = named ? accounts.find(item => item.user.toLowerCase() === named.trim().toLowerCase()) : accounts[0];
+    return account && !account.paused && !account.refusedAt ? account : undefined;
+  }
+
+  async has(where: { profile: string; origin: string }): Promise<boolean> { return ordered(await this.read(), where).length > 0; }
+
+  /** Keeps a sign-in that worked. The account's old password goes. */
+  save(where: { profile: string; origin: string }, entry: LoginSecret): Promise<{ id: string; result: 'saved' | 'updated' | 'known' }> {
+    return this.change(accounts => {
+      const now = this.now().toISOString(), known = accounts.find(item => item.profile === where.profile && item.origin === where.origin && item.user === entry.user);
+      if (!known) {
+        const id = randomUUID();
+        accounts.push({ id, profile: where.profile, origin: where.origin, user: entry.user, secret: entry.secret, savedAt: now, signedInAt: now });
+        return { id, result: 'saved' };
+      }
+      const same = known.secret === entry.secret;
+      Object.assign(known, { secret: entry.secret, signedInAt: now }, same ? {} : { savedAt: now });
+      delete known.refusedAt;
+      return { id: known.id, result: same ? 'known' : 'updated' };
     });
   }
 
-  selected(scope: LoginScope): Promise<string | undefined> {
-    return this.run(scope, 'read', chosen);
-  }
-
-  async validate(scope: LoginScope, label: string, value: LoginSecret): Promise<void> {
-    await this.change(scope, label, value, 'validate');
-  }
-
-  replacesPassword(scope: LoginScope, entry: LoginSecret): Promise<boolean> {
-    return this.run(scope, 'read', group => group?.accounts.some(a => a.user === entry.user && a.secret !== entry.secret) ?? false);
-  }
-
-  save(scope: LoginScope, label: string, value: LoginSecret): Promise<string> {
-    return this.change(scope, label, value, 'write');
-  }
-
-  private async change(scope: LoginScope, label: string, value: LoginSecret, mode: 'validate' | 'write'): Promise<string> {
-    const target = validate(scopeSchema, scope), safeLabel = validate(labelSchema, label);
-    const entry = validate(secretSchema, value);
-    return this.run(target, mode, (match, groups) => {
-      const group: Group = match ?? { scope: target, accounts: [] };
-      const previous = group.accounts.find(a => a.user === entry.user);
-      const id = previous?.id ?? randomUUID();
-      const account = { id, label: safeLabel, ...entry };
-      if (previous) Object.assign(previous, account);
-      else group.accounts.push(account);
-      if (!labelsSafe(group.accounts)) throw new Error('LOGIN_VAULT_LABEL_CONFLICT');
-      if (!match) groups.push(group);
-      return id;
+  private edit(id: string, patch: (account: SavedAccount, now: string) => void): Promise<void> {
+    return this.change(accounts => {
+      const account = accounts.find(item => item.id === id);
+      if (!account) throw new Error('LOGIN_VAULT_UNKNOWN');
+      patch(account, this.now().toISOString());
     });
   }
 
-  select(scope: LoginScope, id: string | null): Promise<void> {
-    return this.run(scope, 'write', group => {
-      if (!group || (id !== null && !group.accounts.some(a => a.id === id))) throw new Error('LOGIN_VAULT_INVALID');
-      group.selection = id;
+  /** What came of a use for a task. */
+  used(id: string, by: string | undefined, outcome: 'signed_in' | 'refused' | 'needs_code' | 'unknown'): Promise<void> {
+    return this.edit(id, (account, now) => {
+      account.usedAt = now;
+      if (by) account.usedBy = by.slice(0, 200); else delete account.usedBy;
+      if (outcome === 'signed_in') account.signedInAt = now;
+      if (outcome === 'refused') account.refusedAt = now;
     });
   }
 
-  remove(scope: LoginScope, id: string): Promise<void> {
-    return this.run(scope, 'write', (group, groups) => {
-      const index = group?.accounts.findIndex(a => a.id === id) ?? -1;
-      if (!group || index < 0) throw new Error('LOGIN_VAULT_INVALID');
-      group.accounts.splice(index, 1);
-      if (group.selection === id) group.selection = null;
-      if (!group.accounts.length) groups.splice(groups.indexOf(group), 1);
+  pause(id: string, paused: boolean): Promise<void> {
+    return this.edit(id, account => { if (paused) account.paused = true; else { delete account.paused; delete account.refusedAt; } });
+  }
+
+  /** A person chose this account of a site; it counts as the latest until another one signs in. */
+  choose(id: string): Promise<void> {
+    return this.edit(id, (account, now) => { account.signedInAt = now; delete account.paused; delete account.refusedAt; });
+  }
+
+  remove(id: string): Promise<void> {
+    return this.change(accounts => {
+      const index = accounts.findIndex(item => item.id === id);
+      if (index < 0) throw new Error('LOGIN_VAULT_UNKNOWN');
+      accounts.splice(index, 1);
     });
   }
 
-  async use<T>(scope: LoginScope, id: string, fn: (entry: LoginSecret) => T | Promise<T>): Promise<T> {
-    const { result } = await this.run(scope, 'read', group => {
-      const account = group?.accounts.find(a => a.id === id);
-      if (!account || chosen(group) !== id) throw new Error('LOGIN_VAULT_NOT_SELECTED');
-      // Start the trusted callback while selection is current, release the queue before network I/O.
-      try { return { result: fn({ user: account.user, secret: account.secret }) }; }
-      catch { throw new Error('LOGIN_VAULT_USE_FAILED'); }
-    });
-    try { return await result; }
-    catch { throw new Error('LOGIN_VAULT_USE_FAILED'); }
+  /** The profile is gone, and its sign-ins with it. */
+  async forget(profileName: string): Promise<void> {
+    if ((await this.read()).some(item => item.profile === profileName)) await this.change(accounts => { accounts.splice(0, accounts.length, ...accounts.filter(item => item.profile !== profileName)); });
   }
 }

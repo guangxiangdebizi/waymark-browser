@@ -1,7 +1,7 @@
 import { webContents, type WebContentsView } from 'electron';
 import type { SessionProxyManager } from './sessionProxy.js';
 
-interface NativeTab { view: WebContentsView; profile: string; mirrorPageId?: number }
+interface NativeTab { view: WebContentsView; profile: string }
 
 export function shellTargets(tabs: ReadonlyMap<number, NativeTab>, sessions: SessionProxyManager) {
   const lookup = (target: string) => {
@@ -13,16 +13,13 @@ export function shellTargets(tabs: ReadonlyMap<number, NativeTab>, sessions: Ses
       const contents = lookup(target);
       return contents && tabs.get(contents.id)?.profile;
     },
-    boundTab(id: number, mirror: (pageId: number, shellId: number) => import('./login/target.js').ExternalTab | undefined) {
-      const tab = tabs.get(id);
-      if (!tab || tab.view.webContents.isDestroyed()) return;
-      if (tab.mirrorPageId !== undefined) {
-        const external = mirror(tab.mirrorPageId, id);
-        if (external?.profile === tab.profile) return external;
-        return;
-      }
-      const contents = tab.view.webContents;
-      if (sessions.profileSession(tab.profile).session === contents.session) return { contents, profile: tab.profile };
+    deviceIdentity(target: string) {
+      const contents = lookup(target);
+      return contents && sessions.deviceMetrics(contents);
+    },
+    async reapplyIdentity(target: string) {
+      const contents = lookup(target);
+      if (contents) await sessions.reapplyMetrics(contents);
     }
   };
 }

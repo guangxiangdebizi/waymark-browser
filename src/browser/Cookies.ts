@@ -81,8 +81,8 @@ export async function readCdpCookies(endpoint: string, timeoutMs = 15000): Promi
   });
 }
 
-/** Saved shape of session cookies between runs. */
-export interface SessionCookieFile { savedAt: number; cookies: CookieRecord[] }
+/** Saved shape of session cookies between runs. `heldSince`: refused cookies are kept from the snapshot of then (#87). */
+export interface SessionCookieFile { savedAt: number; cookies: CookieRecord[]; heldSince?: number }
 
 export const SESSION_COOKIE_MAX_AGE_DAYS = 30;
 
@@ -94,7 +94,7 @@ export function restorable(file: SessionCookieFile | undefined, now = Date.now()
 }
 
 /**
- * What the desktop app did with the session-cookie snapshot at startup (electron-main.ts notes it, auth_status reports
+ * What the desktop app did with the session-cookie snapshot at startup (desktopMain.ts notes it, auth_status reports
  * it once). Same process, same module: the runtime runs inside Electron's main process in production.
  */
 export interface CookieRestoreInfo {
@@ -106,6 +106,8 @@ export interface CookieRestoreInfo {
   restored: number;
   /** restored: a snapshot was used; none: there was no snapshot; stale: too old to use; disabled: persistSessionCookies is off. */
   snapshot: 'restored' | 'none' | 'stale' | 'disabled';
+  /** Cookies of the snapshot the browser refused (#87): names and reasons, never values. */
+  rejected?: Array<{ domain: string; path: string; name: string; reason: string }>;
 }
 
 /** Per profile (docs/profiles.md): each profile restores its own snapshot. */

@@ -1,0 +1,608 @@
+RootWebArea "企业订单与对账明细表 - ERP 后台" url=https://erp.example.com/orders?status=pending&page=1
+  banner#1
+    link#2 url=/dashboard
+      StaticText "ERP 财务后台"
+    navigation#3 name="顶部菜单"
+      link#4 url=/orders
+        StaticText "订单管理"
+      link#5 url=/invoices
+        StaticText "发票核销"
+      link#6 url=/vendors
+        StaticText "供应商档案"
+      link#7 url=/audit
+        StaticText "对账日志"
+  main#8
+    heading[level=1]#9
+      StaticText "待处理采购订单明细（共 248 条）"
+    form#10
+      textbox#11 name="关键字搜索"
+      combobox#12 name="订单状态" options=["全部状态", "待审核", "已对账", "异常需复核"]
+      textbox#13 name="开始日期" value="2026-12-01"
+      textbox#14 name="结束日期" value="2026-12-09"
+      button#15
+        StaticText "查询"
+      button#16
+        StaticText "导出 CSV"
+      button#17
+        StaticText "批量审核通过"
+    table#18
+      rowgroup#19
+        row#20
+          columnheader#21
+            StaticText "选择"
+          columnheader#22
+            StaticText "订单编号"
+          columnheader#23
+            StaticText "采购单位"
+          columnheader#24
+            StaticText "创建时间"
+          columnheader#25
+            StaticText "含税金额"
+          columnheader#26
+            StaticText "状态"
+          columnheader#27
+            StaticText "经办人"
+          columnheader#28
+            StaticText "操作"
+      rowgroup#29
+        row#30
+          cell#31
+            checkbox#32 name="选择订单 ORD-2026-201" checked=true
+          cell#33
+            link#34 url=https://erp.example.com/orders/ORD-2026-201
+              StaticText "ORD-2026-201"
+          cell#35
+            StaticText "华东电力物资第1采购中心"
+          cell#36
+            StaticText "2026-12-02 14:01"
+          cell#37
+            StaticText "CNY 1,627.75"
+          cell#38
+            generic#39
+              StaticText "已对账"
+          cell#40
+            StaticText "张经理 / 财务复核组2"
+          cell#41
+            button#42 name="查看 ORD-2026-201"
+              StaticText "查看"
+            button#43
+            button#44 name="作废 ORD-2026-201"
+              StaticText "作废"
+        row#45
+          cell#46
+            checkbox#47 name="选择订单 ORD-2026-202" checked=false
+          cell#48
+            link#49 url=https://erp.example.com/orders/ORD-2026-202
+              StaticText "ORD-2026-202"
+          cell#50
+            StaticText "华东电力物资第2采购中心"
+          cell#51
+            StaticText "2026-12-03 14:02"
+          cell#52
+            StaticText "CNY 1,975.00"
+          cell#53
+            generic#54
+              StaticText "异常需复核"
+          cell#55
+            StaticText "张经理 / 财务复核组3"
+          cell#56
+            button#57 name="查看 ORD-2026-202"
+              StaticText "查看"
+            button#58
+            button#59 name="作废 ORD-2026-202"
+              StaticText "作废"
+        row#60
+          cell#61
+            checkbox#62 name="选择订单 ORD-2026-203" checked=true
+          cell#63
+            link#64 url=https://erp.example.com/orders/ORD-2026-203
+              StaticText "ORD-2026-203"
+          cell#65
+            StaticText "华东电力物资第3采购中心"
+          cell#66
+            StaticText "2026-12-04 14:03"
+          cell#67
+            StaticText "CNY 2,322.25"
+          cell#68
+            generic#69
+              StaticText "已开票"
+          cell#70
+            StaticText "张经理 / 财务复核组4"
+          cell#71
+            button#72 name="查看 ORD-2026-203"
+              StaticText "查看"
+            button#73
+            button#74 name="作废 ORD-2026-203"
+              StaticText "作废"
+        row#75
+          cell#76
+            checkbox#77 name="选择订单 ORD-2026-204" checked=false
+          cell#78
+            link#79 url=https://erp.example.com/orders/ORD-2026-204
+              StaticText "ORD-2026-204"
+          cell#80
+            StaticText "华东电力物资第4采购中心"
+          cell#81
+            StaticText "2026-12-05 14:04"
+          cell#82
+            StaticText "CNY 2,669.50"
+          cell#83
+            generic#84
+              StaticText "待审核"
+          cell#85
+            StaticText "张经理 / 财务复核组1"
+          cell#86
+            button#87 name="查看 ORD-2026-204"
+              StaticText "查看"
+            button#88
+            button#89 name="作废 ORD-2026-204"
+              StaticText "作废"
+        row#90
+          cell#91
+            checkbox#92 name="选择订单 ORD-2026-205" checked=false
+          cell#93
+            link#94 url=https://erp.example.com/orders/ORD-2026-205
+              StaticText "ORD-2026-205"
+          cell#95
+            StaticText "华东电力物资第5采购中心"
+          cell#96
+            StaticText "2026-12-06 14:05"
+          cell#97
+            StaticText "CNY 3,016.75"
+          cell#98
+            generic#99
+              StaticText "已对账"
+          cell#100
+            StaticText "张经理 / 财务复核组2"
+          cell#101
+            button#102 name="查看 ORD-2026-205"
+              StaticText "查看"
+            button#103
+            button#104 name="作废 ORD-2026-205"
+              StaticText "作废"
+        row#105
+          cell#106
+            checkbox#107 name="选择订单 ORD-2026-206" checked=false
+          cell#108
+            link#109 url=https://erp.example.com/orders/ORD-2026-206
+              StaticText "ORD-2026-206"
+          cell#110
+            StaticText "华东电力物资第6采购中心"
+          cell#111
+            StaticText "2026-12-07 14:06"
+          cell#112
+            StaticText "CNY 3,364.00"
+          cell#113
+            generic#114
+              StaticText "异常需复核"
+          cell#115
+            StaticText "张经理 / 财务复核组3"
+          cell#116
+            button#117 name="查看 ORD-2026-206"
+              StaticText "查看"
+            button#118
+            button#119 name="作废 ORD-2026-206"
+              StaticText "作废"
+        row#120
+          cell#121
+            checkbox#122 name="选择订单 ORD-2026-207" checked=false
+          cell#123
+            link#124 url=https://erp.example.com/orders/ORD-2026-207
+              StaticText "ORD-2026-207"
+          cell#125
+            StaticText "华东电力物资第7采购中心"
+          cell#126
+            StaticText "2026-12-08 14:07"
+          cell#127
+            StaticText "CNY 3,711.25"
+          cell#128
+            generic#129
+              StaticText "已开票"
+          cell#130
+            StaticText "张经理 / 财务复核组4"
+          cell#131
+            button#132 name="查看 ORD-2026-207"
+              StaticText "查看"
+            button#133
+            button#134 name="作废 ORD-2026-207"
+              StaticText "作废"
+        row#135
+          cell#136
+            checkbox#137 name="选择订单 ORD-2026-208" checked=false
+          cell#138
+            link#139 url=https://erp.example.com/orders/ORD-2026-208
+              StaticText "ORD-2026-208"
+          cell#140
+            StaticText "华东电力物资第8采购中心"
+          cell#141
+            StaticText "2026-12-09 14:08"
+          cell#142
+            StaticText "CNY 4,058.50"
+          cell#143
+            generic#144
+              StaticText "待审核"
+          cell#145
+            StaticText "张经理 / 财务复核组1"
+          cell#146
+            button#147 name="查看 ORD-2026-208"
+              StaticText "查看"
+            button#148
+            button#149 name="作废 ORD-2026-208"
+              StaticText "作废"
+        row#150
+          cell#151
+            checkbox#152 name="选择订单 ORD-2026-209" checked=false
+          cell#153
+            link#154 url=https://erp.example.com/orders/ORD-2026-209
+              StaticText "ORD-2026-209"
+          cell#155
+            StaticText "华东电力物资第9采购中心"
+          cell#156
+            StaticText "2026-12-10 14:09"
+          cell#157
+            StaticText "CNY 4,405.75"
+          cell#158
+            generic#159
+              StaticText "已对账"
+          cell#160
+            StaticText "张经理 / 财务复核组2"
+          cell#161
+            button#162 name="查看 ORD-2026-209"
+              StaticText "查看"
+            button#163
+            button#164 name="作废 ORD-2026-209"
+              StaticText "作废"
+        row#165
+          cell#166
+            checkbox#167 name="选择订单 ORD-2026-210" checked=false
+          cell#168
+            link#169 url=https://erp.example.com/orders/ORD-2026-210
+              StaticText "ORD-2026-210"
+          cell#170
+            StaticText "华东电力物资第10采购中心"
+          cell#171
+            StaticText "2026-12-11 14:10"
+          cell#172
+            StaticText "CNY 4,753.00"
+          cell#173
+            generic#174
+              StaticText "异常需复核"
+          cell#175
+            StaticText "张经理 / 财务复核组3"
+          cell#176
+            button#177 name="查看 ORD-2026-210"
+              StaticText "查看"
+            button#178
+            button#179 name="作废 ORD-2026-210"
+              StaticText "作废"
+        row#180
+          cell#181
+            checkbox#182 name="选择订单 ORD-2026-211" checked=false
+          cell#183
+            link#184 url=https://erp.example.com/orders/ORD-2026-211
+              StaticText "ORD-2026-211"
+          cell#185
+            StaticText "华东电力物资第11采购中心"
+          cell#186
+            StaticText "2026-12-12 14:11"
+          cell#187
+            StaticText "CNY 5,100.25"
+          cell#188
+            generic#189
+              StaticText "已开票"
+          cell#190
+            StaticText "张经理 / 财务复核组4"
+          cell#191
+            button#192 name="查看 ORD-2026-211"
+              StaticText "查看"
+            button#193
+            button#194 name="作废 ORD-2026-211"
+              StaticText "作废"
+        row#195
+          cell#196
+            checkbox#197 name="选择订单 ORD-2026-212" checked=false
+          cell#198
+            link#199 url=https://erp.example.com/orders/ORD-2026-212
+              StaticText "ORD-2026-212"
+          cell#200
+            StaticText "华东电力物资第12采购中心"
+          cell#201
+            StaticText "2026-12-13 14:12"
+          cell#202
+            StaticText "CNY 5,447.50"
+          cell#203
+            generic#204
+              StaticText "待审核"
+          cell#205
+            StaticText "张经理 / 财务复核组1"
+          cell#206
+            button#207 name="查看 ORD-2026-212"
+              StaticText "查看"
+            button#208
+            button#209 name="作废 ORD-2026-212"
+              StaticText "作废"
+        row#210
+          cell#211
+            checkbox#212 name="选择订单 ORD-2026-213" checked=false
+          cell#213
+            link#214 url=https://erp.example.com/orders/ORD-2026-213
+              StaticText "ORD-2026-213"
+          cell#215
+            StaticText "华东电力物资第13采购中心"
+          cell#216
+            StaticText "2026-12-14 14:13"
+          cell#217
+            StaticText "CNY 5,794.75"
+          cell#218
+            generic#219
+              StaticText "已对账"
+          cell#220
+            StaticText "张经理 / 财务复核组2"
+          cell#221
+            button#222 name="查看 ORD-2026-213"
+              StaticText "查看"
+            button#223
+            button#224 name="作废 ORD-2026-213"
+              StaticText "作废"
+        row#225
+          cell#226
+            checkbox#227 name="选择订单 ORD-2026-214" checked=false
+          cell#228
+            link#229 url=https://erp.example.com/orders/ORD-2026-214
+              StaticText "ORD-2026-214"
+          cell#230
+            StaticText "华东电力物资第14采购中心"
+          cell#231
+            StaticText "2026-12-15 14:14"
+          cell#232
+            StaticText "CNY 6,142.00"
+          cell#233
+            generic#234
+              StaticText "异常需复核"
+          cell#235
+            StaticText "张经理 / 财务复核组3"
+          cell#236
+            button#237 name="查看 ORD-2026-214"
+              StaticText "查看"
+            button#238
+            button#239 name="作废 ORD-2026-214"
+              StaticText "作废"
+        row#240
+          cell#241
+            checkbox#242 name="选择订单 ORD-2026-215" checked=false
+          cell#243
+            link#244 url=https://erp.example.com/orders/ORD-2026-215
+              StaticText "ORD-2026-215"
+          cell#245
+            StaticText "华东电力物资第15采购中心"
+          cell#246
+            StaticText "2026-12-16 14:15"
+          cell#247
+            StaticText "CNY 6,489.25"
+          cell#248
+            generic#249
+              StaticText "已开票"
+          cell#250
+            StaticText "张经理 / 财务复核组4"
+          cell#251
+            button#252 name="查看 ORD-2026-215"
+              StaticText "查看"
+            button#253
+            button#254 name="作废 ORD-2026-215"
+              StaticText "作废"
+        row#255
+          cell#256
+            checkbox#257 name="选择订单 ORD-2026-216" checked=false
+          cell#258
+            link#259 url=https://erp.example.com/orders/ORD-2026-216
+              StaticText "ORD-2026-216"
+          cell#260
+            StaticText "华东电力物资第16采购中心"
+          cell#261
+            StaticText "2026-12-17 14:16"
+          cell#262
+            StaticText "CNY 6,836.50"
+          cell#263
+            generic#264
+              StaticText "待审核"
+          cell#265
+            StaticText "张经理 / 财务复核组1"
+          cell#266
+            button#267 name="查看 ORD-2026-216"
+              StaticText "查看"
+            button#268
+            button#269 name="作废 ORD-2026-216"
+              StaticText "作废"
+        row#270
+          cell#271
+            checkbox#272 name="选择订单 ORD-2026-217" checked=false
+          cell#273
+            link#274 url=https://erp.example.com/orders/ORD-2026-217
+              StaticText "ORD-2026-217"
+          cell#275
+            StaticText "华东电力物资第17采购中心"
+          cell#276
+            StaticText "2026-12-18 14:17"
+          cell#277
+            StaticText "CNY 7,183.75"
+          cell#278
+            generic#279
+              StaticText "已对账"
+          cell#280
+            StaticText "张经理 / 财务复核组2"
+          cell#281
+            button#282 name="查看 ORD-2026-217"
+              StaticText "查看"
+            button#283
+            button#284 name="作废 ORD-2026-217"
+              StaticText "作废"
+        row#285
+          cell#286
+            checkbox#287 name="选择订单 ORD-2026-218" checked=false
+          cell#288
+            link#289 url=https://erp.example.com/orders/ORD-2026-218
+              StaticText "ORD-2026-218"
+          cell#290
+            StaticText "华东电力物资第18采购中心"
+          cell#291
+            StaticText "2026-12-19 14:18"
+          cell#292
+            StaticText "CNY 7,531.00"
+          cell#293
+            generic#294
+              StaticText "异常需复核"
+          cell#295
+            StaticText "张经理 / 财务复核组3"
+          cell#296
+            button#297 name="查看 ORD-2026-218"
+              StaticText "查看"
+            button#298
+            button#299 name="作废 ORD-2026-218"
+              StaticText "作废"
+        row#300
+          cell#301
+            checkbox#302 name="选择订单 ORD-2026-219" checked=false
+          cell#303
+            link#304 url=https://erp.example.com/orders/ORD-2026-219
+              StaticText "ORD-2026-219"
+          cell#305
+            StaticText "华东电力物资第19采购中心"
+          cell#306
+            StaticText "2026-12-20 14:19"
+          cell#307
+            StaticText "CNY 7,878.25"
+          cell#308
+            generic#309
+              StaticText "已开票"
+          cell#310
+            StaticText "张经理 / 财务复核组4"
+          cell#311
+            button#312 name="查看 ORD-2026-219"
+              StaticText "查看"
+            button#313
+            button#314 name="作废 ORD-2026-219"
+              StaticText "作废"
+        row#315
+          cell#316
+            checkbox#317 name="选择订单 ORD-2026-220" checked=false
+          cell#318
+            link#319 url=https://erp.example.com/orders/ORD-2026-220
+              StaticText "ORD-2026-220"
+          cell#320
+            StaticText "华东电力物资第20采购中心"
+          cell#321
+            StaticText "2026-12-21 14:20"
+          cell#322
+            StaticText "CNY 8,225.50"
+          cell#323
+            generic#324
+              StaticText "待审核"
+          cell#325
+            StaticText "张经理 / 财务复核组1"
+          cell#326
+            button#327 name="查看 ORD-2026-220"
+              StaticText "查看"
+            button#328
+            button#329 name="作废 ORD-2026-220"
+              StaticText "作废"
+        row#330
+          cell#331
+            checkbox#332 name="选择订单 ORD-2026-221" checked=false
+          cell#333
+            link#334 url=https://erp.example.com/orders/ORD-2026-221
+              StaticText "ORD-2026-221"
+          cell#335
+            StaticText "华东电力物资第21采购中心"
+          cell#336
+            StaticText "2026-12-22 14:21"
+          cell#337
+            StaticText "CNY 8,572.75"
+          cell#338
+            generic#339
+              StaticText "已对账"
+          cell#340
+            StaticText "张经理 / 财务复核组2"
+          cell#341
+            button#342 name="查看 ORD-2026-221"
+              StaticText "查看"
+            button#343
+            button#344 name="作废 ORD-2026-221"
+              StaticText "作废"
+        row#345
+          cell#346
+            checkbox#347 name="选择订单 ORD-2026-222" checked=false
+          cell#348
+            link#349 url=https://erp.example.com/orders/ORD-2026-222
+              StaticText "ORD-2026-222"
+          cell#350
+            StaticText "华东电力物资第22采购中心"
+          cell#351
+            StaticText "2026-12-23 14:22"
+          cell#352
+            StaticText "CNY 8,920.00"
+          cell#353
+            generic#354
+              StaticText "异常需复核"
+          cell#355
+            StaticText "张经理 / 财务复核组3"
+          cell#356
+            button#357 name="查看 ORD-2026-222"
+              StaticText "查看"
+            button#358
+            button#359 name="作废 ORD-2026-222"
+              StaticText "作废"
+        row#360
+          cell#361
+            checkbox#362 name="选择订单 ORD-2026-223" checked=false
+          cell#363
+            link#364 url=https://erp.example.com/orders/ORD-2026-223
+              StaticText "ORD-2026-223"
+          cell#365
+            StaticText "华东电力物资第23采购中心"
+          cell#366
+            StaticText "2026-12-24 14:23"
+          cell#367
+            StaticText "CNY 9,267.25"
+          cell#368
+            generic#369
+              StaticText "已开票"
+          cell#370
+            StaticText "张经理 / 财务复核组4"
+          cell#371
+            button#372 name="查看 ORD-2026-223"
+              StaticText "查看"
+            button#373
+            button#374 name="作废 ORD-2026-223"
+              StaticText "作废"
+        row#375
+          cell#376
+            checkbox#377 name="选择订单 ORD-2026-224" checked=false
+          cell#378
+            link#379 url=https://erp.example.com/orders/ORD-2026-224
+              StaticText "ORD-2026-224"
+          cell#380
+            StaticText "华东电力物资第24采购中心"
+          cell#381
+            StaticText "2026-12-25 14:24"
+          cell#382
+            StaticText "CNY 9,614.50"
+          cell#383
+            generic#384
+              StaticText "待审核"
+          cell#385
+            StaticText "张经理 / 财务复核组1"
+          cell#386
+            button#387 name="查看 ORD-2026-224"
+              StaticText "查看"
+            button#388
+            button#389 name="作废 ORD-2026-224"
+              StaticText "作废"
+    navigation#390 name="表格分页"
+      link#391 url=/orders?page=1
+        StaticText "1"
+      link#392 url=/orders?page=2
+        StaticText "2"
+      link#393 url=/orders?page=3
+        StaticText "3"
+      link#394 url=/orders?page=11
+        StaticText "末页"

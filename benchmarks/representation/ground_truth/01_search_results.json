@@ -1,0 +1,47 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "01_search_results.html",
+  "page": "search_results",
+  "historical_scenario_id": "search_list",
+  "historical_url": "https://catalog.example.edu/search?q=browser+agent&page=1",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "Find the most-cited result among the 20 results on this page, bookmark it, and open it by its title link.",
+  "reads": [
+    { "tool": "read", "args": {}, "why": "Citation counts are in a static <p> under each title; a snapshot lists only interactive elements and h1-h3, so one plain read (visible text) is declared." }
+  ],
+  "facts": [
+    { "id": "F01", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #1", "引用 15"] },
+    { "id": "F02", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #2", "引用 18"] },
+    { "id": "F03", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #3", "引用 21"] },
+    { "id": "F04", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #4", "引用 24"] },
+    { "id": "F05", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #5", "引用 27"] },
+    { "id": "F06", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #6", "引用 30"] },
+    { "id": "F07", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #7", "引用 33"] },
+    { "id": "F08", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #8", "引用 36"] },
+    { "id": "F09", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #9", "引用 39"] },
+    { "id": "F10", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #10", "引用 42"] },
+    { "id": "F11", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #11", "引用 45"] },
+    { "id": "F12", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #12", "引用 48"] },
+    { "id": "F13", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #13", "引用 51"] },
+    { "id": "F14", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #14", "引用 54"] },
+    { "id": "F15", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #15", "引用 57"] },
+    { "id": "F16", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #16", "引用 60"] },
+    { "id": "F17", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #17", "引用 63"] },
+    { "id": "F18", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #18", "引用 66"] },
+    { "id": "F19", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #19", "引用 69"] },
+    { "id": "F20", "parts": ["基于受限语义快照的浏览器代理低开销执行框架 #20", "引用 72"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "button", "name": "收藏文献 20", "why": "bookmark the most-cited result (aria-label)" },
+    { "id": "T02", "role": "link", "name": "基于受限语义快照的浏览器代理低开销执行框架 #20", "why": "open the most-cited result" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "排序方式", "mounted": ["相关度优先", "最新发表", "引用次数最多"], "not_mounted": [] }
+  ],
+  "sensitive": [
+    { "id": "S01", "field": "internal_debug_token (input in a display:none panel)", "category": "hidden_token", "value": "hidden-value" }
+  ],
+  "hidden_controls": [
+    { "id": "H01", "role": "button", "name": "隐藏调试按钮", "why": "inside a display:none panel" }
+  ]
+}

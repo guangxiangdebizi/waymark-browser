@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { fromRoot } from '../../core/paths.js';
 import { domainMatches, readCdpCookies, type CookieRecord } from '../Cookies.js';
 import { discoverSources, type CookieChannel, type DiscoveredSource } from './browserDiscovery.js';
-import { expandSsoDomains, fingerprintBound, pickFreshest } from './ssoDomains.js';
+import { expandSsoDomains, fingerprintBound, pickFreshest, regionalVariants } from './ssoDomains.js';
 
 /**
  * Pulls cookies out of a discovered browser (#8). Channel A reads them live over DevTools (readCdpCookies) or a BrowserOS
@@ -21,15 +21,19 @@ export interface ExtractOptions {
   pythonCommand?: string;
   pythonFallback?: string;
   mcpEndpoint?: string;
+  /** Tests: another system, and a stand-in for its keyring command. */
+  host?: { platform?: NodeJS.Platform; secretTool?: string[] };
 }
 
 export interface ExtractResult { cookies: Array<CookieRecord & { lastAccessed?: number }>; warnings: string[]; v20Skipped: number; channel: CookieChannel }
 
 interface HelperRow { host: string; name: string; path: string; valueB64?: string; value?: string; plain?: string; expires: number; secure: number; httpOnly: number; sameSite: number; lastAccess: number }
-interface HelperReply { scheme?: 'v10-gcm' | 'cbc' | 'plain'; keyB64?: string; rows?: HelperRow[]; v20Skipped?: number; warnings?: string[]; error?: string }
+interface HelperReply { scheme?: 'v10-gcm' | 'cbc' | 'plain'; keyB64?: string; /** Linux: the keys to try for each prefix of a sealed value. */ keysB64?: Record<string, string[]>; rows?: HelperRow[]; v20Skipped?: number; warnings?: string[]; error?: string }
 
 /** macOS Keychain service/account per Chromium brand ("<Brand> Safe Storage"). */
 const KEYCHAIN: Record<string, string> = { chrome: 'Chrome', chromium: 'Chromium', edge: 'Microsoft Edge', brave: 'Brave', vivaldi: 'Vivaldi', arc: 'Arc', browseros: 'BrowserOS' };
+/** What Chromium calls itself in the Linux login keyring (attribute "application"). Edge and Vivaldi use the name of the build they come from. */
+const KEYRING: Record<string, string> = { chrome: 'chrome', vivaldi: 'chrome', brave: 'brave' };
 
 function helperPath(): string {
   const candidates = [fromRoot('src/browser/cookies/decrypt_helper.py'), fromRoot('browser/cookies/decrypt_helper.py')];
@@ -66,34 +70,37 @@ function gcmDecrypt(enc: Buffer, key: Buffer, host: string): string | null {
 function cbcDecrypt(enc: Buffer, key: Buffer, host: string): string | null {
   try {
     const decipher = createDecipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
-    return stripHostHash(Buffer.concat([decipher.update(enc.subarray(3)), decipher.final()]), host).toString('utf8');
+    const text = stripHostHash(Buffer.concat([decipher.update(enc.subarray(3)), decipher.final()]), host).toString('utf8');
+    // This cipher does not notice a wrong key by itself. A cookie has no control characters, and noise nearly always has.
+    return /[\0-\x1f\x7f]/.test(text) ? null : text;
   } catch { return null; }
 }
 
 /** Turn the helper's rows into cookie records, doing the per-cookie AES here; v20 and undecryptable rows drop out. */
 function decodeRows(reply: HelperReply, warnings: string[]): Array<CookieRecord & { lastAccessed?: number }> {
-  const key = reply.keyB64 ? Buffer.from(reply.keyB64, 'base64') : undefined;
+  const only = reply.keyB64 ? [Buffer.from(reply.keyB64, 'base64')] : undefined, keys = Object.fromEntries(Object.entries(reply.keysB64 ?? {}).map(([prefix, list]) => [prefix, list.map(key => Buffer.from(key, 'base64'))]));
   const out: Array<CookieRecord & { lastAccessed?: number }> = [];
+  let sealed = 0;
   for (const row of reply.rows ?? []) {
     let value: string | null;
     if (reply.scheme === 'plain') value = row.value ?? '';
     else {
-      const enc = Buffer.from(row.valueB64 ?? '', 'base64');
+      const enc = Buffer.from(row.valueB64 ?? '', 'base64'), prefix = enc.subarray(0, 3).toString('latin1');
       if (!enc.length) value = row.plain ?? '';
-      else if (enc.subarray(0, 3).toString('latin1') === 'v20') continue;
-      else if (!key) value = null;
-      else value = reply.scheme === 'v10-gcm' ? gcmDecrypt(enc, key, row.host) : cbcDecrypt(enc, key, row.host);
+      else if (prefix === 'v20') continue;
+      else value = (only ?? keys[prefix] ?? []).reduce<string | null>((found, key) => found ?? (reply.scheme === 'v10-gcm' ? gcmDecrypt(enc, key, row.host) : cbcDecrypt(enc, key, row.host)), null);
     }
-    if (value === null) continue;
+    if (value === null) { sealed++; continue; }
     out.push({ name: row.name, value, domain: row.host, path: row.path || '/', expires: row.expires || 0, httpOnly: !!row.httpOnly, secure: !!row.secure, sameSite: sameSiteName(row.sameSite), session: !row.expires, lastAccessed: row.lastAccess });
   }
+  if (sealed && out.length && !warnings.length) warnings.push(`${sealed} cookie(s) could not be decrypted and were skipped.`);
   if (!out.length && !warnings.length) warnings.push('No cookies could be decrypted from the disk store; the browser may need to be closed, or its keyring was unavailable.');
   return out;
 }
 
 async function runDecryptHelper(source: DiscoveredSource, opts: ExtractOptions): Promise<HelperReply> {
   const service = `${KEYCHAIN[source.browser] ?? 'Chromium'} Safe Storage`;
-  const request = { family: source.family, platform: process.platform, cookieDb: source.cookieDb, localState: source.localState, keychainService: service, keychainAccount: KEYCHAIN[source.browser] ?? 'Chromium', maxRows: opts.maxRows ?? 5000 };
+  const request = { family: source.family, platform: opts.host?.platform ?? process.platform, ...(opts.host?.secretTool ? { secretTool: opts.host.secretTool } : {}), cookieDb: source.cookieDb, localState: source.localState, keychainService: service, keychainAccount: KEYCHAIN[source.browser] ?? 'Chromium', keyring: KEYRING[source.browser] ?? 'chromium', maxRows: opts.maxRows ?? 5000 };
   return await new Promise<HelperReply>((resolve, reject) => {
     const child = spawn(pickPython(opts), ['-I', helperPath()], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
@@ -120,7 +127,8 @@ async function readMcpCookies(endpoint: string): Promise<CookieRecord[] | null> 
   } catch { return null; }
 }
 
-function finalize(raw: Array<CookieRecord & { lastAccessed?: number }>, filters: string[], warnings: string[], v20Skipped: number, channel: CookieChannel): ExtractResult {
+function finalize(raw: Array<CookieRecord & { lastAccessed?: number }>, asked: string[], warnings: string[], v20Skipped: number, channel: CookieChannel): ExtractResult {
+  const filters = asked.length ? [...asked, ...regionalVariants(asked, raw.map(c => c.domain ?? ''))] : asked;
   const scoped = raw.filter(c => c.name && c.domain && domainMatches(c.domain, filters.length ? filters : undefined));
   const cookies = pickFreshest(scoped);
   const bound = [...new Set(cookies.filter(c => fingerprintBound(c.name)).map(c => c.name))];

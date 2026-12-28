@@ -1,0 +1,66 @@
+{
+  "kind": "site-pack",
+  "id": "site.10jqka.com.cn",
+  "version": "0.1.1",
+  "name": "10jqka.com.cn",
+  "description": "What is hot on 10jqka now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "同花顺",
+      "zh-TW": "同花順",
+      "en": "10jqka"
+    },
+    "origins": [
+      "https://dq.10jqka.com.cn"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "10jqka.com.cn"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "同花顺热股",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://dq.10jqka.com.cn/fuyao/hot_list_data/out/hot_list/v1/stock?stock_type=a&type=hour&list_type=normal",
+            "rows": {
+              "response": "/fuyao/hot_list_data/out/hot_list/v1/stock",
+              "path": "data.stock_list"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "code",
+          "title": "name",
+          "url": {
+            "template": "https://stockpage.10jqka.com.cn/{code}/"
+          },
+          "heat": "rate (number)",
+          "label": [
+            "tag.popularity_tag",
+            "analyse_title"
+          ],
+          "text": {
+            "path": "analyse",
+            "match": "^([\\s\\S]*?)\\s*(?:[（(]免责声明|$)"
+          }
+        },
+        "expect": {
+          "minRows": 20
+        }
+      }
+    }
+  }
+}

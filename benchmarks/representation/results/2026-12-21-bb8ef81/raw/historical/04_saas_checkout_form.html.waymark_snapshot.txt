@@ -1,0 +1,33 @@
+Page: Workspace Pro Onboarding & Checkout - SaaS Platform
+URL: https://app.example.io/onboarding/checkout?plan=pro
+Snapshot: 00000000-0000-4000-8000-000000000001
+
+h1: Complete Your Workspace Setup
+h2: 1. Organization & Contact
+h2: 2. Account Security & Verification
+h2: 3. Billing & Payment
+
+[ref=e1] a "CloudFlow"
+[ref=e2] a "Pricing"
+[ref=e3] a "Docs"
+[ref=e4] a "Support"
+[ref=e5] text "Full Name" filled value="Xingyu Chen"
+[ref=e6] email "Work Email" empty
+[ref=e7] tel "Phone Number" empty
+[ref=e8] text "Company Name" empty
+[ref=e9] select "Country / Region" selected="United States" options=["United States", "China", "Singapore", "United Kingdom", "Canada", "Germany", "Japan", "Australia", "France", "Netherlands", "South Korea", "India", "Switzerland", "Sweden", "Norway", +10 more]
+[ref=e10] text "State / Province" empty
+[ref=e11] text "City" empty
+[ref=e12] select "Team Role" selected="Engineering" options=["Engineering", "Security & Compliance", "Operations", "Leadership"]
+[ref=e13] password "Account Password" filled (value hidden)
+[ref=e14] text "Email Verification Code (OTP)" filled (value hidden)
+[ref=e15] radio "Monthly ($19 / seat)" checked
+[ref=e16] radio "Annual ($180 / seat, save 20%)" unchecked
+[ref=e17] text "Card Number" filled (value hidden)
+[ref=e18] text "Expiration (MM/YY)" filled (value hidden)
+[ref=e19] text "Security Code (CVV)" filled (value hidden)
+[ref=e20] textarea "Deployment Notes" filled value="Provision EU/US low-latency region with SOC2 audit logging e…" (120 chars)
+[ref=e21] checkbox "I agree to the Terms of Service and Data Processing Addendum" checked
+[ref=e22] checkbox "Receive release changelog emails" unchecked
+[ref=e23] button "Save Draft"
+[ref=e24] button "Activate Pro Plan"

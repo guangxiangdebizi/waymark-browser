@@ -1,14 +1,20 @@
 import type { AuditEvent } from '../audit/AuditLog.js';
-import { neoStepLabels } from './stepLabels.js';
+import { leaseStepLabels, neoStepLabels } from './stepLabels.js';
 
 const verbs: Record<string, string> = {
   ...neoStepLabels,
+  ...leaseStepLabels,
   'agent.connected': 'Connected the AI client',
   'session.named': 'Named the task',
   'tabs.new': 'Opened a tab',
   'tabs.close': 'Closed a tab',
   'tabs.active': 'Switched tabs',
   'tabs.cross_task': 'Accessed a tab owned by another task',
+  'tasks.claim': 'Claimed an object',
+  'tasks.conflict': 'Stopped because another task uses this too',
+  'safety.confirm': 'Asked for your yes',
+  'safety.site_risk': 'Noticed that the site limits access',
+  'control.changed': 'Stopped an old call: a person had taken control since it began',
   navigate: 'Opened the page',
   read: 'Read the page',
   snapshot: 'Inspected the page',
@@ -61,7 +67,7 @@ function isNoiseStep(event: AuditEvent, coveredCalls: Set<string>): boolean {
   if (event.actor?.call && coveredCalls.has(event.actor.call)) return true;
   const detail = event.detail as { tool?: string; args?: { action?: string } } | undefined;
   const tool = detail?.tool ?? event.actor?.tool;
-  if (tool && ['whoami', 'stats', 'audit'].includes(tool)) return true;
+  if (tool && ['whoami', 'stats', 'audit', 'discover'].includes(tool)) return true;
   if (tool === 'tabs' && (!detail?.args?.action || detail.args.action === 'list')) return true;
   return false;
 }

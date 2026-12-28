@@ -1,0 +1,67 @@
+name: 试跑回报
+description: 跑完或卡住时告诉我们走到了哪一步
+title: "[试跑] "
+labels: ["trial-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢试跑！不要贴订阅链接、代理地址、账号、cookie、token 或个人路径。
+  - type: dropdown
+    id: source
+    attributes:
+      label: 从哪看到
+      options: [GitHub, V2EX, 知乎, 掘金, 思否, 博客园, CSDN, 开源中国, dev.to, Hashnode, Medium, X, Reddit, Hacker News, MCP 目录, 朋友推荐, 其他]
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统
+      options: [Windows 11, Windows 10, macOS Apple silicon, macOS Intel, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: 客户端
+      options: [Claude Code, Codex, 其他 MCP 客户端, 本地演示]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Waymark 版本
+      description: "`waymark --version`"
+      placeholder: waymark-browser 0.40.2
+    validations:
+      required: true
+  - type: dropdown
+    id: reached
+    attributes:
+      label: 走到哪一步
+      options:
+        - 安装 CLI
+        - setup
+        - start
+        - 连上客户端
+        - 跑完 demo 填写
+        - 暂停并改字段
+        - 在管理中心找到填写步骤
+    validations:
+      required: true
+  - type: input
+    id: minutes
+    attributes:
+      label: 大约用了几分钟
+      placeholder: "10"
+  - type: textarea
+    id: stuck
+    attributes:
+      label: 卡住的地方或最后几行输出
+      render: text
+  - type: dropdown
+    id: followup
+    attributes:
+      label: 7 天后还愿意回来说一句有没有用在第二个任务上吗？
+      options: [是, 否]

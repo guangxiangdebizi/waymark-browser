@@ -1,6 +1,6 @@
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,10 +9,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import electron from 'electron';
 import { _electron } from 'playwright-core';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #21: an agent works in a tab the user has never looked at, while the user types on /home.
 //  1. That tab has a real size, and a click in it changes the page (a tool answering ok proves neither).
 //  2. Opening, navigating, clicking, filling and popups there never move the keyboard off /home.
+// The tabs are those of the window itself; with the argument `auto` they are in the browser a person gets without a
+// setting (#90), an installed Chrome, and the window shows them as mirrors.
+const engine = process.argv[2] ?? 'electron';
 
 const data = mkdtempSync(join(tmpdir(), 'waymark-background-'));
 const listen = (server: Server) => new Promise<number>(done => server.listen(0, '127.0.0.1', () => done((server.address() as { port: number }).port)));
@@ -30,7 +34,7 @@ const base = `http://127.0.0.1:${port}`;
 const config = join(data, 'config.json');
 writeFileSync(config, JSON.stringify({
   settingsFile: join(data, 'settings.json'), taskDirectory: join(data, 'tasks'), server: { host: '127.0.0.1', port }, audit: { directory: join(data, 'audit') },
-  browser: { userDataDir: join(data, 'profile'), ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
+  browser: { engine, userDataDir: join(data, 'profile'), ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
 }));
 
 const app = await _electron.launch({ executablePath: electron as unknown as string, args: [resolve('dist/app/electron-main.js')], env: { ...desktopEnv(), WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' } as Record<string, string> });
@@ -42,8 +46,10 @@ try {
   await shell.waitForFunction(() => (window as any).WaymarkShell?.state.online, undefined, { timeout: 15_000 });
   type Tab = { id: number; active: boolean; url: string };
   const tabs = () => shell.evaluate(() => (window as any).agentShell.list()) as Promise<Tab[]>;
-  const home = (await tabs()).find(tab => tab.url.includes('/home'));
-  assert.ok(home?.active, 'the window starts on /home');
+  // The server answers before the window's first tab has its page (#27).
+  let home: Tab | undefined;
+  for (const deadline = Date.now() + 15_000; !(home = (await tabs()).find(tab => tab.url.includes('/home'))) && Date.now() < deadline;) await sleep(100);
+  assert.ok(home?.active, `the window starts on /home: ${JSON.stringify(await tabs())}`);
 
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -123,18 +129,20 @@ try {
   assert.equal((await call('evaluate', { page: hidden.id, expression: 'document.querySelector("#n").textContent' })).result, 'clicked 1');
   console.log(`3. opened while minimized: ${sized.join('x')} once restored, and a click lands`);
 
-  // In the tab on screen a link opens where a click opens it: in front.
-  await shell.evaluate((id: number) => (window as any).agentShell.activate(id, true), (await tabs()).find(tab => tab.url === `http://localhost:${fixturePort}/three`)!.id);
-  const listed = new Set((await tabs()).map(tab => tab.id));
-  await app.context().pages().find(item => item.url() === `http://localhost:${fixturePort}/three`)!.evaluate(() => { (document.querySelector('#pop') as HTMLAnchorElement).click(); });
-  for (let i = 0; i < 50 && (await tabs()).length === listed.size; i++) await sleep(100);
-  assert.ok(!listed.has((await tabs()).find(tab => tab.active)!.id), 'a link of the tab on screen opens in front');
-  console.log('4. a link clicked in the tab on screen opens in front');
-  console.log('BACKGROUND TABS E2E PASS');
+  if (engine === 'electron') {
+    // In the tab on screen a link opens where a click opens it: in front.
+    await shell.evaluate((id: number) => (window as any).agentShell.activate(id, true), (await tabs()).find(tab => tab.url === `http://localhost:${fixturePort}/three`)!.id);
+    const listed = new Set((await tabs()).map(tab => tab.id));
+    await app.context().pages().find(item => item.url() === `http://localhost:${fixturePort}/three`)!.evaluate(() => { (document.querySelector('#pop') as HTMLAnchorElement).click(); });
+    for (let i = 0; i < 50 && (await tabs()).length === listed.size; i++) await sleep(100);
+    assert.ok(!listed.has((await tabs()).find(tab => tab.active)!.id), 'a link of the tab on screen opens in front');
+    console.log('4. a link clicked in the tab on screen opens in front');
+  }
+  console.log(`BACKGROUND TABS E2E PASS (engine ${engine})`);
 } finally {
   await client.close().catch(() => undefined);
   await app.close().catch(() => undefined);
   fixture.closeAllConnections();
   fixture.close();
-  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  removeDir(data);
 }

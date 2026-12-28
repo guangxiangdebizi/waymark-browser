@@ -2,7 +2,7 @@ import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -15,12 +15,13 @@ import { AuditLog } from '../src/audit/AuditLog.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
 import type { AppConfig } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const codeOf = (work: () => unknown): string | undefined => { try { work(); } catch (error) { return (error as WaymarkError).code; } return undefined; };
 
 test('wait: one of ms/text/noText/selector/url; the {for, value} form still works; anything else is USAGE with an example', () => {
   assert.deepEqual(normalizeWait({ ms: 6000 }), { kind: 'time', value: 6000 });
-  assert.deepEqual(normalizeWait({ ms: 90000 }), { kind: 'time', value: 30000 }, 'durations are capped at 30 s');
+  assert.deepEqual(normalizeWait({ ms: 90000 }), { kind: 'time', value: 90000 }, 'a duration is what was asked for (#220)');
   assert.deepEqual(normalizeWait({ text: 'Results', timeout: 5000 }), { kind: 'text', value: 'Results', timeout: 5000 });
   assert.deepEqual(normalizeWait({ noText: 'Loading' }), { kind: 'noText', value: 'Loading' });
   assert.deepEqual(normalizeWait({ selector: '#list li' }), { kind: 'selector', value: '#list li' });
@@ -68,7 +69,7 @@ test('tabs actions with aliases; fill fields as a list or an object; scalar valu
   assert.equal(normalizeFields(undefined), undefined);
   assert.equal(codeOf(() => normalizeFields('e4=Tom')), 'USAGE');
   assert.deepEqual(normalizeFill({ kind: 'fill', ref: 'e1', value: '张三' }), { ref: undefined, fields: [{ ref: 'e1', value: '张三' }] });
-  assert.deepEqual(normalizeFill({ kind: 'fill', ref: 'e1', value: 13800138000 }), { ref: undefined, fields: [{ ref: 'e1', value: '13800138000' }] });
+  assert.deepEqual(normalizeFill({ kind: 'fill', ref: 'e1', value: 12025550100 }), { ref: undefined, fields: [{ ref: 'e1', value: '12025550100' }] });
   assert.deepEqual(normalizeFill({ kind: 'fill', fields: { e2: 'x' }, ref: 'e1', value: 'y' }), { ref: 'e1', fields: [{ ref: 'e2', value: 'x' }] });
   assert.deepEqual(normalizeFill({ kind: 'type', ref: 'e1', value: 'x' }), { ref: 'e1', fields: undefined });
   assert.equal(scalarText(7), '7');
@@ -138,6 +139,7 @@ class FakePage extends EventEmitter {
 test('tabs a call is about: the session\'s own, never a person\'s for an act; closes are explained and told once', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-target-'));
   const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+  config.browser.engine = 'electron';
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   const pages: FakePage[] = [new FakePage('https://person.test/inbox', 'Inbox')];
@@ -205,6 +207,6 @@ test('tabs a call is about: the session\'s own, never a person\'s for an act; cl
     assert.equal(ledger.some(event => event.action === 'tabs.closed' && event.pageId === own.id), false, 'a close through tabs close is already tabs.close');
   } finally {
     await runtime.close();
-    rmSync(directory, { recursive: true, force: true });
+    removeDir(directory);
   }
 });

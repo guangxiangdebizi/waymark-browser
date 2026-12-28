@@ -1,7 +1,7 @@
 import { createServer, type RequestListener } from 'node:http';
 import type { AppConfig } from '../types.js';
 
-export function listenDuringStartup({ host, port }: AppConfig['server'], fail: (error: Error) => void) {
+export function listenDuringStartup({ host, port }: AppConfig['server'], fail: (error: Error) => void, listening?: () => void) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('Waymark HTTP must bind to loopback.');
   const expected = (host === '::1' ? '[::1]' : host) + ':' + port;
   const startedAt = new Date().toISOString();
@@ -26,6 +26,7 @@ export function listenDuringStartup({ host, port }: AppConfig['server'], fail: (
   };
   const server = createServer(startup);
   server.once('error', fail);
+  if (listening) server.once('listening', listening);
   server.listen(port, host);
   return (handler: RequestListener, ready: () => void) => {
     server.off('request', startup);

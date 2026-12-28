@@ -1,0 +1,62 @@
+{
+  "kind": "site-pack",
+  "id": "site.sspai.com",
+  "version": "0.1.0",
+  "name": "sspai.com",
+  "description": "What is hot on SSPAI now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "少数派",
+      "zh-TW": "少數派",
+      "en": "SSPAI"
+    },
+    "origins": [
+      "https://sspai.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "sspai.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "少数派热门文章",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://sspai.com/api/v1/article/tag/page/get?limit=40&offset=0&tag=%E7%83%AD%E9%97%A8%E6%96%87%E7%AB%A0&released=false",
+            "rows": {
+              "response": "/api/v1/article/tag/page/get",
+              "path": "data"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "id",
+          "title": "title",
+          "url": {
+            "template": "https://sspai.com/post/{id}"
+          },
+          "text": "summary",
+          "author": "author.nickname",
+          "comments": "comment_count (count)",
+          "likes": "like_count (count)",
+          "published": "released_time (unix s)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

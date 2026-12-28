@@ -1,0 +1,65 @@
+{
+  "kind": "site-pack",
+  "id": "site.x.com",
+  "version": "1.0.0",
+  "name": "X",
+  "description": "X: how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "origins": [],
+    "lastVerified": "2026-12-01",
+    "verifiedAs": "signed-in and signed-out profiles",
+    "signIn": {
+      "site": "x.com",
+      "aliases": [
+        "twitter.com"
+      ],
+      "probe": {
+        "url": "https://x.com/home",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": [
+          {
+            "redirectTo": "/i/flow/login"
+          },
+          {
+            "redirectTo": "/login"
+          },
+          {
+            "status": [
+              302,
+              307
+            ],
+            "redirectTo": "https://x.com/"
+          }
+        ]
+      },
+      "sessionCookies": [
+        "auth_token"
+      ],
+      "verified": true,
+      "note": "Signed out, /home answers 307 to the front page."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "body": "<!doctype html><title>Home / X</title>"
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 302,
+            "location": "https://x.com/i/flow/login"
+          },
+          {
+            "status": 307,
+            "location": "https://x.com/"
+          }
+        ]
+      }
+    }
+  }
+}

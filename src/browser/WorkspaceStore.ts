@@ -15,6 +15,8 @@ export interface WorkspaceTabEntry {
   openedBy?: { agent: string; session?: string; window?: string };
   pinnedReason?: string;
   touched?: boolean;
+  /** The task that had it, so that what is left of finished tasks can still be told apart after a restart (#209). */
+  task?: string;
 }
 
 export interface WorkspaceFile {
@@ -25,6 +27,8 @@ export interface WorkspaceFile {
 }
 
 export interface LazyTabState {
+  notRestored?: string;
+  browserEnded?: boolean;
   id: number;
   url: string;
   title: string;
@@ -42,8 +46,10 @@ export interface WorkspaceSaveInput {
   openers: Map<number, Actor>;
   pinnedPages: Map<number, string>;
   /** Tabs hygiene parked without a page (#20): kept on disk so a restart still knows them. */
-  parked?: Map<number, LazyTabState & { ownership?: { touched?: boolean } }>;
-  ownership?: Map<number, { touched?: boolean }>;
+  parked?: Map<number, LazyTabState & { ownership?: { touched?: boolean; taskId?: string }; task?: string }>;
+  ownership?: Map<number, { touched?: boolean; taskId?: string }>;
+  /** Profiles whose tabs belong to a run and end with it: a restart must not bring them back to nobody. */
+  passing?: (profile: string) => boolean;
 }
 
 /** Navigations and acts persist often; one write per burst keeps fsync off the hot path (#21). */
@@ -115,9 +121,10 @@ export class WorkspaceStore {
   private payload(state: WorkspaceSaveInput): WorkspaceFile {
     const tabs: WorkspaceTabEntry[] = [];
     const entry = (id: number, url: string, title: string, profile: string | undefined, openedBy: WorkspaceTabEntry['openedBy']) => {
-      const pinnedReason = state.pinnedPages.get(id);
+      const pinnedReason = state.pinnedPages.get(id) ?? state.parked?.get(id)?.notRestored;
       const touched = state.ownership?.get(id)?.touched || state.parked?.get(id)?.ownership?.touched;
-      if (url === 'about:blank' && !openedBy) return;
+      const kept = state.parked?.get(id), task = state.ownership?.get(id)?.taskId ?? kept?.ownership?.taskId ?? kept?.task;
+      if (url === 'about:blank' && !openedBy || profile && state.passing?.(profile)) return;
       tabs.push({
         id,
         url,
@@ -125,6 +132,7 @@ export class WorkspaceStore {
         ...(profile && profile !== DEFAULT_PROFILE ? { profile } : {}),
         ...(openedBy ? { openedBy } : {}),
         ...(touched ? { touched: true } : {}),
+        ...(task ? { task } : {}),
         ...(pinnedReason ? { pinnedReason } : {})
       });
     };

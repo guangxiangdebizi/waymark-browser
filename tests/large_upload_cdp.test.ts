@@ -19,7 +19,7 @@ test('local CDP: failed setup releases the profile and both upload paths pass a 
   const executable = findEngineExecutable('chromium', config.browser.executablePath);
   if (!executable) return t.skip('Chromium is not installed');
   const local = {
-    ...config, profiles: { large: { proxy: 'direct' } },
+    ...config, profiles: { large: { proxy: 'direct' } }, network: { checkEgress: false },
     browser: { ...config.browser, userDataDir: join(root, 'profile'), headless: true, executablePath: executable },
     uploads: { allowedRoots: [root] }
   };
@@ -30,7 +30,7 @@ test('local CDP: failed setup releases the profile and both upload paths pass a 
   await assert.rejects(validateFiles([file], { ...local, uploads: { ...local.uploads, maxBytes: 100 } }), /uploads.maxBytes/);
   truncateSync(file, 67108864);
   let fail = true;
-  const pool = new ExternalEnginePool(local, () => {
+  const pool = new ExternalEnginePool(local, async () => 0, () => {
     if (fail) throw new Error('simulated post-attach failure');
   });
   teardown = () => pool.closeAll();

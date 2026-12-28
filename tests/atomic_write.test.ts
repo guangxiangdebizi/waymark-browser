@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fsSync from 'node:fs';
-import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,12 +12,13 @@ import {
 import { identifyTaskClient, TaskStore } from '../src/tasks/TaskStore.js';
 // @ts-expect-error: a plain ES module script without type declarations
 import { scanSource, scanTree } from '../scripts/check-arch-gates.mjs';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #12: one atomic-write utility for every state file, safe under Windows sharing violations.
 
 const temp = (t: { after(fn: () => void): void }) => {
   const dir = mkdtempSync(join(tmpdir(), 'wm-atomic-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDir(dir));
   return dir;
 };
 const lock = (code: string) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
@@ -181,7 +182,7 @@ test('TaskStore removes a pruned task even while its last save is still in fligh
   store.disconnect('s', 0);
   assert.equal(store.get(task.id)?.status, 'done');
   now += 86_400_000;
-  assert.equal(store.prune(new Date(now).toISOString(), new Set()), 1);
+  assert.equal(await store.prune(new Date(now).toISOString(), new Set()), 1);
   await store.flush();
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(existsSync(join(dir, `${task.id}.json`)), false);

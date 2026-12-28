@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,6 +14,8 @@ import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
 import { TaskStore } from '../src/tasks/TaskStore.js';
+import type { Storage } from '../src/web/consoleApi.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const root = mkdtempSync(join(tmpdir(), 'waymark-09-e2e-'));
 const probe = createServer();
@@ -37,6 +39,8 @@ config.settingsFile = join(root, 'settings.json');
 config.taskDirectory = join(root, 'tasks');
 config.audit = { directory: join(root, 'audit'), captureScreenshots: false };
 config.challenge.ocrPrewarm = 'off';
+// The browser below stands for the desktop window's own context, so its tabs go there.
+config.mode = 'desktop'; config.browser.engine = 'electron';
 config.browser.allowPageScripts = false; // page scripts are on by default; this run checks the error when an owner turns them off
 process.env.CODEX_HOME = join(root, 'codex');
 const old = new TaskStore(config.taskDirectory, () => Date.now() - 3 * 86_400_000);
@@ -85,6 +89,15 @@ const get = async (path: string) => {
   assert.ok(response.ok, path + ': ' + response.status);
   return response.json();
 };
+/** The disk is counted beside the calls (#262): the first answers after a start have no numbers yet. */
+async function storage(): Promise<Storage> {
+  for (const until = Date.now() + 30_000; ;) {
+    const answer: Storage = await get('/api/storage');
+    if (!answer.counting) return answer;
+    assert.ok(Date.now() < until, `the count did not end: ${JSON.stringify(answer)}`);
+    await sleep(50);
+  }
+}
 let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 let streamError: unknown;
 try {
@@ -115,17 +128,17 @@ try {
   assert.notEqual(first.tasks[0].id, second.tasks[0].id);
   assert.equal(second.nextBefore, null);
   const connected = await get('/api/clients');
-  assert.equal(connected.mcp, api + '/mcp');
+  assert.equal(connected.mcp, api + '/mcp?profile=extended');
   assert.ok(connected.clients.some((client: any) => client.label === 'Codex' && client.connected && client.configPath));
   assert.match((await post('/api/clients/codex/connect', {})).message, /Configured Waymark/);
-  assert.match(readFileSync(join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), /\[mcp_servers.waymark\]/);
+  assert.match(readFileSync(join(process.env.CODEX_HOME, 'config.toml'), 'utf8'), /\[mcp_servers.waymark\]\nurl = "http[^"]+\/mcp\?profile=extended"/);
   assert.match((await post('/api/clients/codex/connect', {})).message, /already configured/);
   const settings = await post('/api/settings', { showWorking: false, profiles: [] });
   assert.equal(settings.showWorking, false);
-  assert.ok(settings.profiles.some((profile: any) => profile.name === 'qa' && profile.proxy === 'http://127.0.0.1:7890'));
-  assert.doesNotMatch(JSON.stringify(settings), /fixture-user|fixture-pass/);
+  assert.ok(settings.profiles.some((profile: any) => profile.name === 'qa' && profile.proxy === 'http://fixture-user:***@127.0.0.1:7890'), JSON.stringify(settings.profiles));
+  assert.doesNotMatch(JSON.stringify(settings), /fixture-pass/);
   assert.equal((await get('/api/status')).version, JSON.parse(readFileSync('package.json', 'utf8')).version);
-  for (const [route, hash] of [['audit', '#/history'], ['agents', '#/history'], ['insights', '#/']]) {
+  for (const [route, hash] of [['audit', '#/history'], ['agents', '#/history'], ['insights', '#/insights']]) {
     assert.equal((await fetch(api + '/' + route, { redirect: 'manual' })).headers.get('location'), '/home' + hash);
     assert.equal((await fetch(api + '/' + route + '?classic=1')).status, 200);
     assert.equal((await fetch(api + '/legacy/' + route)).status, 200);
@@ -147,12 +160,12 @@ try {
   writeFileSync(recording, 'expired');
   const expired = new Date(Date.now() - 3 * 86_400_000);
   utimesSync(recording, expired, expired);
-  assert.equal((await get('/api/storage')).recordingsBytes, 7);
+  assert.equal((await storage()).recordingsBytes, 7);
   const cleanup = await post('/api/storage/cleanup', { olderThanDays: 2 });
   assert.equal(cleanup.tasksRemoved, 1);
   assert.ok(cleanup.freedBytes > 7);
   assert.equal((await fetch(api + '/api/tasks/' + oldTask.id)).status, 404);
-  assert.equal((await get('/api/storage')).recordingsBytes, 0);
+  assert.equal((await storage()).recordingsBytes, 0);
   console.log('PASS: pagination, client setup, console routes, settings, skills and storage');
   await a('name_session', { name: 'Alice inventory' });
   const [tabA, tabB] = await Promise.all([a('tabs', { action: 'open', url: site + '/a' }), b('tabs', { action: 'open', url: site + '/b' })]);
@@ -160,7 +173,7 @@ try {
   const list = await a('tabs');
   assert.deepEqual(list.mine.map((tab: { id: number }) => tab.id), [tabA.id]);
   assert.deepEqual(list.otherAgents.map((tab: { id: number }) => tab.id), [tabB.id]);
-  assert.ok(list.user.length >= 1);
+  assert.ok(!list.user.some((tab: { id: number }) => tab.id === tabA.id || tab.id === tabB.id));
   assert.match((await b('navigate', { page: tabA.id, url: site + '/shared' })).warning, /Alice inventory/);
   // #25: two MCP sessions of the same client (same clientInfo, no account) are separate, separately named tasks.
   const [one, two] = await Promise.all([connect('claude-code'), connect('claude-code')]);
@@ -315,7 +328,7 @@ try {
   const lost = await b('tabs', { action: 'open', url: site + '/after-loss' });
   const ms = performance.now() - start;
   assert.equal(lost.code, 'BROWSER_DEGRADED', JSON.stringify(lost));
-  assert.ok(ms < 15_000, `${ms} ms`);
+  assert.ok(ms < 25_000, `${ms} ms`); // a call waits 20 s for a reconnect
   assert.equal((await b('tabs')).degraded, true);
   assert.equal((await fetch(api + '/api/status').then(r => r.json())).degraded, true);
   console.log(`PASS: actual Chromium disconnect -> BROWSER_DEGRADED in ${Math.round(ms)} ms`);
@@ -332,5 +345,5 @@ try {
   await runtime.close();
   fixture.closeAllConnections();
   await new Promise<void>(resolve => fixture.close(() => resolve()));
-  rmSync(root, { recursive: true, force: true });
+  removeDir(root);
 }

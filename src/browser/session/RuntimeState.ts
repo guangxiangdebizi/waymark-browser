@@ -1,3 +1,8 @@
+import { CurrentTabs } from './CurrentTabs.js';
+import { typeOnPage } from './typeText.js';
+import { cutOffStep, degradedError } from './browserGone.js';
+import { trackGraphics } from '../engine/graphics.js';
+import { activeScroll } from '../input/scroll.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BrowserContext, CDPSession, Frame, Page } from 'playwright-core';
 import { currentActor, LOCAL_UI_ACTOR, openedByCaller, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
@@ -5,73 +10,88 @@ import { AuditLog, redactUrl, sessionKey, type AuditEvent } from '../../audit/Au
 import { CapabilityRegistry } from '../../capabilities/CapabilityRegistry.js';
 import { FastKeyboard, HumanKeyboard } from '../../capabilities/providers/HumanKeyboard.js';
 import { AdaptivePlanner } from '../../capabilities/providers/IdlePlanners.js';
-import { clampDelay, HumanPacing } from '../../capabilities/providers/Pacing.js';
-import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../../capabilities/slots.js';
+import { HumanPacing } from '../../capabilities/providers/Pacing.js';
 import type { ClipboardCapability, ClipboardPasteInput } from '../../capabilities/ClipboardProvider.js';
-import { hygieneSettings, type AppConfig, type ChallengeSummary, type IdlePlanner, type KeyboardActor, type KeyboardContext, type PacingContext, type PacingModel, type PageSummary, type PointerActor, type PointerInput, type ReadyWhenSpec, type RefInfo, type TypingCadenceOptions, type TypingSpeedTier } from '../../core/options.js';
+import { hygieneSettings, type AppConfig, type ChallengeSummary, type IdlePlanner, type KeyboardActor, type KeyboardContext, type PacingModel, type PageSummary, type PointerActor, type PointerInput, type ReadyWhenSpec, type RefInfo, type TypingCadenceOptions } from '../../core/options.js';
+import { abortableSleep } from '../../core/abortRegistry.js';
+import { callSignal } from '../../core/callSignal.js';
+import { limitMs } from '../../core/deadline.js';
 import { fromRoot } from '../../core/paths.js';
+import type { DryRunPreview, PrivilegedRequest } from '../../core/safetyTypes.js';
 import type { UiConfigStore } from '../../core/uiConfig.js';
 import type { CloseFilter, HumanHelpPort, TabOwnership, TaskStorePort } from '../../core/taskPorts.js';
 import { WaymarkError } from '../../errors.js';
 import { checkProfile, DEFAULT_PROFILE, profileNames } from '../../profiles.js';
-import type { AgentPointerPosition } from '../AgentPointer.js';
-import { AgentPointerOverlay } from '../AgentPointer.js';
+import { AgentPointerOverlay, type AgentPointerPosition } from '../AgentPointer.js';
 import { AuthProbe, type CookieJar } from '../AuthProbe.js';
 import { DeclarativeScriptStore } from '../DeclarativeScripts.js';
 import { DownloadStore } from '../Downloads.js';
 import { ExternalEnginePool } from '../engine/ExternalEngines.js';
+import { noteUnresponsive } from '../engine/unresponsiveEngine.js';
+import { DialogBroker } from '../dialogs/DialogBroker.js';
+import type { DialogNotice, DialogSurface } from '../dialogs/dialogTypes.js';
+import type { FileSurface } from '../../core/arrivingFile.js';
+import { PageDownloads, type DownloadNotice } from './PageDownloads.js';
 import { IdleController, type IdleNotice } from '../IdleController.js';
+import { idleTarget } from '../idle/agentPresence.js';
+import { OpenedLayers } from '../idle/openedLayers.js';
 import { InputLanes } from '../InputMutex.js';
+import { SavedSignIns } from '../login/SavedSignIns.js';
 import { TargetCache } from './TargetCache.js';
 import { captureAuditBytes } from '../media/screenshots.js';
 import { wantsThumbnail } from '../media/thumbnailPolicy.js';
 import { Uploads } from '../media/Uploads.js';
 import { ProfileReport } from '../network/ProfileReport.js';
-import { NavigationTracker } from '../network/navTracker.js';
+import { EgressNavigation } from '../network/egressNavigation.js';
 import type { TypedNavFailure } from '../network/navError.js';
-import { failedProxyRoute, profileCookieJar, requireUnproxied } from '../network/ProfileTransport.js';
+import { proxyReason } from '../network/proxyReason.js';
+import { registerRuntimeState, resolveProfileCookieJar } from './profileCookieJar.js';
+import { createNetworkPool, type PoolBridge } from '../network/runtime.js';
 import { type CloseReason, type Notice, type PageFrom, type PageRef, type Tombstone } from '../PageRef.js';
+import { RefNumbers } from '../perception/refRegistry.js';
 import { SessionPerceptionCache, type SnapshotLines } from '../perception/snapshotDiff.js';
-import type { TargetQuery } from '../perception/isolatedTarget.js';
 import { buildOpenFailedError, matchesSite, message, resolveBrowserExecutable } from '../runtimeHelpers.js';
 import { WorkspaceStore, type LazyTabState } from '../WorkspaceStore.js';
-import { resolveActionTyping } from '../actions/typingResolver.js';
-import type { ExpectSpec } from '../Expect.js';
+import type { ActInput, ActOn, ViewportPoint } from './actTypes.js';
+export type { ActInput, ActOn, ViewportPoint };
 import type { PdfOptions } from '../media/Pdf.js';
 import type { UserDataLockHandle } from '../../core/userDataLock.js';
+import { ActivityClock } from '../hygiene/ActivityClock.js';
+import { BackgroundPainting } from './BackgroundPainting.js';
 import { NavigationGate } from '../hygiene/NavigationGate.js';
 import type { ProcessMetric, SelfHealthMonitor } from '../hygiene/SelfHealthMonitor.js';
-import type { CommitNavOptions, CommitNavResult, NavOutcome } from './ReadinessWaiter.js';
-
-export interface InputMeter { pointerPaths: number; clicks: number; keystrokes: number; pastes: number; pacedMs: number; typingTier?: TypingSpeedTier; repaired?: boolean }
-export const meters = new AsyncLocalStorage<InputMeter>();
-export const newMeter = (): InputMeter => ({ pointerPaths: 0, clicks: 0, keystrokes: 0, pastes: 0, pacedMs: 0 });
+import type { CommitNavOptions, NavOutcome, NavResult } from './ReadinessWaiter.js';
+import { forgetCookies } from '../hygiene/parkedCookies.js';
+import { meters } from './inputMeter.js';
+import { samplePause, type PauseContext } from './pauses.js';
+import { glidePointer, pressPointer } from './pressPointer.js';
+import { fileWindowNotice, type WindowTabs } from '../input/openedWindows.js';
+import { touchTask } from './tabDirtyProbe.js';
+import { guardWrite, TabTakeovers } from './writeGuard.js';
 
 export interface BrowserWindowLike { shown: boolean; width: number; height: number }
-export interface ViewportPoint { x: number; y: number }
 export interface ResolvedPage { id: number; from: PageFrom; note?: string }
 export interface WorkEvent { type: 'work:start' | 'work:end'; workId: string; tabId: number; taskId: string; client: string; color: string }
 export interface FrameInfo { frame: number; url: string; name: string; refs: number }
-export type ActInput = TargetQuery & {
-  page?: PageRef; kind: 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'paste' | 'copy' | 'select' | 'type' | 'drag';
-  ref?: string; find?: TargetQuery; target?: TargetQuery; expect?: ExpectSpec; fields?: Array<{ ref: string; value: string }>;
-  value?: string; key?: string; direction?: 'up' | 'down' | 'left' | 'right'; amount?: number;
-  to?: string | ViewportPoint; from?: ViewportPoint; dx?: number; dy?: number; speed?: TypingSpeedTier; typing?: Partial<TypingCadenceOptions>; caret?: 'end' | 'start' | 'keep';
-};
-export type ActOn = ActInput & { page: number };
 
-export interface RuntimeDriver {
-  login?: import('../login/ProtectedClick.js').LoginDriver;
+export interface RuntimeDriver extends Partial<PoolBridge> {
+  /** Electron's safeStorage, which sealed the saved sign-ins of releases up to 0.29. */
+  passwordCipher?: import('../../core/login/vaultStorage.js').Cipher;
+  dialogs?: DialogSurface;
+  files?: FileSurface;
   context: BrowserContext;
   close(): Promise<void>;
   reconnect?(signal: AbortSignal): Promise<BrowserContext>;
   fetch?: typeof fetch;
-  windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
+  windowState?(): Promise<{ shown: boolean; laidOut?: boolean; width: number; height: number }>;
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
   printPdf?(targetId: string, options: PdfOptions): Promise<Buffer>;
   profiles?: { profileOf(targetId: string): Promise<string | undefined>; cookies(profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown>; fetch?(profile: string): typeof fetch };
   /** Electron's app.getAppMetrics() (issue #11): the shell's real process list for /api/health. */
   appMetrics?(): ProcessMetric[];
+  /** The persona DPR and screen of a shell tab, and putting them back after a viewport fit cleared them (issue #15). */
+  deviceIdentity?(targetId: string): Promise<DeviceIdentityMetrics | undefined>;
+  reapplyIdentity?(targetId: string): Promise<void>;
   /** Currently visible native tab webContents.id in the desktop window (#20, #21). */
   reconfigureProfile?(name: string): Promise<void>;
   isWindowed?(shellId: number): boolean;
@@ -80,8 +100,10 @@ export interface RuntimeDriver {
   resetNetworkSessions?(mode: 'resume' | 'network_change'): Promise<void>;
 }
 
+export interface DeviceIdentityMetrics { deviceScaleFactor: number; screenWidth: number; screenHeight: number }
+
 /** A tab whose profile context or WebContentsView hygiene parked (#11, #20): no page until the next call that names it. */
-export interface ParkedTab extends LazyTabState { profile: string; opener?: Actor; ownership?: TabOwnership; wholeContext?: boolean }
+export interface ParkedTab extends LazyTabState { profile: string; opener?: Actor; ownership?: TabOwnership; wholeContext?: boolean; /** The task that had it before a restart, for people to read. */ task?: string; /** It came back with a restart and has not been loaded since. */ restored?: boolean }
 
 /** The engine shards behind this runtime (src/browser/shard/ShardCoordinator.ts), as the session layer sees them. */
 export interface ShardPort {
@@ -94,7 +116,6 @@ export interface ShardPort {
   summaries(profile?: string): PageSummary[];
 }
 
-export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
 
 export interface RuntimeOps {
   launch(): Promise<void>;
@@ -113,9 +134,9 @@ export interface RuntimeOps {
   resolvePage(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options?: { url?: string }): Promise<ResolvedPage>;
   missingPage(id: number): WaymarkError;
   openForCaller(via: string, profile?: string): Promise<ResolvedPage>;
-  goto(page: Page, url: string, profile?: string, options?: CommitNavOptions): Promise<CommitNavResult | undefined>;
+  goto(page: Page, url: string, profile?: string, options?: CommitNavOptions): Promise<NavResult | undefined>;
   newPage(url: string, profile?: string, claim?: (id: number) => Promise<void>, navOptions?: { readyWhen?: ReadyWhenSpec; readinessMs?: number }): Promise<PageSummary & NavOutcome>;
-  closeTab(pageId: number, shouldClose?: () => boolean): Promise<{ closed: number }>;
+  closeTab(pageId: number, shouldClose?: () => boolean, cause?: CloseReason['cause']): Promise<{ closed: number }>;
   tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options?: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number }): Promise<unknown>;
   markNavigated(pageId: number, url: string): void;
   pageState(page: Page): Promise<{ url: string; title: string }>;
@@ -133,12 +154,16 @@ export class RuntimeState {
   readonly uploads = new Uploads();
   readonly lastCapture = new Map<number, SnapshotLines>();
   readonly inputLanes = new InputLanes();
+  readonly dialogs = new DialogBroker(this);
+  readonly pageDownloads = new PageDownloads(this);
+  readonly painting = new BackgroundPainting(this);
+  readonly signIns: SavedSignIns;
   readonly autoReusedHosts = new Set<string>();
   tasks?: TaskStorePort;
   humanHelp?: HumanHelpPort;
   readonly tabOwnership = new Map<number, TabOwnership>();
   readonly takeover = new Set<string>();
-  readonly tabTakeovers = new Set<number>();
+  readonly tabTakeovers = new TabTakeovers();
   onTaskTabChange?: (pageId: number, action: 'updated' | 'closed', targetId?: string) => void;
   onWork?: (event: WorkEvent, page: Page) => void;
   onStatus?: () => void;
@@ -160,6 +185,7 @@ export class RuntimeState {
   set activePage(id: number) { this.lastActive = id; }
   nextPageId = 1;
   driver?: RuntimeDriver;
+  readonly networkPool?: ReturnType<typeof createNetworkPool>;
   readonly externalEngines: ExternalEnginePool;
   readonly profileReport: ProfileReport;
   pageFactory?: (url: string, profile?: string) => Promise<Page>;
@@ -167,6 +193,7 @@ export class RuntimeState {
   pageActivator?: (page: Page) => Promise<void>;
   pageCloser?: (page: Page) => Promise<void>;
   canClaimPopup?: (page: Page, source: Page) => Promise<boolean>;
+  windowTabs?: WindowTabs;
   pageFilter: (page: Page) => boolean = () => true;
   actor: PointerActor;
   clipboard: ClipboardCapability;
@@ -183,22 +210,25 @@ export class RuntimeState {
   readonly fittedPages = new Map<Page, { session: CDPSession; width: number; height: number }>();
   pacing: PacingModel;
   idle: IdlePlanner;
-  readonly observedAt = new Map<number, number>();
+  readonly observedAt = new ActivityClock();
   readonly shown = new Map<number, number>();
   readonly fresh = new Map<number, string[]>();
   readonly pinnedPages = new Map<number, string>();
   readonly waiting = new Set<number>();
   readonly unrestorable = new Map<string, string>();
   agentPage = 0;
-  guard: (pageId: number) => void = () => undefined;
+  guard: (pageId: number, asking?: boolean) => void = () => undefined;
   paused = false;
   settledHook: (pageId: number) => Promise<unknown> = async () => null;
   recheckHook: (pageId: number) => Promise<ChallengeSummary | undefined> = async () => undefined;
+  /** Safety gate for privileged calls with no element target; set by BrowserRuntime. Runs before any tab lock is taken. */
+  privilegedHook: (request: PrivilegedRequest) => Promise<{ dryRun?: DryRunPreview } | void> = async () => undefined;
   challengeOpen: (pageId: number) => boolean = () => false;
   cancelChallengeOnClose: (pageId: number) => void = () => undefined;
   readonly refFrames = new Map<number, Map<string, Frame>>();
-  readonly frameSeq = new Map<number, number>();
-
+  readonly refNumbers = new RefNumbers();
+  readonly opened = new OpenedLayers();
+  readonly acted = new Set<number>(); // tabs whose current document the agent acted on: idle behaviour stays there (#74)
   readonly openers = new Map<number, Actor>();
   readonly reportedTabs = new Set<number>();
   creatingTabs = 0;
@@ -209,10 +239,13 @@ export class RuntimeState {
   lostAt?: number;
   connectionFailed?: string;
   healTimer?: ReturnType<typeof setTimeout>;
+  /** When the browser is started again after a try that failed. */
+  nextRecoveryAt?: number;
   closing = false;
   lastCall = Date.now();
   disconnects = 0;
-  readonly focus = new Map<string, number>();
+  /** The current tab of each caller, and of each program where several share one session (#374). */
+  readonly focus = new CurrentTabs();
   readonly lastOpened = new Map<string, number>();
   readonly tombstones = new Map<number, Tombstone>();
   readonly pendingClose = new Map<number, CloseReason>();
@@ -237,8 +270,11 @@ export class RuntimeState {
   /** Per tab: the address last asked for, the status of the document it got, the typed failure (issues #9, #13). */
   readonly lastRequestedUrl = new Map<number, string>();
   readonly lastNavStatus = new Map<number, number>();
+  /** When the document of each tab came from the site: what another task changed after that is not in it (#187). */
+  readonly loadedAt = new WeakMap<Page, number>();
   readonly lastNavFailure = new Map<number, TypedNavFailure>();
-  readonly navTracker: NavigationTracker;
+  readonly egress: EgressNavigation;
+  get egressHealth() { return this.egress.ledger; }
   /** Issues #10 and #11: the userData locks held, the page id reserved for this RPC's new tab, helper pages, health. */
   userDataLock?: UserDataLockHandle;
   readonly profileLocks = new Map<string, UserDataLockHandle>();
@@ -253,9 +289,14 @@ export class RuntimeState {
   readonly parked = new Map<number, ParkedTab>();
   /** Tabs a navigate {reuseTab} has picked and not finished with: a parallel one picks another. */
   readonly reusing = new Set<number>();
+  /** Tabs with an action that waits for a person's yes, and how many. */
+  readonly asking = new Map<number, number>();
   readonly navGate: NavigationGate;
   uiConfigStore?: UiConfigStore;
-  lifecycleCheck?: (intent: 'read' | 'navigate' | 'write') => void;
+  handedOver?: (taken: import('../engine/handover/adopt.js').TakenOver) => void;
+  /** What a profile's external browser is used for (#223). */
+  useOf?: (profile: string) => Omit<import('../engine/slotsBusy.js').SlotUse, 'profile' | 'engine'>;
+  lifecycleCheck?: () => Promise<void>;
   readonly lastThumbnailAt = new Map<string, number>();
   health?: SelfHealthMonitor;
   shards?: ShardPort;
@@ -264,13 +305,22 @@ export class RuntimeState {
 
   constructor(readonly config: AppConfig, readonly audit: AuditLog, readonly capabilities: CapabilityRegistry, driver?: RuntimeDriver) {
     this.driver = driver;
+    this.signIns = new SavedSignIns(this, driver?.passwordCipher);
     this.navGate = new NavigationGate(hygieneSettings(config));
+    if (!driver) this.networkPool = createNetworkPool(config, event => audit.record({ ...event, actor: SYSTEM_ACTOR }));
+    trackGraphics(config, audit);
     this.externalEngines = new ExternalEnginePool(
-      config,
-      detail => audit.record({ action: 'browser.launch', status: 'info', detail })
+      config, profile => driver?.poolEndpoint ? driver.poolEndpoint(profile) : this.networkPool!.endpoint(profile),
+      detail => audit.record({ action: 'browser.launch', status: 'info', detail }),
+      { sessionFetch: profile => this.driver ? this.fetchFor(profile) : undefined, poolRegion: profile => this.poolRegion(profile), poolNode: profile => this.driver?.poolSelection?.(profile) ?? this.networkPool?.selected(profile), newDevice: profile => forgetCookies(this.config, profile), handedOver: taken => this.handedOver?.(taken), useOf: profile => this.useOf?.(profile) ?? {},
+        strained: () => this.health?.strain.recent ?? false, unresponsive: engine => noteUnresponsive(this, engine) }
     );
     this.profileReport = new ProfileReport(config, {
-      counts: async () => new Map()
+      counts: async () => new Map(),
+      route: profile => this.driver?.poolSelection?.(profile) ?? this.networkPool?.selected(profile),
+      pool: () => this.driver?.poolStatus?.() ?? this.networkPool?.status(),
+      sessionFetch: profile => this.fetchFor(profile),
+      openContext: () => undefined
     });
     this.actor = capabilities.get<PointerInput, void>(config.capabilities.pointer) as unknown as PointerActor;
     this.clipboard = capabilities.get<ClipboardPasteInput, void>(config.capabilities.clipboard) as ClipboardCapability;
@@ -287,23 +337,34 @@ export class RuntimeState {
     audit.setProfileOf?.(pageId => this.pageProfiles.get(pageId));
     this.scriptsStore = new DeclarativeScriptStore(config.audit.directory);
     this.workspace = new WorkspaceStore(config);
-    this.navTracker = new NavigationTracker(config, this);
+    this.egress = new EgressNavigation({
+      config, audit,
+      poolNode: profile => this.driver?.poolSelection?.(profile) ?? this.networkPool?.selected(profile),
+      healthNode: profile => this.pool?.healthNode?.(profile),
+      poolEndpoint: profile => driver?.poolEndpoint ? driver.poolEndpoint(profile) : this.networkPool!.endpoint(profile),
+      sessionFetch: profile => driver ? this.fetchFor(profile) : undefined,
+      rotate: async profile => await (driver?.poolRotate ? driver.poolRotate(profile) : this.networkPool?.rotate(profile)) ?? false
+    }, this);
+    registerRuntimeState(this);
   }
+
+  get pool() { return this.driver?.poolControl?.() ?? this.networkPool; }
+  /** The region of a profile's managed node, where the exit itself cannot be measured (#60). */
+  poolRegion(profile: string): string | undefined { return this.driver?.poolRegion?.(profile) ?? this.networkPool?.region(profile); }
 
   private buildIdleController(): IdleController {
     return new IdleController(this.config.browser.ambientMouse, {
-      target: () => {
-        const operated = this.pages.get(this.agentPage);
-        const id = operated && !operated.isClosed() ? this.agentPage : this.activePage;
-        const page = this.pages.get(id);
-        return page ? { id, page } : undefined;
-      },
+      target: () => idleTarget(this),
       busy: pageId => this.busyPages.has(pageId),
-      guard: pageId => { this.assertAllowed(pageId); this.writeGuard(pageId); },
+      // The pointer asks every other second, for days when nobody looks: a no is no act that was refused (#346).
+      guard: pageId => { this.assertAllowed(pageId, true); this.writeGuard(pageId); },
       actor: () => this.actor,
+      scroll: () => activeScroll(this),
       planner: () => this.idle,
       sinceAgentMs: pageId => Date.now() - (this.observedAt.get(pageId) ?? 0),
       fresh: pageId => this.fresh.get(pageId) ?? [],
+      acted: pageId => this.acted.has(pageId),
+      open: (pageId, page) => this.opened.onShow(pageId, page, this.refFrames.get(pageId)),
       pinned: pageId => {
         if (this.waiting.has(pageId)) return 'the agent is waiting on this page';
         const page = this.pages.get(pageId);
@@ -350,39 +411,18 @@ export class RuntimeState {
     if (this.paused) throw new WaymarkError('PAUSED', 'The user has paused automation in Waymark; wait for the user to resume before retrying.');
   }
 
-  assertAllowed(pageId: number): void {
+  /** `asking`: only to know, nothing is about to be done. */
+  assertAllowed(pageId: number, asking = false): void {
     this.assertNotPaused();
-    try { this.guard(pageId); }
+    try { this.guard(pageId, asking); }
     catch (error) { throw error instanceof WaymarkError ? error : new WaymarkError('HUMAN_TAKEOVER', message(error), { page: pageId }); }
   }
 
-  writeGuard(id: number, closingOwnChallenge = false): void {
-    const actor = currentActor();
-    if (actor) actor.pageUsed = id;
-    if (actor?.source === 'local-ui' || actor?.source === 'system') return;
-    const awaiting = this.humanHelp?.awaitingAccount?.(id);
-    if (awaiting) throw new WaymarkError('HUMAN_TAKEOVER', 'The host must re-check the signed-in account before continuing.', { page: id, helpId: awaiting.id });
-    const help = this.humanHelp?.pending(id);
-    if (help && !(closingOwnChallenge && help.challengeId)) throw new WaymarkError('HUMAN_TAKEOVER', help.reason, { page: id, helpId: help.id });
-    if (this.tabTakeovers.has(id)) throw new WaymarkError('HUMAN_TAKEOVER', 'The operator is holding this tab.', { page: id });
-    if (!actor?.taskId) return;
-    const task = this.tasks?.get(actor.taskId);
-    if (task && (! (task.status === 'working' || task.status === 'waiting_human') || this.takeover.has(task.id))) {
-      throw new WaymarkError(task.status === 'stopped' ? 'TASK_STOPPED' : 'HUMAN_TAKEOVER', 'Task writes are paused.', { page: id });
-    }
-    const ownerId = this.tabOwnership.get(id)?.taskId;
-    if (ownerId === actor.taskId) return;
-    const owner = ownerId ? this.tasks?.get(ownerId) : undefined;
-    const warning = owner ? `This is a tab belonging to ${owner.name}.` : 'This is a user tab.';
-    if (!actor.warnings?.includes(warning)) {
-      actor.warnings?.push(warning);
-      this.audit.record({ pageId: id, action: 'tabs.cross_task', status: 'warning', detail: { ownerTaskId: ownerId, refused: this.config.taskSettings?.forbidCrossTask ?? false } });
-    }
-    if (this.config.taskSettings?.forbidCrossTask) throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', warning, { page: id, taskId: ownerId });
-  }
+  /** Whether the current caller may still write to this tab; asked again right before each side effect. */
+  writeGuard(id: number, closingOwnHelp = false): void { guardWrite(this, id, closingOwnHelp); }
 
   ownTab(id: number, actor: Actor | undefined): void {
-    if (actor) this.openers.set(id, actor);
+    if (actor) { this.openers.set(id, actor); this.painting.use(id); }
     const task = actor?.taskId ? this.tasks?.get(actor.taskId) : undefined;
     if (!task) return;
     this.tabOwnership.set(id, { taskId: task.id, groupId: task.groupId, lastUsed: Date.now() });
@@ -417,7 +457,9 @@ export class RuntimeState {
   /** Hold a tab at once, before anything is awaited; it stays held until every call that claimed it has let go. */
   async claim(pageId: number, writing = false): Promise<void> {
     if (this.pendingClose?.has(pageId)) throw new WaymarkError('PAGE_CLOSED', 'This tab is closing.', { page: pageId });
+    this.dialogs?.enter(pageId);
     this.claims.set(pageId, (this.claims.get(pageId) ?? 0) + 1);
+    this.painting?.use(pageId);
     try {
       await this.ambient.yield();
       if (writing) this.startWork(pageId);
@@ -449,11 +491,10 @@ export class RuntimeState {
     return this.busyPages.delete(pageId);
   }
 
-  idleNotice(pageId: number): { idle?: IdleNotice } {
-    const notice = this.idleNotices.get(pageId);
-    if (!notice) return {};
+  idleNotice(pageId: number): { idle?: IdleNotice; dialogs?: DialogNotice[]; downloads?: DownloadNotice[] } & ReturnType<typeof fileWindowNotice> & ReturnType<Uploads['notice']> {
+    const notice = this.idleNotices.get(pageId), page = this.pages.get(pageId);
     this.idleNotices.delete(pageId);
-    return { idle: notice };
+    return { ...(notice ? { idle: notice } : {}), ...this.dialogs.notice(pageId), ...this.pageDownloads.notice(pageId), ...fileWindowNotice(page), ...(page ? this.uploads.notice(page, this.uploadOwner()) : {}) };
   }
 
   targetIdOf(page: Page) { return this.targets.get(page); }
@@ -470,21 +511,20 @@ export class RuntimeState {
     return DEFAULT_PROFILE;
   }
 
-  async jarFor(profile: string): Promise<CookieJar> {
-    const ext = this.externalEngines.contextIfOpen(profile);
-    if (ext) return ext;
-    if (profile === DEFAULT_PROFILE || !this.driver) return await this.ops.contextFor(profile);
-    return profileCookieJar(profile, this.driver.profiles?.cookies);
-  }
+  jarFor(profile: string): Promise<CookieJar> { return resolveProfileCookieJar(this, profile); }
 
-  fetchFor(profile: string, address?: string): typeof fetch | undefined {
-    if (this.driver) return profile === DEFAULT_PROFILE ? this.driver.fetch : this.driver.profiles?.fetch?.(profile);
-    if (address) requireUnproxied(this.config, profile, address);
-    return undefined;
-  }
+  /** The desktop app's network stack on a profile's route, where there is one (see ownRequests). */
+  fetchFor(profile: string): typeof fetch | undefined { return profile === DEFAULT_PROFILE ? this.driver?.fetch : this.driver?.profiles?.fetch?.(profile); }
 
-  proxyDetails(pageId: number, address: string | undefined, error: unknown) {
-    return failedProxyRoute(this.config, () => this.profileOf(pageId), address, message(error));
+  /** Why the proxy may be the reason that an address failed: by an error, or by the status a proxy gives in place of the site. */
+  proxyDetails(pageId: number, address: string | undefined, failure: { error?: unknown; status?: number }) {
+    return proxyReason(this.config, () => this.profileOf(pageId), address, { ...failure, startedWith: profile => this.directHostsAtStart(profile) });
+  }
+  /** Hosts around the proxy that the default profile's own browser was started with (server mode). */
+  defaultDirectHosts?: string[];
+  /** The hosts that go around the proxy in the running browser of a profile. Undefined: none runs, or it takes a changed list at once, as the app's window does. */
+  directHostsAtStart(profile: string): string[] | undefined {
+    return this.externalEngines?.directHostsAtStart?.(profile) ?? (profile === DEFAULT_PROFILE && !this.driver && this.context ? this.defaultDirectHosts : undefined);
   }
 
   captureOpts(page: Page) {
@@ -520,14 +560,14 @@ export class RuntimeState {
   async pointerInvoke(input: PointerInput): Promise<void> {
     const meter = meters.getStore();
     if (meter) { meter.pointerPaths++; meter.clicks++; }
-    await this.actor.invoke(input);
+    await pressPointer(this.actor, input, this.shellIds.get(this.ids.get(input.page) ?? -1));
     await this.pointerOverlay.update(input.page, this.ids.get(input.page), input.x, input.y, 'click', Boolean(this.config.browser.showAgentPointer));
   }
 
   async pointerMove(input: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<void> {
     const meter = meters.getStore();
     if (meter) meter.pointerPaths++;
-    await this.actor.move(input, purpose);
+    await glidePointer(this.actor, { ...input, signal: input.signal ?? callSignal() }, purpose);
     await this.pointerOverlay.update(input.page, this.ids.get(input.page), input.x, input.y, purpose ?? 'hover', Boolean(this.config.browser.showAgentPointer));
   }
 
@@ -540,36 +580,21 @@ export class RuntimeState {
   }
 
   async typeText(page: Page, text: string, context?: KeyboardContext): Promise<void> {
-    const pageId = this.ids.get(page);
-    const profile = context?.profile ?? (pageId !== undefined ? await this.profileOf(pageId) : DEFAULT_PROFILE);
-    const url = context?.url ?? page.url();
-    const resolved = resolveActionTyping(this.config, profile, url, context?.speed, context?.typing);
-    const meter = meters.getStore();
-    if (meter) { meter.keystrokes += [...text].length; meter.typingTier = resolved.effectiveTier; }
-    const actor = this.keyboardFor(page, resolved.preferFastProvider);
-    await actor.type(page, text, { ...context, speed: resolved.speed, typing: resolved.typing, profile, url });
+    return typeOnPage(this, page, text, context);
   }
 
-  async pace(context: Omit<PacingContext, 'sinceObservedMs' | 'shownLines'> & { pageId: number }): Promise<number> {
-    const { pageId, ...rest } = context;
-    const observed = this.observedAt.get(pageId);
-    const full: PacingContext = { ...rest, sinceObservedMs: observed === undefined ? 60000 : Date.now() - observed, shownLines: this.shown.get(pageId) ?? 0 };
-    let ms = 0;
-    try { ms = clampDelay(await this.pacing.delay(full)); } catch { ms = 0; }
-    if (ms > 0) await new Promise(resolve => setTimeout(resolve, Math.round(ms)));
-    const meter = meters.getStore();
-    if (meter) meter.pacedMs += Math.round(ms);
-    return Math.round(ms);
+  async pace(context: PauseContext): Promise<number> {
+    const ms = await samplePause(this, context), meter = meters.getStore();
+    if (ms > 0) await abortableSleep(ms, callSignal());
+    if (meter) meter.pacedMs += ms;
+    return ms;
   }
 
-  timeout(): number { return this.config.browser.actionTimeoutMs ?? 5000; }
+  timeout(): number { return limitMs(this.config.browser.actionTimeoutMs ?? 5000); }
   resolveExecutable(): string | undefined { return resolveBrowserExecutable(this.config.browser.executablePath); }
   uploadOwner(): string { return this.keyOf(currentActor()) ?? 'unidentified'; }
-  degradedError(): WaymarkError { return new WaymarkError('BROWSER_DEGRADED', `${this.connectionFailed}. Waymark retries recovery in the background.`, { degraded: true }); }
+  degradedError(): WaymarkError { return degradedError(this); }
   openFailed(pageId: number, error: unknown): WaymarkError { return buildOpenFailedError(pageId, error); }
-  lastSuccessfulActionId(): string | undefined { return this.audit.list(20).find(e => e.status === 'success' && e.pageId)?.id; }
-  unlessDisconnected(error: unknown, epoch: number, pageId: number): unknown {
-    if (this.disconnects === epoch) return error;
-    return new WaymarkError('CONNECTION_LOST', `${CONNECTION_LOST}. Waymark reconnected but did not repeat the step, which may or may not have taken effect: take a snapshot of page ${pageId} before doing it again.`, { page: pageId, mayHaveTakenEffect: true });
-  }
+  lastSuccessfulActionId(pageId: number): string | undefined { return this.audit.list(1, e => e.status === 'success' && e.pageId === pageId)[0]?.id; }
+  unlessDisconnected(error: unknown, epoch: number, pageId: number): unknown { return cutOffStep(this, error, epoch, pageId); }
 }

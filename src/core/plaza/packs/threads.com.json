@@ -1,0 +1,139 @@
+{
+  "kind": "site-pack",
+  "id": "site.threads.com",
+  "version": "0.1.0",
+  "name": "threads.com",
+  "description": "Accounts and single posts of Threads, as a visitor without an account sees them.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "Threads",
+      "zh-TW": "Threads",
+      "en": "Threads"
+    },
+    "origins": [
+      "https://www.threads.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "threads.com",
+      "threads.net"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:www\\.)?threads\\.(?:com|net)/(@[\\w.]+)/post/([\\w-]+)",
+        "purpose": "work",
+        "inputs": {
+          "user": "$1",
+          "id": "$2"
+        },
+        "label": "$1"
+      },
+      {
+        "match": "^(?:www\\.)?threads\\.(?:com|net)/(@[\\w.]+)",
+        "purpose": "creator.works",
+        "inputs": {
+          "user": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "user": "string"
+        },
+        "routes": [
+          {
+            "id": "profile",
+            "surface": "profile",
+            "open": "https://www.threads.com/{user}",
+            "rows": {
+              "script": "script[type=\"application/json\"]",
+              "find": "code,like_count,text_post_app_info"
+            },
+            "about": {
+              "rows": {
+                "script": "script[type=\"application/json\"]",
+                "find": "follower_count,username"
+              },
+              "fields": {
+                "name": [
+                  "full_name",
+                  "username"
+                ],
+                "followers": "follower_count (count)"
+              }
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US; 4 of 7 visits were let in"
+          }
+        ],
+        "fields": {
+          "id": "code",
+          "title": "caption.text",
+          "url": {
+            "template": "https://www.threads.com/@{user.username}/post/{code}"
+          },
+          "author": "user.username",
+          "published": "taken_at (unix s)",
+          "likes": "like_count (count)",
+          "comments": "text_post_app_info.direct_reply_count (count)",
+          "shares": {
+            "path": "text_post_app_info.repost_count",
+            "unit": "count"
+          }
+        }
+      },
+      "work": {
+        "inputs": {
+          "user": "string",
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "post",
+            "surface": "post",
+            "open": "https://www.threads.com/{user}/post/{id}",
+            "rows": {
+              "script": "script[type=\"application/json\"]",
+              "find": "code,like_count,text_post_app_info"
+            },
+            "keepWhen": {
+              "code": "{id}"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in BE"
+          }
+        ],
+        "fields": {
+          "id": "code",
+          "title": "caption.text",
+          "url": {
+            "template": "https://www.threads.com/@{user.username}/post/{code}"
+          },
+          "author": "user.username",
+          "published": "taken_at (unix s)",
+          "likes": "like_count (count)",
+          "comments": "text_post_app_info.direct_reply_count (count)",
+          "shares": {
+            "path": "text_post_app_info.repost_count",
+            "unit": "count"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import { clipboard, Menu, type BrowserWindow, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_PROFILE } from '../profiles.js';
 import { applicationMenu } from './macos.js';
 
 export type HistoryStep = 'back' | 'forward' | 'reload' | 'stop' | 'home';
@@ -17,6 +18,13 @@ export function setApplicationMenu(platform: NodeJS.Platform, t: (key: string, v
   Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null);
 }
 
+export interface MenuProfileItem {
+  name: string;
+  label: string;
+  color?: string;
+  effectiveEngine?: string;
+}
+
 export interface MenuCallbacks {
   shell: () => BrowserWindow | undefined;
   homeUrl: string;
@@ -24,9 +32,29 @@ export interface MenuCallbacks {
   tabIds: () => number[];
   tabProfile: (id: number) => string | undefined;
   tabUrl: (id: number) => string | undefined;
-  createUserTab: (token: string, url: string, background?: boolean, profile?: string) => number;
+  profiles?: () => MenuProfileItem[];
+  createUserTab: (token: string, url: string, background?: boolean, profile?: string) => number | void | Promise<number | void>;
   history: (id: number, action: HistoryStep) => void;
   closeByUser: (id: number) => void;
+}
+
+function openInProfileSubmenu(
+  url: string,
+  currentProfile: string | undefined,
+  background: boolean,
+  label: string,
+  cb: MenuCallbacks
+): MenuItemConstructorOptions | undefined {
+  const current = currentProfile ?? DEFAULT_PROFILE;
+  const others = (cb.profiles?.() ?? []).filter(item => item.name !== current);
+  if (!others.length) return undefined;
+  return {
+    label,
+    submenu: others.map(item => ({
+      label: item.label && item.label !== item.name ? `${item.label} (${item.name})` : item.name,
+      click: () => cb.createUserTab(randomUUID(), url, background, item.name),
+    })),
+  };
 }
 
 export function showPageContextMenu(
@@ -40,8 +68,10 @@ export function showPageContextMenu(
   if (!win || win.isDestroyed()) return;
   const items: MenuItemConstructorOptions[] = [];
   if (params.linkURL) {
+    const profileItem = openInProfileSubmenu(params.linkURL, cb.tabProfile(id), true, t("在其他配置中打开链接"), cb);
     items.push(
       { label: t("在新标签页中打开链接"), click: () => cb.createUserTab(randomUUID(), params.linkURL, true, cb.tabProfile(id)) },
+      ...(profileItem ? [profileItem] : []),
       { label: t("复制链接地址"), click: () => clipboard.writeText(params.linkURL) },
       { type: 'separator' }
     );
@@ -88,11 +118,15 @@ export function showTabContextMenu(id: number, cb: MenuCallbacks): void {
   const url = cb.tabUrl(id);
   if (!win || win.isDestroyed() || url === undefined) return;
   const all = cb.tabIds();
+  const profileItem = url && !url.startsWith(cb.homeUrl)
+    ? openInProfileSubmenu(url, cb.tabProfile(id), false, t("在其他配置中打开"), cb)
+    : undefined;
   Menu.buildFromTemplate([
     { label: t("新标签页"), click: () => cb.createUserTab(randomUUID(), cb.homeUrl) },
     { label: t("重新加载"), click: () => cb.history(id, 'reload') },
     { label: t("复制网址"), click: () => clipboard.writeText(url) },
     { label: t("复制此标签页"), click: () => cb.createUserTab(randomUUID(), url, false, cb.tabProfile(id)) },
+    ...(profileItem ? [profileItem] : []),
     { type: 'separator' },
     { label: t("关闭标签页"), click: () => cb.closeByUser(id) },
     { label: t("关闭其他标签页"), enabled: all.length > 1, click: () => all.filter(other => other !== id).forEach(cb.closeByUser) },

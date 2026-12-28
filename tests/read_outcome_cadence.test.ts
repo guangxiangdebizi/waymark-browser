@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -15,6 +15,7 @@ import { fitsSlot } from '../src/capabilities/slots.js';
 import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { loadConfig } from '../src/config.js';
 import type { AppConfig } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #13: the typed read primitive and the session.cadence capability slot.
 
@@ -118,8 +119,8 @@ test('outcome rules: protocol facts and structure only, in the issue #13 order',
   assert.equal(outcome({ dom: dom({ textLength: 0, paragraphTextLength: 0, structuralUnavailable: { paragraphCount: 0 } as never }) }), 'empty');
 });
 
-test('the read classifier and navigation modules hold no site names: sites live only in the identity registry', () => {
-  for (const file of ['src/browser/perception/readOutcome.ts', 'src/browser/perception/TypedRead.ts', 'src/browser/network/navError.ts', 'src/browser/network/navTracker.ts', 'src/capabilities/providers/SessionCadence.ts']) {
+test('the read classifier and the egress modules hold no site names: sites live only in the identity registry', () => {
+  for (const file of ['src/browser/perception/readOutcome.ts', 'src/browser/perception/TypedRead.ts', 'src/browser/network/navError.ts', 'src/browser/network/EgressHealthLedger.ts', 'src/browser/network/egressNavigation.ts', 'src/capabilities/providers/SessionCadence.ts']) {
     const text = readFileSync(file, 'utf8');
     assert.doesNotMatch(text, /['"`][^'"`\n]*\b[a-z0-9-]+\.(?:com|cn|net|org|io|me|tv|be)\b[^'"`\n]*['"`]/i, `${file} names a site`);
   }
@@ -206,9 +207,11 @@ test('runtime.read maps six local fixtures to their outcomes, records them in th
       await runtime.act({ page, kind: 'scroll', direction: 'down' });
       assert.equal((await runtime.read(page)).outcome, 'content');
     });
-    const outcomes = runtime.audit.list(50, e => e.action === 'read.outcome')
-      .reduce<Record<string, number>>((acc, e) => { const k = String((e.detail as { outcome?: string })?.outcome ?? ''); acc[k] = (acc[k] ?? 0) + 1; return acc; }, {});
-    assert.deepEqual(outcomes, { content: 2, unavailable: 1, identity_mismatch: 1, login_wall: 1, media_only: 1, challenge: 1, network: 1 });
+    const [health] = await runtime.profilesHealth('default');
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(health.reads.byOutcome).filter(([, n]) => n > 0)),
+      { content: 2, unavailable: 1, identity_mismatch: 1, login_wall: 1, media_only: 1, challenge: 1, network: 1 }
+    );
     const cadence = runtime.slotProvider<SessionCadence>('session.cadence');
     assert.ok(runtime.slots()['session.cadence'].providers.some(item => item.id === 'session.cadence.adaptive'));
     const state = cadence.profileState?.('default');
@@ -217,6 +220,6 @@ test('runtime.read maps six local fixtures to their outcomes, records them in th
     await runtime.close();
     site.closeAllConnections();
     await new Promise(resolve => site.close(resolve));
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    removeDir(dir);
   }
 });

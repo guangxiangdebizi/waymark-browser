@@ -1,0 +1,8 @@
+.message { font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+.field { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+.field:focus-visible { outline: 2px solid var(--accent); }
+.mute { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.btn.accept { background: var(--accent); color: #ffffff; }
+@media (prefers-color-scheme: dark) { .btn.accept { color: #0b1220; } }
+[hidden] { display: none !important; }
+.card { box-shadow: 0 1px 4px rgba(15, 23, 42, .2); }

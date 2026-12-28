@@ -1,3 +1,4 @@
+import { displayTitle } from '../core/displayTitle.js';
 import { usage, WaymarkError } from '../errors.js';
 
 /**
@@ -35,6 +36,8 @@ export function parsePageRef(value: unknown): ParsedPageRef {
   throw usage(`Invalid page ${JSON.stringify(value)}: ${PAGE_REF_HINT}.`, { page: 3 });
 }
 
+export type CloseCause = 'explicit' | 'tidy_on_finish' | 'tidy_on_idle' | 'stop_task' | 'evict' | 'tidy_by_person' | 'browser_unresponsive' | 'browser_ended';
+
 /** Why a tab went away. `key` (the closing caller's session key) stays inside the runtime. */
 export interface CloseReason {
   kind: 'user' | 'agent' | 'page' | 'crash' | 'reconnect' | 'restart' | 'unknown';
@@ -42,6 +45,7 @@ export interface CloseReason {
   session?: string;
   window?: string;
   key?: string;
+  cause?: CloseCause;
 }
 
 export interface Tombstone {
@@ -83,14 +87,20 @@ export function ago(fromIso: string, now = Date.now()): string {
 /** "Unknown or closed page: 2. Tab 2 was closed by the user 3 min ago; it showed "Inbox" (https://...)." */
 export function closedMessage(tomb: Tombstone, now = Date.now()): string {
   const by = tomb.closedBy;
-  const who = by.kind === 'user' ? ' by the user'
-    : by.kind === 'agent' ? ` by ${by.agent && by.agent !== 'unknown' ? `agent ${by.agent}` : 'an agent'}`
+  const autoCause = by.cause === 'tidy_on_idle' ? ' automatically (auto-closed by tidyOnIdle)'
+    : by.cause === 'tidy_on_finish' ? ' automatically (auto-closed by tidyOnFinish)'
+    : by.cause === 'stop_task' ? ' automatically (closed when its task was stopped)'
+    : by.cause === 'evict' ? ' automatically (evicted by tab hygiene)'
+    : '';
+  const who = by.kind === 'user' ? (by.cause === 'tidy_by_person' ? ' by the user, who tidied up the tabs of finished tasks' : ' by the user')
+    : by.kind === 'agent' ? (autoCause || ` by ${by.agent && by.agent !== 'unknown' ? `agent ${by.agent}` : 'an agent'}`)
     : by.kind === 'page' ? ' by the page itself (window.close)'
-    : by.kind === 'crash' ? ' after its page crashed'
+    : by.kind === 'crash' ? (by.cause === 'browser_unresponsive' ? ' with its browser, which had stopped answering and was ended' : by.cause === 'browser_ended' ? ' because its browser ended' : ' after its page crashed')
     : by.kind === 'reconnect' ? ' while the browser connection was being restored (the tab was gone afterwards)'
     : by.kind === 'restart' ? ' when Waymark restarted (not reloaded because it showed a submission result or non-HTTP page)'
     : '';
-  const shown = tomb.lastTitle ? `; it showed ${JSON.stringify(tomb.lastTitle)}${tomb.lastUrl ? ` (${tomb.lastUrl})` : ''}` : tomb.lastUrl ? `; it showed ${tomb.lastUrl}` : '';
+  const title = displayTitle(tomb.lastTitle ?? '');
+  const shown = title ? `; it showed ${JSON.stringify(title)}${tomb.lastUrl ? ` (${tomb.lastUrl})` : ''}` : tomb.lastUrl ? `; it showed ${tomb.lastUrl}` : '';
   return `Unknown or closed page: ${tomb.page}. Tab ${tomb.page} was closed${who} ${ago(tomb.closedAt, now)} ago${shown}.`;
 }
 

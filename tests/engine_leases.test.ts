@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
@@ -47,7 +49,7 @@ test('disconnect and last tab close join the same release before reopening', asy
 });
 
 test('capacity protects busy browsers, evicts the oldest idle engine and expires idle leases', async () => {
-  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, externalBrowserIdleMs: 50, maxConcurrentExternalBrowsers: 2 }));
+  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, externalBrowserIdleMs: 50, maxConcurrentExternalBrowsers: 2, externalBrowserWaitMs: 0 }));
   const stopped: string[] = [];
   const open = (key: string) => pool.open(key, async () => fixture(async () => { stopped.push(key); }), inst => inst.open());
   await Promise.all([open('a'), open('b')]);
@@ -61,9 +63,98 @@ test('capacity protects busy browsers, evicts the oldest idle engine and expires
   await pool.closeProfile();
 });
 
+test('a retiring browser still consumes capacity across profile keys until it exits', async () => {
+  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, maxConcurrentExternalBrowsers: 1, externalBrowserWaitMs: 0 }));
+  let finish!: () => void;
+  const barrier = new Promise<void>(resolve => { finish = resolve; });
+  const starts: string[] = [];
+  const open = (key: string) => pool.open(key, async () => {
+    starts.push(key);
+    return fixture(async () => { if (key === 'a') await barrier; });
+  }, inst => inst.open());
+  await open('a');
+  pool.get('a')!.empty();
+  const pending = Promise.all([open('b'), open('b')]);
+  await sleep(10);
+  assert.deepEqual(starts, ['a']);
+  await assert.rejects(open('c'), { code: 'ENGINE_BUSY' });
+  finish();
+  await pending;
+  assert.deepEqual(starts, ['a', 'b']);
+  await pool.closeProfile();
+});
+
+test('a shutdown deadline fails the waiter without launching it later or freeing a live slot', async () => {
+  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, maxConcurrentExternalBrowsers: 1, externalBrowserWaitMs: 0 }), 30);
+  let finish!: () => void;
+  const barrier = new Promise<void>(resolve => { finish = resolve; });
+  let starts = 0;
+  const open = (key: string) => pool.open(key, async () => {
+    starts++;
+    return fixture(async () => { await barrier; });
+  }, inst => inst.open());
+  await open('a:edge');
+  await assert.rejects(pool.closeProfile('a'), { code: 'ENGINE_BUSY' });
+  await assert.rejects(open('b:edge'), { code: 'ENGINE_BUSY' });
+  await assert.rejects(open('a:edge'), { code: 'ENGINE_BUSY' });
+  finish();
+  await pool.closeProfile();
+  assert.equal(starts, 1);
+  await open('b:edge');
+  assert.equal(starts, 2);
+  await pool.closeProfile();
+});
+
+test('a failed close retains its slot until an explicit retry succeeds', async () => {
+  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, maxConcurrentExternalBrowsers: 1, externalBrowserWaitMs: 0 }));
+  let closes = 0;
+  const open = (key: string) => pool.open(key, async () => fixture(async () => {
+    if (++closes === 1) throw new Error('close failed');
+  }), inst => inst.open());
+  await open('a:edge');
+  await assert.rejects(pool.closeProfile('a'), { code: 'ENGINE_BUSY' });
+  await assert.rejects(open('b:edge'), { code: 'ENGINE_BUSY' });
+  await pool.closeProfile('a');
+  await open('b:edge');
+  await pool.closeProfile();
+  assert.equal(closes, 3);
+});
+
+test('closing a waiting reopen cannot discard the previous process barrier even without a cap', async () => {
+  const pool = new EngineLeases<ReturnType<typeof fixture>>(() => ({ ...HYGIENE_DEFAULTS, externalBrowserWaitMs: 0 }), 30);
+  let finish!: () => void;
+  const barrier = new Promise<void>(resolve => { finish = resolve; });
+  let starts = 0;
+  const open = () => pool.open('p:edge', async () => {
+    starts++;
+    return fixture(async () => { await barrier; });
+  }, inst => inst.open());
+  await open();
+  pool.get('p:edge')!.empty();
+  await Promise.all([assert.rejects(open(), { code: 'ENGINE_BUSY' }), assert.rejects(pool.closeProfile('p'), { code: 'ENGINE_BUSY' })]);
+  await assert.rejects(open(), { code: 'ENGINE_BUSY' });
+  assert.equal(starts, 1);
+  finish();
+  await pool.closeProfile();
+});
+
 test('Chromium exit 21 carries the exact locked folder and a stable reason', async () => {
   const userDir = 'locked folder/engine-edge';
   await assert.rejects(waitForCdpReady(0, { exitCode: 21 }, 5000, userDir), error =>
     error instanceof WaymarkError && error.code === 'ENGINE_BUSY' && error.data.reason === 'RESULT_CODE_PROFILE_IN_USE' &&
     error.data.userDir === userDir && error.message.includes(userDir));
+});
+
+test('a browser is ready together with its version, however slow the computer is', async t => {
+  let asked = 0;
+  const server = createServer((_req, res) => {
+    asked++;
+    // Busy at first; and whoever asked a second time would wait longer than any probe does.
+    if (asked === 1) { res.writeHead(503).end(); return; }
+    setTimeout(() => res.end(JSON.stringify({ Browser: 'Chrome/159.0.8154.113', webSocketDebuggerUrl: 'ws://x' })), asked === 2 ? 700 : 60_000).unref();
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  assert.equal(await waitForCdpReady((server.address() as AddressInfo).port, { exitCode: null }, 10_000, 'x'), '159.0.8154.113');
+  assert.equal(asked, 2, 'the answer that says it is ready says which one it is');
 });

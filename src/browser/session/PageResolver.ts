@@ -1,15 +1,22 @@
 import { currentActor, type Actor } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
 import { WaymarkError } from '../../errors.js';
+import { keyboardFollowsFocus } from '../input/phoneKeyboard.js';
 import { closedByCaller, closedMessage, missingPageError, parsePageRef, publicReason, replacedNote, type PageRef } from '../PageRef.js';
+import { assertAgentOffCockpit } from './cockpitGuard.js';
+import { assertPageAccess, visibleIds } from './pageAccess.js';
 import { refreshTabTitles } from './TabTitles.js';
+import { touchTask } from './tabDirtyProbe.js';
 import type { ResolvedPage, RuntimeState } from './RuntimeState.js';
+
+/** #374: why a call without a page has no answer although the session has tabs. */
+export const SEVERAL_PROGRAMS = 'No page given, and several programs are using this session at the same time: the tab it used last was chosen by another one that is still running. Each of them can have a session of its own (--session NAME or WAYMARK_SESSION).';
 
 export class PageResolver {
   constructor(private readonly s: RuntimeState) {}
 
   async enter(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string } = {}): Promise<ResolvedPage> {
-    this.s.lifecycleCheck?.(intent);
+    await this.s.lifecycleCheck?.();
     await this.s.ops.launch();
     this.s.assertNotPaused();
     const target = await this.resolvePage(pageRef, intent, options);
@@ -17,20 +24,33 @@ export class PageResolver {
       this.s.writeGuard(target.id);
       this.s.assertAllowed(target.id);
     }
+    if (intent === 'write') assertAgentOffCockpit(this.s.config, this.s.lazyTabs.get(target.id)?.url ?? this.s.page(target.id).url());
     const actor = currentActor();
     if (actor) actor.pageUsed = target.id;
     const entry = this.s.tabOwnership.get(target.id);
-    if (entry) entry.lastUsed = Date.now();
+    if (entry) {
+      entry.lastUsed = Date.now();
+      if (entry.taskId && entry.taskId !== actor?.taskId) touchTask(this.s.tasks, entry.taskId);
+    }
     await this.s.ops.materializeLazyTab(target.id, intent);
     await this.s.ops.fitViewport(this.s.page(target.id));
+    await this.keyboard(target.id);
     return target;
+  }
+
+  /** A page may have moved the focus since the last call. While a person has the tab, the keyboard is theirs. */
+  private async keyboard(id: number): Promise<void> {
+    try { this.s.writeGuard(id); } catch { return; }
+    await keyboardFollowsFocus(this.s.page(id));
   }
 
   async resolvePage(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string } = {}): Promise<ResolvedPage> {
     const parsed = parsePageRef(pageRef);
     const actor = currentActor();
     const key = this.s.keyOf(actor);
-    if (this.s.parked.size) await this.s.ops.unpark?.(parsed.kind === 'id' ? parsed.id : key ? (parsed.kind === 'opened' ? this.s.lastOpened : this.s.focus).get(key) : undefined);
+    // Before a parked tab is brought back or a closed one is described.
+    if (parsed.kind === 'id') await assertPageAccess(this.s, parsed.id);
+    if (this.s.parked.size) await this.s.ops.unpark?.(parsed.kind === 'id' ? parsed.id : key ? (parsed.kind === 'opened' ? this.s.lastOpened.get(key) : this.s.focus.meant(key).page) : undefined);
     let resolved: ResolvedPage | undefined;
     if (parsed.kind === 'id') {
       if (!this.s.alive(parsed.id)) {
@@ -57,15 +77,17 @@ export class PageResolver {
     } else {
       resolved = await this.resolveDefault(key, actor, intent, options);
     }
+    if (parsed.kind !== 'id') await assertPageAccess(this.s, resolved.id);
     if (key && resolved.from !== 'active' && (!actor?.taskId || this.s.tabOwnership.get(resolved.id)?.taskId === actor.taskId)) this.s.focus.set(key, resolved.id);
     return resolved;
   }
 
   private async resolveDefault(key: string | undefined, actor: Actor | undefined, intent: 'read' | 'write' | 'navigate', options: { url?: string }): Promise<ResolvedPage> {
-    const focus = key ? this.s.focus.get(key) : undefined;
+    const { page: focus, others } = key ? this.s.focus.meant(key) : {};
+    if (others) throw await this.pageRequired(intent, SEVERAL_PROGRAMS);
     if (focus !== undefined) {
       if (this.s.alive(focus)) return { id: focus, from: 'session' };
-      this.s.focus.delete(key!);
+      this.s.focus.forget(focus, key!);
       const tomb = this.s.tombstones.get(focus);
       if (!closedByCaller(tomb, key)) {
         if (intent === 'navigate' && options.url) {
@@ -84,7 +106,7 @@ export class PageResolver {
   }
 
   async openForCaller(via: string, profile?: string): Promise<ResolvedPage> {
-    this.s.lifecycleCheck?.('navigate');
+    await this.s.lifecycleCheck?.();
     const created = await this.s.ops.newPage('about:blank', profile);
     const actor = currentActor();
     this.s.ownTab(created.id, actor);
@@ -100,6 +122,7 @@ export class PageResolver {
   }
 
   private async brief(ids: number[], actor: Actor | undefined): Promise<Array<{ id: number; title: string; url: string; active?: true; yours?: true }>> {
+    ids = visibleIds(this.s, ids);
     await refreshTabTitles(this.s, ids);
     const mine = new Set(this.s.tabsOf(actor));
     return ids.flatMap(id => {
@@ -142,6 +165,6 @@ export class PageResolver {
   missingPage(id: number): WaymarkError {
     const page = this.s.pages.get(id);
     const closing = page?.isClosed() ? { url: redactUrl(page.url()), reason: this.s.pendingClose.get(id) ?? { kind: 'unknown' as const } } : undefined;
-    return missingPageError(id, this.s.tombstones.get(id), closing, [...this.s.pages.keys()].filter(other => this.s.alive(other)));
+    return missingPageError(id, this.s.tombstones.get(id), closing, visibleIds(this.s, [...this.s.pages.keys()].filter(other => this.s.alive(other))));
   }
 }

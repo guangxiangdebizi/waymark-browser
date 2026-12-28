@@ -1,0 +1,165 @@
+RootWebArea "Agent 调度与 Token 监控工作台 - 控制台" url="http://127.0.0.1:47156/fixtures/05_admin_dashboard.html"
+  complementary
+    button "折叠导航栏" expanded
+      StaticText "导航分组"
+    navigation "侧边菜单"
+      list
+        listitem level=1
+          ListMarker "• "
+          link "运行总览" url="http://127.0.0.1:47156/console/overview"
+        listitem level=1
+          ListMarker "• "
+          link "Agent 会话" url="http://127.0.0.1:47156/console/agents"
+        listitem level=1
+          ListMarker "• "
+          link "调度任务" url="http://127.0.0.1:47156/console/tasks"
+        listitem level=1
+          ListMarker "• "
+          link "快照缓存" url="http://127.0.0.1:47156/console/snapshots"
+        listitem level=1
+          ListMarker "• "
+          link "验证码队列" url="http://127.0.0.1:47156/console/challenges"
+        listitem level=1
+          ListMarker "• "
+          link "本地 OCR 节点" url="http://127.0.0.1:47156/console/ocr"
+        listitem level=1
+          ListMarker "• "
+          link "审计账本" url="http://127.0.0.1:47156/console/audit"
+        listitem level=1
+          ListMarker "• "
+          link "权限策略" url="http://127.0.0.1:47156/console/policies"
+        listitem level=1
+          ListMarker "• "
+          link "额度监控" url="http://127.0.0.1:47156/console/quotas"
+        listitem level=1
+          ListMarker "• "
+          link "模型路由" url="http://127.0.0.1:47156/console/models"
+        listitem level=1
+          ListMarker "• "
+          link "能力插槽插件" url="http://127.0.0.1:47156/console/plugins"
+        listitem level=1
+          ListMarker "• "
+          link "Webhook 事件" url="http://127.0.0.1:47156/console/webhooks"
+        listitem level=1
+          ListMarker "• "
+          link "Token 统计" url="http://127.0.0.1:47156/console/tokens"
+        listitem level=1
+          ListMarker "• "
+          link "时延分布" url="http://127.0.0.1:47156/console/latency"
+        listitem level=1
+          ListMarker "• "
+          link "异常诊断" url="http://127.0.0.1:47156/console/errors"
+        listitem level=1
+          ListMarker "• "
+          link "系统设置" url="http://127.0.0.1:47156/console/settings"
+  main
+    sectionheader
+      heading "集群运行时总览" level=1
+      searchbox "过滤运行日志"
+      combobox "时间窗口" value="最近 24 小时"
+        MenuListPopup
+          option "最近 1 小时"
+          option "最近 24 小时" selected
+          option "最近 7 天"
+      button
+      button "刷新面板"
+        StaticText "刷新"
+      button "暂停全部自动化"
+        StaticText "暂停 AI"
+    heading "活跃浏览器会话" level=2
+    paragraph
+      StaticText "24"
+    paragraph
+      StaticText "较昨日 +14%"
+    heading "24h 平均 Token 降耗" level=2
+    paragraph
+      StaticText "93.4%"
+    paragraph
+      StaticText "对比全量 A11y 树"
+    heading "本地 OCR 命中率" level=2
+    paragraph
+      StaticText "88.2%"
+    paragraph
+      StaticText "零模型 Token 泄露"
+    heading "审计账本完整性" level=2
+    paragraph
+      StaticText "100%"
+    paragraph
+      StaticText "SHA-256 逐帧校验"
+    heading "近 14 日上下文 Token 节省趋势" level=3
+    SvgRoot "Token savings trend chart"
+      StaticText "D1"
+      StaticText "D2"
+      StaticText "D3"
+      StaticText "D4"
+      StaticText "D5"
+      StaticText "D6"
+      StaticText "D7"
+      StaticText "D8"
+      StaticText "D9"
+      StaticText "D10"
+      StaticText "D11"
+      StaticText "D12"
+      StaticText "D13"
+      StaticText "D14"
+    heading "近期任务审计回执" level=3
+    StaticText "Worker-01"
+    StaticText " "
+    StaticText "完成任务 #T-801 · 节省 Token 91.1%"
+    button
+    button
+    StaticText "Worker-02"
+    StaticText " "
+    StaticText "完成任务 #T-802 · 节省 Token 91.2%"
+    button
+    button
+    StaticText "Worker-03"
+    StaticText " "
+    StaticText "完成任务 #T-803 · 节省 Token 91.3%"
+    button
+    button
+    StaticText "Worker-04"
+    StaticText " "
+    StaticText "完成任务 #T-804 · 节省 Token 91.4%"
+    button
+    button
+    StaticText "Worker-05"
+    StaticText " "
+    StaticText "完成任务 #T-805 · 节省 Token 91.5%"
+    button
+    button
+    StaticText "Worker-06"
+    StaticText " "
+    StaticText "完成任务 #T-806 · 节省 Token 91.6%"
+    button
+    button
+    StaticText "Worker-07"
+    StaticText " "
+    StaticText "完成任务 #T-807 · 节省 Token 91.7%"
+    button
+    button
+    StaticText "Worker-08"
+    StaticText " "
+    StaticText "完成任务 #T-808 · 节省 Token 91.8%"
+    button
+    button
+    StaticText "Worker-09"
+    StaticText " "
+    StaticText "完成任务 #T-809 · 节省 Token 91.0%"
+    button
+    button
+    StaticText "Worker-10"
+    StaticText " "
+    StaticText "完成任务 #T-810 · 节省 Token 91.1%"
+    button
+    button
+    StaticText "Worker-11"
+    StaticText " "
+    StaticText "完成任务 #T-811 · 节省 Token 91.2%"
+    button
+    button
+    StaticText "Worker-12"
+    StaticText " "
+    StaticText "完成任务 #T-812 · 节省 Token 91.3%"
+    button
+    button

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,6 +10,7 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import type { RuntimeState } from '../src/browser/session/RuntimeState.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { loadConfig } from '../src/config.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wm-hygiene-'));
 const site = createServer((_, res) => res.end('ok'));
@@ -59,5 +60,5 @@ try {
   await capabilities.close();
   site.closeAllConnections();
   site.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  removeDir(dir);
 }

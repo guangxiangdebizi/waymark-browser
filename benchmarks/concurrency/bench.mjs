@@ -17,6 +17,7 @@
 // The app is observed through its Node inspector and the window's DevTools target only, so both sides of a comparison
 // run unmodified. --pace gives every turn of an agent at least that many ms, so that both sides do the same work.
 // --profile and --window-profile write CPU profiles of the main process and of the window.
+// For recorded results use run.mjs beside this file (README.md): a matrix with clean processes, and an archive.
 // --seed-mb starts from a ledger of that size and 500 finished tasks, as after days of use.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -245,7 +246,7 @@ try {
         void shell.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse }).then(() => shell.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, y: 400 })).catch(() => undefined);
         const at = await shownAt();
         if (at === undefined) unanswered++;
-        switches.click.push(at === undefined ? SWITCH_CAP_MS : Math.max(0, at - mainAhead - from));
+        if (at !== undefined) switches.click.push(Math.max(0, at - mainAhead - from));
       } else {
         const call = shell.eval(`(async () => { const now = () => performance.timeOrigin + performance.now(), from = now(); await agentShell.activate(${tab.id}); return [from, now()]; })()`).catch(() => undefined);
         const times = await Promise.race([call, sleep(SWITCH_CAP_MS)]);
@@ -253,7 +254,7 @@ try {
           const at = await shownAt(tab.id);
           switches.ipc.push(times[1] - times[0]);
           if (at !== undefined) switches.visible.push(Math.max(0, at - mainAhead - (times[0] - shellAhead)));
-        } else { stuck = true; unanswered++; switches.ipc.push(SWITCH_CAP_MS); }
+        } else { stuck = true; unanswered++; }
       }
       await sleep(600);
     }
@@ -279,7 +280,7 @@ try {
   result.switchVisibleMs = spread(switches.visible);
   result.switchIpcMs = spread(switches.ipc);
   result.clickVisibleMs = spread(switches.click);
-  result.switchesUnanswered = unanswered; // not within 10 s, counted above as 10 s
+  result.switchesUnanswered = unanswered; // took more than 10 s: how much is not known, so they are in none of the times above
   result.summaryMs = spread(summary);
   result.paceMs = PACE;
   result.stagger = process.argv.includes('--stagger');

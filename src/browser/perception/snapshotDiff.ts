@@ -1,11 +1,22 @@
 import { createHash } from 'node:crypto';
 import type { SnapshotResult } from '../../types.js';
+import type { SnapshotParts } from './snapshotView.js';
 
 export interface SnapshotLines { text: string; document: string }
 
-function indexLines(snapshot: SnapshotLines) {
+// Capturing the same page gives it a new id. Ignore only a Snapshot header in line three,
+// exactly as visitLines does. Never equate refs across different documents.
+function sameContents(before: string, after: string): boolean {
+  if (before === after) return true;
+  const first = before.indexOf('\n'), second = before.indexOf('\n', first + 1);
+  if (first < 0 || second < 0 || !before.startsWith('Snapshot: ', second + 1) || !after.startsWith('Snapshot: ', second + 1)) return false;
+  if (before.slice(0, second + 1) !== after.slice(0, second + 1)) return false;
+  const a = before.indexOf('\n', second + 1), b = after.indexOf('\n', second + 1);
+  return a < 0 || b < 0 ? a === b : before.slice(a) === after.slice(b);
+}
+
+function visitLines(snapshot: SnapshotLines, visit: (key: string, line: string) => void) {
   const counts = new Map<string, number>();
-  const indexed = new Map<string, string>();
   for (const [i, line] of snapshot.text.split('\n').entries()) {
     if (!line || i === 2 && line.startsWith('Snapshot: ')) continue;
     const ref = /^\[ref=(e\d+)\]/.exec(line)?.[1];
@@ -13,29 +24,34 @@ function indexLines(snapshot: SnapshotLines) {
       : i < 2 ? `header:${i}` : `line:${line}`;
     const count = counts.get(key) ?? 0;
     counts.set(key, count + 1);
-    indexed.set(`${key}\0${count}`, line);
+    visit(`${key}\0${count}`, line);
   }
-  return indexed;
 }
 
 export function compareSnapshotLines(before: SnapshotLines, after: SnapshotLines) {
-  const previous = indexLines(before);
-  const current = indexLines(after);
-  const added: string[] = [];
-  const removed: string[] = [];
-  const changed: string[] = [];
-  for (const [key, line] of current) {
-    if (!previous.has(key)) added.push(line);
-    else if (previous.get(key) !== line) changed.push(line);
-  }
-  for (const [key, line] of previous) if (!current.has(key)) removed.push(line);
-  return { added, removed, changed };
+  const added: string[] = [], changed: string[] = [];
+  if (before.document === after.document && sameContents(before.text, after.text)) return { added, removed: [], changed };
+  const previous = new Map<string, string>();
+  visitLines(before, (key, line) => previous.set(key, line));
+  // Each occurrence has a distinct key. Consume matches in the new order, leaving removals in the old order.
+  visitLines(after, (key, line) => {
+    const old = previous.get(key);
+    if (old === undefined) added.push(line);
+    else {
+      if (old !== line) changed.push(line);
+      previous.delete(key);
+    }
+  });
+  return { added, removed: [...previous.values()], changed };
 }
 
 /** 12-hex-char SHA-256 content tag for `read {ifNoneMatch}` conditional caching. */
 export function shortTextHash(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
+
+/** Snapshots whose rest can still be fetched, over all sessions. One can be 100 KB. */
+const KEPT_PARTS = 24;
 
 interface SnapshotEntry { snapshotId: string; url: string; lines: SnapshotLines }
 
@@ -47,6 +63,7 @@ export class SessionPerceptionCache {
   private lastSnap = new Map<string, SnapshotEntry>();
   private byId = new Map<string, SnapshotEntry>();
   private lastRead = new Map<string, string>();
+  private kept = new Map<string, { saved: SnapshotResult; parts: SnapshotParts }>();
 
   private key(sessionKey: string, pageId: number): string {
     return `${sessionKey}\0${pageId}`;
@@ -63,7 +80,8 @@ export class SessionPerceptionCache {
       if (oldest) this.byId.delete(oldest);
     }
     const fullLines = saved.text.split('\n').length;
-    if (!since) return { mode: 'full' as const, savedChars: 0, linesShown: fullLines };
+    const replaces = prev && prev.url === saved.url ? prev.snapshotId : undefined;
+    if (!since) return { mode: 'full' as const, savedChars: 0, linesShown: fullLines, replaces, before: prev?.lines };
     const baseline = since === 'last' ? prev : this.byId.get(`${slot}\0${since}`);
     if (!baseline || baseline.url !== saved.url || baseline.lines.document !== current.document) {
       return { mode: 'full' as const, basisSnapshotId: baseline?.snapshotId, savedChars: 0, linesShown: fullLines };
@@ -86,6 +104,15 @@ export class SessionPerceptionCache {
     };
   }
 
+  keepParts(sessionKey: string, pageId: number, saved: SnapshotResult, parts: SnapshotParts): void {
+    this.kept.set(`${this.key(sessionKey, pageId)}\0${saved.id}`, { saved, parts });
+    while (this.kept.size > KEPT_PARTS) this.kept.delete(this.kept.keys().next().value!);
+  }
+
+  partsOf(sessionKey: string, pageId: number, id: string): { saved: SnapshotResult; parts: SnapshotParts } | undefined {
+    return this.kept.get(`${this.key(sessionKey, pageId)}\0${id}`);
+  }
+
   checkRead(sessionKey: string, pageId: number, readKey: string, clipped: string, ifNoneMatch?: string) {
     const slot = `${this.key(sessionKey, pageId)}\0${readKey}`;
     const prev = this.lastRead.get(slot);
@@ -99,31 +126,30 @@ export class SessionPerceptionCache {
     const token = `\0${pageId}`;
     for (const k of [...this.lastSnap.keys()]) if (k.endsWith(token)) this.lastSnap.delete(k);
     for (const k of [...this.byId.keys()]) if (k.includes(`${token}\0`)) this.byId.delete(k);
-    for (const k of [...this.lastRead.keys()]) if (k.includes(`${token}\0`)) this.lastRead.delete(k);
+    for (const map of [this.lastRead, this.kept]) for (const k of [...map.keys()]) if (k.includes(`${token}\0`)) map.delete(k);
   }
 }
 
 export function buildIncrementalSnapshotReply(
   saved: SnapshotResult,
   diff: ReturnType<SessionPerceptionCache['diffSnapshot']>,
-  opts: { since?: string; echo: Record<string, unknown>; note?: string; framesCount: number; frames: unknown[]; idle: Record<string, unknown>; challenge?: unknown }
+  opts: { since?: string; echo: Record<string, unknown>; note?: string; framesCount: number; frames: unknown[]; idle: Record<string, unknown> }
 ) {
-  const challengeField = opts.challenge ? { challenge: opts.challenge } : {};
   if (diff.mode === 'unchanged') {
-    return { id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: true, basisSnapshotId: diff.basisSnapshotId, text: '', refs: {}, ...opts.echo, ...opts.idle, ...challengeField };
+    return { id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: true, basisSnapshotId: diff.basisSnapshotId, text: '', refs: {}, ...opts.echo, ...opts.idle };
   }
   if (diff.mode === 'delta') {
     return {
       id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: false, basisSnapshotId: diff.basisSnapshotId,
       added: diff.delta.added, changed: diff.delta.changed, removed: diff.removedRefs, removedLines: diff.delta.removed,
       text: [...diff.delta.added, ...diff.delta.changed].join('\n'), refs: saved.refs, ...opts.echo,
-      ...(opts.frames.length ? { frames: opts.frames } : {}), ...opts.idle, ...challengeField
+      ...(opts.frames.length ? { frames: opts.frames } : {}), ...opts.idle
     };
   }
   const fullNote = [opts.note, diff.note].filter(Boolean).join(' ');
   return {
-    ...saved, ...opts.echo, ...(fullNote ? { note: fullNote } : {}), ...(opts.frames.length ? { frames: opts.frames } : {}),
+    ...saved, ...(diff.replaces ? { replaces: diff.replaces } : {}), ...opts.echo, ...(fullNote ? { note: fullNote } : {}), ...(opts.frames.length ? { frames: opts.frames } : {}),
     ...(opts.since ? { unchanged: false, ...(diff.basisSnapshotId ? { basisSnapshotId: diff.basisSnapshotId } : {}) } : {}),
-    ...opts.idle, ...challengeField
+    ...opts.idle
   };
 }

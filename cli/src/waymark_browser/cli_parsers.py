@@ -4,8 +4,25 @@ from __future__ import annotations
 import argparse
 
 from . import __version__, neo_tools, trace_commands
-from .cli_format import check_ref, examples
+from .cli_format import TABLE_FORMATS, check_ref, examples
+from .commands.backup_cmd import add_backup_parsers
+from .service import add_service_parser
+from .commands.claims_cmd import add_claims_parser
+from .commands.clients_cmd import add_clients_parser
+from .commands.confirm_cmd import add_confirm_parser
+from .commands.run_cmd import add_run_parser
+from .commands.recipes_cmd import add_recipes_parser
+from .commands.experiment_cmd import add_experiment_parser
+from .commands.requests_cmd import add_requests_parser
+from .commands.sync_cmd import add_sync_parser
+from .commands.tokens_cmd import add_tokens_parser
 from .ext_commands import add_ext_parsers
+
+
+def word_count(text: str) -> int | str:
+    if text.lower() == "all" or text.isdigit():
+        return text.lower() if text.lower() == "all" else int(text)
+    raise argparse.ArgumentTypeError(f"{text!r} is not a number of words, nor \"all\"")
 
 
 def build_parser(page_arg) -> argparse.ArgumentParser:
@@ -19,11 +36,13 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
                                          "waymark read --grep price               # PAGE left out: the tab you used last",
                                          "waymark tabs --mine                     # the tabs you opened",
                                          "waymark call wait page=3 ms=2000        # any tool; key=value works in PowerShell too",
+                                         "waymark --session daily open ...        # a script or a second agent gives its commands one name (or WAYMARK_SESSION=daily)",
                                          "Run `waymark COMMAND --help` for each command's own examples."))
     parser.add_argument("--url", help="Waymark base URL (default $WAYMARK_URL or http://127.0.0.1:9510)")
     parser.add_argument("--json", action="store_true", help="print raw JSON")
     parser.add_argument("--agent", help="who is driving (default $WAYMARK_AGENT, else detected from the agent's environment, else 'human' in a terminal)")
-    parser.add_argument("--session", help="session id to group commands under (default $WAYMARK_SESSION or the agent's own session id)")
+    parser.add_argument("--session", help="session id to group commands under: what one session opens, only that session closes (default $WAYMARK_SESSION, the agent's own session id, or this terminal)")
+    parser.add_argument("--job", help="name of the job this call belongs to: every connection that gives the same name is one task (default $WAYMARK_JOB)")
     parser.add_argument("--window", help="label for your window or worker, e.g. 'codex #2' (default $WAYMARK_WINDOW)")
     parser.add_argument("--ascii", action="store_true", help="ASCII-only output: JSON with \\uXXXX escapes (also $WAYMARK_ASCII=1; automatic when the console cannot show Unicode)")
     parser.add_argument("--version", action="version", version=f"waymark-browser {__version__}")
@@ -34,6 +53,7 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     common.add_argument("--url", default=argparse.SUPPRESS, help="Waymark base URL")
     common.add_argument("--agent", default=argparse.SUPPRESS, help="who is driving: claude-code, codex, workbuddy, human... (default $WAYMARK_AGENT or auto-detected)")
     common.add_argument("--session", default=argparse.SUPPRESS, help="your session id, kept across commands (default $WAYMARK_SESSION or the agent's own)")
+    common.add_argument("--job", default=argparse.SUPPRESS, help="name of the job this call belongs to (default $WAYMARK_JOB)")
     common.add_argument("--window", default=argparse.SUPPRESS, help="label of your window or worker (default $WAYMARK_WINDOW)")
     common.add_argument("--ascii", action="store_true", default=argparse.SUPPRESS, help="ASCII-only output (JSON escapes)")
     original_add_parser = sub.add_parser
@@ -41,24 +61,42 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
 
     p = sub.add_parser("setup", help="install and build the Waymark desktop app")
     p.add_argument("--dir", help="install directory (default ~/.waymark/app)")
-    p.add_argument("--ref", help="download a git tag, branch or commit instead of using the bundled source")
-    p.add_argument("--archive", metavar="FILE", help="install from a local source .tar.gz with one top-level folder (git archive --format=tar.gz --prefix=waymark-browser/ HEAD)")
+    p.add_argument("--ref", help="download this release (vX.Y.Z) and check it against its published checksums; other refs need --allow-unverified")
+    p.add_argument("--archive", metavar="FILE", help="install from a local release .zip or source .tar.gz (git archive --format=tar.gz --prefix=waymark-browser/ HEAD)")
+    p.add_argument("--allow-unverified", action="store_true", help="install the source of --ref (a branch, a commit, an old tag) although nothing published vouches for it")
+    p.add_argument("--allow-downgrade", action="store_true", help="replace the installed app with an older version")
     p.add_argument("--no-build", action="store_true", help="only install the app source")
 
     p = sub.add_parser("start", help="start the desktop app")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--new", action="store_true", help="register a project instance on --port")
+    source.add_argument("--adopt", metavar="CONFIG", help="register a stopped instance with this config")
+    p.add_argument("--headless", action="store_true", help="use the server without a window")
+    p.add_argument("--data", metavar="DIR", help="where the project keeps its data")
+    p.add_argument("--name", help="name in the instance list")
     p.add_argument("--app-dir")
     p.add_argument("--port", type=int)
     p.add_argument("--foreground", action="store_true", help="stay attached (Ctrl+C to quit)")
     p.add_argument("--timeout", type=float, default=120)
+    p = sub.add_parser("forget", help="unregister a stopped instance and keep its data")
+    p.add_argument("--port", type=int, required=True)
     p = sub.add_parser("stop", help="stop a task, or stop the app when no task ID is given")
     p.add_argument("id", nargs="?")
     p.add_argument("--close-tabs", action=argparse.BooleanOptionalAction, default=None)
-    p = sub.add_parser("doctor", help="check Node.js, the app install and the connection", epilog=examples(
+    p.add_argument("--port", type=int, help="close the Waymark on this port, however it was started")
+    p.add_argument("--force", action="store_true", help="with --port: also while work is in progress there")
+    p = sub.add_parser("doctor", help="check Node.js, the app install, local engines and live fingerprint stealth", epilog=examples(
         "waymark doctor                                              # the CLI's own target (--url, $WAYMARK_URL or 9510)",
-        "waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp     # also: does the MCP client registered there reach the same instance?"))
+        "waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp     # also: does the MCP client registered there reach the same instance?",
+        "waymark doctor fingerprint --profile default --json         # run live browser fingerprint & stealth probe (#98)"))
     p.add_argument("--app-dir")
     p.add_argument("--mcp-endpoint", metavar="URL", help="the local URL an MCP client is registered with (e.g. from `claude mcp get waymark`); "
                    "compared with the CLI's target by build and process, read only")
+    doc_sub = p.add_subparsers(dest="doctor_cmd")
+    fp = doc_sub.add_parser("fingerprint", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
+                            help="run live browser fingerprint & stealth probe against an offline loopback fixture")
+    fp.add_argument("--profile", metavar="NAME", help="profile to probe (default when omitted)")
+    fp.add_argument("--compare-profile", metavar="NAME", help="optional second profile to verify cookie/localStorage isolation")
 
     p = sub.add_parser("demo", help="local demo: a scripted agent fills a mock QA ticket, you pause it and take over", epilog=examples(
         "waymark demo                 # needs a running Waymark (waymark start); fake data on a local page",
@@ -69,10 +107,80 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--auto", action="store_true", help="run the hand-over without a person and exit 0 only if every check passes")
     p.add_argument("--lang", choices=["zh", "en"], help="language of the demo text and ticket content")
 
+    p = sub.add_parser("verify", help="one-minute self-check: doctor, profile isolation, security posture, takeover replay", epilog=examples(
+        "waymark verify --offline --report-dir ./verify   # only the local Waymark and its own pages; writes verify-report.json and .md",
+        "waymark verify --profiles work,shop               # the two profiles the isolation probe compares",
+        "waymark verify --fingerprint                      # also every check of `waymark doctor fingerprint`"))
+    p.add_argument("--offline", action="store_true", help="refuse a target that is not on this computer; no check needs a network")
+    p.add_argument("--report-dir", metavar="DIR", help="where to write verify-report.json and verify-report.md (default: the current folder)")
+    p.add_argument("--profiles", metavar="A,B", help="two profiles for the isolation probe (default: the first two Waymark lists)")
+    p.add_argument("--fingerprint", action="store_true", help="add the checks of `waymark doctor fingerprint`")
+    p.add_argument("--app-dir")
+
     sub.add_parser("status", help="show automation state, tabs and pending challenges")
+    p = sub.add_parser("install-skills", help="teach Claude Code, Codex, Cursor and Antigravity the cheap way to use Waymark: copies one skill to those found here", epilog=examples(
+        "waymark install-skills                    # the agents found on this computer",
+        "waymark install-skills --renew            # after an update: the copies made before, nothing new (upgrade_windows.py does it)",
+        "waymark install-skills --client codex     # only this one"))
+    p.add_argument("--home", metavar="DIR", help="another home folder than your own")
+    p.add_argument("--client", action="append", metavar="ID", help="claude-code, codex, cursor or antigravity (repeatable)")
+    p.add_argument("--force", action="store_true", help="also replace a copy that was edited; the old one is kept as SKILL.md.bak")
+    p.add_argument("--words", metavar="N", type=word_count, help="how many words the main file may have; the other sections go into a file beside it that an agent opens when it needs one. \"all\" is no limit, which is how it starts. An update keeps what you choose")
+    p.add_argument("--renew", action="store_true", help="only bring the copies made before, and not edited since, to this version")
     sub.add_parser("rollout", help="inspect local rollout ports and pin counts for this session without claiming a route")
     sub.add_parser("pause", help="pause all agent automation (the user takes the browser)")
     sub.add_parser("resume", help="let agents drive the browser again")
+    add_run_parser(sub)
+    add_recipes_parser(sub)
+    p = sub.add_parser("schedules", help="manage recurring site workflows on this instance")
+    actions = p.add_subparsers(dest="operation", required=True)
+    actions.add_parser("list")
+    pace = actions.add_parser("pace", help="which of these sites may be visited next, and when")
+    pace.add_argument("sites", nargs="*", metavar="SITE", help="example.com or an address (default: the sites of the last day)")
+    pace.add_argument("--profile", metavar="NAME", help="the profile that would go there (default when omitted)")
+    actions.add_parser("tracks", help="list registered cohort comparisons")
+    pool = actions.add_parser("pool", help="validate an aligned sampling group; preview unless --enable")
+    pool.add_argument("--file", required=True, help="pool JSON or - for stdin")
+    pool.add_argument("--enable", action="store_true", help="create and enable all plans and pin the comparison")
+    track = actions.add_parser("track", help="pin a cohort and a forward comparison rule")
+    track.add_argument("--cohort", required=True)
+    track.add_argument("--metric", required=True)
+    track.add_argument("--take", required=True, type=int)
+    results = actions.add_parser("results", help="read a predeclared three-slot comparison")
+    results.add_argument("id")
+    results.add_argument("--round", type=int, default=1)
+    replay = actions.add_parser("replay", help="compare ways to choose the next page of a list on recorded or made-up entries; no browser, no network")
+    replay.add_argument("--file", help="fixture JSON (default: examples/adaptive-replay.json of the app)")
+    replay.add_argument("--visits", type=float, metavar="N", help="visits a day, in place of the fixture's")
+    replay.add_argument("--app-dir")
+    replay.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print raw JSON")
+    install = actions.add_parser("install", help="let the operating system start this schedule when it is due; Waymark need not stay open")
+    install.add_argument("id", metavar="SCHEDULE", help="id or name")
+    install.add_argument("--until", metavar="TIME", help="time box of each run, e.g. 50m")
+    install.add_argument("--data", metavar="DIR", help="the data folder the schedule is in, when it is not the usual one")
+    install.add_argument("--app-dir")
+    actions.add_parser("installed", help="the entries `install` made in Task Scheduler, launchd or systemd")
+    uninstall = actions.add_parser("uninstall", help="remove the entry of a schedule, or --all of them; the schedules stay")
+    uninstall.add_argument("id", nargs="?", metavar="SCHEDULE")
+    uninstall.add_argument("--all", action="store_true")
+    for op in ("create", "edit", "run", "stop", "enable", "disable", "runs", "review", "remove", "restore", "purge"):
+        action = actions.add_parser(op, help={"remove": "move a schedule to the trash; its runs stay", "restore": "take a schedule out of the trash", "purge": "delete a schedule in the trash for good, with its runs and their files"}.get(op))
+        if op != "create":
+            action.add_argument("id")
+        if op in ("create", "edit"):
+            action.add_argument("--file", required=True, help="plan JSON or - for stdin")
+        if op == "edit":
+            action.add_argument("--revision", required=True, help="revision from schedules list")
+        if op == "runs":
+            action.add_argument("--run", help="read one run with all that its module returned")
+            action.add_argument("--format", choices=TABLE_FORMATS, help="save the runs, or the rows they returned, as a file in Waymark's downloads folder")
+        if op == "review":
+            action.add_argument("run_id")
+            action.add_argument("decision", choices=["adopt", "reject"])
+        if op == "remove":
+            action.add_argument("--confirm", action="store_true", help=argparse.SUPPRESS)  # asked for while this was final
+        if op == "purge":
+            action.add_argument("--confirm", required=True, action="store_true", help="yes, this cannot be undone")
     p = sub.add_parser("tasks", help="list browser tasks")
     p.add_argument("--status")
     p.add_argument("--client")
@@ -82,12 +190,13 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--needs-look", action="store_true")
     p = sub.add_parser("task", help="show one task and its audit timeline")
     p.add_argument("id")
-    p = sub.add_parser("help-request", help="ask for human help, or check a previous request with --id")
+    p = sub.add_parser("help-request", help="ask for human help, or check/cancel a previous request with --id")
     p.add_argument("reason", nargs="?")
     p.add_argument("--kind", choices=["login", "captcha", "approval", "other"], default="other")
     p.add_argument("--page", type=int)
     p.add_argument("--id")
     p.add_argument("--timeout", type=int)
+    p.add_argument("--cancel", action="store_true", help="cancel the pending help request named by --id")
     p = sub.add_parser("tabs", help="list tabs (also: tabs close PAGE, tabs activate PAGE)", epilog=examples(
         "waymark tabs                 # all tabs; [opened by ...] shows who opened each, (yours) marks your own",
         "waymark tabs --mine          # only tabs you (this agent and session) opened",
@@ -105,13 +214,14 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("target", metavar="url")
     p.add_argument("--profile", metavar="NAME", help="open the tab in this profile (default when left out); see: waymark profiles")
     p.add_argument("--group-id", help="rejoin an existing task group")
-    p.add_argument("--keep-on-error", action="store_true")
+    p.add_argument("--keep-on-error", action="store_true", help="keep the tab when the address does not load")
     p = sub.add_parser("goto", help="navigate a tab (PAGE left out: your current tab, or a new one)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("target", metavar="url")
     p.add_argument("--profile", metavar="NAME", help="as this profile: your current tab if it is in it, else a new tab of it")
     p.add_argument("--reuse-tab", action="store_true", help="reuse an idle tab in that profile before opening a new one (#20)")
     p.add_argument("--ready-when", metavar="SELECTOR", help="CSS selector for bounded post-commit readiness (#17)")
+    p.add_argument("--keep-on-error", action="store_true", help="keep a tab opened for the address when it does not load")
     add_ext_parsers(sub, page_arg)
     for name in ("back", "forward", "reload", "close"):
         p = sub.add_parser(name, help=f"{name} a tab" + (" (same as: tabs close PAGE)" if name == "close" else ""))
@@ -121,20 +231,28 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
         "waymark read 3                          # from the start, up to the read limit",
         "waymark read 3 --offset 30000           # the next part (a truncated read prints the offset to use)",
         "waymark read 3 --grep 'refund'          # matching lines only, as LINE: text",
-        "waymark read 3 --grep '/total:\\s*\\d+/'  # a regular expression",
+        "waymark read 3 --grep-re 'total:\\s*\\d+'  # a regular expression, the same in every shell",
+        "waymark read 3 --whole                  # all of a list, document or feed that holds only what is in view",
+        "waymark read 3 --whole --scrolls 20     # a feed without an end: stop after 20 scrolls",
+        "waymark read 3 --as products            # the values an agent saved under this name for the site",
         "waymark read --grep refund              # PAGE left out: the tab you used last",
         "waymark read --open https://example.com/post/1 --profile crawl  # open it, then read with a typed outcome"))
-    p.add_argument("page", nargs="?", type=page_arg); p.add_argument("--html", action="store_true"); p.add_argument("--limit", type=int, help="characters to return"); p.add_argument("--offset", type=int, help="start this many characters in"); p.add_argument("--grep", metavar="PATTERN", help="only lines containing PATTERN (case-insensitive), or /regex/flags"); p.add_argument("--if-none-match", dest="if_none_match", help="short hash or 'last' to skip unchanged body")
+    p.add_argument("page", nargs="?", type=page_arg); p.add_argument("--html", action="store_true"); p.add_argument("--limit", type=int, help="characters to return"); p.add_argument("--offset", type=int, help="start this many characters in"); p.add_argument("--grep", metavar="PATTERN", help="only lines containing PATTERN as it is written (case-insensitive), or /regex/flags"); p.add_argument("--grep-re", dest="grep_re", metavar="REGEX", help="only lines that match this regular expression (case-insensitive)"); p.add_argument("--if-none-match", dest="if_none_match", help="short hash or 'last' to skip unchanged body")
+    p.add_argument("-o", "--out", dest="output", help="write all of it here, whatever its length: a file name, a folder, or - for stdout"); p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
+    p.add_argument("--whole", nargs="?", const=True, metavar="REF|SELECTOR", help="go through what scrolls on the page to its end and put it back; name it by a ref or selector when it is not the main part"); p.add_argument("--scrolls", type=int, metavar="N", help="with --whole: stop after N scrolls"); p.add_argument("--timeout-ms", dest="timeout_ms", type=int, metavar="MS", help="with --whole: stop after this time (default 90000)"); p.add_argument("--as", dest="extraction", metavar="NAME", help="read the values saved under this name for the site, as JSON")
     # --url is the Waymark base URL on every command, so the address to read is --open.
-    p.add_argument("--open", dest="open_url", metavar="URL", help="open this address first (a navigation failure is reported as outcome network)"); p.add_argument("--profile", metavar="NAME", help="with --open: open it as this profile"); p.add_argument("--reuse-tab", action="store_true", help="with --open: reuse an idle tab in that profile (#20)"); p.add_argument("--ready-when", metavar="SELECTOR", help="with --open: CSS selector for post-commit readiness (#17)"); p.add_argument("--requested-url", dest="requested_url", metavar="URL", help="the item you meant, when the tab was opened elsewhere (for identity_mismatch)")
+    p.add_argument("--open", dest="open_url", metavar="URL", help="open this address first (a navigation failure is reported as outcome network)"); p.add_argument("--profile", metavar="NAME", help="with --open: open it as this profile"); p.add_argument("--reuse-tab", action="store_true", help="with --open: reuse an idle tab in that profile (#20)"); p.add_argument("--ready-when", metavar="SELECTOR", help="with --open: CSS selector for post-commit readiness (#17)"); p.add_argument("--requested-url", dest="requested_url", metavar="URL", help="the item you meant, when the tab was opened elsewhere (for identity_mismatch)"); p.add_argument("--keep-on-error", action="store_true", help="with --open: keep a tab opened for the address when it does not load")
     p = sub.add_parser("click", help="click an element ref or target (--selector / --text)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref", nargs="?")
     p.add_argument("--selector"); p.add_argument("--text"); p.add_argument("--frame", type=int); p.add_argument("--nth", type=int)
+    p.add_argument("--offset", metavar="X,Y", help="exact point, in CSS pixels from the target's top left corner"); p.add_argument("--at", metavar="X,Y", help="exact viewport point instead of a target")
+    p.add_argument("--button", choices=["left", "right"], help="mouse button; right opens the page's context menu (default: left)")
     p = sub.add_parser("hover", help="hover an element ref or target (--selector / --text)")
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("ref", nargs="?")
     p.add_argument("--selector"); p.add_argument("--text"); p.add_argument("--frame", type=int); p.add_argument("--nth", type=int)
+    p.add_argument("--offset", metavar="X,Y", help="exact point, in CSS pixels from the target's top left corner"); p.add_argument("--at", metavar="X,Y", help="exact viewport point instead of a target")
     p = sub.add_parser("drag", help="drag an element ref to another ref, to a point, or by --dx/--dy pixels (sliders, puzzle pieces)", epilog=examples(
         "waymark drag 3 e7 --to e9          # press on e7, let go over e9",
         "waymark drag 3 e7 --dx 182         # a slider: 182 px to the right",
@@ -179,13 +297,15 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("direction", nargs="?", help="up, down (default), left or right")
     p.add_argument("--amount", type=float, default=3)
+    p.add_argument("--dx", type=float, help="exact CSS pixels to the right (negative: left)"); p.add_argument("--dy", type=float, help="exact CSS pixels down (negative: up), instead of a direction and amount")
+    p.add_argument("--ref", help="scroll inside this element, or the container it is in"); p.add_argument("--selector", help="the same, by CSS selector")
     p = sub.add_parser("wait", help="wait for text, a CSS selector or a number of milliseconds")
     p.add_argument("page", nargs="?", type=page_arg)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--text")
     group.add_argument("--selector")
     group.add_argument("--ms", type=int)
-    p.add_argument("--timeout", type=int, default=10000)
+    p.add_argument("--timeout", type=int, help="milliseconds to wait for text or a selector (default 10000)")
     p = sub.add_parser("audit", help="show the action ledger")
     p.add_argument("--limit", type=int, default=30)
     p.add_argument("--failures", action="store_true")
@@ -221,7 +341,7 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", dest="output", help="also write the file here: a file name, a folder, or - for stdout")
     p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
     p.add_argument("--max-bytes", type=int, help="refuse files larger than this")
-    p.add_argument("--timeout", type=float, help="seconds (max 300)")
+    p.add_argument("--timeout", type=float, help="seconds, up to downloads.timeoutMs of the settings")
     p = sub.add_parser("downloads", help="downloads Waymark saved: list, get ID --out FILE, delete ID", epilog=examples(
         "waymark downloads                        # newest first, with size, scan result and id",
         "waymark downloads get 20261130T020304-1a2b3c4d --out .",
@@ -233,19 +353,24 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p = sub.add_parser("eval", help="run a JavaScript expression in a page (only if the owner allowed page scripts)", epilog=examples(
         "waymark eval 3 'document.title'",
         "waymark eval 3 '(() => [...document.links].map(a => a.href))()'",
+        "waymark eval 3 'JSON.stringify(window.rows)' --out rows.json   # a result of any size, into a file",
         "waymark eval 3 --file script.js             # or --file - to read stdin; the way to pass quotes in PowerShell",
         'Off by default: the owner sets "browser": {"allowPageScripts": true} in the settings file (docs/page-scripts.md).'))
     p.add_argument("page", nargs="?", type=page_arg)
     p.add_argument("expression", nargs="?")
     p.add_argument("--file", help="read the expression from this file (- for stdin)")
-    p.add_argument("--timeout", type=int, default=10000, help="milliseconds (max 30000)")
-    p.add_argument("--max-chars", type=int, help="longest result JSON returned inline (default: the read limit; max 2000000); larger results return RESULT_TOO_LARGE")
+    p.add_argument("--timeout", type=int, default=10000, help="milliseconds (default 10000)")
+    p.add_argument("--max-chars", type=int, help="longest result JSON returned inline (default: the read limit); larger results return RESULT_TOO_LARGE")
+    p.add_argument("-o", "--out", dest="output", help="write the whole result here, whatever its size: a file name, a folder, or - for stdout")
+    p.add_argument("--force", action="store_true", help="overwrite an existing file with --out")
     trace_commands.add_parsers(sub)
     p = sub.add_parser("cookies", help="discover, export or import cookies (carry logins over from Chrome or another browser)")
     p.add_argument("action", choices=["export", "import", "sources"])
     p.add_argument("file", nargs="?", help="export: write JSON here (default stdout); import: read a JSON cookie array from here")
     p.add_argument("--from-cdp", metavar="URL", help="import straight from another Chromium's DevTools endpoint, e.g. http://127.0.0.1:9222")
-    p.add_argument("--from-browser", metavar="NAME", help="import read-only from a local browser (chrome, edge, browseros, firefox, ...)")
+    p.add_argument("--from-browser", metavar="NAME", help="import read-only from a local browser (chrome, edge, browseros, browserclaw, firefox, ...)")
+    p.add_argument("--include-storage", action="store_true", help="with --domain: also copy what those sites store, with --from-cdp the localStorage of tabs open in the source browser, with --from-browser like --parts cookies,storage")
+    p.add_argument("--parts", metavar="LIST", help="with --from-browser: what to take, comma-separated: cookies, storage (localStorage, sessionStorage and IndexedDB of --domain), bookmarks, history (default: cookies)")
     p.add_argument("--no-include-sso", dest="include_sso", action="store_false", default=True, help="do not expand SSO companion domains")
     p.add_argument("--allow-anonymous-import", action="store_true", help="override anonymous/pool profile protection")
     p.add_argument("--domain", action="append", help="only cookies for this domain and its subdomains (repeatable)")
@@ -278,6 +403,15 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--only-success", action="store_true")
     p.add_argument("--no-redact", action="store_true")
     p.add_argument("-o", "--out", dest="out", help="write JSONL records to this file")
+    add_tokens_parser(sub)
+    add_backup_parsers(sub)
+    add_service_parser(sub)
+    add_clients_parser(sub)
+    add_sync_parser(sub)
+    add_confirm_parser(sub)
+    add_claims_parser(sub)
+    add_requests_parser(sub, page_arg)
+    add_experiment_parser(sub)
     p = sub.add_parser("ui", help="inspect or customize Waymark adaptive UI presets and zero-privacy behavior insights (#22)")
     p.add_argument("action", nargs="?", default="get", choices=["get", "capabilities", "update", "reset", "insights"])
     p.add_argument("--preset", choices=["simple", "standard", "pro"], help="UI preset (simple, standard, pro)")
@@ -299,4 +433,6 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--args-file", metavar="PATH", help="read the arguments as JSON from this file (- for stdin); key=value arguments may follow")
     p = sub.add_parser("mcp", help="stdio MCP bridge for clients without HTTP support")
     p.add_argument("--autostart", action="store_true", help="start the app if it is not running")
+    p.add_argument("--profile", dest="tool_profile", choices=["core", "extended", "full"],
+                   help="tools to load: core (read and operate pages), extended (recommended for coding agents), full (default)")
     return parser

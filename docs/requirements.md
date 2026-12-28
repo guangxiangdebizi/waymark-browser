@@ -1,95 +1,99 @@
-﻿# 需求基线
+# Original requirements
 
-## 0. 最终产品形态
+[简体中文](requirements.zh-CN.md)
 
-独立桌面浏览器 App 是最终交付，包含原生窗口/标签/地址栏/设置/下载/更新、内嵌 agent 运行时、自有 Profile、密码本、原生挑战接管与审计。当前 stock Chrome 仅承载执行引擎验证。既有密码和登录态通过原生导入向导处理，秘密不进入模型或普通审计。详见 docs/desktop-app.md。
+> This early design records the goals and constraints at the time. See the [user guide](../README.md) for 0.40.2 features, installation and tools.
+>
+> **2026-12-27 · 0.40.2** — The Electron desktop app now ships. The proposed password import wizard is still unavailable. New automatic profiles try Chrome, Edge and Chromium before Electron. Waymark has no equivalent of neo's `run` tool. See [migration options](neo-compatibility.md).
 
-## 1. 产品目标
+## 0. The finished product
 
-浏览器承担 AI 与网页之间的执行、恢复、安全和证据留存职责。模型侧只保留任务规划与语义决策，避免重复生成低层轨迹、等待、剪贴板、挑战重试等细节。机器无法可靠完成时才占用人工时间。
+Deliver a standalone desktop browser with native windows, tabs, address bar, settings, downloads and updates. Include an agent runtime, profiles, a password manager, built-in handoff for challenges and an audit trail. At this stage, stock Chrome serves only to test the execution engine. A native wizard should import existing passwords and sign-in state. Keep secrets out of the model and ordinary audit records. See the [desktop design](desktop-app.md).
 
-## 2. P0：纵向可用闭环
+## 1. Product goal
 
-| 能力 | 要求 | 当前状态 |
+The browser executes steps on the web, handles recovery, enforces safety rules and keeps evidence for the AI. The model plans the task and decides what to do. It should never have to generate pointer paths, waits, clipboard operations or challenge retries over and over. Ask a person for help only when automation cannot finish reliably.
+
+## 2. P0 — A working task from start to finish
+
+| Capability | Requirement | Status at the time |
 |---|---|---|
-| 真实浏览器 | 独立 Chromium profile、可见窗口、标签页与导航 | 已实现 |
-| 语义快照 | 交互元素引用、页面标题/URL、引用失效检测 | 已实现基础版 |
-| 语义动作 | 点击、填写、粘贴、按键、滚动、悬停 | 已实现 |
-| 本地动作编排 | 指针轨迹、延时、滚动到可见区域、动作后稳定等待；不移动系统鼠标 | 已实现基础版 |
-| 输入状态隔离 | 默认会话内虚拟剪贴板，可选系统全局模式；设置持久化并审计 | 已实现 |
-| 能力注册表 | ID、版本、类型、运行时、数据出网属性、健康检查接口 | 已实现注册与列举 |
-| OCR | 本地 `ddddocr`，单挑战单次自动尝试，答案不进入模型上下文 | 已实现通用文字图片路径 |
-| AI 恢复 | OCR 不支持/失败后，AI 在独立预算内继续处理 | 已实现状态与接口 |
-| 人工接管 | AI 失败后暂停自动读写，原地完成后恢复 | 已实现基础版 |
-| 检查点 | 绑定页面、来源、挑战和最后成功动作 | 已实现基础版 |
-| 动作账本 | 基于哪份快照、执行什么、能力版本、结果与错误 | 已实现 |
-| 本地审计页 | 时间线、事件详情、快照证据、挑战接管按钮 | 已实现 |
-| 不可信内容 | 页面结果与指令通道分离，统一不可信标记 | 已实现基础版 |
-| 真实端到端验证 | 真实 Chrome、真实 MCP、真实页面，不以 mock 代替 | 已实现 |
+| Real browser | Separate Chromium profile, visible window, tabs and navigation | Implemented |
+| Semantic snapshots | References for interactive elements, page title and URL, detection of stale references | Basic version |
+| Semantic actions | Click, fill, paste, press keys, scroll and hover | Implemented |
+| Local execution | Plan pointer paths and delays, scroll elements into view and wait for the page to settle after an action. Leave the system pointer alone. | Basic version |
+| Isolated input state | Virtual clipboard per session by default, optional system clipboard. Save and audit the choice. | Implemented |
+| Capability registry | ID, version, kind, runtime, data egress and health check interface | Registration and listing |
+| OCR | Local `ddddocr`, one automatic attempt per challenge. Keep answers out of model context. | General text images |
+| AI recovery | Give the AI its own attempt budget if OCR fails or cannot handle a challenge | States and interface |
+| Human takeover | Pause automated reads and writes after the AI fails. Resume when the person finishes on the same page. | Basic version |
+| Checkpoint | Bind it to the page, origin, challenge and last successful action | Basic version |
+| Action ledger | Record the source snapshot, action, capability versions, result and errors | Implemented |
+| Local audit page | Timeline, event details, snapshot evidence and a takeover button for challenges | Implemented |
+| Untrusted content | Keep page results separate from instructions and mark them consistently as untrusted | Basic version |
+| End-to-end verification | Exercise real Chrome, MCP and pages without mocks | Implemented |
 
-## 3. P1：替代 neo 的日常工作流
+## 3. P1 — Daily workflows previously handled by neo
 
-1. **页面理解**：完整 AX 树、跨 iframe 引用、元素后端节点 ID、可见性/遮盖判断、截图区域定位。
-2. **neo `run` 兼容**：隔离 JavaScript 运行时、`browser`/`page` SDK、30 秒有界工作块、helper 复用。
-3. **会话与标签归属**：agent/session/tab 所有权、标签组、断线重连、URL 恢复。
-4. **文件链路**：上传、下载、PDF、文件类型与大小策略、恶意文件检测、外发前检测。
-5. **图像链路**：截图、区域截图、视觉定位、截图脱敏与短保留期。
-6. **弹窗和对话框**：alert/confirm/prompt、新窗口、权限请求、下载提示的统一事件。
-7. **剪贴板完整能力**：复制、读取、写入、敏感内容检测、人工接管期间禁用。
-8. **浏览器恢复**：崩溃重连、页面 generation、持久化动作账本、幂等键与重复副作用防护。
-9. **Profile 隔离**：按任务/账号隔离，明确持久登录态边界，不复制个人默认 profile。
-10. **配置与打包**：签名配置、模型锁定、SBOM、升级/回滚、Windows 安装包。
+1. **Understand pages.** Capture the full accessibility (AX) tree, references across iframes and backend node IDs. Detect visibility and obstruction. Locate regions in screenshots.
+2. **Support neo `run`.** Provide an isolated JavaScript runtime, a `browser`/`page` SDK, work units limited to 30 seconds and reusable helpers.
+3. **Track sessions and tabs.** Record ownership by agent, session and tab. Support tab groups, reconnection and URL recovery.
+4. **Handle files.** Support uploads, downloads and PDF export. Enforce type and size rules, detect malicious files and check outgoing files.
+5. **Handle images.** Capture full pages and regions. Locate targets visually, redact screenshots and retain them briefly.
+6. **Handle pop-ups and dialogs.** Use a common event format for alerts, confirmations, prompts, new windows, permission requests and download prompts.
+7. **Complete the clipboard.** Support copy, read, write and sensitive content detection. Disable automated access during takeover.
+8. **Recover the browser.** Reconnect after crashes. Track page generations, persist the ledger and use idempotency keys to prevent duplicate effects.
+9. **Isolate profiles.** Separate tasks or accounts. Define where a sign-in persists. Never copy the user's default personal profile.
+10. **Configure and distribute.** Sign configuration, pin models, supply a software bill of materials (SBOM), support upgrades and rollback, and build a Windows installer.
 
-## 4. 可插拔模型与能力
+## 4. Replaceable models and capabilities
 
-### 感知类
+### Perception
 
-- OCR、图标/目标检测、滑块缺口定位、页面视觉理解。
-- DOM/AX 语义提取、元素重定位、页面状态差异。
-- 表格与结构化内容提取、页面语言与区域识别。
+- Read text with OCR, detect icons and targets, locate slider gaps and interpret pages visually.
+- Extract meaning from the DOM and AX tree, relocate elements and compare page states.
+- Extract tables and structured content. Detect page language and region.
 
-### 动作类
+### Actions
 
-- 可自定义鼠标轨迹模型、键盘输入模型、滚动与触摸模型。
-- 拖拽路径、文件选择、剪贴板复制/粘贴、富文本与组合输入法。
-- 动作结果校验、遮盖处理、失败后重新定位。
+- Allow custom models for pointer movement, typing, scrolling and touch.
+- Support drag paths, file selection, clipboard copy and paste, rich text and input method composition.
+- Check action results, handle obstructions and find the target again after a failure.
 
-### 挑战与恢复类
+### Challenges and recovery
 
-- `ddddocr` 文字图片识别。
-- 滑块、点选、旋转等专用适配器；未注册类型直接转 AI。
-- AI 挑战恢复器、业务结果验证器、断点恢复策略。
-- 限流、账号锁定、异常流量信号识别，命中后停止自动尝试。
+- Read text images with `ddddocr`.
+- Provide dedicated adapters for sliders, ordered clicks, rotation and similar challenges. Route unregistered types straight to the AI.
+- Provide AI recovery, task result verification and policies for resuming from checkpoints.
+- Detect rate limits, account lockouts and signs of unusual traffic. Stop automatic attempts when detected.
 
-### 安全类
+### Security
 
-- 间接提示词注入检测、隐藏文本/离屏元素检测、图片文字注入检测。
-- 敏感信息与凭据识别、下载检测、上传外发策略、远程模型出网审计。
-- 扩展与模型供应链检查、依赖哈希、资源预算、恶意图片隔离。
+- Detect indirect prompt injection, hidden text, off-screen elements and instructions embedded in images.
+- Identify sensitive information and credentials, scan downloads, control uploads and audit data sent to remote models.
+- Check the extension and model supply chain, hash dependencies, enforce resource budgets and isolate malicious images.
 
-### 溯源与评估类
+### Provenance and evaluation
 
-- 快照、事件、能力版本、配置哈希、输入输出摘要。
-- 动作回放、失败聚类、模型准确率、AI 接管率、人工接管率、平均恢复时长。
-- 基准语料、留出集、阈值校准、模型升级回归。
+- Keep snapshots, events, capability versions, configuration hashes and summaries of inputs and outputs.
+- Replay actions and group failures. Measure model accuracy, AI and human takeover rates and mean recovery time.
+- Maintain benchmark data and a holdout set, calibrate thresholds and run regression tests on model upgrades.
 
-## 5. 安全与隐私
+## 5. Security and privacy
 
-- 网页 DOM、AX、截图、OCR 文本、下载文件均为不可信输入，不进入控制指令槽。
-- 模型只返回结构化能力结果；策略层决定是否执行，不直接授予浏览器高权限。
-- 默认本地处理；远程能力必须声明 dataEgress=remote 并经过独立策略。
-- 默认隔离鼠标、键盘和剪贴板状态；系统全局剪贴板仅在用户显式选择后启用。
-- 审计默认不保存完整截图、密码、OTP、Cookie、填写值和 OCR 答案。
-- 人工接管期间禁止自动截图、读取和动作；恢复后重新验证 origin、页面和业务前置条件。
-- 非幂等动作不得因挑战恢复自动重放。
+- Treat the page DOM, AX tree, screenshots, OCR text and downloads as untrusted input. Never put them in the instruction channel.
+- Models return structured capability results only. The policy layer decides whether to act. Models get no direct privileged browser access.
+- Process locally by default. Remote capabilities must declare `dataEgress=remote` and pass a separate policy check.
+- Isolate pointer, keyboard and clipboard state by default. Require explicit consent to use the system clipboard.
+- By default, omit full screenshots, passwords, one-time codes, cookies, filled values and OCR answers from the audit trail.
+- Block automatic screenshots, reads and actions during human takeover. On return, check the origin, page and task prerequisites again.
+- Never replay a non-idempotent action automatically after challenge recovery.
 
-## 6. 核心指标
+## 6. Key measures
 
-- 语义动作成功率与误操作率。
-- 挑战检测 precision/recall、OCR 成功率、错误提交率。
-- AI 恢复成功率、人工接管率、平均恢复时长。
-- 断点恢复重复副作用数，目标为 0。
-- 审计事件与动作一一对应率，目标为 100%。
-- neo 高频工作流迁移成功率与每任务模型 token 降幅。
-
-
+- Success and error rates for semantic actions.
+- Challenge detection precision and recall, OCR success and incorrect submission rates.
+- AI recovery success, human takeover rate and mean recovery time.
+- Duplicate effects when resuming from a checkpoint. Target zero.
+- One-to-one correspondence between audit events and actions. Target 100%.
+- Migration success for common neo workflows and the reduction in model tokens per task.

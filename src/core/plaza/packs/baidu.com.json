@@ -1,0 +1,78 @@
+{
+  "kind": "site-pack",
+  "id": "site.baidu.com",
+  "version": "0.1.0",
+  "name": "baidu.com",
+  "description": "What people search for on Baidu now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "百度",
+      "zh-TW": "百度",
+      "en": "Baidu"
+    },
+    "origins": [
+      "https://top.baidu.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "baidu.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "百度热搜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://top.baidu.com/api/board?platform=wise&tab=realtime",
+            "rows": {
+              "response": "/api/board",
+              "find": "word,url"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          },
+          {
+            "id": "page",
+            "surface": "page",
+            "open": "https://top.baidu.com/board?tab=realtime",
+            "rows": {
+              "each": "[class*=\"category-wrap\"]"
+            },
+            "fields": {
+              "id": ".c-single-text-ellipsis",
+              "title": ".c-single-text-ellipsis",
+              "url": "a[href*=\"wd=\"]@href",
+              "heat": "[class*=\"hot-index\"] (count)",
+              "text": "[class*=\"hot-desc\"]"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            }
+          }
+        ],
+        "fields": {
+          "id": "word",
+          "title": "word",
+          "url": {
+            "template": "https://www.baidu.com/s?wd={word}"
+          },
+          "heat": "hotScore (count)",
+          "text": "desc"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

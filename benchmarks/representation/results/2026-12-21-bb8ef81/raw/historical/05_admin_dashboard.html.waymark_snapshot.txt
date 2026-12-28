@@ -1,0 +1,58 @@
+Page: Agent 调度与 Token 监控工作台 - 控制台
+URL: https://console.example.net/overview
+Snapshot: 00000000-0000-4000-8000-000000000001
+
+h1: 集群运行时总览
+h2: 活跃浏览器会话
+h2: 24h 平均 Token 降耗
+h2: 本地 OCR 命中率
+h2: 审计账本完整性
+h3: 近 14 日上下文 Token 节省趋势
+h3: 近期任务审计回执
+
+[ref=e1] button "折叠导航栏" expanded=true
+[ref=e2] a "运行总览"
+[ref=e3] a "Agent 会话"
+[ref=e4] a "调度任务"
+[ref=e5] a "快照缓存"
+[ref=e6] a "验证码队列"
+[ref=e7] a "本地 OCR 节点"
+[ref=e8] a "审计账本"
+[ref=e9] a "权限策略"
+[ref=e10] a "额度监控"
+[ref=e11] a "模型路由"
+[ref=e12] a "能力插槽插件"
+[ref=e13] a "Webhook 事件"
+[ref=e14] a "Token 统计"
+[ref=e15] a "时延分布"
+[ref=e16] a "异常诊断"
+[ref=e17] a "系统设置"
+[ref=e18] search "过滤运行日志" empty
+[ref=e19] select "时间窗口" selected="最近 24 小时" options=["最近 1 小时", "最近 24 小时", "最近 7 天"]
+[ref=e20] button "(tooltip: 导出监控报表)"
+[ref=e21] button "刷新面板"
+[ref=e22] button "暂停全部自动化"
+[ref=e23] button "(tooltip: 检查审计记录 #T-801)"
+[ref=e24] button "(tooltip: 重试任务 #T-801)"
+[ref=e25] button "(tooltip: 检查审计记录 #T-802)"
+[ref=e26] button "(tooltip: 重试任务 #T-802)"
+[ref=e27] button "(tooltip: 检查审计记录 #T-803)"
+[ref=e28] button "(tooltip: 重试任务 #T-803)"
+[ref=e29] button "(tooltip: 检查审计记录 #T-804)"
+[ref=e30] button "(tooltip: 重试任务 #T-804)"
+[ref=e31] button "(tooltip: 检查审计记录 #T-805)"
+[ref=e32] button "(tooltip: 重试任务 #T-805)"
+[ref=e33] button "(tooltip: 检查审计记录 #T-806)"
+[ref=e34] button "(tooltip: 重试任务 #T-806)"
+[ref=e35] button "(tooltip: 检查审计记录 #T-807)"
+[ref=e36] button "(tooltip: 重试任务 #T-807)"
+[ref=e37] button "(tooltip: 检查审计记录 #T-808)"
+[ref=e38] button "(tooltip: 重试任务 #T-808)"
+[ref=e39] button "(tooltip: 检查审计记录 #T-809)"
+[ref=e40] button "(tooltip: 重试任务 #T-809)"
+[ref=e41] button "(tooltip: 检查审计记录 #T-810)"
+[ref=e42] button "(tooltip: 重试任务 #T-810)"
+[ref=e43] button "(tooltip: 检查审计记录 #T-811)"
+[ref=e44] button "(tooltip: 重试任务 #T-811)"
+[ref=e45] button "(tooltip: 检查审计记录 #T-812)"
+[ref=e46] button "(tooltip: 重试任务 #T-812)"

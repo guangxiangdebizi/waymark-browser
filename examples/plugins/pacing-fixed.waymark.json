@@ -1,0 +1,18 @@
+{
+  "kind": "capability",
+  "id": "pacing.fixed",
+  "version": "1.0.0",
+  "name": "Fixed reaction time",
+  "description": "Every step starts at least 400 ms after the agent saw the page.",
+  "author": "Waymark examples",
+  "files": [
+    "pacing-fixed.mjs"
+  ],
+  "capability": {
+    "slot": "pacing",
+    "provider": "action.pacing.fixed",
+    "runtime": "node",
+    "dataEgress": "local-only",
+    "module": "pacing-fixed.mjs"
+  }
+}

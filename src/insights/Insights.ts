@@ -1,4 +1,4 @@
-import type { AuditEvent } from '../audit/AuditLog.js';
+import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
 import { agentLabel } from '../audit/Actor.js';
 import { DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from '../core/options.js';
 export { DEFAULT_ASSUMPTIONS, type EstimateAssumptions };
@@ -71,10 +71,13 @@ export function withFailedCalls(events: AuditEvent[]): AuditEvent[] {
   return out;
 }
 
+/** Up to 0.38 the pointer's own question whether it may move was recorded like a refused act, with no actor (#346). */
+const onlyAsked = (event: AuditEvent) => event.action === 'challenge.automation_blocked' && !event.actor;
+
 /** Agent id of an event: identified actor, Waymark itself for idle behaviour, unknown for pre-0.6 entries. */
 export function agentOf(event: AuditEvent): string {
   if (event.actor) return event.actor.agent;
-  if (isIdle(event.action) || event.action === 'browser.launch') return 'waymark';
+  if (isIdle(event.action) || event.action === 'browser.launch' || onlyAsked(event)) return 'waymark';
   return 'unknown';
 }
 
@@ -134,6 +137,7 @@ export interface Context {
   sessions: Map<string, SessionSummary>;
   assumptions: EstimateAssumptions;
   tokens: (chars: number) => number;
+  savings?: ReturnType<TokenSavings['values']>;
 }
 
 export interface MetricDefinition {
@@ -154,7 +158,11 @@ const idleSteps = (ctx: Context, type?: string) => sum(ctx.events.filter(idleRan
   const steps = ((e.detail as { steps?: string[] })?.steps ?? []);
   return type ? steps.filter(step => step === type).length : steps.length || 1;
 }));
-const ocrResolved = (ctx: Context) => ctx.events.filter(e => e.action === 'challenge.resolved_unverified' && /after OCR/i.test(String((e.detail as { reason?: string })?.reason ?? ''))).length;
+const resolvedByOcr = (e: AuditEvent) => e.action === 'challenge.resolved_unverified' && /after OCR/i.test(String((e.detail as { reason?: string })?.reason ?? ''));
+const ocrResolved = (ctx: Context) => countWhere(ctx, resolvedByOcr);
+
+/** What each page script did, by scriptClass (#186): it shows how many of them a read could replace. */
+const classedScripts = (ctx: Context) => ctx.events.filter(e => e.action === 'evaluate').flatMap(e => { const kinds = (e.detail as { scriptClass?: string[] } | undefined)?.scriptClass; return Array.isArray(kinds) ? [kinds] : []; });
 
 export const METRICS: MetricDefinition[] = [
   { id: 'agents', group: 'activity', unit: 'count', compute: ctx => new Set([...ctx.sessions.values()].map(s => s.agent)).size },
@@ -165,6 +173,8 @@ export const METRICS: MetricDefinition[] = [
   { id: 'navigations', group: 'activity', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'navigate' && e.status === 'success') },
   { id: 'snapshots', group: 'activity', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'snapshot') },
   { id: 'reads', group: 'activity', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'read') },
+  { id: 'scriptsRun', group: 'activity', unit: 'count', compute: ctx => classedScripts(ctx).length },
+  { id: 'scriptsReadOnly', group: 'activity', unit: 'percent', formula: 'evaluate calls whose script names nothing but reading / all with a scriptClass', compute: ctx => { const all = classedScripts(ctx); return all.length ? round(100 * all.filter(kinds => kinds.join() === 'reads').length / all.length, 1) : 0; } },
   { id: 'screenshots', group: 'activity', unit: 'count', compute: ctx => ctx.events.filter(e => e.screenshot).length },
   { id: 'successRate', group: 'quality', unit: 'percent', compute: ctx => { const done = ctx.events.filter(isAction); return done.length ? round(100 * done.filter(e => e.status === 'success').length / done.length, 1) : 0; } },
   { id: 'failures', group: 'quality', unit: 'count', compute: ctx => countWhere(ctx, e => isAction(e) && e.status === 'failure') },
@@ -173,7 +183,7 @@ export const METRICS: MetricDefinition[] = [
   { id: 'ocrSolved', group: 'automation', unit: 'count', compute: ocrResolved },
   { id: 'ocrSuccessRate', group: 'automation', unit: 'percent', compute: ctx => { const runs = countWhere(ctx, e => e.action === 'challenge.ocr_running'); return runs ? round(100 * ocrResolved(ctx) / runs, 1) : 0; } },
   { id: 'humanHandoffs', group: 'automation', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'challenge.human_required') },
-  { id: 'blockedByChallenge', group: 'automation', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'challenge.automation_blocked') },
+  { id: 'blockedByChallenge', group: 'automation', unit: 'count', compute: ctx => countWhere(ctx, e => e.action === 'challenge.automation_blocked' && !onlyAsked(e)) },
   { id: 'pointerPaths', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'pointerPaths') },
   { id: 'pointerClicks', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'clicks') },
   { id: 'humanKeystrokes', group: 'automation', unit: 'count', compute: ctx => inputTotal(ctx, 'keystrokes') },
@@ -188,12 +198,12 @@ export const METRICS: MetricDefinition[] = [
   { id: 'waitSeconds', group: 'time', unit: 'seconds', compute: ctx => round(sum(ctx.events.filter(e => e.action === 'mcp.call' && callOf(e)?.tool === 'wait').map(e => callOf(e)?.durationMs ?? 0)) / 1000, 1) },
   { id: 'tokensBrowserIo', group: 'savings', unit: 'tokens', estimate: true, formula: '(request + response characters of every tool call) / charsPerToken', compute: ctx => sum([...ctx.sessions.values()].map(s => s.tokensEstimated)) },
   { id: 'tokensReported', group: 'savings', unit: 'tokens', compute: ctx => sum(ctx.events.filter(e => e.action === 'usage.reported').map(e => { const d = e.detail as { inputTokens?: number; outputTokens?: number }; return (d?.inputTokens ?? 0) + (d?.outputTokens ?? 0); })) },
-  { id: 'tokensSavedCaptcha', group: 'savings', unit: 'tokens', estimate: true, formula: 'ocrSolved × captchaTokensPerAttempt × captchaAttemptsWithoutOcr', compute: ctx => ocrResolved(ctx) * ctx.assumptions.captchaTokensPerAttempt * ctx.assumptions.captchaAttemptsWithoutOcr },
+  { id: 'tokensSavedCaptcha', group: 'savings', unit: 'tokens', estimate: true, formula: 'ocrSolved × captchaTokensPerAttempt × captchaAttemptsWithoutOcr', compute: ctx => savings(ctx).tokensSavedCaptcha },
   { id: 'secondsSavedCaptcha', group: 'savings', unit: 'seconds', estimate: true, formula: 'ocrSolved × humanSecondsPerCaptcha', compute: ctx => ocrResolved(ctx) * ctx.assumptions.humanSecondsPerCaptcha },
-  { id: 'tokensSavedDiffs', group: 'savings', unit: 'tokens', estimate: true, formula: 'per act: (last snapshot size on that tab − act response size) / charsPerToken', compute: ctx => ctx.tokens(diffSavings(ctx)) },
-  { id: 'tokensSavedTruncation', group: 'savings', unit: 'tokens', formula: 'page text not sent because read stopped at its limit', compute: ctx => ctx.tokens(sum(ctx.events.filter(e => e.action === 'read').map(e => { const d = e.detail as { textLength?: number; sourceLength?: number }; return Math.max(0, (d?.sourceLength ?? 0) - (d?.textLength ?? 0)); }))) },
-  { id: 'tokensSavedVsScreenshots', group: 'savings', unit: 'tokens', estimate: true, formula: 'per snapshot/read: max(0, screenshotTokens − response tokens)', compute: ctx => ctx.assumptions.screenshotTokens ? sum(ctx.events.filter(e => e.action === 'mcp.call' && ['snapshot', 'read'].includes(callOf(e)?.tool ?? '') && callOf(e)?.ok).map(e => Math.max(0, ctx.assumptions.screenshotTokens - ctx.tokens(callOf(e)?.responseChars ?? 0)))) : 0 },
-  { id: 'tokensSavedBatch', group: 'savings', unit: 'tokens', estimate: true, formula: 'micro-action batching: (stepsCompleted - 1) × 1200 tokens per avoided LLM round-trip', compute: ctx => sum(ctx.events.filter(e => e.action === 'batch').map(e => Number((e.detail as { tokensSavedEst?: number })?.tokensSavedEst ?? 0))) },
+  { id: 'tokensSavedDiffs', group: 'savings', unit: 'tokens', estimate: true, formula: 'per act: (last snapshot size on that tab − act response size) / charsPerToken', compute: ctx => savings(ctx).tokensSavedDiffs },
+  { id: 'tokensSavedTruncation', group: 'savings', unit: 'tokens', formula: 'page text not sent because read stopped at its limit', compute: ctx => savings(ctx).tokensSavedTruncation },
+  { id: 'tokensSavedVsScreenshots', group: 'savings', unit: 'tokens', estimate: true, formula: 'per snapshot/read: max(0, screenshotTokens − response tokens)', compute: ctx => savings(ctx).tokensSavedVsScreenshots },
+  { id: 'tokensSavedBatch', group: 'savings', unit: 'tokens', estimate: true, formula: 'micro-action batching: (stepsCompleted - 1) × 1200 tokens per avoided LLM round-trip', compute: ctx => savings(ctx).tokensSavedBatch },
   { id: 'tokensWastedRedundantSnapshots', group: 'quality', unit: 'tokens', estimate: true, formula: 'snapshots identical to the session\'s previous snapshot of that tab / charsPerToken', compute: ctx => ctx.tokens(sum(redundantSnapshots(ctx).map(r => r.chars))) }
 ];
 
@@ -202,25 +212,83 @@ export function registerMetric(definition: MetricDefinition): void {
   if (index >= 0) METRICS[index] = definition; else METRICS.push(definition);
 }
 
-function diffSavings(ctx: Context): number {
-  const lastSnapshot = new Map<string, number>();
-  const pending = new Map<string, string>();
-  let saved = 0;
-  for (const event of ctx.events) {
-    const tab = event.run && event.pageId !== undefined ? `${event.run}:${event.pageId}` : undefined;
-    if (event.action === 'snapshot' && tab) lastSnapshot.set(tab, Number((event.detail as { textLength?: number })?.textLength ?? 0));
-    if ((event.action === 'snapshot' || event.action === 'read') && event.status === 'success') {
-      saved += Math.max(0, Number((event.detail as { savedChars?: number })?.savedChars ?? 0));
+// Both the full report and the console total use these formulas. Only per-tab lengths and
+// call-to-tab associations need to survive the current row. Round character totals once per window.
+class TokenSavings {
+  private readonly lastSnapshot = new Map<string, number>();
+  private readonly pending = new Map<string, string>();
+  private solved = 0;
+  private diffChars = 0;
+  private truncatedChars = 0;
+  private screenshots = 0;
+  private batches = 0;
+
+  constructor(private readonly assumptions: EstimateAssumptions) {}
+
+  add(event: AuditEvent): void {
+    const { action, status, actor } = event;
+    if (resolvedByOcr(event)) this.solved++;
+    if (action === 'batch') this.batches += Number((event.detail as { tokensSavedEst?: number })?.tokensSavedEst ?? 0);
+    if (action === 'snapshot' || action === 'read') {
+      const d = event.detail as { savedChars?: number; textLength?: number; sourceLength?: number } | undefined;
+      if (action === 'snapshot' && event.run && event.pageId !== undefined) this.lastSnapshot.set(`${event.run}:${event.pageId}`, Number(d?.textLength ?? 0));
+      if (status === 'success') this.diffChars += Math.max(0, Number(d?.savedChars ?? 0));
+      if (action === 'read') this.truncatedChars += Math.max(0, (d?.sourceLength ?? 0) - (d?.textLength ?? 0));
     }
-    if (isAction(event) && event.action !== 'navigate' && event.status === 'success' && tab && event.actor?.call) pending.set(event.actor.call, tab);
+    if (status === 'success' && actor?.call && event.run && event.pageId !== undefined && action !== 'navigate' && isAction(event)) {
+      this.pending.set(`${event.run}:${actor.call}`, `${event.run}:${event.pageId}`);
+    }
+    if (action !== 'mcp.call') return;
     const call = callOf(event);
-    if (call?.tool === 'act' && call.ok && event.actor?.call) {
-      const actTab = pending.get(event.actor.call);
-      const size = actTab ? lastSnapshot.get(actTab) ?? 0 : 0;
-      saved += Math.max(0, size - (call.responseChars ?? 0));
+    // A terminal call, even a failed one, closes its action. Short call ids can recur across runs.
+    const key = event.run && actor?.call ? `${event.run}:${actor.call}` : undefined;
+    const tab = key && this.pending.get(key);
+    if (key) this.pending.delete(key);
+    if (!call?.ok) return;
+    if (call.tool === 'act' && actor?.call) {
+      this.diffChars += Math.max(0, (tab ? this.lastSnapshot.get(tab) ?? 0 : 0) - (call.responseChars ?? 0));
+    }
+    const { screenshotTokens, charsPerToken } = this.assumptions;
+    if (screenshotTokens && (call.tool === 'snapshot' || call.tool === 'read')) {
+      this.screenshots += Math.max(0, screenshotTokens - Math.round((call.responseChars ?? 0) / charsPerToken));
     }
   }
-  return saved;
+
+  values() {
+    const a = this.assumptions;
+    return {
+      tokensSavedCaptcha: this.solved * a.captchaTokensPerAttempt * a.captchaAttemptsWithoutOcr,
+      tokensSavedDiffs: Math.round(this.diffChars / a.charsPerToken),
+      tokensSavedTruncation: Math.round(this.truncatedChars / a.charsPerToken),
+      tokensSavedVsScreenshots: this.screenshots,
+      tokensSavedBatch: this.batches
+    };
+  }
+}
+
+function savings(ctx: Context) {
+  if (!ctx.savings) {
+    const counter = new TokenSavings(ctx.assumptions);
+    for (const event of ctx.events) counter.add(event);
+    ctx.savings = counter.values();
+  }
+  return ctx.savings;
+}
+
+const savedMetrics = METRICS.filter(metric => metric.id.startsWith('tokensSaved'));
+
+/** The console only needs five totals. Custom metric definitions can require the full report. */
+export async function savedTokensInWindow(audit: AuditLog, since: string, until: string, assumptions?: Partial<EstimateAssumptions>): Promise<number> {
+  if (savedMetrics.some(metric => !METRICS.includes(metric))) {
+    const events = await audit.read(since, event => event.timestamp < until);
+    const report = computeInsights(events, { days: 30, now: Date.parse(until), assumptions });
+    return sum(savedMetrics.map(m => report.metric(m.id)));
+  }
+  const counter = new TokenSavings({ ...DEFAULT_ASSUMPTIONS, ...assumptions });
+  await audit.visit(since, event => {
+    if (event.timestamp >= since && event.timestamp < until) counter.add(event);
+  });
+  return sum(Object.values(counter.values()).map(value => safe(() => value)));
 }
 
 export function redundantSnapshots(ctx: Context): Array<{ sessionKey: string; tab: string; url?: string; chars: number; eventId: string }> {

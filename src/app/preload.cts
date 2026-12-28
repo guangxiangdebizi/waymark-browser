@@ -14,9 +14,14 @@ const fromInput = () => {
   return event?.isTrusted === true && /^(click|mousedown|mouseup|pointerup|keydown|submit|drop)$/.test(event.type);
 };
 
+// The shell's language, read before its scripts run: i18n.cjs finds it as WaymarkCatalog (#122). Only this one language
+// is sent; the shell is a file: page, so it cannot fetch it from the server.
+contextBridge.exposeInMainWorld('WaymarkCatalog', ipcRenderer.sendSync('i18n:catalog', new URLSearchParams(location.search).get('lang')));
+
 contextBridge.exposeInMainWorld('agentShell', {
   list: () => ipcRenderer.invoke('tabs:list'),
-  newTab: (url?: string) => ipcRenderer.invoke('tabs:new', url),
+  newTab: (url?: string, profile?: string) => ipcRenderer.invoke('tabs:new', url, profile),
+  listProfiles: () => ipcRenderer.invoke('profiles:list'),
   activate: (id: number) => ipcRenderer.invoke('tabs:active', id, fromInput()),
   close: (id: number) => ipcRenderer.invoke('tabs:close', id),
   closeTabs: (ids: number[]) => ipcRenderer.invoke('tabs:closeMany', ids),
@@ -32,14 +37,19 @@ contextBridge.exposeInMainWorld('agentShell', {
   copy: (text: string) => ipcRenderer.invoke('clipboard:write', text),
   apiGet: (path: string) => ipcRenderer.invoke('api:get', path),
   apiPost: (path: string, body?: unknown) => ipcRenderer.invoke('api:post', path, body, fromInput()),
+  apiPatch: (path: string, body?: unknown) => ipcRenderer.invoke('api:patch', path, body),
+  apiDelete: (path: string) => ipcRenderer.invoke('api:delete', path),
+  apiRequest: (method: string, path: string, body?: unknown) => ipcRenderer.invoke('api:request', method, path, body),
   info: () => ipcRenderer.invoke('app:info'),
+  quit: () => ipcRenderer.invoke('app:quit'),
   openWindow: (kind: string) => ipcRenderer.invoke('window:open', kind),
-  loginSettings: () => ipcRenderer.invoke('login:open', fromInput()),
   onTabs: subscribe('tabs:changed'),
+  onProfiles: subscribe('profiles:changed'),
   onPanel: subscribe('panel:changed'),
   onCommand: subscribe('shell:command'),
   onWork: subscribe('shell:work'),
   onHumanHelp: subscribe('shell:human-help'),
+  onInstances: subscribe('instances:changed'),
   onApiEvent: subscribe('api:event'),
   onWindowFocused: subscribe('window:focused'),
   openConsole: (section?: string) => ipcRenderer.invoke('console:open', section),

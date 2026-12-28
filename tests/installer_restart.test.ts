@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acquireUserDataLock } from '../src/core/userDataLock.js';
+import { installerRestart } from '../src/app/installerRestart.js';
+import { accessServer } from './fixtures/accessServer.js';
+
+test('#293: installer checks ownership, handover blockers and the race at quit', async t => {
+  const data = mkdtempSync(join(tmpdir(), 'wm-update-'));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const userDataDir = join(data, 'profile');
+  mkdirSync(userDataDir);
+  assert.equal((await installerRestart(data)).code, 0);
+  const server = await accessServer();
+  t.after(() => server.close());
+  const port = Number(new URL(server.base).port);
+  writeFileSync(join(data, 'config.json'), JSON.stringify({ browser: { userDataDir }, server: { port } }));
+  const lock = acquireUserDataLock(userDataDir, { port, role: 'control' });
+  t.after(() => lock.release());
+  assert.equal((await installerRestart(data)).code, 12, 'the server with a different profile is not closed');
+  const calls: any[] = [];
+  const busy = [{ kind: 'busy_tabs', count: 2 }];
+  const plan = { ok: true, canQuit: true, userDataDir, blockers: busy, handover: { blockers: [] as typeof busy } };
+  let racing = true;
+  const ask = async (path: string, body?: unknown) => {
+    if (path === '/health') return { status: 200, body: { ok: true, pid: process.pid } };
+    if (!body) return { status: 200, body: plan };
+    calls.push(body);
+    if (racing) return { status: 409, body: { blockers: busy } };
+    lock.release();
+    return { status: 200, body: { ok: true } };
+  };
+  assert.deepEqual(await installerRestart(data, { ask, returns: false }), { code: 11, count: 2 });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await installerRestart(data, { ask }), { code: 11, count: 2 });
+  assert.deepEqual(calls[0], { returns: true, handover: true, force: false });
+  plan.handover.blockers = busy;
+  assert.deepEqual(await installerRestart(data, { ask }), { code: 11, count: 2 });
+  assert.equal(calls.length, 1);
+  assert.equal((await installerRestart(data, { ask: async path => path === '/health' ? ask(path) : { status: 404, body: {} } })).code, 10);
+  assert.equal((await installerRestart(data, { ask: async () => ({ status: 200, body: { ok: true, pid: -1 } }) })).code, 12);
+  racing = false;
+  assert.equal((await installerRestart(data, { ask, force: true })).code, 0);
+  assert.deepEqual(calls.at(-1), { returns: true, handover: true, force: true });
+});

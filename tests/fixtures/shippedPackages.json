@@ -1,0 +1,181 @@
+{
+ "release": "0.40.1",
+ "packages": {
+  "site.10jqka.com.cn": {
+   "version": "0.1.1",
+   "content": "268189e50180a650"
+  },
+  "site.163.com": {
+   "version": "0.1.0",
+   "content": "41211584b118e790"
+  },
+  "site.36kr.com": {
+   "version": "0.1.0",
+   "content": "0f7f468cbe956398"
+  },
+  "site.amazon.com": {
+   "version": "0.1.1",
+   "content": "ec13046adf923d9f"
+  },
+  "site.any-page": {
+   "version": "0.1.2",
+   "content": "718460f0793836ee"
+  },
+  "site.baidu.com": {
+   "version": "0.1.0",
+   "content": "6b49af7a311cafb0"
+  },
+  "site.bilibili.com": {
+   "version": "0.2.0",
+   "content": "6e678ca5a34562b5"
+  },
+  "site.claude.ai": {
+   "version": "1.0.0",
+   "content": "86882a7210e7c4ac"
+  },
+  "site.cls.cn": {
+   "version": "0.1.0",
+   "content": "8fabb0e42e84f60b"
+  },
+  "site.douyin.com": {
+   "version": "0.3.0",
+   "content": "5b394ddaad7c57b4"
+  },
+  "site.github.com": {
+   "version": "1.1.0",
+   "content": "19742a97e21121b3"
+  },
+  "site.google.com": {
+   "version": "1.0.0",
+   "content": "66eac4e627314c0b"
+  },
+  "site.hupu.com": {
+   "version": "0.1.0",
+   "content": "15c4dd4c2ea5402f"
+  },
+  "site.instagram.com": {
+   "version": "0.1.0",
+   "content": "e39c00fc3297ad17"
+  },
+  "site.juejin.cn": {
+   "version": "0.1.0",
+   "content": "815630227c6a06c3"
+  },
+  "site.kuaishou.com": {
+   "version": "0.1.0",
+   "content": "c46dca9c071eb059"
+  },
+  "site.news.google.com": {
+   "version": "0.1.0",
+   "content": "8558b85d4378cf2d"
+  },
+  "site.news.qq.com": {
+   "version": "0.1.0",
+   "content": "e8bfe07ba49e7123"
+  },
+  "site.news.ycombinator.com": {
+   "version": "0.1.0",
+   "content": "334cfcfc903d75c8"
+  },
+  "site.reddit.com": {
+   "version": "0.2.0",
+   "content": "14a45049953c0768"
+  },
+  "site.samr.gov.cn": {
+   "version": "0.1.0",
+   "content": "885d3f4cc590a0fc"
+  },
+  "site.sina.cn": {
+   "version": "0.1.0",
+   "content": "eba8c6c66d7adb96"
+  },
+  "site.sspai.com": {
+   "version": "0.1.0",
+   "content": "f5abe0191d0702d1"
+  },
+  "site.t.me": {
+   "version": "0.1.0",
+   "content": "7f471245103152f7"
+  },
+  "site.taobao.com": {
+   "version": "0.1.0",
+   "content": "720fe4fca78b14a8"
+  },
+  "site.thepaper.cn": {
+   "version": "0.1.0",
+   "content": "f32d126b10e974ef"
+  },
+  "site.threads.com": {
+   "version": "0.1.0",
+   "content": "cd7717dd3607d355"
+  },
+  "site.tieba.baidu.com": {
+   "version": "0.1.0",
+   "content": "6814d936986dc219"
+  },
+  "site.tiktok.com": {
+   "version": "0.1.0",
+   "content": "e00892bca1a68992"
+  },
+  "site.toutiao.com": {
+   "version": "0.2.0",
+   "content": "2b5498442480f438"
+  },
+  "site.trends.google.com": {
+   "version": "0.1.0",
+   "content": "b9aa6c204b345542"
+  },
+  "site.v2ex.com": {
+   "version": "0.1.0",
+   "content": "d4c8a3dd9510379f"
+  },
+  "site.wallstreetcn.com": {
+   "version": "0.1.0",
+   "content": "1e144d6395905d6a"
+  },
+  "site.weibo.com": {
+   "version": "0.2.0",
+   "content": "cfe20abd8d0b6e7c"
+  },
+  "site.x.com": {
+   "version": "1.0.0",
+   "content": "bbc55d3ec4e20d65"
+  },
+  "site.xiaohongshu.com": {
+   "version": "0.1.0",
+   "content": "662b6a44860acfdf"
+  },
+  "site.youtube.com": {
+   "version": "0.3.0",
+   "content": "c5da14b38cfb83d7"
+  },
+  "site.zhihu.com": {
+   "version": "0.2.0",
+   "content": "eef14e8cfbe53e60"
+  },
+  "creators.works-tracker": {
+   "version": "1.1.0",
+   "content": "c878f1ba13e77dc5"
+  },
+  "watch.accounts": {
+   "version": "1.1.0",
+   "content": "48f8a7f87f910c08"
+  },
+  "watch.hot-lists": {
+   "version": "1.1.0",
+   "content": "35e2e8b22eda0031"
+  },
+  "watch.pages": {
+   "version": "1.0.0",
+   "content": "6da2cdb2114bb29f"
+  },
+  "watch.prices": {
+   "version": "1.1.0",
+   "content": "cc4a1d4721eb3852"
+  },
+  "watch.words": {
+   "version": "1.0.0",
+   "content": "b72fa47a27a05394"
+  }
+ }
+}

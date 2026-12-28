@@ -1,14 +1,20 @@
 import { join } from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { runAs } from '../../audit/Actor.js';
 import { AuditLog } from '../../audit/AuditLog.js';
 import { createCapabilities } from '../../capabilities/local.js';
 import type { AppConfig } from '../../core/options.js';
+import { LOCAL_PREVIEW, type ConfirmDecision, type ConfirmPort } from '../../core/safetyTypes.js';
+import { withCallSignal } from '../../core/callSignal.js';
 import type { Task, TaskStorePort } from '../../core/taskPorts.js';
+import { DEFAULT_PROFILE } from '../../profiles.js';
 import { BrowserRuntime } from '../BrowserRuntime.js';
 import type { ShardWorkerPort } from './workerPort.js';
-import { plain, serializeError, SHARD_ID_SPACE, type ShardBoot, type ShardMessage, type ShardMethod, type ShardRequest } from './ShardProtocol.js';
+import { plain, serializeError, SHARD_ID_SPACE, type ShardBoot, type ShardMessage, type ShardMethod, type ShardRequest, type ShardTab } from './ShardProtocol.js';
 
 type Handler = (...args: any[]) => Promise<unknown>;
+const rpcId = new AsyncLocalStorage<number>();
+const calls = new Map<number, AbortController>();
 
 /** The data-plane config of shard k: its own default profile directory, named profiles where they always live, headless. */
 export function shardConfig(boot: ShardBoot): AppConfig {
@@ -41,6 +47,9 @@ function handlers(runtime: BrowserRuntime, port: ShardWorkerPort, shutdown: () =
     cookies: (...a) => runtime.cookies(...a as Parameters<BrowserRuntime['cookies']>),
     authStatus: input => runtime.authStatus(input),
     profiles: only => runtime.profiles(only),
+    profilesHealth: only => runtime.profilesHealth(only),
+    parkProfile: (name, request) => runtime.parkProfile(name, request),
+    parkTab: (id, minIdleMs) => port.parkIdleTab(id, minIdleMs),
     health: () => runtime.health(),
     reconcile: trigger => runtime.reconcile(trigger ?? 'on-demand'),
     restoreLazyTabs: records => port.restoreLazyTabs(records),
@@ -77,8 +86,87 @@ export function runShardWorker(): void {
       }, error => send({ type: 'boot-failed', error: serializeError(error) }));
       return;
     }
-    if (request.type === 'call' && table && port) void answer(request, table, port, send);
+    if (request.type === 'safety' && runtime) {
+      applySafety(runtime, request, send);
+      return;
+    }
+    if (request.type === 'idle' && runtime) {
+      runtime.applyIdleSettings(request.ambientMouse);
+      if (request.task && taskMirror.has(request.task.id)) {
+        taskMirror.set(request.task.id, request.task);
+        runtime.releaseTask(request.task.id, true);
+      }
+      return;
+    }
+    if (request.type === 'confirm-result') {
+      remoteConfirms.get(request.decision.requestId)?.(request.decision);
+      return;
+    }
+    if (request.type === 'cancel' && runtime) {
+      if (request.all) runtime.guards.interruptAll(request.reason, request.by);
+      else if (request.pageId !== undefined) runtime.guards.interruptPage(request.pageId, request.reason, request.by);
+      else if (request.taskId) runtime.guards.interruptTask(request.taskId, request.reason, request.by);
+      return;
+    }
+    if (request.type === 'abort-call') calls.get(request.id)?.abort();
+    if (request.type === 'call' && table && port) {
+      const controller = new AbortController();
+      calls.set(request.id, controller);
+      void rpcId.run(request.id, () => withCallSignal(controller.signal, () => answer(request, table!, port!, send)))
+        .finally(() => calls.delete(request.id));
+    }
   });
+}
+
+/** Pending confirmations this shard asked the control plane for, by request id. */
+const remoteConfirms = new Map<string, (decision: ConfirmDecision) => void>();
+let confirmAttached = false;
+
+function remoteConfirmPort(send: (message: ShardMessage) => void): ConfirmPort {
+  return {
+    isAvailable: () => confirmAttached,
+    requestConfirm: (request, signal) => new Promise<ConfirmDecision>(resolve => {
+      const callId = rpcId.getStore();
+      if (callId === undefined || !calls.has(callId) || calls.get(callId)?.signal.aborted || signal?.aborted) {
+        resolve({ requestId: request.requestId, decision: 'cancelled', decidedBy: 'system', reason: 'Aborted before confirmation opened.' });
+        return;
+      }
+      const done = (decision: ConfirmDecision) => { remoteConfirms.delete(request.requestId); signal?.removeEventListener('abort', onAbort); resolve(decision); };
+      const onAbort = () => { send({ type: 'confirm-cancel', requestId: request.requestId }); done({ requestId: request.requestId, decision: 'cancelled', decidedBy: 'system', reason: 'Caller or operator aborted action.' }); };
+      remoteConfirms.set(request.requestId, done);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      send({ type: 'confirm', callId, request: plain(request) });
+    }),
+    cancelConfirm: requestId => send({ type: 'confirm-cancel', requestId })
+  };
+}
+
+/** The control plane's current safety settings replace the boot copy; confirmations are relayed to its surface. */
+function applySafety(runtime: BrowserRuntime, frame: Extract<ShardRequest, { type: 'safety' }>, send: (message: ShardMessage) => void): void {
+  runtime.setSafetyConfig(frame.safety);
+  confirmAttached = frame.confirmAvailable;
+  runtime.setConfirmPort(frame.confirmAvailable ? remoteConfirmPort(send) : undefined);
+  if (frame.resetLoop) {
+    if (frame.resetLoop.pageId !== undefined) runtime.guards.loopGuard.resetPage(frame.resetLoop.pageId);
+    else runtime.guards.loopGuard.resetAll();
+  }
+}
+
+async function collectShardTabs(runtime: BrowserRuntime, port: ShardWorkerPort): Promise<ShardTab[]> {
+  const live = await port.tabs();
+  const seen = new Set(live.map(tab => tab.id));
+  const listed = await runtime.tabs('list') as Array<{
+    id: number; url: string; title: string; profile?: string;
+    openedBy?: { agent: string; session?: string; window?: string };
+  }>;
+  for (const tab of listed) {
+    if (seen.has(tab.id)) continue;
+    live.push({
+      id: tab.id, url: tab.url, title: tab.title, profile: tab.profile ?? DEFAULT_PROFILE, lazy: true,
+      ...(tab.openedBy ? { opener: tab.openedBy } : {})
+    });
+  }
+  return live;
 }
 
 async function boot(boot: ShardBoot): Promise<{ runtime: BrowserRuntime; port: ShardWorkerPort }> {
@@ -89,7 +177,8 @@ async function boot(boot: ShardBoot): Promise<{ runtime: BrowserRuntime; port: S
   const capabilities = await createCapabilities(config);
   const runtime = new BrowserRuntime(config, audit, capabilities);
   runtime.tasks = mirrorPort;
-  const port = runtime.workerPort();
+  const basePort = runtime.workerPort();
+  const port: ShardWorkerPort = { ...basePort, tabs: () => collectShardTabs(runtime, basePort) };
   port.setIdBase(boot.shardId * SHARD_ID_SPACE + 1);
   await runtime.launch();
   port.hideStartupTabs();
@@ -102,6 +191,9 @@ const mirrorPort: TaskStorePort = { get: id => taskMirror.get(id), page: () => u
 
 async function answer(request: Extract<ShardRequest, { type: 'call' }>, table: Record<ShardMethod, Handler>, port: ShardWorkerPort, send: (message: ShardMessage) => void): Promise<void> {
   if (request.task) taskMirror.set(request.task.id, request.task);
+  if (request.method === 'openTab' && request.localPreview) {
+    request.args[1] = { ...(request.args[1] as object), [LOCAL_PREVIEW]: true };
+  }
   const run = () => table[request.method](...request.args);
   try {
     // The reserved id lives in this call's async context: a 'page' event or another RPC can never take it.
@@ -124,7 +216,8 @@ async function heartbeat(runtime: BrowserRuntime, port: ShardWorkerPort, send: (
       type: 'health', tabs: await port.tabs(),
       health: {
         pid: process.pid, pages: health.livePages, renderers: health.processCounts.Tab ?? 0, processCounts: health.processCounts,
-        eventLoopLagMs: health.eventLoopLagMs, cdpRttP90Ms: health.cdpRttP90Ms, openP90Ms: health.openP90Ms, inFlightOpens: health.inFlightOpens, at: new Date().toISOString()
+        eventLoopLagMs: health.eventLoopLagMs, cdpRttP90Ms: health.cdpRttP90Ms, openP90Ms: health.openP90Ms, inFlightOpens: health.inFlightOpens,
+        engines: await runtime.browserProcesses(), at: new Date().toISOString()
       }
     });
   } catch { /* the next beat tries again */ }

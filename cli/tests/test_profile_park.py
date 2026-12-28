@@ -13,9 +13,9 @@ def test_park_uses_profiles_action():
     emit.assert_called_once_with({"parked": [3]}, True)
 
 
-def test_park_does_not_mix_with_configure():
+def test_park_does_not_mix_with_retire():
     client = Mock()
-    args = build_parser().parse_args(["profiles", "--park", "demo", "--configure", "other", "--proxy", "direct"])
+    args = build_parser().parse_args(["profiles", "--park", "demo", "--retire", "other"])
     try:
         run_profiles_cmd(client, args, True, Mock())
     except ValueError as error:

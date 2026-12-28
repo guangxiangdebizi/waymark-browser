@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { atomicRenameSync, atomicWriteFileSync } from '../core/atomicWrite.js';
-import { open } from 'node:fs/promises';
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { atomicRename, atomicRenameSync, atomicWriteFileSync } from '../core/atomicWrite.js';
+import { eachInTurn } from '../core/files.js';
+import { chmod, copyFile, open, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { currentActor } from '../audit/Actor.js';
 import { redactUrl } from '../audit/AuditLog.js';
 import type { DownloadOptions } from '../core/options.js';
 import { policyReferrer } from './network/referrer.js';
@@ -25,15 +27,20 @@ export interface DownloadRecord {
   bytes: number;
   sha256: string;
   contentType?: string;
-  /** Address it came from, with credential-like query parameters masked. */
+  /** Address it came from, with credential-like query parameters masked; `waymark:...` for a file Waymark made. */
   url: string;
   pageId?: number;
+  /** Profile of the tab the file came from. */
+  profile?: string;
+  /** The task it came for: the one that asked for it, or that had worked in the tab. */
+  taskId?: string;
   createdAt: string;
   scan: ScanResult;
   scanner?: string;
   /** A type that runs when opened (programs, scripts, installers, shortcuts). Waymark never opens files. */
   executable: boolean;
-  status: 'saved' | 'quarantined';
+  /** `running`: the browser is still receiving it. `not_saved`: a page began it and it did not arrive; `note` says why. */
+  status: 'saved' | 'quarantined' | 'running' | 'not_saved';
   note?: string;
 }
 
@@ -77,8 +84,33 @@ export function fileNameFor(contentDisposition: string | null, url: string): str
 
 export function isExecutableName(name: string): boolean { return EXECUTABLE.test(name); }
 
+/** What the ledger keeps of a download. */
+export function downloadDetail(record: DownloadRecord): Record<string, unknown> {
+  const { id, name, bytes, sha256, contentType, scan, executable, status } = record;
+  return { id, name, bytes, sha256, contentType, scan, executable, status };
+}
+
+const newId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '')}-${randomUUID().slice(0, 8)}`;
+
+/** A file that a page has begun to save. */
+export function newDownload({ name: given, url, contentType, pageId, profile, taskId }: { name: string; url: string; contentType?: string; pageId?: number; profile?: string; taskId?: string }): DownloadRecord {
+  const name = sanitizeFileName(given);
+  return {
+    id: newId(), name, bytes: 0, sha256: '', ...(contentType ? { contentType } : {}), url: addressOf(url), ...(pageId === undefined ? {} : { pageId }), ...(profile ? { profile } : {}), ...(taskId ? { taskId } : {}),
+    createdAt: new Date().toISOString(), scan: 'not-scanned', executable: isExecutableName(name), status: 'running'
+  };
+}
+
+/** A file that a call asked for belongs to the caller's task. */
+const forTask = () => { const taskId = currentActor()?.taskId; return taskId ? { taskId } : {}; };
+
+/** A `data:` address is the file itself, so of that only the type is kept. */
+const addressOf = (url: string) => /^data:/i.test(url) ? url.slice(0, 200).split(',')[0] : redactUrl(url);
+
 export class DownloadStore {
   readonly directory: string;
+  /** Hears that something in the list is new, gone or in another state, but not what: whoever listens may not be allowed to know. */
+  onChange?: () => void;
   constructor(private options: DownloadOptions, directory: string) { this.directory = directory; }
 
   limits(): { maxBytes: number; timeoutMs: number } {
@@ -90,15 +122,16 @@ export class DownloadStore {
    * included), so a cookie only goes to the site it belongs to. The file is written as it arrives and removed again if
    * it grows past maxBytes, the time runs out, or the server answers with an error.
    */
-  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[]; fetch?: typeof fetch }): Promise<DownloadRecord> {
+  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; profile?: string; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[]; fetch?: typeof fetch }): Promise<DownloadRecord> {
     const limits = this.limits();
     const maxBytes = Math.min(input.maxBytes ?? limits.maxBytes, limits.maxBytes);
-    // A caller may ask for less than the owner's limits, never for more.
+    // A caller may ask for less than the owner's limits, never for more, and is told where they are set.
     const timeoutMs = Math.min(input.timeoutMs ?? limits.timeoutMs, limits.timeoutMs);
+    const owners = (input.maxBytes ?? limits.maxBytes) < limits.maxBytes ? '' : ' (downloads.maxBytes in the settings)';
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error(`The download did not finish within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`)), timeoutMs);
+    const timer = setTimeout(() => abort.abort(new Error(`The download did not finish within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}${(input.timeoutMs ?? limits.timeoutMs) < limits.timeoutMs ? '' : ' (downloads.timeoutMs in the settings)'}`)), timeoutMs);
     timer.unref?.();
-    const id = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '')}-${randomUUID().slice(0, 8)}`;
+    const id = newId();
     const folder = join(this.directory, id);
     let target = '';
     try {
@@ -123,7 +156,7 @@ export class DownloadStore {
       }
       if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error(`The server answered ${response.status} ${response.statusText}`.trim()); }
       const declared = Number(response.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > maxBytes) { await response.body?.cancel().catch(() => undefined); throw new Error(`The file is ${declared} bytes, more than the ${maxBytes}-byte limit`); }
+      if (Number.isFinite(declared) && declared > maxBytes) { await response.body?.cancel().catch(() => undefined); throw new Error(`The file is ${declared} bytes, more than the ${maxBytes}-byte limit${owners}`); }
       const name = sanitizeFileName(fileNameFor(response.headers.get('content-disposition'), url));
       // The file lives in its own subfolder, apart from download.json and quarantine/, so no server-chosen name
       // (download.json, quarantine) can overwrite Waymark's record of it.
@@ -139,7 +172,7 @@ export class DownloadStore {
           const { done, value } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          if (bytes > maxBytes) { await reader.cancel().catch(() => undefined); throw new Error(`The file is larger than the ${maxBytes}-byte limit; the part already received was deleted`); }
+          if (bytes > maxBytes) { await reader.cancel().catch(() => undefined); throw new Error(`The file is larger than the ${maxBytes}-byte limit; the part already received was deleted${owners}`); }
           hash.update(value);
           await handle.write(value);
         }
@@ -147,16 +180,76 @@ export class DownloadStore {
       markFromInternet(target, url, input.referer);
       const record: DownloadRecord = {
         id, name, path: target, bytes, sha256: hash.digest('hex'), contentType: response.headers.get('content-type') ?? undefined,
-        url: redactUrl(url), pageId: input.pageId, createdAt: new Date().toISOString(), scan: 'not-scanned', executable: isExecutableName(name), status: 'saved'
+        url: redactUrl(url), pageId: input.pageId, profile: input.profile, ...forTask(), createdAt: new Date().toISOString(), scan: 'not-scanned', executable: isExecutableName(name), status: 'saved'
       };
       await this.scan(record, folder);
-      atomicWriteFileSync(join(folder, 'download.json'), JSON.stringify(record, null, 2));
+      this.note(folder, record);
       return record;
     } catch (error) {
       if (target || existsSync(folder)) rmSync(folder, { recursive: true, force: true });
       const reason = abort.signal.aborted && abort.signal.reason instanceof Error ? abort.signal.reason : error;
       throw reason instanceof Error ? reason : new Error(String(reason));
     } finally { clearTimeout(timer); }
+  }
+
+  /**
+   * Keep a file that Waymark made itself, such as an exported table (#121) or a long result (#220): in a folder of its
+   * own, under a cleaned name. `bytes` may come in parts, so that the whole need not be in memory.
+   */
+  async save(input: { name: string; bytes: Buffer | AsyncIterable<Buffer>; contentType: string; source: string; profile?: string }): Promise<DownloadRecord> {
+    const id = newId(), folder = join(this.directory, id), name = sanitizeFileName(input.name), path = join(folder, 'file', name);
+    try {
+      mkdirSync(join(folder, 'file'), { recursive: true });
+      const hash = createHash('sha256'), handle = await open(path, 'wx', 0o600);
+      let bytes = 0;
+      try {
+        for await (const part of Buffer.isBuffer(input.bytes) ? [input.bytes] : input.bytes) { hash.update(part); bytes += part.length; await handle.writeFile(part); }
+      } finally { await handle.close(); }
+      const record: DownloadRecord = {
+        id, name, path, bytes, sha256: hash.digest('hex'), contentType: input.contentType,
+        url: `waymark:${input.source}`, ...(input.profile ? { profile: input.profile } : {}), ...forTask(), createdAt: new Date().toISOString(), scan: 'not-scanned', executable: false, status: 'saved'
+      };
+      await this.scan(record, folder);
+      this.note(folder, record);
+      return record;
+    } catch (error) { rmSync(folder, { recursive: true, force: true }); throw error; }
+  }
+
+  /**
+   * Take over a file the browser has written for a page. The size limit for fetching does not hold here: it is there
+   * for what a call may ask Waymark to load, and this is on the disk already. One the owner has set does.
+   */
+  async adopt(started: DownloadRecord, file: string, referer?: string): Promise<DownloadRecord> {
+    const folder = join(this.directory, started.id), path = join(folder, 'file', started.name), { maxBytes } = this.options;
+    try {
+      const { size } = await stat(file);
+      if (maxBytes !== undefined && size > maxBytes) throw new Error(`The file is ${size} bytes, more than the ${maxBytes}-byte limit (downloads.maxBytes in the settings)`);
+      mkdirSync(join(folder, 'file'), { recursive: true });
+      await atomicRename(file, path).catch(() => copyFile(file, path));
+      await chmod(path, 0o600);
+      markFromInternet(path, started.url, referer);
+      const hash = createHash('sha256');
+      for await (const part of createReadStream(path)) hash.update(part as Buffer);
+      const record: DownloadRecord = { ...started, path, bytes: size, sha256: hash.digest('hex'), status: 'saved' };
+      await this.scan(record, folder);
+      this.note(folder, record);
+      return record;
+    } catch (error) { await rm(folder, { recursive: true, force: true }); throw error; }
+  }
+
+  changed(): void { try { this.onChange?.(); } catch { /* a listener's trouble is not the file's */ } }
+
+  private note(folder: string, record: DownloadRecord): void {
+    atomicWriteFileSync(join(folder, 'download.json'), JSON.stringify(record, null, 2));
+    this.changed();
+  }
+
+  /** Leaves a trace of a file that did not arrive, for whoever looks for it in the list. */
+  missed(started: DownloadRecord, note: string): DownloadRecord {
+    const record: DownloadRecord = { ...started, status: 'not_saved', note };
+    mkdirSync(join(this.directory, started.id), { recursive: true });
+    this.note(join(this.directory, started.id), record);
+    return record;
   }
 
   /** Run the owner's scanner. A file it flags, or that it could not check, goes to quarantine and is not handed out. */
@@ -175,11 +268,13 @@ export class DownloadStore {
     record.note = record.scan === 'flagged' ? `The scanner reported a problem (exit ${outcome.code}); the file is quarantined and not handed out.` : `The scanner could not check the file (${outcome.error}); the file is quarantined and not handed out.`;
   }
 
-  list(): DownloadRecord[] {
-    if (!existsSync(this.directory)) return [];
-    return readdirSync(this.directory).filter(id => existsSync(join(this.directory, id, 'download.json')))
-      .map(id => JSON.parse(readFileSync(join(this.directory, id, 'download.json'), 'utf8')) as DownloadRecord)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  async list(): Promise<DownloadRecord[]> {
+    const found: DownloadRecord[] = [];
+    await eachInTurn(await readdir(this.directory).catch(() => []), async id => {
+      const text = await readFile(join(this.directory, id, 'download.json'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error; });
+      if (text !== undefined) found.push(JSON.parse(text) as DownloadRecord);
+    });
+    return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   get(id: string): DownloadRecord {
@@ -192,7 +287,7 @@ export class DownloadStore {
   /** Part of a saved file, for callers on another machine; quarantined files are never read out. */
   async read(id: string, offset = 0, length = CHUNK_LIMIT): Promise<{ id: string; offset: number; bytes: number; total: number; done: boolean; base64: string; sha256: string }> {
     const record = this.get(id);
-    if (record.status !== 'saved' || !record.path) throw new Error(`Download ${id} is quarantined: ${record.note ?? 'not handed out'}`);
+    if (record.status !== 'saved' || !record.path) throw new Error(`Download ${id} ${record.status === 'not_saved' ? 'was not saved' : 'is quarantined'}: ${record.note ?? 'not handed out'}`);
     const size = Math.min(Math.max(1, length), CHUNK_LIMIT);
     const start = Math.max(0, Math.floor(offset));
     const handle = await open(record.path, 'r');
@@ -203,9 +298,10 @@ export class DownloadStore {
     } finally { await handle.close(); }
   }
 
-  remove(id: string): { deleted: string } {
+  async remove(id: string): Promise<{ deleted: string }> {
     this.get(id);
-    rmSync(join(this.directory, id), { recursive: true, force: true });
+    await rm(join(this.directory, id), { recursive: true, force: true });
+    this.changed();
     return { deleted: id };
   }
 }
@@ -214,7 +310,7 @@ export class DownloadStore {
 function checkAddress(raw: string, refuseOrigins: string[] = []): string {
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error(`Not a valid address: ${raw.slice(0, 200)}`); }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`Only http and https addresses can be downloaded, not ${url.protocol} (a blob: or data: link exists only inside the page)`);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`Only http and https addresses can be downloaded, not ${url.protocol} (a blob: or data: link exists only inside the page: click what makes the page save it, and the file is in the list of downloads)`);
   if (url.username || url.password) throw new Error('Addresses with a user name or password in them are not downloaded');
   if (refuseOrigins.includes(url.origin)) throw new Error('Waymark does not download from its own server');
   return url.href;

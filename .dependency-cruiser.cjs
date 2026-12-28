@@ -1,9 +1,10 @@
 const layers = [
   { name: 'core', path: '^src/(?:core/|(?:types|errors|config|i18n|profiles|platform)\\.ts$)' },
   { name: 'audit', path: '^src/audit/' },
-  { name: 'capabilities', path: '^src/capabilities/' },
+  { name: 'capabilities', path: '^src/(?:capabilities|sync/storage)/' },
   { name: 'browser', path: '^src/browser/' },
-  { name: 'domain', path: '^src/(?:tasks|challenge|insights|ecosystem)/' },
+  { name: 'desktop', path: '^src/desktop/' },
+  { name: 'domain', path: '^src/(?:(?:tasks|schedules|challenge|insights|ecosystem|channels)/|sync/(?!storage/))' },
   { name: 'adapters', path: '^src/(?:(?:mcp|http|web)/|server\\.ts$)' },
   { name: 'entry', path: '^src/(?:app/|index\\.ts$)' },
 ];
@@ -31,6 +32,11 @@ module.exports = {
     {
       name: 'capabilities-no-browser', severity: 'error',
       from: { path: layers[2].path }, to: { path: layers[3].path },
+    },
+    // Two channels stand side by side (#201); no-upward-from-browser forbids the other direction.
+    {
+      name: 'desktop-no-browser', severity: 'error',
+      from: { path: layers[4].path }, to: { path: layers[3].path },
     },
   ],
   options: {

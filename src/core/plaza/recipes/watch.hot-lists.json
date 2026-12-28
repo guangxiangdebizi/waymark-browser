@@ -1,0 +1,235 @@
+{
+  "kind": "automation",
+  "id": "watch.hot-lists",
+  "version": "1.1.0",
+  "name": "Hot lists",
+  "description": "What is new on the lists of what is hot, and what of it has to do with your words.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "sites"
+        ],
+        "order": [
+          "sites",
+          "words",
+          "posts",
+          "topics",
+          "tell"
+        ],
+        "properties": {
+          "sites": {
+            "type": "array",
+            "title": "Lists",
+            "items": {
+              "type": "string",
+              "enum": [
+                "weibo.com",
+                "douyin.com",
+                "kuaishou.com",
+                "baidu.com",
+                "bilibili.com",
+                "zhihu.com",
+                "toutiao.com",
+                "tieba.baidu.com",
+                "hupu.com",
+                "news.qq.com",
+                "163.com",
+                "sina.cn",
+                "thepaper.cn",
+                "wallstreetcn.com",
+                "cls.cn",
+                "36kr.com",
+                "samr.gov.cn",
+                "10jqka.com.cn",
+                "sspai.com",
+                "juejin.cn",
+                "v2ex.com",
+                "news.ycombinator.com",
+                "github.com",
+                "reddit.com",
+                "trends.google.com"
+              ]
+            },
+            "minItems": 1,
+            "default": [
+              "weibo.com",
+              "douyin.com",
+              "baidu.com",
+              "bilibili.com"
+            ]
+          },
+          "words": {
+            "type": "string",
+            "title": "Words that matter to you",
+            "description": "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.",
+            "default": ""
+          },
+          "tell": {
+            "type": "boolean",
+            "title": "Tell me when there is something",
+            "description": "Sends the finding to the chat that is set up under Notifications.",
+            "default": false
+          },
+          "posts": {
+            "type": "boolean",
+            "default": false,
+            "title": "Posts about it",
+            "description": "Enter words above. Search matching topics on sites with public word search."
+          },
+          "topics": {
+            "type": "integer",
+            "default": 5,
+            "minimum": 1,
+            "title": "Topics to follow",
+            "description": "Five topics mean up to 20 searches on the four built-in sites."
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Read the lists",
+          "effect": "read",
+          "budgetMs": 1200000,
+          "steps": [
+            {
+              "kind": "collect",
+              "view": "lists",
+              "purposes": [
+                "hot.list"
+              ],
+              "sites": "{{inputs.sites}}",
+              "words": "{{inputs.words}}",
+              "tell": "{{inputs.tell}}",
+              "posts": "{{inputs.posts}}",
+              "topics": "{{inputs.topics}}"
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      }
+    }
+  },
+  "words": {
+    "zh-CN": {
+      "Hot lists": "盯热榜",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "各平台热榜上有什么新的，哪些和你关心的词有关。",
+      "Read the lists": "读热榜",
+      "Lists": "看哪几个榜",
+      "Words that matter to you": "你关心的词",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "标题里带这些词的排最前面，简介里带的排在后面。多个词用逗号隔开，也可以不填。",
+      "Tell me when there is something": "有发现就发消息给我",
+      "Sends the finding to the chat that is set up under Notifications.": "发到“通知”里设置好的群或手机。",
+      "Posts about it": "看看大家怎么说",
+      "Enter words above. Search matching topics on sites with public word search.": "先填关键词。用命中话题的标题，在支持公开搜索的网站找帖子。",
+      "Topics to follow": "跟进几个话题",
+      "Five topics mean up to 20 searches on the four built-in sites.": "内置 4 个搜索网站，5 个话题要搜 20 次。"
+    },
+    "zh-TW": {
+      "Hot lists": "追蹤熱門榜",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "各平台的熱門榜上有什麼新話題，哪些和你關心的關鍵字有關。",
+      "Read the lists": "讀取熱門榜",
+      "Lists": "要看哪些榜",
+      "Words that matter to you": "你關心的關鍵字",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "標題裡有這些關鍵字的排在最前面，簡介裡有的排在後面。多個關鍵字用逗號隔開，也可以不填。",
+      "Tell me when there is something": "有發現就傳訊息給我",
+      "Sends the finding to the chat that is set up under Notifications.": "傳到「通知」裡設定好的群組或手機。",
+      "Posts about it": "看看大家怎麼說",
+      "Enter words above. Search matching topics on sites with public word search.": "先填關鍵字。用符合的話題標題在可公開搜尋的網站找貼文。",
+      "Topics to follow": "追蹤幾個話題",
+      "Five topics mean up to 20 searches on the four built-in sites.": "內建 4 個搜尋網站，5 個話題要搜尋 20 次。"
+    },
+    "ja": {
+      "Hot lists": "人気ランキング",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "各サイトの人気ランキングの新着と、そのうち気になる言葉に関係するものを知らせます。",
+      "Read the lists": "ランキングを読み取る",
+      "Lists": "見るランキング",
+      "Words that matter to you": "気になる言葉",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "タイトルにこの言葉があるものを先頭に、説明文にあるものをその次に並べます。複数ある場合はカンマで区切ります。空欄でもかまいません。",
+      "Tell me when there is something": "見つかったらメッセージで知らせる",
+      "Sends the finding to the chat that is set up under Notifications.": "「通知」で設定したグループやスマートフォンに送ります。",
+      "Posts about it": "関連する投稿",
+      "Enter words above. Search matching topics on sites with public word search.": "上でキーワードを入力し、該当する話題を公開検索します。",
+      "Topics to follow": "調べる話題数",
+      "Five topics mean up to 20 searches on the four built-in sites.": "4 サイトで 5 件なら最大 20 回検索します。"
+    },
+    "ko": {
+      "Hot lists": "인기 순위",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "각 사이트의 인기 순위에 새로 오른 것과, 그중 관심 키워드와 관련된 것을 알려 줍니다.",
+      "Read the lists": "순위 읽기",
+      "Lists": "확인할 순위",
+      "Words that matter to you": "관심 키워드",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "제목에 이 키워드가 있는 것이 맨 앞에, 설명에 있는 것이 그다음에 나옵니다. 여러 개면 쉼표로 구분하고, 비워 두어도 됩니다.",
+      "Tell me when there is something": "새로운 것이 있으면 메시지로 알리기",
+      "Sends the finding to the chat that is set up under Notifications.": "“알림”에서 설정한 그룹이나 휴대폰으로 보냅니다.",
+      "Posts about it": "관련 게시물",
+      "Enter words above. Search matching topics on sites with public word search.": "위에 키워드를 입력하면 해당 주제를 공개 검색합니다.",
+      "Topics to follow": "확인할 주제 수",
+      "Five topics mean up to 20 searches on the four built-in sites.": "4개 사이트에서 주제 5개를 최대 20번 검색합니다."
+    },
+    "es": {
+      "Hot lists": "Listas de tendencias",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "Qué hay de nuevo en las listas de tendencias y qué tiene que ver con las palabras que te interesan.",
+      "Read the lists": "Leer las listas",
+      "Lists": "Listas",
+      "Words that matter to you": "Palabras que te interesan",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "Lo que lleva alguna en el título sale primero, y después lo que la lleva en la descripción. Sepáralas con comas o déjalo vacío.",
+      "Tell me when there is something": "Avisarme cuando haya novedades",
+      "Sends the finding to the chat that is set up under Notifications.": "Se envía al móvil o grupo configurado en «Notificaciones».",
+      "Posts about it": "Publicaciones relacionadas",
+      "Enter words above. Search matching topics on sites with public word search.": "Escribe palabras arriba. Busca temas coincidentes en sitios con búsqueda pública.",
+      "Topics to follow": "Número de temas",
+      "Five topics mean up to 20 searches on the four built-in sites.": "Cinco temas requieren hasta 20 búsquedas en los cuatro sitios."
+    },
+    "fr": {
+      "Hot lists": "Listes de tendances",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "Ce qui est nouveau dans les listes de tendances, et ce qui touche aux mots qui vous intéressent.",
+      "Read the lists": "Lire les listes",
+      "Lists": "Listes",
+      "Words that matter to you": "Mots qui vous intéressent",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "Ce qui contient l’un d’eux dans son titre passe en premier, puis ce qui en contient un dans sa description. Séparez-les par des virgules, ou laissez vide.",
+      "Tell me when there is something": "Me prévenir quand il y a du nouveau",
+      "Sends the finding to the chat that is set up under Notifications.": "Envoyé au téléphone ou au groupe configuré dans « Notifications ».",
+      "Posts about it": "Publications sur le sujet",
+      "Enter words above. Search matching topics on sites with public word search.": "Indiquez des mots ci-dessus. Recherchez les sujets correspondants sur les sites à recherche publique.",
+      "Topics to follow": "Nombre de sujets",
+      "Five topics mean up to 20 searches on the four built-in sites.": "Cinq sujets représentent jusqu’à 20 recherches sur les quatre sites."
+    },
+    "de": {
+      "Hot lists": "Trendlisten",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "Was in den Trendlisten neu ist und was davon zu Ihren Stichwörtern passt.",
+      "Read the lists": "Listen lesen",
+      "Lists": "Listen",
+      "Words that matter to you": "Ihre Stichwörter",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "Was eines davon im Titel hat, steht ganz oben, danach kommt, was eines in der Beschreibung hat. Mit Kommas trennen oder leer lassen.",
+      "Tell me when there is something": "Bescheid geben, wenn es etwas Neues gibt",
+      "Sends the finding to the chat that is set up under Notifications.": "Geht an Handy oder Gruppenchat, wie unter „Benachrichtigungen“ eingerichtet.",
+      "Posts about it": "Beiträge dazu",
+      "Enter words above. Search matching topics on sites with public word search.": "Oben Wörter angeben. Passende Themen auf Seiten mit öffentlicher Suche nachschlagen.",
+      "Topics to follow": "Anzahl der Themen",
+      "Five topics mean up to 20 searches on the four built-in sites.": "Fünf Themen bedeuten bis zu 20 Suchen auf vier Seiten."
+    },
+    "pt": {
+      "Hot lists": "Listas de tendências",
+      "What is new on the lists of what is hot, and what of it has to do with your words.": "O que há de novo nas listas de tendências e o que tem a ver com as palavras que interessam a você.",
+      "Read the lists": "Ler as listas",
+      "Lists": "Listas",
+      "Words that matter to you": "Palavras que interessam a você",
+      "What has one of them in its title comes first, then what has one in its description. Separate them with commas, or leave this empty.": "O que tiver alguma no título aparece primeiro, depois o que tiver na descrição. Separe com vírgulas ou deixe em branco.",
+      "Tell me when there is something": "Me avisar quando houver novidades",
+      "Sends the finding to the chat that is set up under Notifications.": "Vai para o celular ou grupo configurado em “Notificações”.",
+      "Posts about it": "Publicações sobre o assunto",
+      "Enter words above. Search matching topics on sites with public word search.": "Insira palavras acima para procurar os temas em sites com busca pública.",
+      "Topics to follow": "Número de temas",
+      "Five topics mean up to 20 searches on the four built-in sites.": "Cinco temas equivalem a até 20 buscas nos quatro sites."
+    }
+  }
+}

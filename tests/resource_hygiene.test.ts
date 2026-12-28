@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -15,6 +15,7 @@ import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { attachHealthApi } from '../src/http/healthApi.js';
 import type { WaymarkError } from '../src/errors.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #11: orphan reconciliation, staged remediation, typed back-pressure and /api/health.
 
@@ -85,7 +86,7 @@ test('the reconciler closes orphan pages and DevTools targets, keeps every owned
     assert.equal((await runtime.health()).reconciler.orphansClosed, 2);
     // A second run finds nothing more to do.
     assert.deepEqual((await runtime.reconcile('on-demand')).orphans, []);
-  } finally { await runtime.close(); server.close(); rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); }
+  } finally { await runtime.close(); server.close(); removeDir(root); }
 });
 
 test('stage 2 recycles only the leaking profile context into lazy tabs; stage 3 restarts only the shard over budget', { timeout: 90000 }, async () => {
@@ -135,7 +136,7 @@ test('stage 2 recycles only the leaking profile context into lazy tabs; stage 3 
     assert.equal(third.restartedShard, 2);
     assert.deepEqual(restarted, [[2, 'hygiene_stage3']]);
     assert.ok(runtime.audit.list(20).some(event => event.action === 'system/reconcile' && (event.detail as { stage: string; shardId: number }).stage === 'restart_shard' && (event.detail as { shardId: number }).shardId === 2));
-  } finally { await runtime.close(); server.close(); rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); }
+  } finally { await runtime.close(); server.close(); removeDir(root); }
 });
 
 class FakePage extends EventEmitter {
@@ -170,7 +171,7 @@ function fakeRuntime(config: AppConfig, metrics: Array<{ type: string; pid: numb
 test('overload is refused at once with ENGINE_BUSY and retryAfter; /api/health reports app metrics, lag, DevTools and open latency', { timeout: 30000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'waymark-health-'));
   const config = { ...loadConfig('desktop', { form: './config/electron.json', quiet: true }) };
-  config.browser = { ...config.browser, settleMs: 0, ambientMouse: { ...config.browser.ambientMouse, enabled: false }, hygiene: { maxInFlightOpens: 1, busyRetryAfterMs: 1234, reconcileIntervalMs: 0 } };
+  config.browser = { ...config.browser, engine: 'electron', settleMs: 0, ambientMouse: { ...config.browser.ambientMouse, enabled: false }, hygiene: { maxInFlightOpens: 1, busyRetryAfterMs: 1234, reconcileIntervalMs: 0 } };
   config.audit = { ...config.audit, directory: root, captureScreenshots: false };
   const metrics = [{ type: 'Browser', pid: 10 }, { type: 'Tab', pid: 11, memory: { workingSetSize: 51200 } }, { type: 'Tab', pid: 12 }, { type: 'GPU', pid: 13 }, { type: 'Utility', pid: 14 }];
   const { runtime, slowOpens } = fakeRuntime(config, metrics);
@@ -212,5 +213,5 @@ test('overload is refused at once with ENGINE_BUSY and retryAfter; /api/health r
     runtime.selfHealth.setOverloaded('shard_restarting');
     assert.equal((await rejection(() => runtime.tabs('new', undefined, 'https://x.test/'))).data.reason, 'shard_restarting');
     runtime.selfHealth.setOverloaded(undefined);
-  } finally { http.close(); await runtime.close(); rmSync(root, { recursive: true, force: true }); }
+  } finally { http.close(); await runtime.close(); removeDir(root); }
 });

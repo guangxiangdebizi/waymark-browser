@@ -1,107 +1,113 @@
-﻿# 决策评审：AI 浏览器技术底座
+# Decision review of the AI browser platform
 
-日期：2026-11-11
+[简体中文](design-review.zh-CN.md)
 
-## 议题
+> This early design records the goals and constraints at the time. See the [user guide](../README.md) for 0.40.2 features, installation and tools.
+>
+> **2026-12-27 · 0.40.2** — The Electron app now ships. Local providers also handle some sliders, ordered clicks and animated images. See [challenge handling](architecture.md#4-challenge-state-machine) for the limits and [migration options](neo-compatibility.md) for neo scripts.
 
-采用“现有 Chromium + 本地执行代理 + 可插拔能力提供器 + MCP 兼容层”开发 AI 浏览器，后续替代 BrowserOS neo；挑战处理采用 `ddddocr -> AI 恢复 -> 人工接管`，全程保留动作账本。
+Review date **2026-11-11**
 
-## Stage 1：独立反驳
+## Proposal
 
-两名独立红队分别从挑战状态机/实现成本和安全/产品边界执行只读评审。以下仅保留通过机制、量级、可证伪、可行动四项门槛的意见。
+Build an AI browser on existing Chromium with a local execution service, replaceable capability providers and an MCP compatibility layer. Eventually replace BrowserOS neo. For challenges, try `ddddocr`, then AI recovery, then human takeover. Keep an action ledger throughout.
 
-### 致命问题
+## Stage 1 — Independent objections
 
-1. **“图片挑战”不是明确支持范围。** OCR 只能覆盖文字图片子集，点选、滑块、旋转等需要独立检测、定位和动作适配。动作：首版只注册通用文字图片提供器，其余类型进入 AI 恢复，不宣称统一识别。
-2. **检测、分类、识别是三个独立问题。** `ddddocr` 不负责发现挑战或定位 iframe。动作：ChallengeBroker 分离检测、路由、提供器和恢复状态；验收需分别统计误报和漏报。
-3. **页面消失不等于业务成功。** 页面可伪造成功提示，OCR 提交也可能超时或结果未知。动作：状态命名为 `resolved_unverified`，后续必须验证业务结果；完整版本引入权威结果信号。
-4. **断点恢复可能重复非幂等动作。** 保存 URL 不足以恢复任务。动作：当前记录最后成功动作和 origin；发布、支付、删除等动作恢复前必须重新确认，完整版本补幂等键和页面 generation。
-5. **人工接管与 MCP 超时冲突。** 分钟级人工操作不能放在同步工具调用内。动作：使用挑战任务 ID、状态轮询和驾驶舱按钮，不长阻塞 MCP。
-6. **持久登录态放大提示词注入影响。** 单一 profile 中的恶意页面可能借助高权限能力影响其他账号。动作：使用独立 profile；完整版本按账号/任务隔离，高权限能力默认不开放。
+Two independent red teams conducted read-only reviews. One examined the challenge state machine and implementation costs. The other examined security and product scope. We kept only objections that explained a mechanism, indicated the scale of the problem, could be disproved and suggested a concrete action.
 
-### 重大问题
+### Critical issues
 
-- OCR 置信度不能未校准就解释为正确率；首版不暴露“正确率”承诺，只执行一次并进入结果验证。
-- 尝试预算需覆盖挑战实例、账号、站点和时间窗口；当前仅实现实例级 OCR/AI 预算，属遗留项。
-- OCR 图片和模型依赖带来解析、资源与供应链风险；当前使用独立进程、字节上限和超时，尚缺低权限/断网沙箱、模型哈希和 SBOM。
-- OCR 文本可能携带提示词注入；答案不返回模型，不写入普通审计。
-- 人工接管可能遭遇假挑战钓鱼；接管界面必须显示真实 origin，自动化在接管期间暂停。
-- 完整 neo `run` SDK 与标签/文件/截图兼容的工作量独立于浏览器执行器，不能用 granular 工具成功推断迁移完成。
-- 可插拔模型若不限制输入输出与出网，会扩大而不是缩小攻击面；提供器必须声明版本、数据出网和运行时。
+1. **“Image challenges” is too broad.** OCR covers only some text images. Ordered clicks, sliders and rotation each need detection, localization and action adapters. Register only a general text image provider for the first release. Send the rest to AI recovery and make no claim of universal recognition.
+2. **Detection, classification and recognition are separate problems.** `ddddocr` cannot discover a challenge or locate its iframe. Separate detection, routing, providers and recovery state in `ChallengeBroker`. Measure false positives and false negatives separately at acceptance.
+3. **The page can disappear before the task succeeds.** A page can fake a success message. An OCR submission can time out or have an unknown result. Call the state `resolved_unverified` and verify the task outcome afterwards. Add an authoritative result signal in the full version.
+4. **Resuming can repeat a non-idempotent action.** A URL alone cannot restore a task. Record the last successful action and origin now. Require fresh confirmation before resuming a post, payment or deletion. Add idempotency keys and page generations in the full version.
+5. **Human takeover can outlast an MCP call.** A person may need minutes. Use challenge job IDs, status polling and console buttons so the MCP call can return promptly.
+6. **Persistent sign-ins amplify prompt injection.** A malicious page could use privileged capabilities to affect other accounts in the same profile. Use a separate profile now. Isolate by account or task in the full version and keep privileged capabilities closed by default.
 
-### 最险场景
+### Major issues
 
-恶意页面在持久登录会话中伪造挑战或业务成功状态，诱使 AI/人工完成身份核验，随后利用旧检查点重复执行高风险动作；若截图、OCR 文本或审计同时泄露敏感内容，影响会扩展到多个账号。
+- OCR confidence needs calibration before it can represent accuracy. Make no accuracy promise in the first release. Try once and check the result.
+- Limit attempts per challenge, account, site and time window. Only per-instance OCR and AI budgets exist so far. The rest remains open.
+- OCR images and model dependencies introduce parsing, resource and supply chain risks. We have a separate process, byte limits and timeouts. We still need a low-privilege sandbox without network access, model hashes and an SBOM.
+- OCR text may carry injected instructions. Keep answers out of model replies and ordinary audit records.
+- A fake challenge could trick the person taking over. Display the real origin and pause automation throughout takeover.
+- A complete neo `run` SDK and compatibility for tabs, files and screenshots require work beyond the browser executor. Success with individual tools cannot establish migration readiness.
+- Replaceable models increase exposure unless we restrict inputs, outputs and network access. Each provider must declare its version, data egress and runtime.
 
-### 被剔除的无效反驳
+### Worst case
 
-- “所有 OCR 都必然失败”：绝对化且可被授权文字挑战样本证伪。
-- “本地 OCR 必然远程泄密”：本地运行与日志/模型上下文风险应区分，不能虚构网络外传。
-- “人工接管等于方案失败”：是否可接受取决于接管率和任务 SLA。
-- “统一 Broker 必然是 god object”：模块边界可拆分，不能仅按名称判定。
-- “通用绕过第三方风控”：已从实现目标剔除，不作为过时靶子继续讨论。
+In a persistent signed-in session, a malicious page fakes a challenge or a successful result. It tricks the AI or user into verifying an identity, then uses an old checkpoint to repeat a risky action. A simultaneous leak through screenshots, OCR text or the audit trail could affect several accounts.
 
-### 方案级反转条件
+### Objections we rejected
 
-出现以下任一情况，停止当前自动挑战路线，退回检测 + AI + 人工：
+- **All OCR will fail.** An authorized text challenge sample can disprove this absolute claim.
+- **Local OCR must leak data remotely.** Local processing, logging and model context have distinct risks. There was no evidence of transmission.
+- **Any human takeover means failure.** Acceptability depends on how often it happens and the service level the task requires.
+- **A single broker must become a god object.** Modules can divide responsibilities. The name alone tells us little.
+- **General circumvention of third-party risk controls.** We had already removed this goal from scope, so the objection addressed an obsolete proposal.
 
-1. 授权测试中出现 OCR 导致的账号锁定或重复不可逆提交。
-2. 100 次中断恢复测试出现任何重复发布、支付、删除等副作用。
-3. 人工接管期间仍能自动读取敏感页面或剪贴板。
-4. 目标工作流中人工接管率超过 50%，或 OCR + AI 未减少至少 20% 的人工操作时间。
-5. 未授权远程能力能够在审计外发送页面、截图、Cookie 或文件。
-6. neo 高频任务双跑显示新执行器成功率持续更低，且兼容成本超过独立产品收益。
+### When to reverse course
 
-## Stage 2：切换支持视角
+Stop automatic challenge handling and fall back to detection, AI and human help if any of these occurs.
 
-视角已切换，仅陈述方案成立的理由与最小前提。
+1. OCR causes an account lockout or a duplicate irreversible submission in authorized testing.
+2. Any of 100 interruption and recovery tests repeats a post, payment, deletion or similar effect.
+3. Automation can still read a sensitive page or the clipboard during takeover.
+4. People take over more than 50% of target workflows, or OCR and AI together save less than 20% of hands-on time.
+5. An unauthorized remote capability can send pages, screenshots, cookies or files without an audit record.
+6. Side-by-side runs of frequent neo tasks show consistently lower success for the new executor and compatibility costs exceed the value of a standalone product.
 
-1. **已有基础设施足以验证核心价值。** Chromium/CDP 提供真实输入和页面控制，MCP SDK 提供标准客户端通道，`ddddocr` 可本地运行，无需先承担浏览器内核维护成本。
-2. **低层操作下沉能直接减少模型输出。** 当前 agent 调用只需语义动作和 ref，轨迹、剪贴板、挑战重试与等待均由本地执行器承担。
-3. **可插拔边界与实际代码一致。** OCR、指针、剪贴板已经通过同一 CapabilityRegistry 注册，新增模型不需要改写挑战主状态机。
-4. **动作溯源不是附加日志，而是执行数据流的一部分。** 快照 ID/SHA-256、能力版本、动作前后页面和结果在同一动作路径生成。
-5. **降级链符合减少人工的目标。** OCR 失败后 AI 仍可继续，只有预算耗尽或敏感身份核验才需要人工。
-6. **端到端可行性已得到小规模实测。** 真实 Chrome、真实 MCP 客户端、语义动作、剪贴板、快照溯源和完整降级状态机已通过。
+## Stage 2 — The case for proceeding
 
-成立所需最小前提：高频工作流可基于 CDP 实现；持久 profile 能按任务隔离；挑战收益高于适配维护成本；审计能覆盖所有执行路径；模型能力始终受策略层约束。
+This stage considers only the supporting evidence and minimum assumptions.
 
-## Stage 3：中立对比与结论
+1. **The existing infrastructure can test the main idea.** Chromium and CDP handle real input and page control. The MCP SDK provides a standard client connection. `ddddocr` runs locally. Engine maintenance can wait.
+2. **Moving low-level work into the browser reduces model output.** The agent supplies a semantic action and a reference. The local executor handles paths, clipboard operations, challenge retries and waits.
+3. **The code already has replaceable components.** OCR, pointer and clipboard providers share a `CapabilityRegistry`. Adding models leaves the main challenge state machine intact.
+4. **Execution produces the evidence.** The same action path generates the snapshot ID and SHA-256, capability versions, page state before and after, and result.
+5. **The fallback sequence limits interruptions.** The AI can continue after OCR fails. People step in when the budget runs out or verification involves sensitive identity information.
+6. **A small end-to-end trial worked.** Real Chrome and an MCP client completed tests of semantic actions, clipboard operations, snapshot provenance and the entire fallback state machine.
 
-### 替代方案比较
+This depends on CDP covering frequent workflows, persistent profiles supporting task isolation, challenge handling saving enough to justify adapter maintenance, auditing covering all execution paths and policy always constraining model capabilities.
 
-- **立即 fork Chromium**：内核控制力最高，但构建、签名、安全补丁和升级成本最大；当前没有实测需求证明必须承担。
-- **只做 MCP 代理、不做能力层**：实现最快，但无法形成模型路由、挑战恢复和本地动作编排的产品差异。
-- **现有 Chromium + sidecar + 能力注册表**：能最快验证核心价值，保留以后增加扩展或内核改造的路径，当前优势明显。
+## Stage 3 — Comparison and conclusion
 
-### 结论
+### Alternatives
 
-**有条件推进，当前候选方案相对立即 fork 的优势约为 70:30。** 依据是纵向链路已实测、组件均可替换、首阶段无需内核维护；不是依据市场预测或通用验证码成功率。
+- **Fork Chromium immediately.** This gives the most control and the highest build, signing, patching and upgrade costs. No measured requirement yet justifies that expense.
+- **Build only an MCP proxy.** This is quickest to implement but leaves out model routing, challenge recovery and local action planning.
+- **Use existing Chromium, a sidecar and a capability registry.** This tests the main idea fastest and leaves room for extensions or engine changes later. It currently has a clear advantage.
 
-建议动作：**有条件推进 + 明确止损线**。继续完善 P0/P1，不启动 Chromium fork，不宣称完整替代 neo，不将通用 OCR 路径描述为生产级全类型挑战能力。
+### Decision
 
-### 最大未知风险
+**Proceed conditionally. The review favors the proposal over an immediate fork by roughly 70:30.** The reasons are the tested end-to-end path, replaceable components and the ability to defer engine maintenance. Neither market forecasts nor a general CAPTCHA success rate informed the estimate.
 
-不是 OCR 准确率，而是**不可信页面、持久登录态、高权限能力和自动恢复组合后，是否会出现现有测试无法发现的跨账号副作用**。该风险必须通过多账号隔离、故障注入和真实角色矩阵验证，无法靠架构文档消除。
+Keep the stopping criteria explicit. Continue P0 and P1 without starting a Chromium fork. Avoid claiming complete neo compatibility or production coverage of all challenge types through general OCR.
 
-### 证据等级
+### Largest unknown
 
-- 真实 Chrome/MCP/动作/剪贴板/降级状态机：本地端到端已复核。
-- `ddddocr` 通用能力：官方项目说明与本地环境验证；目标站点准确率未验证。
-- 全类型挑战覆盖、生产级安全、完整 neo 替代：未验证，不列为既成事实。
-- 红队成本量级：工程估算，未作为项目报价或排期事实。
+**Can untrusted pages, persistent sign-ins, privileged capabilities and automatic recovery together cause cross-account effects that the tests miss?** This matters more than OCR accuracy. Test account isolation, inject failures and cover combinations of real user roles. An architecture document alone cannot settle the question.
 
-## 补充决策：首个开源版采用 Electron
+### Strength of evidence
 
-### Stage 1 复核结论
+- Real Chrome, MCP, actions, clipboard and fallback states passed a local end-to-end recheck.
+- The official project description and local checks support the general capabilities of `ddddocr`. Accuracy on target sites remains unverified.
+- Coverage of every challenge type, production security and full neo replacement remain unverified.
+- The red teams gave rough engineering cost estimates. These are neither quotes nor schedule commitments.
 
-独立红队指出：stock Chrome 原型不能证明独立 App 可交付；Electron 扩展兼容不是完整 Chrome 兼容；内嵌 CDP/MCP 必须防止绕过能力策略；密码与活跃会话不能按整 Profile 复制承诺；安装、签名、更新和安全补丁属于首发平台成本。上述问题均保留为平台验收闸门。
+## Additional decision to use Electron for the first open source release
 
-### Stage 2 支持视角
+### Stage 1 — Review findings
 
-Electron 能最快复用现有 Node 执行引擎、MCP、能力注册表和审计模型，并提供独立窗口、WebContentsView、Profile 与安装生态。真实 Electron 端到端测试已证明网页标签、语义动作、虚拟剪贴板和快照溯源可迁移，不只是窗口演示。保留 stock Chrome 对照适配器可继续验证底座无关性。
+The independent reviewers found that a stock Chrome prototype cannot prove we can ship a standalone app. Electron supports only some Chrome extension behavior. Embedded CDP and MCP must enforce capability policy. Copying a whole profile cannot guarantee migration of passwords or live sessions. Installation, signing, updates and security patches all count toward first-release platform costs. Keep each issue as an acceptance check.
 
-### Stage 3 决策
+### Stage 2 — Supporting evidence
 
-按使用方明确选择，**首个开源版有条件推进 Electron**。不同时建设第二套 App UI，不把 Electron 密码本/扩展能力描述为 Chrome 完整兼容。后续 Chromium/BrowserOS 底座必须复用 MCP、能力协议、挑战状态机和审计格式。
+Electron offers the quickest way to reuse the Node execution engine, MCP, registry and audit model. It supplies independent windows, WebContentsView, profiles and packaging tools. Real Electron end-to-end tests demonstrated web tabs, semantic actions, the virtual clipboard and snapshot provenance in a working window. Keep the stock Chrome reference adapter to continue testing platform independence.
 
-止损与反转条件：Electron 无法承载核心网页工作流；Profile 数据无法稳定迁移到统一格式；必须通过暴露未认证 CDP 才能提供核心能力；原生密码本或关键平台能力形成无法回退的双套实现；安装/更新/安全补丁成本超过持续预算。出现上述情况时停止 Electron 平台扩张，保留执行引擎并切换底座。
+### Stage 3 — Decision
+
+At the user's explicit request, **proceed conditionally with Electron for the first open source release**. Build one app UI. Make no promise of full Chrome compatibility for passwords or extensions. Any later Chromium or BrowserOS base must reuse MCP, the capability protocol, the challenge state machine and the audit format.
+
+Stop expanding Electron support, retain the execution engine and switch platforms if core workflows fail, profile data cannot reliably migrate to a common format, essential features require unauthenticated CDP access, native password management or other key features force two irreversible implementations, or installation, update and security patch costs exceed the ongoing budget.

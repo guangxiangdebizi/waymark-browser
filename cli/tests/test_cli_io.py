@@ -166,11 +166,25 @@ class CliIoTests(unittest.TestCase):
             (["fill", "e4", "Tom", "e5", "x"], ("act", {"kind": "fill", "fields": [{"ref": "e4", "value": "Tom"}, {"ref": "e5", "value": "x"}]})),
             (["fill", "opened", "e4=Tom"], ("act", {"page": "opened", "kind": "fill", "fields": [{"ref": "e4", "value": "Tom"}]})),
             (["goto", "https://x.test/"], ("navigate", {"action": "url", "url": "https://x.test/"})),
+            (["goto", "https://x.test/", "--keep-on-error"], ("navigate", {"action": "url", "url": "https://x.test/", "keepOnError": True})),
+            (["read", "--open", "https://x.test/", "--keep-on-error"], ("read", {"format": "text", "url": "https://x.test/", "keepOnError": True})),
             (["snapshot"], ("snapshot", {})),
             (["read", "--grep", "price"], ("read", {"format": "text", "grep": "price"})),
+            (["read", "3", "--whole"], ("read", {"page": 3, "format": "text", "whole": True, "limit": 2 ** 53 - 1})),
+            (["read", "3", "--whole", "#rows", "--scrolls", "20", "--timeout-ms", "60000", "--limit", "9"], ("read", {"page": 3, "format": "text", "whole": "#rows", "scrolls": 20, "timeoutMs": 60000, "limit": 9})),
+            (["read", "3", "--as", "products"], ("read", {"page": 3, "format": "text", "as": "products"})),
             (["read", "url:github.com"], ("read", {"page": "url:github.com", "format": "text"})),
+            (["snapshot", "desktop.native:window/12"], ("snapshot", {"page": "desktop.native:window/12"})),
+            (["click", "desktop.native:window/12", "e4"], ("act", {"page": "desktop.native:window/12", "kind": "click", "ref": "e4"})),
+            (["goto", "example.com:8080/window/1"], ("navigate", {"action": "url", "url": "example.com:8080/window/1"})),
             (["scroll", "up"], ("act", {"kind": "scroll", "direction": "up", "amount": 3.0})),
             (["scroll", "4", "left"], ("act", {"page": 4, "kind": "scroll", "direction": "left", "amount": 3.0})),
+            (["scroll", "--dy", "2500"], ("act", {"kind": "scroll", "dy": 2500})),
+            (["scroll", "4", "--dy", "-600", "--ref", "e7"], ("act", {"page": 4, "kind": "scroll", "dy": -600, "ref": "e7"})),
+            (["scroll", "up", "--selector", "#list"], ("act", {"kind": "scroll", "direction": "up", "amount": 3.0, "selector": "#list"})),
+            (["click", "e12", "--offset", "411,45"], ("act", {"kind": "click", "ref": "e12", "offset": {"x": 411, "y": 45}})),
+            (["click", "e12", "--button", "right"], ("act", {"kind": "click", "ref": "e12", "button": "right"})),
+            (["hover", "3", "--at", "12.5, 8"], ("act", {"page": 3, "kind": "hover", "at": {"x": 12.5, "y": 8}})),
             (["press", "Enter"], ("act", {"kind": "press", "key": "Enter"})),
             (["select", "e3", "Red"], ("act", {"kind": "select", "ref": "e3", "value": "Red"})),
             (["type", "hello", "--ref", "e4"], ("act", {"kind": "type", "value": "hello", "ref": "e4"})),
@@ -178,7 +192,7 @@ class CliIoTests(unittest.TestCase):
             (["paste", "e4"], ("act", {"kind": "paste", "ref": "e4"})),
             (["eval", "document.title"], ("evaluate", {"expression": "document.title", "timeoutMs": 10000})),
             (["eval", "document.title", "--max-chars", "400000"], ("evaluate", {"expression": "document.title", "timeoutMs": 10000, "maxChars": 400000})),
-            (["wait", "--ms", "100"], ("wait", {"for": "time", "value": 100, "timeout": 10000})),
+            (["wait", "--ms", "100"], ("wait", {"for": "time", "value": 100})),
             (["back"], ("navigate", {"action": "back"})),
             (["download", "e9", "--json"], ("download", {"action": "fetch", "ref": "e9"})),
             (["drag", "e7", "--to", "e9"], ("act", {"kind": "drag", "ref": "e7", "to": "e9"})),
@@ -192,7 +206,8 @@ class CliIoTests(unittest.TestCase):
                 self.run_cli(*argv)
                 self.assertEqual(Fake.calls[0], (tool, arguments))
         for argv, expected in ((["click", "sideways", "e1"], "is not a PAGE"), (["scroll", "sideways"], "direction must be"),
-                               (["scroll", "3", "sideways"], "direction must be"), (["type", "3"], "needs TEXT"),
+                               (["scroll", "3", "sideways"], "direction must be"), (["click", "e1", "--offset", "left"], "is not a point"),
+                               (["click", "e1", "--at", "4,5"], "takes no target"), (["click"], "needs a REF"), (["type", "3"], "needs TEXT"),
                                (["drag", "3", "e7"], "needs where to let go"), (["drag", "e7", "--to", "e9", "--dx", "4"], "not both"),
                                (["drag", "e7", "--to", "handle"], "neither a ref"), (["drag", "3", "grip", "--dx", "4"], "is not a ref")):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
@@ -233,6 +248,17 @@ class CliIoTests(unittest.TestCase):
         self.assertEqual(self.sent(), {"action": "save", "name": "greet", "steps": steps})
         self.run_cli("scripts", "--save", "empty")
         self.assertEqual(self.sent(), {"action": "save", "name": "empty", "steps": []}, "--save without steps is unchanged")
+
+    def test_scripts_take_inputs_sessions_and_an_end_state(self):
+        self.run_cli("scripts", "--run", "refund", "--input", "order=1004", "--input", "note=a=b", "--page", "3")
+        self.assertEqual(self.sent(), {"action": "run", "name": "refund", "inputs": {"order": "1004", "note": "a=b"}, "page": 3})
+        self.run_cli("scripts", "--validate", "refund")
+        self.assertEqual(self.sent(), {"action": "validate", "name": "refund"})
+        self.run_cli("scripts", "--synthesize", "--save", "refund", "--source-session", "a", "--source-session", "b", "--expect-text", "Sent")
+        self.assertEqual(self.sent(), {"action": "synthesize", "name": "refund", "session": ["a", "b"], "expect": {"text": "Sent"}})
+        with self.assertRaises(SystemExit) as caught:
+            self.run_cli("scripts", "--run", "refund", "--input", "order")
+        self.assertIn("NAME=VALUE", str(caught.exception))
 
     def test_json_from_a_file_fails_clearly_before_calling(self):
         Fake.calls.clear()

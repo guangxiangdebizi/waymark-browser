@@ -5,7 +5,7 @@ import { findReusableTabForProfile, isEvictableAgentTab, parkSingleTab, enforceP
 import { shellTabs } from '../src/app/shellTabs.js';
 
 function fixture() {
-  const page = { isClosed: () => false, url: () => 'https://example.test/article', title: async () => 'title', close: async () => {} };
+  const page = { isClosed: () => false, url: () => 'https://example.test/article', title: async () => 'title', close: async () => {}, context: () => ({ pages: () => [page, page, { isClosed: () => false }] }) };
   const state = Object.assign(Object.create(RuntimeState.prototype), {
     config: { server: { host: '127.0.0.1', port: 9999 } },
     pages: new Map([[1, page], [2, page]]), claims: new Map(), reusing: new Set(), busyPages: new Set(),
@@ -13,7 +13,7 @@ function fixture() {
     openers: new Map([[1, { agent: 'worker', session: 'one' }]]), shellIds: new Map([[1, 101]]),
     pendingClose: new Map(), takingOver: new Set(), tabTakeovers: new Set(), takeover: new Set(),
     challengeOpen: () => false, waiting: new Set(), pinnedPages: new Map(), parked: new Map(),
-    lazyTabs: new Map(), observedAt: new Map(), capturing: new Map(), titles: new Map(), ops: {}
+    lazyTabs: new Map(), observedAt: new Map(), capturing: new Map(), asking: new Map(), uploads: { waiting: () => false }, titles: new Map(), ops: {}
   }) as RuntimeState;
   return { s: state, page };
 }
@@ -27,6 +27,8 @@ test('automatic eviction excludes leased, captured, visible, windowed, protected
     (s: RuntimeState) => s.tabOwnership.get(1)!.touched = true,
     (s: RuntimeState) => s.reusing.add(1),
     (s: RuntimeState) => s.waiting.add(1),
+    (s: RuntimeState) => s.asking.set(1, 1),
+    (s: RuntimeState) => Object.assign(s, { uploads: { waiting: () => true } }),
     (s: RuntimeState) => Object.assign(s, { driver: { isWindowed: (id: number) => id === 101 } }),
     (s: RuntimeState) => Object.assign(s, { driver: { activeShellTab: () => 101 } }),
     (s: RuntimeState) => Object.assign(s, { challengeOpen: () => true }),

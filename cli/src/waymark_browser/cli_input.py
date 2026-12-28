@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import codecs
 import json
+import os
+import re
+import subprocess
 import sys
 from typing import Any
 
@@ -42,3 +45,38 @@ def json_source(inline: str | None, file: str | None, what: str) -> Any:
     except json.JSONDecodeError as error:
         where = "stdin" if source == "-" else source or "the argument"
         raise SystemExit(f"{what} must be JSON ({where}): {error}. {POWERSHELL_HINT}.")
+
+
+def git_bash_root(env=None, runner=subprocess.run) -> str | None:
+    """The folder that Git Bash calls `/`, with forward slashes; None outside of it."""
+    env = os.environ if env is None else env
+    if not env.get("MSYSTEM"):
+        return None
+    try:
+        said = runner(["cygpath", "-m", "/"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if re.match(r"[A-Za-z]:", said):
+            return said.rstrip("/")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    folder = (env.get("EXEPATH") or "").replace("\\", "/").rstrip("/")
+    return re.sub(r"(?:/usr)?/(?:bin|cmd)$", "", folder, flags=re.I) or None
+
+
+def as_typed(pattern: str | None, root=git_bash_root) -> str | None:
+    """A pattern as it was typed (#375). Git Bash takes `/a|b/` for a path and hands over `C:/Program Files/Git/a|b/`."""
+    if not pattern or not re.match(r"[A-Za-z]:[\\/].*/[a-z]*$", pattern, re.S):
+        return pattern
+    folder = root()
+    if folder and pattern.replace("\\", "/")[:len(folder) + 1].lower() == f"{folder.lower()}/":
+        return pattern[len(folder):]
+    return pattern
+
+
+def pattern_of(args) -> str | None:
+    """What `read` looks for: --grep as typed, or --grep-re, which no shell touches."""
+    expression = getattr(args, "grep_re", None)
+    if expression is None:
+        return as_typed(args.grep)
+    if args.grep is not None:
+        raise SystemExit("read: give --grep or --grep-re, not both")
+    return f"/{expression}/i"

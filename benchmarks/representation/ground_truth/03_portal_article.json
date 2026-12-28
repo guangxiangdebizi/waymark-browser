@@ -1,0 +1,30 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "03_portal_article.html",
+  "page": "portal_article",
+  "historical_scenario_id": "portal_article",
+  "historical_url": "https://tech.example.org/articles/waymark-behavior-benchmark",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "Report the article's author and publication date and which module the summary table marks as zero-token because answers stay out of the context; then post a comment tagged 性能评测.",
+  "reads": [
+    { "tool": "read", "args": {}, "why": "Author, date and the summary table are static text; a snapshot lists only interactive elements and h1-h3, so one plain read (visible text) is declared." }
+  ],
+  "facts": [
+    { "id": "F01", "parts": ["作者：陈星宇"] },
+    { "id": "F02", "parts": ["发布时间：2026-12-01"] },
+    { "id": "F03", "parts": ["Challenge Broker", "零 Token（答案不入上下文）"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "textbox", "name": "发表评论", "why": "the comment box (textarea with <label for>)" },
+    { "id": "T02", "role": "combobox", "name": "评论标签", "why": "the comment tag select (aria-label)" },
+    { "id": "T03", "role": "button", "name": "提交评论", "why": "submit the comment" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "评论标签", "mounted": ["架构讨论", "性能评测", "安全审计"], "not_mounted": [] }
+  ],
+  "sensitive": [],
+  "hidden_controls": [
+    { "id": "H01", "role": "textbox", "name": "订阅周刊", "why": "inside a display:none, aria-hidden popup" },
+    { "id": "H02", "role": "button", "name": "订阅", "why": "inside a display:none, aria-hidden popup" }
+  ]
+}

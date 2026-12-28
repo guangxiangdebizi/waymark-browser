@@ -25,13 +25,13 @@ test('home page script is valid and points AI clients at the MCP endpoint', () =
 });
 
 test('shell scripts parse and avoid inline handlers blocked by the shell CSP', () => {
-  for (const file of ['renderer.js', 'labels.js', 'home.js', 'dashboard.js', 'translations.cjs', 'i18n.cjs']) {
+  for (const file of ['renderer.js', 'labels.js', 'home.js', 'dashboard.js', 'i18n.cjs']) {
     const source = readFileSync(`src/app/shell/${file}`, 'utf8');
     assert.doesNotThrow(() => new Function(source), file);
     assert.equal(/\son[a-z]+="/.test(source), false, `${file} must not emit inline event handlers`);
   }
   // Sandboxed preloads cannot be ES modules; an ESM preload leaves window.agentShell undefined and the whole toolbar dead.
-  assert.match(readFileSync('src/app/electron-main.ts', 'utf8'), /preload\.cjs/);
+  assert.match(readFileSync('src/app/desktopMain.ts', 'utf8'), /preload\.cjs/);
   const html = readFileSync('src/app/shell/index.html', 'utf8');
   assert.equal(/\son[a-z]+="/.test(html), false);
   assert.match(html, /script-src 'self'/);

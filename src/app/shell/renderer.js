@@ -8,6 +8,7 @@
   const shell = window.agentShell;
   const L = window.AgentLabels;
   const C = window.WaymarkClients;
+  const R = window.WaymarkInstanceRows;
   const { esc, when, dayLabel } = L;
   const $ = selector => document.querySelector(selector);
   document.documentElement.classList.toggle('mac', I.platform === 'darwin');
@@ -27,10 +28,10 @@
   const icon = name => EXTRA[name] ? `<svg viewBox="0 0 16 16" aria-hidden="true">${EXTRA[name]}</svg>` : L.icon(name);
 
   const state = {
-    tabs: [], info: null, status: null, online: false, tasks: new Map(), helps: [], working: new Map(), settings: { showWorking: true, lockInputWhileWorking: true },
-    uiConfig: { preset: 'standard', toolbarActions: 'collapsed', density: 'comfortable', autoCollapseThreshold: 0, modules: { ambientToggle: true }, behavior: { enabled: true } },
+    tabs: [], profiles: [], info: null, status: null, online: false, tasks: new Map(), helps: [], working: new Map(), settings: { showWorking: true, lockInputWhileWorking: true },
+    uiConfig: { preset: 'standard', toolbarActions: 'collapsed', density: 'comfortable', autoCollapseThreshold: 0, modules: { networkCard: true, ambientToggle: true }, behavior: { enabled: true } },
     events: [], steps: new Map(), filter: store.get('filter', 'all'), showAmbient: store.get('showAmbient', false), panelOpen: true, panelOpenedAt: 0, insets: '', live: false, editing: false,
-    controls: new Map()
+    controls: new Map(), network: new Map()
   };
   const behaviorQueue = [];
   let behaviorTimer = 0;
@@ -96,17 +97,31 @@
     if (ctrl && event.shiftKey && event.key.toLowerCase() === 'a') { event.preventDefault(); strip.openPop(); }
     if (ctrl && event.shiftKey && event.key.toLowerCase() === 'h') { event.preventDefault(); openConsole(); }
   });
+  const ENGINE_LABEL = { chrome: 'Chrome', edge: 'Edge', electron: 'Electron', chromium: 'Chromium', firefox: 'Firefox', camoufox: 'Camoufox', auto: 'Auto' };
+  const engineBadge = engine => ENGINE_LABEL[String(engine || '').toLowerCase()] || String(engine || 'Chrome');
   let menuOpen = false;
   async function openMenu(anchor, items) {
     if (menuOpen) { closeMenu(); return; }
     menuOpen = true;
     await overlay(true);
     const box = $('#menu-pop');
-    box.innerHTML = items.map((item, index) => item.separator ? '<div class="menu-sep"></div>' : item.heading ? `<div class="menu-head">${esc(item.heading)}</div>` : `<button role="menuitem" data-menu="${index}">${icon(item.icon || 'check')}${esc(item.label)}${item.count ? `<span class="count">${item.count}</span>` : ''}</button>`).join('');
+    box.innerHTML = items.map((item, index) => {
+      if (item.separator) return '<div class="menu-sep"></div>';
+      if (item.heading) return `<div class="menu-head">${esc(item.heading)}</div>`;
+      const lead = item.color ? `<span class="menu-sw" style="--c:${esc(item.color)}"></span>` : icon(item.icon || 'check');
+      const tail = item.count ? `<span class="count">${item.count}</span>` : item.badge ? `<span class="menu-badge">${esc(item.badge)}</span>` : '';
+      if (item.html) return `<button role="menuitem" class="${item.cls || ''}"${item.current ? ' aria-current="true"' : ''} data-menu="${index}">${item.html}</button>`;
+      return `<button role="menuitem" data-menu="${index}">${lead}<span class="menu-lbl">${esc(item.label)}</span>${tail}</button>`;
+    }).join('');
     box.hidden = false;
     const rect = anchor.getBoundingClientRect();
-    box.style.top = rect.bottom + 6 + 'px';
-    box.style.right = Math.max(8, innerWidth - rect.right) + 'px';
+    box.style.top = Math.min(innerHeight - box.offsetHeight - 8, rect.bottom + 6) + 'px';
+    const left = rect.left + box.offsetWidth <= innerWidth - 8
+      ? Math.max(8, rect.left)
+      : Math.max(8, innerWidth - box.offsetWidth - 8);
+    box.style.left = left + 'px';
+    box.style.right = 'auto';
+    box.classList.toggle('wide', items.some(item => item.html));
     box.querySelector('button')?.focus();
     box.onclick = event => {
       const button = event.target.closest('[data-menu]');
@@ -123,7 +138,7 @@
   }
 
   /* ---------------- tab strip ---------------- */
-  const strip = window.WaymarkTabStrip.create({ shell, t, th, esc, icon, clients: C, overlay, toast, store });
+  const strip = window.WaymarkTabStrip.create({ shell, t, th, esc, icon, clients: C, overlay, toast, store, openConsole });
   function pushMeta() {
     strip.setMeta({
       tasks: state.tasks,
@@ -134,6 +149,36 @@
       autoCollapseThreshold: Number(state.uiConfig?.autoCollapseThreshold || 0),
     });
   }
+
+  /* ---------------- the Waymarks of this computer ---------------- */
+  // They share this window (#338): the name beside the logo says which one it shows, and the list behind it brings another
+  // one here. With one Waymark there is nothing to see of any of this. Main looks at them while the window is there.
+  const instances = { items: [], said: '' };
+  function renderInstances() {
+    const { items, said } = instances, own = items.find(item => item.self), button = $('#instance'), waits = R.waitsIn(items);
+    const html = items.length < 2 || !own ? '' : `<span class="ellipsis" translate="no">${esc(said || R.nameOf(own))}</span>${waits ? `<span class="count">${waits}</span>` : ''}${icon('chevron')}`;
+    if (button.dataset.html === html) return;
+    button.dataset.html = button.innerHTML = html;
+    button.hidden = !html;
+    button.classList.toggle('busy', Boolean(said));
+    button.title = html && t('这台电脑上的 Waymark：现在是 {0}', [R.nameOf(own)]) + (waits ? ' · ' + t('别的那里有 {0} 件事等你', [waits]) : '');
+    button.setAttribute('aria-label', button.title);
+    strip.relayout();
+    if (menuOpen && $('#menu-pop').querySelector('.in-row')) items.forEach((item, index) => { const row = $('#menu-pop').querySelectorAll('.in-row')[index]; if (row) row.innerHTML = instanceRow(item); });
+  }
+  const instanceRow = item => R.rowHtml(item, { check: icon('check'), starts: true });
+  const showInstance = item => item.self || R.show(item, {
+    open: async port => (await shell.apiPost(`/api/instances/${port}/open`, {})).opened,
+    list: async () => (await shell.apiGet('/api/instances')).items ?? [],
+    say: (text, stays) => { instances.said = stays ? t('正在启动') + '…' : ''; renderInstances(); if (text) toast(text); },
+    visit: ({ port }) => shell.newTab(`http://127.0.0.1:${port}/home`)
+  });
+  $('#instance').addEventListener('click', event => openMenu(event.currentTarget, [
+    ...instances.items.map(item => ({ html: instanceRow(item), cls: 'in-row' + (item.state === 'stopped' ? ' off' : ''), current: item.self, run: () => showInstance(item) })),
+    { separator: true },
+    { icon: 'gear', label: t('起名字…'), run: () => openConsole('names') }
+  ]));
+  shell.onInstances?.(items => { instances.items = items || []; renderInstances(); });
 
   /* ---------------- toolbar ---------------- */
   function renderToolbar() {
@@ -199,7 +244,51 @@
     for (const id of ['#console-count', '#more-count']) { $(id).hidden = !count; $(id).textContent = String(count); }
   }
 
-  $('#new-tab').addEventListener('click', () => { shell.newTab(); setTimeout(focusAddress, 60); });
+  async function openProfilePicker(anchor) {
+    let profiles = state.profiles.length ? state.profiles : (state.settings?.profiles || []);
+    if (!profiles.length && shell.listProfiles) {
+      try { profiles = await shell.listProfiles(); } catch { /* fallback below */ }
+    }
+    if (!profiles.length) profiles = [{ name: 'default', label: 'default', color: '#5b5bd6', effectiveEngine: 'chrome' }];
+    const items = [
+      { heading: t("选择账号配置新建标签页") },
+      ...profiles.map(p => ({
+        color: /^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : '#868e96',
+        label: p.name === 'default' ? t("默认配置") : (p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name),
+        badge: engineBadge(p.effectiveEngine || p.engine || 'chrome'),
+        run: () => { shell.newTab(undefined, p.name); setTimeout(focusAddress, 60); }
+      })),
+      { separator: true },
+      { icon: 'console', label: t("账号与代理…"), run: () => openConsole('network') }
+    ];
+    openMenu(anchor, items);
+  }
+  const newTabBtn = $('#new-tab');
+  let longPressTimer = 0, longPressFired = false, pressOrigin = null;
+  const cancelLongPress = () => { clearTimeout(longPressTimer); longPressTimer = 0; pressOrigin = null; };
+  newTabBtn.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    longPressFired = false;
+    pressOrigin = { x: event.clientX, y: event.clientY };
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(() => {
+      longPressFired = true;
+      openProfilePicker(newTabBtn);
+    }, 450);
+  });
+  newTabBtn.addEventListener('pointermove', event => {
+    if (pressOrigin && Math.hypot(event.clientX - pressOrigin.x, event.clientY - pressOrigin.y) > 10) cancelLongPress();
+  });
+  newTabBtn.addEventListener('pointerup', cancelLongPress);
+  newTabBtn.addEventListener('pointercancel', cancelLongPress);
+  newTabBtn.addEventListener('pointerleave', cancelLongPress);
+  newTabBtn.addEventListener('contextmenu', event => { event.preventDefault(); cancelLongPress(); openProfilePicker(newTabBtn); });
+  newTabBtn.addEventListener('click', () => {
+    if (longPressFired) { longPressFired = false; return; }
+    shell.newTab();
+    setTimeout(focusAddress, 60);
+  });
+  $('#new-tab-profiles')?.addEventListener('click', event => { event.preventDefault(); openProfilePicker(event.currentTarget); });
   $('#back').addEventListener('click', () => active() && shell.history(active().id, 'back'));
   $('#forward').addEventListener('click', () => active() && shell.history(active().id, 'forward'));
   $('#reload').addEventListener('click', () => active() && shell.history(active().id, active().loading ? 'stop' : 'reload'));
@@ -247,16 +336,16 @@
     const cur = state.uiConfig?.preset || 'standard';
     openMenu(event.currentTarget, [
       { icon: 'console', label: t("打开控制台"), count: pendingHelps().length, run: () => openConsole() },
-      ...(shell.loginSettings ? [{ icon: 'key', label: t("密码本与登录设置"), run: async () => {
-        if (!await shell.loginSettings()) toast(t("此模式不支持密码本"));
-      } }] : []),
+      { icon: 'key', label: t("保存的登录"), run: () => openConsole('settings?section=signins') },
       { icon: 'panel', label: state.panelOpen ? t("隐藏 AI 面板") : t("显示 AI 面板"), run: () => shell.setPanel(!state.panelOpen) },
       { icon: 'tabs', label: t("所有标签"), run: () => strip.openPop() },
       { separator: true },
-      { heading: t("界面模式") },
-      { icon: cur === 'simple' ? 'check' : 'eye', label: t("极简托管模式"), run: () => switchPreset('simple') },
-      { icon: cur === 'standard' ? 'check' : 'console', label: t("标准协同工作台"), run: () => switchPreset('standard') },
-      { icon: cur === 'pro' ? 'check' : 'target', label: t("高并发舰队模式"), run: () => switchPreset('pro') },
+      { heading: t("界面样式") },
+      { icon: cur === 'simple' ? 'check' : 'eye', label: t("简洁"), run: () => switchPreset('simple') },
+      { icon: cur === 'standard' ? 'check' : 'console', label: t("标准"), run: () => switchPreset('standard') },
+      { icon: cur === 'pro' ? 'check' : 'target', label: t("多任务"), run: () => switchPreset('pro') },
+      // Closing the window leaves this one running, so there is another way to end it.
+      ...(state.info?.outlivesWindow ? [{ separator: true }, { icon: 'power', label: t("退出 Waymark"), run: () => shell.quit() }] : []),
     ]);
   });
 
@@ -299,7 +388,7 @@
         <button data-takeover="${taken ? 'off' : 'on'}" title="${taken ? th("把页面交还给 AI") : th("暂停 AI 在这个页面上的操作，由你来")}">${taken ? th("交还") : th("接管")}</button></div>`;
     }
     const insets = { top: help ? 44 : ring ? 2 : 0, right: ring ? 2 : 0, bottom: ring ? 30 : 0, left: ring ? 2 : 0 };
-    const key = JSON.stringify(insets);
+    const key = `${tab?.id ?? 0}:${JSON.stringify(insets)}`;
     if (key !== state.insets) { state.insets = key; shell.setPageInsets?.(insets); }
   }
   async function helpCommand(id, command) {
@@ -572,6 +661,28 @@
     box.innerHTML = html;
   }
   const STEP_ICON = { 'tabs.new': 'tab', 'tabs.close': 'tab', click: 'click', hover: 'hover', fill: 'fill', type: 'key', press: 'key', read: 'read', snapshot: 'snapshot', scroll: 'scroll', wait: 'wait', navigate: 'nav', 'session.named': 'tag' };
+  function renderNetwork() {
+    const box = $('#p-network');
+    const tab = active();
+    if (!tab || !state.online || !state.panelOpen || state.uiConfig?.modules?.networkCard === false) { box.hidden = true; return; }
+    const profile = tab.profile || 'default';
+    let entry = state.network.get(profile);
+    if (!entry || Date.now() >= entry.expires) {
+      entry = { expires: Date.now() + 30000, data: entry?.data };
+      state.network.set(profile, entry);
+      shell.apiGet(`/api/profiles?profile=${encodeURIComponent(profile)}`).then(data => {
+        entry.data = data;
+        if ((active()?.profile || 'default') === profile) renderNetwork();
+      }).catch(() => undefined);
+    }
+    const data = entry.data;
+    box.hidden = !data?.proxy;
+    if (box.hidden) return;
+    const egress = data.egress;
+    box.innerHTML = `<div class="task-card"><div class="head"><b>${th("网络出口")} · ${esc(data.label || profile)}</b>${egress?.mismatch ? `<span class="pill warn">${th("出口不一致")}</span>` : ''}</div>
+      <p>${esc(data.proxy)}</p>${egress ? `<p title="${esc(new Date(egress.observedAt).toLocaleString(I.locale))}">${th("国内：{0} · 国外：{1}", [egress.domestic || '—', egress.international || '—'])}</p>` : ''}
+      ${data.systemTun?.length ? `<p>${th("系统 TUN：{0}。直连流量仍受系统路由影响。", [data.systemTun.join(', ')])}</p>` : ''}</div>`;
+  }
 
   function renderPanel() {
     $('#mcp-dot').className = 'dot ' + (state.online ? (state.status?.degraded ? 'warn' : 'ok') : 'bad');
@@ -580,6 +691,7 @@
     if (!state.panelOpen) return;
     renderNeeds();
     renderTaskCard();
+    renderNetwork();
     document.querySelectorAll('#filter-chips button').forEach(button => button.classList.toggle('on', button.dataset.filter === state.filter));
     $('#show-ambient').checked = state.showAmbient;
     $('#show-ambient').parentElement.hidden = Boolean(active()?.taskId);
@@ -641,10 +753,12 @@
     try {
       const settings = await shell.apiGet('/api/settings');
       state.settings = { ...state.settings, ...settings };
+      if (Array.isArray(settings.profiles)) state.profiles = settings.profiles;
       const theme = settings.theme;
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
     } catch { /* defaults */ }
   }
+  shell.onProfiles?.(list => { if (Array.isArray(list)) state.profiles = list; });
   shell.onTabs(next => {
     const before = active()?.id;
     state.tabs = next;
@@ -661,6 +775,7 @@
     if (command === 'focus-address') focusAddress();
     else if (command === 'all-tabs') strip.openPop();
     else if (command === 'open-console') openConsole();
+    else if (command.startsWith('console:')) openConsole(command.slice('console:'.length));
   });
   // DESIGN 1.4: which tabs an agent is acting on right now (and whether input is locked or the user took over).
   shell.onWork?.(list => {

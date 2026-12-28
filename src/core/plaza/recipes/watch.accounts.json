@@ -1,0 +1,169 @@
+{
+  "kind": "automation",
+  "id": "watch.accounts",
+  "version": "1.1.0",
+  "name": "Accounts and posts",
+  "description": "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "links"
+        ],
+        "order": [
+          "links",
+          "times",
+          "pages",
+          "tell"
+        ],
+        "properties": {
+          "links": {
+            "type": "string",
+            "format": "multiline",
+            "title": "Links",
+            "description": "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app."
+          },
+          "times": {
+            "type": "number",
+            "title": "How many times the usual counts as far better",
+            "minimum": 1,
+            "default": 3
+          },
+          "tell": {
+            "type": "boolean",
+            "title": "Tell me when there is something",
+            "description": "Sends the finding to the chat that is set up under Notifications.",
+            "default": false
+          },
+          "pages": {
+            "type": "integer",
+            "minimum": 1,
+            "title": "Pages per list when supported",
+            "default": 1
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Read each account",
+          "effect": "read",
+          "budgetMs": 1800000,
+          "steps": [
+            {
+              "kind": "collect",
+              "view": "works",
+              "purposes": [
+                "creator.works",
+                "topic.works",
+                "work"
+              ],
+              "links": "{{inputs.links}}",
+              "times": "{{inputs.times}}",
+              "tell": "{{inputs.tell}}",
+              "pages": "{{inputs.pages}}"
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      }
+    }
+  },
+  "words": {
+    "zh-CN": {
+      "Accounts and posts": "盯账号和帖子",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "你关注的账号谁发了新的，哪条比平时好得多。话题、版块、博客的 RSS 和单条帖子也能盯。",
+      "Read each account": "逐个读账号",
+      "Links": "链接",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "一行一个：主页、频道、话题、版块、RSS 或帖子。直接从网站或 App 里复制过来，带着分享文案也行。",
+      "How many times the usual counts as far better": "超过平时几倍算“明显超过”",
+      "Tell me when there is something": "有发现就发消息给我",
+      "Sends the finding to the chat that is set up under Notifications.": "发到“通知”里设置好的群或手机。",
+      "Pages per list when supported": "每个列表读几页（网站支持时）"
+    },
+    "zh-TW": {
+      "Accounts and posts": "追蹤帳號和貼文",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "你關心的帳號誰發了新貼文，哪則比平時好得多。標籤、討論版、部落格的 RSS 和單則貼文也可以追蹤。",
+      "Read each account": "逐一讀取帳號",
+      "Links": "連結",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "一行一個：個人頁面、頻道、標籤、討論版、RSS 或貼文。直接從網站或 App 複製過來，帶著分享文字也可以。",
+      "How many times the usual counts as far better": "超過平時幾倍算「明顯超過」",
+      "Tell me when there is something": "有發現就傳訊息給我",
+      "Sends the finding to the chat that is set up under Notifications.": "傳到「通知」裡設定好的群組或手機。",
+      "Pages per list when supported": "每個列表讀幾頁（網站支援時）"
+    },
+    "ja": {
+      "Accounts and posts": "アカウントと投稿",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "気になるアカウントの新しい投稿と、ふだんを大きく上回った投稿を知らせます。タグ、subreddit、ブログの RSS、個別の投稿も使えます。",
+      "Read each account": "アカウントを順に読み取る",
+      "Links": "リンク",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "1 行に 1 つ：プロフィール、チャンネル、タグ、subreddit、RSS、投稿のリンク。サイトやアプリからコピーしたまま貼り付けられます。共有用の文章が付いていてもかまいません。",
+      "How many times the usual counts as far better": "ふだんの何倍から「大きく上回る」とするか",
+      "Tell me when there is something": "見つかったらメッセージで知らせる",
+      "Sends the finding to the chat that is set up under Notifications.": "「通知」で設定したグループやスマートフォンに送ります。",
+      "Pages per list when supported": "リストのページ数（対応サイトのみ）"
+    },
+    "ko": {
+      "Accounts and posts": "계정과 게시물",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "지켜보는 계정 중 누가 새 게시물을 올렸고 무엇이 평소보다 훨씬 잘됐는지 알려 줍니다. 태그, 서브레딧, 블로그 RSS, 개별 게시물도 됩니다.",
+      "Read each account": "계정별로 읽기",
+      "Links": "링크",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "한 줄에 하나씩: 프로필, 채널, 태그, 서브레딧, RSS 또는 게시물. 사이트나 앱에서 복사한 그대로 붙여넣으세요. 공유 문구가 함께 있어도 됩니다.",
+      "How many times the usual counts as far better": "평소의 몇 배부터 “훨씬 잘된 것”으로 볼지",
+      "Tell me when there is something": "새로운 것이 있으면 메시지로 알리기",
+      "Sends the finding to the chat that is set up under Notifications.": "“알림”에서 설정한 그룹이나 휴대폰으로 보냅니다.",
+      "Pages per list when supported": "목록당 페이지 수(지원되는 경우)"
+    },
+    "es": {
+      "Accounts and posts": "Cuentas y publicaciones",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "Qué cuentas de las que sigues tienen algo nuevo y qué funciona mucho mejor de lo habitual. También sirven hashtags, subreddits, feeds de blogs y publicaciones sueltas.",
+      "Read each account": "Leer cada cuenta",
+      "Links": "Enlaces",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "Uno por línea: un perfil, canal, hashtag, subreddit, feed o publicación, tal como lo copias del sitio o de su app.",
+      "How many times the usual counts as far better": "Cuántas veces lo habitual es «muy por encima»",
+      "Tell me when there is something": "Avisarme cuando haya novedades",
+      "Sends the finding to the chat that is set up under Notifications.": "Se envía al móvil o grupo configurado en «Notificaciones».",
+      "Pages per list when supported": "Páginas por lista si se admite"
+    },
+    "fr": {
+      "Accounts and posts": "Comptes et publications",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "Lesquels des comptes que vous suivez ont du nouveau, et ce qui marche bien mieux que d’habitude. Convient aussi aux hashtags, aux subreddits, aux flux de blogs et aux publications isolées.",
+      "Read each account": "Lire chaque compte",
+      "Links": "Liens",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "Un par ligne : profil, chaîne, hashtag, subreddit, flux ou publication, tel que vous le copiez depuis le site ou son application.",
+      "How many times the usual counts as far better": "Combien de fois la normale pour être « nettement au-dessus »",
+      "Tell me when there is something": "Me prévenir quand il y a du nouveau",
+      "Sends the finding to the chat that is set up under Notifications.": "Envoyé au téléphone ou au groupe configuré dans « Notifications ».",
+      "Pages per list when supported": "Pages par liste si possible"
+    },
+    "de": {
+      "Accounts and posts": "Konten und Beiträge",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "Welche der Konten, denen Sie folgen, Neues haben und was viel besser läuft als sonst. Geht auch mit Hashtags, Subreddits, Blog-Feeds und einzelnen Beiträgen.",
+      "Read each account": "Jedes Konto lesen",
+      "Links": "Links",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "Einer pro Zeile: Profil, Kanal, Hashtag, Subreddit, Feed oder Beitrag, so wie Sie ihn auf der Website oder in der App kopieren.",
+      "How many times the usual counts as far better": "„Weit über dem Üblichen“ heißt: x-mal so viel wie sonst",
+      "Tell me when there is something": "Bescheid geben, wenn es etwas Neues gibt",
+      "Sends the finding to the chat that is set up under Notifications.": "Geht an Handy oder Gruppenchat, wie unter „Benachrichtigungen“ eingerichtet.",
+      "Pages per list when supported": "Seiten pro Liste (falls möglich)"
+    },
+    "pt": {
+      "Accounts and posts": "Contas e publicações",
+      "Who of the accounts you follow has something new, and what does far better than usual. Tags, subreddits, feeds of blogs and single posts work too.": "Quais das contas que você segue têm novidades e o que vai muito melhor que o normal. Também vale para hashtags, subreddits, feeds de blogs e publicações avulsas.",
+      "Read each account": "Ler cada conta",
+      "Links": "Links",
+      "One on each line: a profile, channel, tag, subreddit, feed or post, as you copy it from the site or its app.": "Um por linha: perfil, canal, hashtag, subreddit, feed ou publicação, do jeito que você copia do site ou do app.",
+      "How many times the usual counts as far better": "Quantas vezes o normal já é “muito acima”",
+      "Tell me when there is something": "Me avisar quando houver novidades",
+      "Sends the finding to the chat that is set up under Notifications.": "Vai para o celular ou grupo configurado em “Notificações”.",
+      "Pages per list when supported": "Páginas por lista, se disponível"
+    }
+  }
+}

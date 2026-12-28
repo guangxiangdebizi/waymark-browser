@@ -46,8 +46,16 @@ def run_cookies_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: 
             payload["includeSso"] = False
         if getattr(args, "allow_anonymous_import", False):
             payload["allowAnonymousImport"] = True
+        if getattr(args, "include_storage", False):
+            payload["includeStorage"] = True
+        if getattr(args, "parts", None):
+            payload["parts"] = [part.strip() for part in args.parts.split(",") if part.strip()]
     elif args.from_cdp:
         payload["fromCdp"] = args.from_cdp
+        if getattr(args, "include_storage", False):
+            payload["includeStorage"] = True
+        if not getattr(args, "include_sso", True):
+            payload["includeSso"] = False
     elif args.file:
         with open(args.file, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -55,9 +63,26 @@ def run_cookies_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: 
     else:
         raise SystemExit("cookies import needs --from-browser NAME, a JSON file, or --from-cdp URL")
     result = client.call("cookies", payload)
-    message = f"Imported {result['imported']} cookies for {', '.join(result['domains']) or 'no domains'}"
+    message = f"Imported {result['imported']} cookies for {', '.join(result['domains']) or 'no domains'}" if "imported" in result else f"From {result['browser']} [{result['sourceProfile']}]:"
     if result.get("v20Skipped"):
         message += f" ({result['v20Skipped']} App-Bound cookie(s) skipped)"
     for warning in result.get("warnings", []):
         message += "\n! " + warning
+    rejected = result.get("rejected") or []
+    if rejected:  # #87: names and reasons of cookies the browser refused, never values
+        message += f"\n! The browser refused {len(rejected)} cookie(s): " + ", ".join(f"{r['name']} on {r['domain']} ({r['reason']})" for r in rejected[:6])
+    storage = result.get("storage")
+    if isinstance(storage, dict):
+        for origin in storage.get("origins", []):
+            message += f"\nCopied {origin['keys']} localStorage item(s) for {origin['origin']}"
+            for database in origin.get("databases", []):
+                message += f"\n  IndexedDB {database['name']}: {database['records']} record(s)" + "".join(f", {count} left out ({reason})" for reason, count in database.get("left", {}).items())
+            if origin.get("session"):
+                message += f"\n  {origin['session']['keys']} sessionStorage item(s) are in page {origin['session']['page']}; go on in that tab"
+        for skip in storage.get("skipped", []):
+            message += f"\n! No site storage for {skip['domain']}: {skip['reason']}"
+    for part, count in (("bookmarks", lambda r: f"{r['added']} new, {r['known']} there already, in the folder {r['folder']}"), ("history", lambda r: f"{r['visits']} visits of {r['pages']} new pages")):
+        report = result.get(part)
+        if isinstance(report, dict):
+            message += f"\n! No {part}: {report['skipped']}" if "skipped" in report else f"\n{part.capitalize()}: {count(report)}"
     emit(result if as_json else message, as_json)

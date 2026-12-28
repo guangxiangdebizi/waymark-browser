@@ -1,0 +1,272 @@
+[
+  {
+    "site": "github.com",
+    "probe": {
+      "url": "https://github.com/settings/profile",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": {
+        "redirectTo": "/login"
+      }
+    },
+    "sessionCookies": [
+      "user_session",
+      "__Host-user_session_same_site"
+    ],
+    "account": {
+      "meta": "user-login"
+    },
+    "verified": true
+  },
+  {
+    "site": "google.com",
+    "probe": {
+      "url": "https://myaccount.google.com/",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": [
+        {
+          "redirectTo": "/intro"
+        },
+        {
+          "redirectTo": "https://accounts.google.com/"
+        }
+      ]
+    },
+    "sessionCookies": [
+      "SID",
+      "__Secure-1PSID",
+      "__Secure-3PSID"
+    ],
+    "verified": true
+  },
+  {
+    "site": "x.com",
+    "aliases": [
+      "twitter.com"
+    ],
+    "probe": {
+      "url": "https://x.com/home",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": [
+        {
+          "redirectTo": "/i/flow/login"
+        },
+        {
+          "redirectTo": "/login"
+        },
+        {
+          "status": [
+            302,
+            307
+          ],
+          "redirectTo": "https://x.com/"
+        }
+      ]
+    },
+    "sessionCookies": [
+      "auth_token"
+    ],
+    "verified": true
+  },
+  {
+    "site": "youtube.com",
+    "probe": {
+      "url": "https://www.youtube.com/account",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": [
+        {
+          "redirectTo": "https://accounts.google.com/"
+        },
+        {
+          "urlIncludes": "ServiceLogin"
+        }
+      ]
+    },
+    "sessionCookies": [
+      "__Secure-3PSID",
+      "SID",
+      "LOGIN_INFO"
+    ],
+    "verified": false
+  },
+  {
+    "site": "reddit.com",
+    "probe": {
+      "url": "https://www.reddit.com/api/me.json",
+      "loggedIn": {
+        "status": 200,
+        "bodyMatches": "\"kind\"\\s*:\\s*\"t2\""
+      },
+      "loggedOut": {
+        "status": 200,
+        "bodyMatches": "^\\s*\\{\\s*\\}\\s*$"
+      }
+    },
+    "sessionCookies": [
+      "reddit_session",
+      "token_v2"
+    ],
+    "account": {
+      "regex": "\"name\"\\s*:\\s*\"([^\"]+)\""
+    },
+    "verified": false
+  },
+  {
+    "site": "weibo.com",
+    "aliases": [
+      "weibo.cn"
+    ],
+    "probe": {
+      "url": "https://m.weibo.cn/api/config",
+      "loggedIn": {
+        "status": 200,
+        "bodyMatches": "\"login\"\\s*:\\s*true"
+      },
+      "loggedOut": {
+        "bodyMatches": "\"login\"\\s*:\\s*false"
+      }
+    },
+    "sessionCookies": [
+      "SUB"
+    ],
+    "verified": false
+  },
+  {
+    "site": "claude.ai",
+    "probe": {
+      "url": "https://claude.ai/api/organizations",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": {
+        "status": [
+          401,
+          403
+        ]
+      }
+    },
+    "sessionCookies": [
+      "sessionKey"
+    ],
+    "verified": true
+  },
+  {
+    "site": "bilibili.com",
+    "probe": {
+      "url": "https://api.bilibili.com/x/web-interface/nav",
+      "loggedIn": {
+        "status": 200,
+        "bodyMatches": "\"isLogin\"\\s*:\\s*true"
+      },
+      "loggedOut": [
+        {
+          "bodyMatches": "\"isLogin\"\\s*:\\s*false"
+        },
+        {
+          "bodyMatches": "\"code\"\\s*:\\s*-101\\b"
+        }
+      ]
+    },
+    "sessionCookies": [
+      "SESSDATA"
+    ],
+    "account": {
+      "regex": "\"uname\"\\s*:\\s*\"([^\"]+)\""
+    },
+    "verified": false
+  },
+  {
+    "site": "xiaohongshu.com",
+    "probe": {
+      "url": "https://edith.xiaohongshu.com/api/sns/web/v2/user/me",
+      "loggedIn": {
+        "status": 200,
+        "bodyMatches": "\"guest\"\\s*:\\s*false"
+      },
+      "loggedOut": [
+        {
+          "bodyMatches": "\"guest\"\\s*:\\s*true"
+        },
+        {
+          "bodyMatches": "\"code\"\\s*:\\s*-101\\b"
+        }
+      ]
+    },
+    "account": {
+      "regex": "\"nickname\"\\s*:\\s*\"([^\"]+)\""
+    },
+    "verified": false
+  },
+  {
+    "site": "douyin.com",
+    "probe": {
+      "url": "https://creator.douyin.com/web/api/media/user/info/",
+      "loggedIn": {
+        "status": 200,
+        "bodyMatches": "\"user\"\\s*:\\s*\\{"
+      },
+      "loggedOut": [
+        {
+          "bodyMatches": "\"status_code\"\\s*:\\s*[1-9]"
+        },
+        {
+          "bodyMatches": "\"user\"\\s*:\\s*null"
+        },
+        {
+          "status": 401
+        }
+      ]
+    },
+    "sessionCookies": [
+      "sessionid",
+      "sessionid_ss"
+    ],
+    "account": {
+      "regex": "\"nickname\"\\s*:\\s*\"([^\"]+)\""
+    },
+    "verified": false
+  },
+  {
+    "site": "zhihu.com",
+    "probe": {
+      "url": "https://www.zhihu.com/api/v4/me",
+      "loggedIn": {
+        "status": 200,
+        "bodyIncludes": "\"url_token\""
+      },
+      "loggedOut": {
+        "status": 401
+      }
+    },
+    "sessionCookies": [
+      "z_c0"
+    ],
+    "account": {
+      "regex": "\"name\"\\s*:\\s*\"([^\"]+)\""
+    },
+    "verified": false
+  },
+  {
+    "site": "taobao.com",
+    "probe": {
+      "url": "https://i.taobao.com/my_taobao.htm",
+      "loggedIn": {
+        "status": 200
+      },
+      "loggedOut": {
+        "redirectTo": "https://login.taobao.com/"
+      }
+    },
+    "sessionCookies": [
+      "unb"
+    ],
+    "verified": false
+  }
+]

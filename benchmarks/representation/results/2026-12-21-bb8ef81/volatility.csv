@@ -1,0 +1,37 @@
+page,representation,loads_measured,identical_across_loads,identical_after_ids_masked,varying_payload_fields
+search_results,html_initial,3,true,true,
+search_results,dom_rendered,3,true,true,
+search_results,ax_full_cleaned,3,true,true,
+search_results,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+search_results,l0_plus_reads,3,false,false,cadence.nextDelayMs cadence.pagesRead page pageId
+search_results,py_cleaned_tree_historical,3,true,true,
+data_table,html_initial,3,true,true,
+data_table,dom_rendered,3,true,true,
+data_table,ax_full_cleaned,3,true,true,
+data_table,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+data_table,l0_plus_reads,3,false,false,cadence.pagesRead page pageId
+data_table,py_cleaned_tree_historical,3,true,true,
+portal_article,html_initial,3,true,true,
+portal_article,dom_rendered,3,true,true,
+portal_article,ax_full_cleaned,3,true,true,
+portal_article,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+portal_article,l0_plus_reads,3,false,false,cadence.nextDelayMs cadence.pagesRead page pageId
+portal_article,py_cleaned_tree_historical,3,true,true,
+saas_checkout_form,html_initial,3,true,true,
+saas_checkout_form,dom_rendered,3,true,true,
+saas_checkout_form,ax_full_cleaned,3,true,true,
+saas_checkout_form,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+saas_checkout_form,l0_plus_reads,3,false,true,
+saas_checkout_form,py_cleaned_tree_historical,3,true,true,
+admin_dashboard,html_initial,3,true,true,
+admin_dashboard,dom_rendered,3,true,true,
+admin_dashboard,ax_full_cleaned,3,true,true,
+admin_dashboard,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+admin_dashboard,l0_plus_reads,3,false,false,cadence.pagesRead page pageId
+admin_dashboard,py_cleaned_tree_historical,3,true,true,
+invoice_workspace,html_initial,3,true,true,
+invoice_workspace,dom_rendered,3,true,true,
+invoice_workspace,ax_full_cleaned,3,true,true,
+invoice_workspace,l0_snapshot,3,false,true,hash id page pageId refs.*.snapshotId text
+invoice_workspace,l0_plus_reads,3,false,true,
+invoice_workspace,py_cleaned_tree_historical,3,true,true,

@@ -1,113 +1,125 @@
-# Waymark 0.9 前端交付说明
+# Waymark 0.9 frontend delivery notes
 
-范围：DESIGN_0.9 第 3 节（控制台 SPA、浏览器外壳）以及 1.3/1.4 的接管条、描边和胶囊。基线是 0.8.0 的前端源码。zip 内按仓库相对路径放置，直接覆盖到仓库根目录即可。
+[简体中文](frontend-0.9-CHANGES.zh-CN.md)
 
-## 1. 怎么预览和验收
+> **2026-12-27 · 0.40.2** — This describes the 0.9 archive and its assumptions. The current UI has nine languages and separate catalogs. `/insights` now redirects to `/home#/insights`. Pass `nextBefore` back unchanged, since it can include an ID. For current notifications use `POST /api/notifications/test` with a `channel`.
 
-| 方式 | 说明 |
+This covers section 3 of DESIGN_0.9 (the single-page console and browser shell) and the handoff bar, outline and pill from 1.3 and 1.4. The baseline is the 0.8.0 frontend. The zip uses repository-relative paths so you can unpack it over the repository root.
+
+## 1. Preview and acceptance checks
+
+| Method | Instructions and results |
 |---|---|
-| `preview/preview.html` | 控制台静态预览：所有脚本和 mock 数据都已内联，双击即可打开。路由有 `#/`、`#/history`、`#/history/f4n6b0yt`（失败任务）、`#/history/t7k2m9qa`（进行中）、`#/skills`、`#/agents`、`#/settings`。语言用 `?lang=en`；深浅色跟随系统，或在设置页切换。 |
-| `preview/preview-shell.html` | 外壳静态预览，`agentShell` 由 mock-bridge 模拟。参数：`?tabs=10` 或 `?tabs=40`（标签数），`&active=8`（激活第几个），`&panel=0`（关闭侧边面板），`&lang=en`。页面区域是一张画出来的假网页，用来展示 insets、描边和接管条的效果。 |
-| `http://127.0.0.1:<port>/home?mock=1` | 接上真实 server 后的纯前端预览，读 `src/web/mock/*.json`。只有在 `src/web/mock` 存在时才提供（开发环境）。 |
-| `npx tsx scripts/build-preview.ts [outDir]` | 重新生成上面两个 preview 文件，默认输出到 `dist/preview/`。 |
-| `python3 tests/preview/strip_acceptance.py dist/preview/preview-shell.html` | 标签条验收脚本，对应 DESIGN 第 5 节第 1 条，在 1440px 和 900px 两种宽度下各跑一遍。我这边结果是 23/23 通过。 |
-| `screenshots/*.png` | 我用 headless Chrome 截的图，覆盖控制台各页（浅色/深色/英文/900px）和外壳的 10 标签、40 标签、接管条、所有标签弹层、900px 深色。 |
+| `preview/preview.html` | Double-click this static console preview. All scripts and mock data are inline. Routes include `#/`, `#/history`, `#/history/f4n6b0yt` (failed task), `#/history/t7k2m9qa` (running task), `#/skills`, `#/agents` and `#/settings`. Choose English with `?lang=en`. The theme follows the system unless changed in Settings. |
+| `preview/preview-shell.html` | Static shell preview. The mock bridge simulates `agentShell`. Try `?tabs=10` or `?tabs=40` for tab count, `&active=8` to select a tab, `&panel=0` to close the side panel and `&lang=en` for English. A drawn sample page demonstrates insets, the outline and the handoff bar. |
+| `http://127.0.0.1:<port>/home?mock=1` | Preview just the frontend with a real server. It reads `src/web/mock/*.json` and is available only in development when `src/web/mock` exists. |
+| `npx tsx scripts/build-preview.ts [outDir]` | Regenerate both preview files. Output defaults to `dist/preview/`. |
+| `python3 tests/preview/strip_acceptance.py dist/preview/preview-shell.html` | Tab strip acceptance script for DESIGN section 5, item 1. Run at 1440 px and 900 px. All 23 of 23 checks passed locally. |
+| `screenshots/*.png` | Headless Chrome captures of each console page in light and dark mode, in English and at 900 px. Shell views cover 10 tabs, 40 tabs, the handoff bar, the All tabs overlay and dark mode at 900 px. |
 
-## 2. 文件清单
+## 2. Files
 
-| 路径 | 状态 | 内容 |
+| Path | Change | Contents |
 |---|---|---|
-| `src/web/console.ts` | 新增 | `consoleHtml(language, options)`：输出控制台的 HTML 框架和全部 CSS（浅色、深色、跟随系统三套变量，`html[data-theme]` 可强制指定；窄于 860px 时左侧导航变为顶栏）。页面里的内容由 console.js 渲染。 |
-| `src/web/consoleRoutes.ts` | 新增 | `mountConsole(app, config)`：注册 `GET /home`（控制台，同时是新标签页）、`/assets/console.js`、`/assets/clients.js`、`/assets/mock/:name`（仅开发环境）。另外把 `/agents`、`/audit` 重定向到 `/home#/history`，`/insights` 重定向到 `/home#/`。带 `?classic=1` 时仍打开 0.8 的旧页面，保留一个版本。 |
-| `src/web/consoleApi.ts` | 新增 | 前端理解的第 2 节 API 类型，只有类型声明，供后端对照。标「frontend assumption」的字段见第 4 节。 |
-| `src/web/mock/*.json` | 新增 | 9 个 mock 文件：summary、tasks、task-details、human-help、clients、skills、storage、settings、status，形状和第 2 节一致。时间以 `2026-12-08T02:30:00Z` 为「现在」，mock 适配层加载时会平移到当前时间。 |
-| `src/app/shell/console.js` | 新增 | 控制台 SPA：hash 路由、六个页面、对话框/菜单/toast、SSE 实时更新（失败时退化为 5 秒轮询），以及 `?mock=1` 的 mock 后端。 |
-| `src/app/shell/clients.js` | 新增 | 各 client 的固定颜色、字母头像（不使用厂商 logo）和站点首字母头像。外壳和控制台共用。 |
-| `src/app/shell/tabstrip.js` | 新增 | 标签条：Chrome 式宽度规则、横向滚动、激活标签滚入可见区、关闭按钮固定、鼠标在条内时锁定宽度、关闭后把下一个标签对齐到原位置、标签组胶囊（折叠/展开、结束变灰、求助闪烁）、client 色点、所有标签弹层、拖拽排序、中键关闭、双击空白新建。 |
-| `src/app/shell/renderer.js` | 重写 | 工具栏（AI 状态胶囊、控制台按钮、⋯ 溢出菜单）、页面区（接管条、描边、「正在操作 · 接管」胶囊）、侧边面板（需要你处理、当前标签的任务卡和活动时间线）、弹层 overlay，以及数据加载与订阅。 |
-| `src/app/shell/index.html` | 重写 | 新的标签条结构（‹ › 按钮、viewport、所有标签按钮）、工具栏、`#pagezone`、精简后的面板。去掉了管理中心和数据面板两个按钮，面板里的设置也移到了控制台。 |
-| `src/app/shell/shell.css` | 重写 | 新增标签条、组胶囊、页面区、弹层和面板的样式，以及深色模式（同样支持 `data-theme`）和窄窗口断点（980px 时按钮收进 ⋯，760px 时胶囊只留圆点）。 |
-| `src/app/shell/mock-bridge.js` | 新增 | 假的 `agentShell`，只给 preview 和测试用。index.html 不引用它，打包时可以从 dist 里排除。 |
-| `src/app/shell/translations.cjs` | 修改 | 末尾追加 276 行 0.9 文案，目前只有中文和英文，其余 6 种语言回落到英文。 |
-| `src/app/shell/i18n.cjs` | 修改 1 行 | file: 页面没有 `?lang=` 参数时，改用 `<html lang>`。这样 preview 默认是中文；外壳仍由 electron-main 传入 lang，行为不变。 |
-| `src/app/preload.cts` | 修改 | 新增 IPC，见第 5 节。 |
-| `src/server.ts` | 修改 2 处 | `import { mountConsole }`，并把原来的 `app.get('/home', …homeHtml…)` 换成 `mountConsole(app, config)`。其余未改动。 |
-| `scripts/build-preview.ts` | 新增 | 生成两个 preview 文件。 |
-| `tests/preview/strip_acceptance.py` | 新增 | 标签条验收脚本（Python playwright）。 |
+| `src/web/console.ts` | Added | `consoleHtml(language, options)` returns the console HTML framework and all CSS. Variable sets cover light, dark and system themes. Force a choice with `html[data-theme]`. Below 860 px the left navigation moves to the top. `console.js` renders the content. |
+| `src/web/consoleRoutes.ts` | Added | `mountConsole(app, config)` registers `GET /home` (console and new tab), `/assets/console.js`, `/assets/clients.js` and development-only `/assets/mock/:name`. It redirects `/agents` and `/audit` to `/home#/history` and `/insights` to `/home#/`. For one release, `?classic=1` still opens the old 0.8 pages. |
+| `src/web/consoleApi.ts` | Added | Type declarations only. They document the frontend's reading of the section 2 API for backend comparison. See section 4 for fields marked “frontend assumption”. |
+| `src/web/mock/*.json` | Added | Nine fixtures follow section 2 — summary, tasks, task-details, human-help, clients, skills, storage, settings and status. The mock adapter shifts timestamps on load so `2026-12-08T02:30:00Z` represents the current time. |
+| `src/app/shell/console.js` | Added | Single-page console with hash routing, six pages, dialogs, menus, toast messages, live SSE updates with a five-second polling fallback and a `?mock=1` backend. |
+| `src/app/shell/clients.js` | Added | Shared client colors and letter avatars for clients and sites. Both the shell and console use initials in place of vendor logos. |
+| `src/app/shell/tabstrip.js` | Added | Chrome-style sizing, horizontal scrolling, active tab visibility, fixed close buttons, width locking under the pointer, alignment of the next tab after closing, group pills that collapse, expand, dim on completion and flash for help, client color dots, All tabs overlay, drag to reorder, middle-click to close and double-click on blank space to open a tab. |
+| `src/app/shell/renderer.js` | Rewritten | Toolbar with AI status pill, console button and ⋯ menu. Page area with handoff bar, outline and activity pill with takeover. Side panel with pending requests, the current tab's task card and activity timeline. Also handles overlays, data loading and subscriptions. |
+| `src/app/shell/index.html` | Rewritten | New strip structure with ‹ › buttons, viewport and All tabs button, toolbar, `#pagezone` and simplified panel. Removed the Agent manager and Insights buttons. Moved panel settings into the console. |
+| `src/app/shell/shell.css` | Rewritten | Styles for the strip, group pills, page area, overlays and panel. Dark mode also supports `data-theme`. At 980 px buttons move into ⋯. At 760 px only the dot remains in the pill. |
+| `src/app/shell/mock-bridge.js` | Added | Fake `agentShell` for previews and tests only. `index.html` never loads it. Packaging can exclude it from dist. |
+| `src/app/shell/i18n/` | Changed | Appended 276 lines of 0.9 messages in Chinese and English. The six other languages fall back to English. |
+| `src/app/shell/i18n.cjs` | One line changed | For `file:` pages without `?lang=`, use `<html lang>`. The preview now defaults to Chinese. The shell still gets its language from electron-main. |
+| `src/app/preload.cts` | Changed | New IPC methods in section 5. |
+| `src/server.ts` | Two changes | Added `import { mountConsole }` and replaced `app.get('/home', …homeHtml…)` with `mountConsole(app, config)`. Everything else stays the same. |
+| `scripts/build-preview.ts` | Added | Generates both preview files. |
+| `tests/preview/strip_acceptance.py` | Added | Tab strip acceptance checks using Python Playwright. |
 
-不再使用的文件（我没有删除，由你决定）：`src/web/home.ts`、`src/app/shell/home.js`，`/home` 已改由控制台提供。`agents/insights/dashboard` 页面只在 `?classic=1` 下还能打开。
+The console now serves `/home`. I left the unused `src/web/home.ts` and `src/app/shell/home.js` in place for you to decide whether to remove. The agents, insights and dashboard pages remain available only with `?classic=1`.
 
-构建提醒：`scripts/copy-app-assets.mjs` 需要把 shell 目录下新增的 `console.js`、`clients.js`、`tabstrip.js` 复制到 dist。如果它是整目录复制，就不用改。
+Check that `scripts/copy-app-assets.mjs` copies the new `console.js`, `clients.js` and `tabstrip.js` from the shell directory into dist. If it copies the whole directory, no change is needed.
 
-## 3. 交互要点（实现方式）
+## 3. Interaction details
 
-**标签条（U1–U3）**
-- 宽度：可用宽度 = 标签条宽度减去品牌、＋、所有标签按钮和 44px 拖拽区。标签宽度 = clamp((可用 − 组胶囊) / 标签数, 72, 240)。算下来低于 72px 时进入滚动模式，出现 ‹ › 按钮和两端渐隐，滚轮的纵向滚动会转成横滚。标签宽度低于 104px 时隐藏标题。如果标签宽度会低于 132px，组胶囊只显示 client 字母，任务名放在 tooltip 和所有标签列表里。
-- 关闭按钮：绝对定位在标签右侧 8px，图标固定在左侧 10px。非激活且未悬停的标签上它是 `opacity:0`，位置和点击区都保留。
-- 连续关闭：鼠标进入标签条后锁定宽度，内容只会变长不会变短（末尾补占位），离开 320ms 后再重新均分。每次关闭会记下被关标签的位置和下一个标签；重新渲染后，如果下一个标签因为组胶囊出现或消失而移位，就滚动或在开头补位，把它对回原位置。因此即使跨过组边界，关闭按钮也始终在鼠标下面。验收脚本在 50 个标签、1440px 和 900px 下各连点 10 次，以及 12 个标签、不滚动的情况，都没有误关或误激活。
-- 激活标签：激活变化或标签增删后，如果它被遮挡就滚到可见区。锁定期间只在它完全看不见时才滚，避免把鼠标下的标签挪走。激活一个已折叠组里的标签时，会自动展开该组。
-- 所有标签（Ctrl+Shift+A）：可以搜索、用上下键和回车选择，按任务分组，支持「关闭这组 N 个」和「关闭 N 个打开失败的标签」。
-- AI 标签：标题照常显示，图标右下角有一个 8px 的 client 色点，AI 正在操作时色点会跳动。组内标签底部有 2px 组色线；任务结束后整组变灰；有待处理求助的标签和组胶囊会闪烁。
+### Tab strip (U1–U3)
 
-**页面区（1.3 / 1.4）**：页面是盖在外壳上面的 WebContentsView，外壳 HTML 无法画到网页上。所以外壳通过 `setPageInsets` 请主进程把页面往里缩，再在留出的边上作画：
-- 当前标签有待处理求助时，顶部 44px 显示接管条：「<任务名> 需要你：<reason>」[我来处理] [完成] [取消]。
-- 当前标签属于进行中或等待中的任务，且「显示 AI 正在操作」开着时，四周显示 2px 组色描边，AI 正在动作时描边会跳动；底部 28px 显示靠右的胶囊「<client> 正在操作 · <步骤> [接管]」。接管后胶囊变为「你已接管 … [交还]」；锁定输入时胶囊上带锁图标。
-- 描边是否显示取决于任务是否进行中，而不是单个动作，这样页面只在任务开始和结束时各改变一次尺寸，不会每个动作都抖动。
+- **Width.** Subtract the brand, plus button, All tabs button and 44 px drag area from the strip width. Divide the space left after group pills by the number of tabs. Clamp the result to 72–240 px. Below 72 px, show ‹ › buttons and faded edges and convert vertical wheel movement to horizontal scrolling. Hide titles below 104 px. If tabs would fall below 132 px, show just the client initial in group pills. Keep the task name in the tooltip and All tabs list.
+- **Close button.** Position it absolutely 8 px from the right. Keep the icon 10 px from the left. Set `opacity:0` on inactive tabs without hover. Preserve its position and hit area.
+- **Closing several tabs.** Lock widths when the pointer enters the strip. Allow the content to grow and fill any gap at the end. Redistribute space 320 ms after the pointer leaves. On each close, remember the closed position and next tab. If a group pill appears or disappears on redraw, scroll or pad the start to align that tab with the old position. The close button stays under the pointer across group boundaries. Tests clicked ten times in succession with 50 tabs at both 1440 and 900 px and also checked 12 tabs without scrolling. No wrong tab closed or became active.
+- **Active tab.** Scroll it into view if obscured after activation, addition or removal. While locked, scroll only when completely hidden to keep the tab under the pointer still. Activating a tab inside a collapsed group expands it.
+- **All tabs (Ctrl+Shift+A).** Search and select with the arrow keys and Enter. The list groups tabs by task. Close all N tabs in a group or all N tabs that failed to open.
+- **AI tabs.** Keep the usual title. An 8 px dot in the client's color sits at the bottom right of the icon and pulses during actions. A 2 px line in the group color runs under grouped tabs. The group dims when the task ends. Tabs and group pills flash for pending requests.
 
-**弹层**：所有标签和 ⋯ 菜单需要盖在页面上，靠 `overlay(true)` 实现：主进程先截一帧页面返回，再隐藏页面视图；外壳用这张图变暗作为背景，弹层关闭后再恢复页面。
+### Page area (1.3 and 1.4)
 
-**控制台**：主页的「需要你处理」只在有待处理项时显示，左侧导航的主页上有红色数字。「正在进行」的卡片会实时更新步骤和已用时长，进入页面时用 `/api/summary`，之后由 SSE 增量更新。停止任务会弹出确认，可勾选同时关闭标签。第一次使用、没有任何任务时，主页显示三步连接引导。窗口窄于 860px 时导航变为顶栏。
+The page is a WebContentsView above the shell. Shell HTML cannot draw over it. The shell calls `setPageInsets` to ask the main process to shrink the view, then draws in the margins.
 
-## 4. 依赖的 HTTP API
+- A pending request on this tab gets a 44 px bar at the top showing “<task name> needs you” and the reason, with **Take over**, **Done** and **Cancel**.
+- For a running or waiting task with the AI activity indicator on, draw a 2 px group-colored border. Pulse it during actions. Reserve 28 px at the bottom for a right-aligned pill showing the active client, step and **Take over**. During takeover show “You have control” and **Hand back**. Show a lock icon while input is locked.
+- Keep the border for the duration of the task. This resizes the page once at the start and once at the end and avoids a jump on every action.
 
-都是第 2 节已经定义的接口。「⚠ 前端假设」是文档没有写明、需要后端确认或补上的部分，前端都做了兼容（404 或字段缺失时降级）。
+### Overlays
 
-| 接口 | 用在哪里 | 前端读写的字段 / 备注 |
+All tabs and the ⋯ menu must cover the page. On `overlay(true)` the main process returns a still frame and hides the view. The shell dims that frame behind the overlay. Restore the page when the overlay closes.
+
+### Console
+
+Home shows requests for help only when something needs attention. A red count appears on Home in the left navigation. Active task cards update the step and elapsed time live. Fetch `/api/summary` on entry and apply SSE updates afterwards. Stopping a task asks for confirmation and offers to close its tabs. On first use with no tasks, Home shows three connection steps. Below 860 px navigation moves to the top.
+
+## 4. HTTP API dependencies
+
+Section 2 defines these endpoints. A ⚠ marks a frontend assumption that the backend needs to confirm or implement. The UI has fallbacks for HTTP 404 and missing fields.
+
+| Endpoint | Used by | Fields and notes |
 |---|---|---|
-| GET `/api/summary` | 主页 | `working, savedSeconds, happeningNow[Task], needsLook[HumanHelp], recent[Task], connected[{kind,label}], degraded?`。⚠ `needsLook` 我按 HumanHelp 列表处理（主页的卡片需要 id 才能完成或取消）。 |
-| GET `/api/tasks?q=&client=&needsLook=true&before=&limit=` | 历史 | 返回 `{ tasks, nextBefore }`。⚠ 分页用 `nextBefore` 游标（取当前页最后一条的 startedAt）。 |
-| GET `/api/tasks?status=working,waiting_human&limit=50` | 外壳（组名、AI 胶囊） | ⚠ `status` 支持逗号分隔多个值。 |
-| GET `/api/tasks/:id` | 详情页、外壳面板时间线、外壳给已结束任务的组取名 | `{ task, steps[], tabs[] }`，steps 按新到旧排列。⚠ `step.text` 是一句人话，`step.screenshot` 是截图名。 |
-| POST `/api/tasks/:id/stop` `{closeTabs}` | 主页、详情、外壳面板 | |
-| POST `/api/tasks/:id/watch` | 主页、详情、「去处理」 | |
-| ⚠ POST `/api/tasks/:id/skill` | 「存成技能」 | 返回 Skill。返回 404 时前端弹窗，教用户把一句话发给 AI 去存（1.6 第二阶段）。 |
-| GET `/api/human-help`、POST `/api/human-help/:id/resolve`、`/cancel` | 主页、外壳接管条、面板 | HumanHelp 字段：`id, taskId, taskName, client, kind, reason, pageId?, origin?, status, createdAt`。⚠ 外壳另外需要 `tabId`（外壳标签 id），见第 5 节。 |
-| ⚠ POST `/api/human-help/:id/claim` | 「我来处理」 | 可选。前端会调用但忽略失败，真正起作用的是激活那个标签。 |
-| ⚠ POST `/api/human-help` `{kind:'other', reason, test:true}` | 设置页「发一条测试通知」 | 后端发通知后应立即自动结束这条请求。 |
-| GET `/api/clients` | 已连接的 AI、导航底部头像 | ⚠ 返回 `{ mcp, clients:[{kind,label,installed,connected,lastSeen?,setupCommand?,configPath?}] }`。 |
-| POST `/api/clients/:kind/connect` | 一键连接 | ⚠ 返回 `{ ok, message? }`，message 会显示给用户，例如「已写入 ~/.claude.json，原文件已备份」。 |
-| ⚠ GET `/api/skills`、GET `/api/skills/:name` | 技能页 | 返回 `[{name, description, sites, runs, lastRunAt?, createdAt, fromTask?, markdown?}]`。返回 404 时显示「0.9.x 开放」的空状态。 |
-| GET `/api/storage`、POST `/api/storage/cleanup` `{olderThanDays}` | 设置页 | ⚠ cleanup 返回 `{ freedBytes? }`。 |
-| GET/POST `/api/settings` | 设置页、外壳 | 新键：`notifyWhenStuck, tidyOnFinish, lockInputWhileWorking, forbidCrossTask, historyDays, theme`。⚠ 另加 `showWorking`（显示 AI 正在操作，锁输入只在它打开时生效）和只读的 `profiles[{name,label,color,proxy}]`。0.8 的 `uiLanguage, ambientMouseEnabled, slots` 照旧使用。POST 只发送改动的键。 |
-| GET `/api/status` | 外壳（在线、暂停、degraded）、诊断信息 | ⚠ 另读 `degraded`、`version`。 |
-| GET `/api/events` (SSE) | 控制台直接订阅，外壳经主进程转发 | 事件名：`task`(Task)、`task-removed`({id})、`help`(HumanHelp)、`status`({paused,degraded,busy})、`summary`({})。也接受不带事件名、内容为 `{type,data}` 的 message。连不上时退化为轮询。 |
-| GET `/api/audit/events`、`/api/audit/screens/:name` | 外壳面板（用户自己的标签）、截图 | 和 0.8 相同。 |
+| GET `/api/summary` | Home | `working, savedSeconds, happeningNow[Task], needsLook[HumanHelp], recent[Task], connected[{kind,label}], degraded?`. ⚠ Treat `needsLook` as a list of HumanHelp objects. Cards need IDs to finish or cancel requests. |
+| GET `/api/tasks?q=&client=&needsLook=true&before=&limit=` | History | Returns `{ tasks, nextBefore }`. ⚠ Use `nextBefore` as the cursor, taken from the last item's `startedAt`. |
+| GET `/api/tasks?status=working,waiting_human&limit=50` | Shell group names and AI pill | ⚠ `status` accepts comma-separated values. |
+| GET `/api/tasks/:id` | Details, shell timeline and group names for finished tasks | `{ task, steps[], tabs[] }` with newest steps first. ⚠ `step.text` is a readable sentence and `step.screenshot` is a screenshot name. |
+| POST `/api/tasks/:id/stop` `{closeTabs}` | Home, details and shell panel | |
+| POST `/api/tasks/:id/watch` | Home, details and opening a request | |
+| ⚠ POST `/api/tasks/:id/skill` | Save as skill | Returns a Skill. On 404 a dialog suggests a message to ask the AI to save it (1.6, phase two). |
+| GET `/api/human-help`, POST `/api/human-help/:id/resolve` and `/cancel` | Home, shell handoff bar and panel | HumanHelp has `id, taskId, taskName, client, kind, reason, pageId?, origin?, status, createdAt`. ⚠ The shell also needs its own `tabId`. See section 5. |
+| ⚠ POST `/api/human-help/:id/claim` | Take over | Optional. The frontend ignores failures. Activating the tab is what takes effect. |
+| ⚠ POST `/api/human-help` `{kind:'other', reason, test:true}` | Send a test notification in Settings | Close this request automatically as soon as the backend sends the notification. |
+| GET `/api/clients` | Connected agents and navigation footer avatars | ⚠ Returns `{ mcp, clients:[{kind,label,installed,connected,lastSeen?,setupCommand?,configPath?}] }`. |
+| POST `/api/clients/:kind/connect` | One-click connection | ⚠ Returns `{ ok, message? }`. Display the message, for example “Wrote ~/.claude.json and backed up the original.” |
+| ⚠ GET `/api/skills` and GET `/api/skills/:name` | Skills | Returns `[{name, description, sites, runs, lastRunAt?, createdAt, fromTask?, markdown?}]`. On 404 show an empty view announcing availability in 0.9.x. |
+| GET `/api/storage` and POST `/api/storage/cleanup` `{olderThanDays}` | Settings | ⚠ Cleanup returns `{ freedBytes? }`. |
+| GET/POST `/api/settings` | Settings and shell | New keys are `notifyWhenStuck, tidyOnFinish, lockInputWhileWorking, forbidCrossTask, historyDays, theme`. ⚠ Add `showWorking` (show AI activity, required for input locking) and read-only `profiles[{name,label,color,proxy}]`. Keep `uiLanguage, ambientMouseEnabled, slots` from 0.8. POST only changed keys. |
+| GET `/api/status` | Shell online, paused and degraded states, diagnostics | ⚠ Also read `degraded` and `version`. |
+| GET `/api/events` (SSE) | Console directly, shell via the main process | Events are `task` (Task), `task-removed` (`{id}`), `help` (HumanHelp), `status` (`{paused,degraded,busy}`) and `summary` (`{}`). Accept unnamed messages with `{type,data}` too. Poll if connection fails. |
+| GET `/api/audit/events` and `/api/audit/screens/:name` | Shell panel on the user's own tabs and screenshots | Same as 0.8. |
 
-## 5. 外壳 IPC（preload.cts）与主进程对接
+## 5. Shell IPC and main process integration
 
-新增的方法（名字可以再对齐，改 preload 这一处即可）：
+These new methods can be renamed in `preload.cts` alone.
 
-| preload 方法 | IPC 通道 | 语义 |
+| Preload method | IPC channel | Behavior |
 |---|---|---|
-| `closeTabs(ids)` | `tabs:closeMany` | 以用户身份批量关闭，用于关闭错误页和整组。没有这个方法时前端逐个调用 `close`。 |
-| `openConsole(route?)` | `console:open` | 切到已有的 `/home` 标签，没有就新开一个，并跳到 `#/<route>`。没有这个方法时前端会新开一个标签。 |
-| `setPageInsets({top,right,bottom,left})` | `page:insets` | 页面视图四周的留白（px），见下方代码。 |
-| `overlay(open)` | `page:overlay` | `true`：截一帧当前页面，返回 dataURL，然后隐藏页面视图；`false`：恢复页面。 |
-| `takeover(tabId, on)` | `task:takeover` | 人接管这个标签（human_takeover，冻结该任务在这个标签上的写操作），或交还给 AI。 |
-| `onWork(cb)` | `shell:work` | 推送 `[{ tabId, taskId, acting, locked, takenOver, step? }]`：AI 动作开始、结束或接管状态变化时，发送完整列表。 |
-| `onHumanHelp(cb)` | `shell:human-help` | 推送当前未结束的求助 `[HumanHelp & { tabId }]`。 |
-| `onApiEvent(cb)` | `api:event` | 主进程转发 `/api/events`：`{type, data}`；断开时发 `{type:'disconnected'}`。 |
-| `onCommand` | `shell:command` | 新增命令 `all-tabs`、`open-console`、`focus-help:<id>`。 |
+| `closeTabs(ids)` | `tabs:closeMany` | Close error pages or whole groups as the user. Fall back to individual `close` calls. |
+| `openConsole(route?)` | `console:open` | Switch to an existing `/home` tab or open one and go to `#/<route>`. Without this method open a new tab. |
+| `setPageInsets({top,right,bottom,left})` | `page:insets` | Set page margins in pixels as shown below. |
+| `overlay(open)` | `page:overlay` | On `true` capture a frame, return its data URL and hide the view. On `false` restore it. |
+| `takeover(tabId, on)` | `task:takeover` | Hand the tab to the user (`human_takeover` freezes task writes to this tab) or return it to the AI. |
+| `onWork(cb)` | `shell:work` | Send the full `[{ tabId, taskId, acting, locked, takenOver, step? }]` list on action start, end or change of control. |
+| `onHumanHelp(cb)` | `shell:human-help` | Send open requests as `[HumanHelp & { tabId }]`. |
+| `onApiEvent(cb)` | `api:event` | Forward `/api/events` as `{type, data}` from the main process. Send `{type:'disconnected'}` on disconnect. |
+| `onCommand` | `shell:command` | Add `all-tabs`, `open-console` and `focus-help:<id>`. |
 
-**主进程需要在 `summary()` 的标签数据里加的字段**：`taskId?`、`groupId?`、`client?: {kind,label}`、`error?: 'NAVIGATION_FAILED' | null`、`pageId?`（runtime 的 page id，面板用来按页过滤审计事件）。`owner` 和 `agent` 保留，没有 `client` 时前端会从 `agent` 文字猜出 kind。同一组的标签需要相邻排列（新标签插在组的末尾），前端在每段连续标签的开头画组胶囊。
+Extend the main process's `summary()` tab data with `taskId?`, `groupId?`, `client?: {kind,label}`, `error?: 'NAVIGATION_FAILED' | null` and `pageId?`. The panel uses the runtime page ID to filter audit events. Keep `owner` and `agent`. When `client` is missing the UI infers the kind from the `agent` text. Keep group members adjacent and insert new tabs at the end of their group. The frontend draws a group pill at the start of each contiguous run.
 
-**参考实现**（electron-main.ts 我没有改，以下按 0.8 的结构写）：
+This reference implementation follows the 0.8 structure. I left `electron-main.ts` unchanged.
 
 ```ts
 let insets = { top: 0, right: 0, bottom: 0, left: 0 };
-// layout()：留白只作用于当前激活的标签，后台标签保持 pageSize()，自动化看到的尺寸不受影响。
+// Only the active tab gets insets. Background tabs keep pageSize() for automation.
 function layout(): void {
-  /* …0.8 原有的 contentSize 计算… */
+  /* Existing 0.8 contentSize calculation */
   const { width, height } = pageSize();
   for (const [id, { view }] of tabs) {
     const i = id === activeId ? insets : { top: 0, right: 0, bottom: 0, left: 0 };
@@ -130,28 +142,28 @@ ipcMain.handle('console:open', (_e, route: string) => {
   if (found) { activate(found[0]); if (route) void found[1].view.webContents.loadURL(HOME_URL + hash); }
   else createTab(randomUUID(), HOME_URL + hash, 'user');
 });
-ipcMain.handle('task:takeover', (_e, tabId: number, on: boolean) => taskStore.setTakeover(tabId, on)); // 后端实现，随后推送 shell:work
-// 推送：AI 动作开始或结束（runtime busy 钩子）、接管变化时
+ipcMain.handle('task:takeover', (_e, tabId: number, on: boolean) => taskStore.setTakeover(tabId, on)); // Implement in the backend, then send shell:work
+// Send when an action starts or ends (runtime busy hook) or control changes.
 shell.webContents.send('shell:work', [...working.values()]);
-// 求助创建或变化时：推送列表并发系统通知，点击通知把窗口和标签拉到前台
+// On new or changed requests, send the list and a system notification. Clicking it brings the window and tab forward.
 shell.webContents.send('shell:human-help', openHelps.map(h => ({ ...h, tabId: shellIdOfPage(h.pageId) })));
-new Notification({ title: t('{0} 需要你：', [h.taskName]), body: h.reason })
+new Notification({ title: t('{0} needs you', [h.taskName]), body: h.reason })
   .on('click', () => { shell.show(); shell.focus(); activate(tabId); shellCommand('focus-help:' + h.id); }).show();
-// /api/events 转发（同进程时直接订阅 TaskStore 的事件即可，不必走 HTTP）
+// /api/events forwarding can subscribe directly to TaskStore events in the same process, bypassing HTTP.
 shell.webContents.send('api:event', { type, data });
-// 快捷键（shortcut() 里）
+// Keyboard shortcuts in shortcut()
 if (ctrl && input.shift && key === 'a') { shellCommand('all-tabs'); return true; }
-if (ctrl && input.shift && key === 'h') { /* 同 console:open */ return true; }
-// 主题：设置里的 theme 改变时
+if (ctrl && input.shift && key === 'h') { /* Same as console:open */ return true; }
+// When the theme setting changes
 nativeTheme.themeSource = theme === 'system' ? 'system' : theme;
 ```
 
-锁住输入（1.4）由主进程负责：在激活标签的 `before-input-event` 里，当 `acting && lockInputWhileWorking && showWorking && !takenOver` 时调用 `event.preventDefault()`。外壳只负责在胶囊上显示锁图标。
+The main process enforces input locking (1.4). In the active tab's `before-input-event`, call `event.preventDefault()` when `acting && lockInputWhileWorking && showWorking && !takenOver`. The shell only displays the lock icon on the pill.
 
-## 6. 已知限制与后续
+## 6. Known limits and follow-up
 
-- 除中文、英文外的 6 种语言目前回落到英文，新增的行在 translations.cjs 末尾（标注 `0.9 console and shell`），可以批量补译。
-- 技能（1.6）的前端页面已经完成，依赖 `/api/skills` 和 `POST /api/tasks/:id/skill`。后端未提供时，会显示空状态，并引导用户让 AI 去存。
-- 描边和胶囊会改变当前页面的可见尺寸：任务开始时一次，结束时一次。如果 agent 在任务中途依赖截图坐标，需要知道这一点。也可以考虑在任务第一个动作之前就设置好留白。
-- 10 个标签里有 5 个任务组的极端情况下（例如 1280px 宽），标签宽约 90px，标题会被隐藏。常见的 1–2 个组时不会出现。
-- `preview-shell.html` 里的网页是画出来的假页面，弹层背景用的也是这张图；真机上是主进程的 capturePage。
+- The six languages besides Chinese and English fall back to English. The new lines at the end of `translations.cjs`, marked `0.9 console and shell`, can be translated together.
+- The Skills UI (1.6) is ready. It depends on `/api/skills` and `POST /api/tasks/:id/skill`. Without backend support it shows an empty view and suggests asking the AI to save the skill.
+- The outline and pill change the visible page size once at task start and once at the end. Agents using screenshot coordinates mid-task need to account for this. Consider setting insets before the first action.
+- With five groups among ten tabs, for example at 1280 px, tabs can shrink to about 90 px and hide their titles. This does not happen with the usual one or two groups.
+- `preview-shell.html` uses a drawn sample page as both the web page and the overlay background. The real app uses `capturePage` in the main process.

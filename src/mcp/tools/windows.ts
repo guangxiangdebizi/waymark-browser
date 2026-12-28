@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import { type ToolContext } from './context.js';
+import { LOCAL_PREVIEW } from '../../core/safetyTypes.js';
 import { usage, WaymarkError } from '../../errors.js';
+import { arrangeWindows, layouts } from '../../browser/WindowLayout.js';
 
 export function windowUrl(input: string, allowLocalFile = false): string {
   const url = new URL(input);
@@ -18,10 +20,15 @@ export function windowUrl(input: string, allowLocalFile = false): string {
 
 export function registerWindows({ server, runtime, wrap, windows }: ToolContext) {
   server.registerTool('windows', {
-    description: 'List desktop browser windows. Create a separate window with one task-owned tab, or close a window created by your task. For trusted local HTML previews pass a file:/// URL and allowLocalFile:true. Main and operator windows cannot be closed by this tool. Chromium server mode returns UNSUPPORTED.',
-    inputSchema: { action: z.enum(['list', 'create', 'new', 'close']).default('list'), windowId: z.number().int().positive().optional(),
+    description: 'Arrange browser windows. Desktop: list, create or close your task window. Trusted local HTML needs allowLocalFile:true.',
+    inputSchema: { action: z.enum(['list', 'create', 'new', 'close','arrange']).default('list'), layout:z.enum(layouts).optional(), windowId: z.number().int().positive().optional(),
       url: z.url({ protocol: /^(?:https?|file)$/ }).optional(), allowLocalFile: z.boolean().optional(), profile: z.string().min(1).max(32).optional() }
-  }, wrap('windows', async ({ action, windowId, url, profile, allowLocalFile }, actor) => {
+  }, wrap('windows', async ({ action, layout, windowId, url, profile, allowLocalFile }, actor) => {
+    if (action === 'arrange') {
+      const result = await arrangeWindows(runtime.externalWindowPages(), layout ?? 'grid', windows);
+      runtime.audit.record({ action:'windows', status:result.complete?'success':'warning', detail:{action,layout,arranged:result.arranged} });
+      return result;
+    }
     if (!windows) throw new WaymarkError('UNSUPPORTED', 'Windows are available only in Waymark desktop mode.');
     let result: Record<string, unknown>;
     let page: number | undefined;
@@ -38,7 +45,8 @@ export function registerWindows({ server, runtime, wrap, windows }: ToolContext)
         await runtime.tabs('close', page);
         result = { closed: item.id, page };
       } else {
-        const tab = await runtime.tabs('new', undefined, url ? windowUrl(url, allowLocalFile) : undefined, { profile }) as { id: number; ok?: boolean; page?: number };
+        const target = url ? windowUrl(url, allowLocalFile) : undefined;
+        const tab = await runtime.tabs('new', undefined, target, { profile, [LOCAL_PREVIEW]: Boolean(target?.startsWith('file:')) }) as { id: number; ok?: boolean; page?: number };
         if (tab.ok === false) return tab;
         page = tab.id;
         try {

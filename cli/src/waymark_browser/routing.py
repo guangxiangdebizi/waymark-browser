@@ -24,6 +24,8 @@ def database(home: Path) -> sqlite3.Connection:
     try:
         db.execute("CREATE TABLE IF NOT EXISTS pins (session TEXT PRIMARY KEY, port INTEGER NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS current (id INTEGER PRIMARY KEY, port INTEGER NOT NULL)")
+        # #49: generations the deployment closed. A pin to one is no longer a route.
+        db.execute("CREATE TABLE IF NOT EXISTS retired (port INTEGER PRIMARY KEY, at INTEGER NOT NULL)")
         return db
     except sqlite3.Error:
         db.close()
@@ -52,6 +54,36 @@ def promote(home: Path, port: int, bindings=(), expected: int | None = None) -> 
                 raise ValueError("Invalid Waymark session binding")
             db.execute("INSERT INTO pins VALUES (?,?) ON CONFLICT(session) DO NOTHING", (session, pinned))
         db.execute("INSERT OR REPLACE INTO current VALUES (1,?)", (port,))
+        # A port can come back as a new generation; it is then a route again. Pins of retired ports go.
+        db.execute("DELETE FROM retired WHERE port=?", (port,))
+        db.execute("DELETE FROM pins WHERE port IN (SELECT port FROM retired)")
+
+
+def retire(home: Path, port: int) -> int:
+    """Close a drained generation (#49): its pins are pruned and choose() never routes to it again. Returns the pins pruned.
+
+    Refuses the current generation: new work would have nowhere to go.
+    """
+    if not _valid_port(port):
+        raise ValueError("Invalid Waymark deployment port")
+    with closing(database(home)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT port FROM current WHERE id=1").fetchone() == (port,):
+            raise RuntimeError(f"Port {port} is the current generation; promote another one before retiring it")
+        db.execute("INSERT OR REPLACE INTO retired VALUES (?, strftime('%s','now'))", (port,))
+        return db.execute("DELETE FROM pins WHERE port=?", (port,)).rowcount
+
+
+def prune_dead(home: Path, alive) -> dict[int, int]:
+    """Deployment only: retire every pinned port that is not current and whose listener `alive(port)` says is gone.
+
+    For ledgers from before retirement was recorded (28 pins to 9510 and 9562 after an upgrade to 0.25.0).
+    """
+    with closing(database(home)) as db:
+        current = db.execute("SELECT port FROM current WHERE id=1").fetchone()
+        ports = [row[0] for row in db.execute("SELECT DISTINCT port FROM pins")]
+    dead = [port for port in ports if (port,) != current and _valid_port(port) and not alive(port)]
+    return {port: retire(home, port) for port in dead}
 
 
 @contextmanager
@@ -71,8 +103,16 @@ def _port(row) -> int:
     return row[0]
 
 
+def _has_retired(db) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retired'").fetchone() is not None
+
+
 def _pinned(db, pin):
-    return db.execute("SELECT port FROM pins WHERE session=?", (pin,)).fetchone() if pin else None
+    if not pin:
+        return None
+    if _has_retired(db):  # a pin to a retired generation is no route (#49)
+        return db.execute("SELECT port FROM pins WHERE session=? AND port NOT IN (SELECT port FROM retired)", (pin,)).fetchone()
+    return db.execute("SELECT port FROM pins WHERE session=?", (pin,)).fetchone()
 
 
 def choose(ledger: Path, session: str | None, claim: bool) -> int:
@@ -83,7 +123,7 @@ def choose(ledger: Path, session: str | None, claim: bool) -> int:
             return _port(row)
         port = _port(db.execute("SELECT port FROM current WHERE id=1").fetchone())
         if pin and claim:
-            db.execute("INSERT INTO pins(session,port) VALUES (?,?)", (pin, port))
+            db.execute("INSERT INTO pins(session,port) VALUES (?,?) ON CONFLICT(session) DO UPDATE SET port=excluded.port", (pin, port))
         return port
 
 
@@ -93,8 +133,9 @@ def snapshot(ledger: Path, session: str | None = None) -> dict:
         current = _port(db.execute("SELECT port FROM current WHERE id=1").fetchone())
         row = _pinned(db, key(session) if session else None)
         counts = {str(_port(r)): r[1] for r in db.execute("SELECT port, COUNT(*) FROM pins GROUP BY port")}
+        retired = sorted(r[0] for r in db.execute("SELECT port FROM retired")) if _has_retired(db) else []
         return {"currentPort": current, "sessionPort": _port(row) if row else current,
-                "sessionPinned": bool(row), "pinCounts": counts}
+                "sessionPinned": bool(row), "pinCounts": counts, **({"retiredPorts": retired} if retired else {})}
 
 
 def _session(args) -> str:
@@ -129,7 +170,7 @@ def apply(args) -> None:
     # Anonymous stdio bridges bind once for their lifetime; a named bridge must keep
     # using the same listener as the CLI and SDK even if the bridge is restarted.
     anonymous_bridge = args.command == "mcp" and not (args.session or os.getenv("WAYMARK_SESSION"))
-    admin = args.command in {"doctor", "start", "demo"} or anonymous_bridge
+    admin = args.command in {"doctor", "start", "demo", "clients"} or anonymous_bridge
     session = None if admin else _session(args)
     port = choose(ledger, session, not admin and args.command not in {"status", "tasks", "agents", "stats"})
     args.url = f"http://127.0.0.1:{port}"

@@ -1,0 +1,159 @@
+{
+  "kind": "automation",
+  "id": "watch.pages",
+  "version": "1.0.0",
+  "name": "Changes on pages",
+  "description": "What was changed on a page into what: a notice, terms, a document, a table.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "links"
+        ],
+        "order": [
+          "links",
+          "heading",
+          "tell"
+        ],
+        "properties": {
+          "links": {
+            "type": "string",
+            "format": "multiline",
+            "title": "Links of the pages",
+            "description": "One on each line."
+          },
+          "heading": {
+            "type": "string",
+            "title": "Only the part under this heading",
+            "description": "Paste the heading as the page shows it, or leave this empty for the whole page.",
+            "default": ""
+          },
+          "tell": {
+            "type": "boolean",
+            "title": "Tell me when there is something",
+            "description": "Sends the finding to the chat that is set up under Notifications.",
+            "default": true
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Read each page",
+          "effect": "read",
+          "budgetMs": 1800000,
+          "steps": [
+            {
+              "kind": "collect",
+              "view": "pages",
+              "purposes": [
+                "page.text"
+              ],
+              "links": "{{inputs.links}}",
+              "heading": "{{inputs.heading}}",
+              "tell": "{{inputs.tell}}"
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      }
+    }
+  },
+  "words": {
+    "zh-CN": {
+      "Changes on pages": "盯网页改动",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "网页上哪句话改成了什么：公告、规则、文档、表格都行。",
+      "Read each page": "逐个读网页",
+      "Links of the pages": "网页链接",
+      "One on each line.": "一行一个。",
+      "Only the part under this heading": "只看这个标题下面的内容",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "把网页上的小标题贴过来；不填就看整页。",
+      "Tell me when there is something": "有发现就发消息给我",
+      "Sends the finding to the chat that is set up under Notifications.": "发到“通知”里设置好的群或手机。"
+    },
+    "zh-TW": {
+      "Changes on pages": "追蹤網頁變更",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "網頁上哪句話改成了什麼：公告、規則、文件、表格都可以。",
+      "Read each page": "逐一讀取網頁",
+      "Links of the pages": "網頁連結",
+      "One on each line.": "一行一個。",
+      "Only the part under this heading": "只看這個標題下面的內容",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "把網頁上的小標題貼過來；不填就看整頁。",
+      "Tell me when there is something": "有發現就傳訊息給我",
+      "Sends the finding to the chat that is set up under Notifications.": "傳到「通知」裡設定好的群組或手機。"
+    },
+    "ja": {
+      "Changes on pages": "ページの変更",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "ページのどこがどう変わったかを知らせます。お知らせ、規約、文書、表などに使えます。",
+      "Read each page": "ページを順に読み取る",
+      "Links of the pages": "ページのリンク",
+      "One on each line.": "1 行に 1 つ。",
+      "Only the part under this heading": "この見出しの下だけを見る",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "ページに表示されている見出しを貼り付けてください。空欄ならページ全体を見ます。",
+      "Tell me when there is something": "見つかったらメッセージで知らせる",
+      "Sends the finding to the chat that is set up under Notifications.": "「通知」で設定したグループやスマートフォンに送ります。"
+    },
+    "ko": {
+      "Changes on pages": "페이지 변경",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "페이지의 어떤 내용이 어떻게 바뀌었는지 알려 줍니다. 공지, 약관, 문서, 표 모두 됩니다.",
+      "Read each page": "페이지별로 읽기",
+      "Links of the pages": "페이지 링크",
+      "One on each line.": "한 줄에 하나씩.",
+      "Only the part under this heading": "이 소제목 아래 내용만 보기",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "페이지에 보이는 소제목을 그대로 붙여넣으세요. 비워 두면 페이지 전체를 봅니다.",
+      "Tell me when there is something": "새로운 것이 있으면 메시지로 알리기",
+      "Sends the finding to the chat that is set up under Notifications.": "“알림”에서 설정한 그룹이나 휴대폰으로 보냅니다."
+    },
+    "es": {
+      "Changes on pages": "Cambios en páginas",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "Qué cambió en una página y cómo quedó: un aviso, unas condiciones, un documento, una tabla.",
+      "Read each page": "Leer cada página",
+      "Links of the pages": "Enlaces de las páginas",
+      "One on each line.": "Uno por línea.",
+      "Only the part under this heading": "Solo la parte bajo este título",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "Pega el título tal como aparece en la página, o déjalo vacío para la página entera.",
+      "Tell me when there is something": "Avisarme cuando haya novedades",
+      "Sends the finding to the chat that is set up under Notifications.": "Se envía al móvil o grupo configurado en «Notificaciones»."
+    },
+    "fr": {
+      "Changes on pages": "Pages qui changent",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "Ce qui a changé sur une page, avant et après : une annonce, des conditions, un document, un tableau.",
+      "Read each page": "Lire chaque page",
+      "Links of the pages": "Liens des pages",
+      "One on each line.": "Un par ligne.",
+      "Only the part under this heading": "Seulement la partie sous ce titre",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "Collez le titre tel que la page l’affiche, ou laissez vide pour toute la page.",
+      "Tell me when there is something": "Me prévenir quand il y a du nouveau",
+      "Sends the finding to the chat that is set up under Notifications.": "Envoyé au téléphone ou au groupe configuré dans « Notifications »."
+    },
+    "de": {
+      "Changes on pages": "Änderungen auf Seiten",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "Was auf einer Seite geändert wurde und wie es jetzt heißt: ein Hinweis, Bedingungen, ein Dokument, eine Tabelle.",
+      "Read each page": "Jede Seite lesen",
+      "Links of the pages": "Links zu den Seiten",
+      "One on each line.": "Einer pro Zeile.",
+      "Only the part under this heading": "Nur der Teil unter dieser Überschrift",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "Die Überschrift so einfügen, wie sie auf der Seite steht. Leer lassen für die ganze Seite.",
+      "Tell me when there is something": "Bescheid geben, wenn es etwas Neues gibt",
+      "Sends the finding to the chat that is set up under Notifications.": "Geht an Handy oder Gruppenchat, wie unter „Benachrichtigungen“ eingerichtet."
+    },
+    "pt": {
+      "Changes on pages": "Mudanças em páginas",
+      "What was changed on a page into what: a notice, terms, a document, a table.": "O que mudou em uma página e como ficou: um aviso, termos, um documento, uma tabela.",
+      "Read each page": "Ler cada página",
+      "Links of the pages": "Links das páginas",
+      "One on each line.": "Um por linha.",
+      "Only the part under this heading": "Só a parte abaixo deste título",
+      "Paste the heading as the page shows it, or leave this empty for the whole page.": "Cole o título como aparece na página, ou deixe em branco para a página toda.",
+      "Tell me when there is something": "Me avisar quando houver novidades",
+      "Sends the finding to the chat that is set up under Notifications.": "Vai para o celular ou grupo configurado em “Notificações”."
+    }
+  }
+}

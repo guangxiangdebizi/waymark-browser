@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { externalTarget } from './external-protocol.js';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../types.js';
+import { isWaymarkLocalUiUrl } from '../core/engineState.js';
 import { AuditLog } from '../audit/AuditLog.js';
 import { BrowserRuntime, type WorkEvent } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
@@ -13,15 +14,25 @@ import { groupStyle } from '../tasks/groups.js';
 import type { HelpRequest } from '../tasks/HumanHelp.js';
 import type { TaskClient } from '../tasks/TaskStore.js';
 import { applyRetention } from '../audit/retention.js';
+import { keepLogInLimits } from '../core/logRotation.js';
 import { runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
 import { shellTabs } from './shellTabs.js';
 import type { WindowPort } from '../browser/WindowPort.js';
 import type { PdfOptions } from '../browser/media/Pdf.js';
+import type { PoolBridge } from '../browser/network/runtime.js';
+import type { DeviceIdentityMetrics } from '../browser/session/RuntimeState.js';
 
-/** What the runtime needs from the desktop shell (electron-main.ts's agentShell), however it reaches it. */
+/** What the runtime needs from the desktop shell (desktopMain.ts's agentShell), however it reaches it. */
 export interface ShellBridge {
-  login?: import('../browser/login/ProtectedClick.js').LoginDriver;
-  loginSettings?: import('../core/login/Policy.js').LoginSettingsPort;
+  passwordCipher?: import('../core/login/vaultStorage.js').Cipher;
+  /** The runtime runs, and nobody can call it yet: from here on the window has it, for a page that asks something at once (#315). */
+  runtimeReady?(runtime: BrowserRuntime): void;
+  /** Where a tab is and how a person is asked on it, for page dialogs (pageDialogs.ts, issue #161). */
+  dialogs?: import('../browser/dialogs/dialogTypes.js').DialogSurface;
+  /** Shows a file in its folder, in the system's own file manager. */
+  showFile?(path: string): void;
+  /** Files the window's own tabs receive (tabDownloads.ts). */
+  files?: import('../core/arrivingFile.js').FileSurface;
   /** A new tab in a profile (default when left out); docs/profiles.md. */
   createTab(token: string, profile?: string): Promise<number>;
   createMirrorTab?(pageId: number, profile?: string): Promise<number>;
@@ -32,9 +43,19 @@ export interface ShellBridge {
   ownerOf?(id: number): Promise<'agent' | 'user' | undefined>;
   /** The tab whose link or script opened this one; the shell opens popups itself, so the page has no opener. */
   openerOf?(id: number): Promise<number | undefined>;
+  /** How many tabs this one has opened that are still there. */
+  openedBy?(id: number): Promise<number>;
   setAgent(id: number, label: string): Promise<void>;
   openWindow(kind: 'agents' | 'insights', query: string): Promise<boolean>;
-  focusWindow?(): void;
+  /** `section`: of the console, which then opens there. */
+  focusWindow?(section?: string): void;
+  /** Whether anybody can see the windows of this process (offDesktop.ts). */
+  onScreen?(): Promise<boolean>;
+  windowShown?(): boolean;
+  /** Another Waymark of this computer has the window now (sharedWindow.ts). */
+  yieldWindow?(at: number, port: number): { back?: number };
+  /** The next start shows the window if it is there now (windowPresence.ts). */
+  windowReturns?(): void;
   publishHelp?(request: HelpRequest & { tabId?: number }): void;
   publishWork?(event: WorkEvent, lock: boolean): void;
   publishGroup?(tabId: number, group: { pageId: number; taskId?: string; groupId?: string; groupName?: string; color?: string; groupCollapsed?: boolean; ownerLabel?: string; client?: TaskClient; error: 'NAVIGATION_FAILED' | null }): void;
@@ -44,23 +65,28 @@ export interface ShellBridge {
   settingsChanged?(): void;
   /** fetch() over the browser's network stack (src/app/netFetch.ts); without it Waymark's own requests use Node's fetch. */
   fetch?: typeof fetch;
-  /** Whether the window shows its pages, and their size (src/app/electron-main.ts windowState). */
-  windowState?(): Promise<{ shown: boolean; width: number; height: number }>;
-  /** Page.captureScreenshot through the tab's own DevTools client; base64 data (electron-main.ts capture). */
+  /** Whether a person sees the window, whether its pages have their size, and that size (src/app/desktopMain.ts windowState). */
+  windowState?(): Promise<{ shown: boolean; laidOut?: boolean; width: number; height: number }>;
+  /** Page.captureScreenshot through the tab's own DevTools client; base64 data (desktopMain.ts capture). */
   capture?(targetId: string, params: Record<string, unknown>): Promise<string>;
   printPdf?(targetId: string, options: PdfOptions): Promise<Buffer>;
   windows?: WindowPort;
   /** The native tab showing a DevTools target (webContents.fromDevToolsTargetId); see shellTabs.ts. */
   tabOf?(targetId: string): Promise<number | undefined>;
-  /** The profile of the tab showing a DevTools target (electron-main.ts profileOfTarget). */
+  /** The profile of the tab showing a DevTools target (desktopMain.ts profileOfTarget). */
   profileOf?(targetId: string): Promise<string | undefined>;
-  /** Cookies of a named profile (get, set, clear), in Playwright's shape (electron-main.ts profileCookies). */
+  /** Cookies of a named profile (get, set, clear), in Playwright's shape (desktopMain.ts profileCookies). */
   profileCookies?(profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown>;
   /** fetch() over a profile's own session (proxy, cookies, TLS); only when the runtime shares the shell's process. */
   fetchFor?(profile: string): typeof fetch;
-  /** Electron's app.getAppMetrics(), for /api/health. */
+  /** The managed proxy pool of the shell's process (network/runtime.ts poolBridge). */
+  pool?: PoolBridge;
+  /** Electron's app.getAppMetrics(), for /api/health (issue #11). */
   appMetrics?(): Array<{ type: string; pid?: number; memory?: { workingSetSize?: number; privateBytes?: number } }>;
-  /** Currently visible native tab webContents.id in the desktop window. */
+  /** A tab's persona DPR and screen, and putting them back after the runtime's viewport fit (personaApplier.ts, issue #15). */
+  deviceIdentity?(targetId: string): Promise<DeviceIdentityMetrics | undefined>;
+  reapplyIdentity?(targetId: string): Promise<void>;
+  /** Currently visible native tab webContents.id in the desktop window (#20, #21). */
   reconfigureProfile?(name: string): Promise<void>;
   isWindowed?(shellId: number): boolean;
   activeShellTab?(): number | undefined;
@@ -72,7 +98,7 @@ export interface ShellBridge {
  * Wire the runtime, the challenge broker and the local server to the desktop shell. Used both when Playwright drives
  * Electron from a separate Node process (tests) and when the runtime lives inside Electron's own main process.
  */
-async function openHome(runtime: BrowserRuntime, config: AppConfig, webContentsOf: ReturnType<typeof shellTabs>['of'], bridge: ShellBridge) {
+export async function openHome(runtime: Pick<BrowserRuntime, 'tabs' | 'navigateAction' | 'getPage' | 'pageCount'>, config: Pick<AppConfig, 'server'>, webContentsOf: ReturnType<typeof shellTabs>['of'], bridge: Pick<ShellBridge, 'setOwner'>) {
   // Reuse the blank page created at launch for the home page, and hand it to the user rather than labelling it as an AI tab.
   const homeUrl = `http://${config.server.host}:${config.server.port}/home`;
   const startup = await runtime.tabs('list') as Array<{ id: number; url: string; openedBy?: unknown }>;
@@ -82,7 +108,8 @@ async function openHome(runtime: BrowserRuntime, config: AppConfig, webContentsO
   const blank = startup.find(tab => tab.url.startsWith('about:blank') && !tab.openedBy);
   const home = blank
     ? (await runtime.navigateAction(blank.id, 'url', homeUrl), blank)
-    : startup.length === 0
+    // Tabs kept from the last run are listed too, but wait for their next use: with nothing else, the window is empty.
+    : runtime.pageCount() === 0
       ? await runtime.tabs('new', undefined, homeUrl) as { id: number }
       : undefined;
   if (!home) return;
@@ -90,8 +117,34 @@ async function openHome(runtime: BrowserRuntime, config: AppConfig, webContentsO
   if (homeWebContents) await bridge.setOwner(homeWebContents, 'user');
 }
 
+/**
+ * Desktop popup claim decision (#90 dark pit 4):
+ * External Chrome/Edge popups (Google OAuth / 2FA / target="_blank") have no Electron WebContents,
+ * so they are claimed via Playwright's native `page.opener() === source` check instead of `webContentsOf`.
+ */
+export async function canClaimDesktopPopup(
+  page: Page,
+  source: Page,
+  deps: {
+    externalEngine: (target: Page) => unknown;
+    webContentsOf: (target: Page) => Promise<number | undefined>;
+    ownerOf?: (id: number) => Promise<'agent' | 'user' | undefined>;
+    openerOf?: (id: number) => Promise<number | undefined>;
+  }
+): Promise<boolean> {
+  if (deps.externalEngine(page)) {
+    return (await page.opener().catch(() => null)) === source;
+  }
+  if (!deps.ownerOf) return true;
+  const [id, from] = await Promise.all([deps.webContentsOf(page), deps.webContentsOf(source)]);
+  if (id === undefined || await deps.ownerOf(id) !== 'agent') return false;
+  // Many agents act at once: a popup belongs to the act on the tab that opened it.
+  return !deps.openerOf || (from !== undefined && await deps.openerOf(id) === from);
+}
+
 function attachShellHooks(
   runtime: BrowserRuntime,
+  config: AppConfig,
   context: BrowserContext,
   bridge: ShellBridge,
   native: ReturnType<typeof shellTabs>,
@@ -119,8 +172,9 @@ function attachShellHooks(
   runtime.setPageHooks({
     filter: page => !page.url().includes('agent-shell=1') && !page.url().includes('waymark-window=1') &&
       !page.url().includes('waymark-input-shield=1') && !page.url().includes('waymark-mirror=1') && !page.url().startsWith('devtools://'),
-    factory: async (_url, profile) => {
-      const token = randomUUID();
+    factory: async (url, profile) => {
+      const uiPrefix = isWaymarkLocalUiUrl(url, config.server) ? 'waymark-ui-' : '';
+      const token = `${uiPrefix}${randomUUID()}`;
       const id = await bridge.createTab(token, profile);
       const page = await runtime.findPageByUrl(token, id);
       const target = await runtime.targetIdOf(page);
@@ -138,11 +192,15 @@ function attachShellHooks(
       return true;
     },
     activate: page => mirrorOf.has(page) ? bridge.activate(mirrorOf.get(page)!) : native.activate(page),
-    canClaimPopup: bridge.ownerOf ? async (page, source) => {
-      const [id, from] = await Promise.all([webContentsOf(page), webContentsOf(source)]);
-      if (id === undefined || await bridge.ownerOf!(id) !== 'agent') return false;
-      // Many agents act at once: a popup belongs to the act on the tab that opened it.
-      return !bridge.openerOf || (from !== undefined && await bridge.openerOf(id) === from);
+    canClaimPopup: bridge.ownerOf ? (page, source) => canClaimDesktopPopup(page, source, {
+      externalEngine: target => runtime.externalEngine(target),
+      webContentsOf,
+      ownerOf: bridge.ownerOf,
+      openerOf: bridge.openerOf,
+    }) : undefined,
+    windowTabs: bridge.openedBy && bridge.openerOf ? {
+      childrenOf: async page => { const id = await webContentsOf(page); return id === undefined ? undefined : await bridge.openedBy!(id); },
+      isChild: async (tab, of) => { const [id, from] = await Promise.all([webContentsOf(tab), webContentsOf(of)]); return id !== undefined && from !== undefined && await bridge.openerOf!(id) === from; }
     } : undefined,
     close: page => native.close(page)
   });
@@ -158,7 +216,8 @@ function attachShellHooks(
     if (id !== undefined) {
       nativePages.set(pageId, id);
       sendGroup(pageId, id);
-      if (actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
+      if (actor?.agent === 'human') await bridge.setOwner(id, 'user');
+      else if (actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
     }
   });
 }
@@ -166,11 +225,14 @@ function attachShellHooks(
 export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>, reconnect?: (signal: AbortSignal) => Promise<BrowserContext>, listener?: StartupListener) {
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
-  applyRetention(audit, config);
+  void applyRetention(audit, config);
+  keepLogInLimits();
   const profiles = bridge.profileOf && bridge.profileCookies ? { profileOf: bridge.profileOf, cookies: bridge.profileCookies, ...(bridge.fetchFor ? { fetch: bridge.fetchFor } : {}) } : undefined;
-  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}), printPdf: bridge.printPdf, ...(bridge.appMetrics ? { appMetrics: () => bridge.appMetrics!() } : {}), ...(profiles ? { profiles } : {}),
+  const runtime = new BrowserRuntime(config, audit, capabilities, { context, close: closeApp, ...(reconnect ? { reconnect } : {}), ...(bridge.fetch ? { fetch: bridge.fetch } : {}), ...(bridge.windowState ? { windowState: () => bridge.windowState!() } : {}), ...(bridge.capture ? { capture: (targetId, params) => bridge.capture!(targetId, params) } : {}), printPdf: bridge.printPdf, ...bridge.pool, ...(bridge.appMetrics ? { appMetrics: () => bridge.appMetrics!() } : {}), ...(profiles ? { profiles } : {}),
+    ...(bridge.deviceIdentity ? { deviceIdentity: (targetId: string) => bridge.deviceIdentity!(targetId) } : {}), ...(bridge.reapplyIdentity ? { reapplyIdentity: (targetId: string) => bridge.reapplyIdentity!(targetId) } : {}),
     isWindowed: bridge.isWindowed,
-    login: bridge.login,
+    passwordCipher: bridge.passwordCipher,
+    dialogs: bridge.dialogs, files: bridge.files,
     reconfigureProfile: bridge.reconfigureProfile,
     ...(bridge.activeShellTab ? { activeShellTab: () => bridge.activeShellTab!() } : {}),
     ...(bridge.resetNetworkSessions ? { resetNetworkSessions: mode => bridge.resetNetworkSessions!(mode) } : {}) });
@@ -186,22 +248,29 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
       ownerLabel: task.client.label, client: task.client
     } : {}) });
   };
-  attachShellHooks(runtime, context, bridge, native, nativePages, sendGroup);
+  attachShellHooks(runtime, config, context, bridge, native, nativePages, sendGroup);
   const challenges = new ChallengeBroker(runtime, config, capabilities);
   // Startup steps (opening the start page) are Waymark's own, not an unknown agent's.
   return await runAs(SYSTEM_ACTOR, async () => {
   await runtime.launch();
   runtime.lifecycleState.markRunning('ready');
+  bridge.runtimeReady?.(runtime);
   const server = await startServer(config, runtime, challenges, {
     windows: bridge.windows,
     openWindow: async (kind, query) => await bridge.openWindow(kind, query ?? ''),
     focusWindow: bridge.focusWindow,
+    onScreen: bridge.onScreen,
+    windowShown: bridge.windowShown,
+    yieldWindow: bridge.yieldWindow,
+    windowReturns: bridge.windowReturns,
     humanHelp: request => bridge.publishHelp?.({ ...request, tabId: request.page === undefined ? undefined : nativePages.get(request.page) }),
     tabOfPage: page => nativePages.get(page),
     notification: (title, body, _focus, page, helpId) => bridge.notification?.(title, body, page === undefined ? undefined : nativePages.get(page), helpId) ?? false,
     event: bridge.publishApiEvent,
     settingsChanged: bridge.settingsChanged,
-    loginSettings: bridge.loginSettings
+    showFile: bridge.showFile,
+    chooseFolder: async () => await (await import('./folderDialog.js')).chooseFolder(),
+    quit: () => { void closeApp(); }
   }, listener);
   runtime.tasks?.on('task', task => {
     for (const [pageId, id] of nativePages) if (runtime.tabOwnership.get(pageId)?.taskId === task.id) sendGroup(pageId, id);

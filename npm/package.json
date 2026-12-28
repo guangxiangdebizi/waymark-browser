@@ -1,7 +1,7 @@
 {
   "name": "waymark-browser",
-  "version": "0.10.0",
-  "description": "Waymark: the open-source desktop browser AI agents and people share. npx waymark-browser installs and starts it, local ddddocr CAPTCHA solving and human-like pointer included.",
+  "version": "0.40.2",
+  "description": "Waymark is a desktop browser for AI agents and people. Automate tasks with MCP, Python or the CLI. You can take over a tab and review each step. Waymark Range compares what websites see in Waymark and ordinary Chrome.",
   "license": "MIT",
   "homepage": "https://github.com/guangxiangdebizi/waymark-browser",
   "repository": {
@@ -13,22 +13,41 @@
     "url": "https://github.com/guangxiangdebizi/waymark-browser/issues"
   },
   "keywords": [
-    "browser",
-    "ai-agent",
+    "browser-automation",
+    "ai-agents",
     "mcp",
-    "electron",
-    "automation",
-    "captcha",
-    "ddddocr",
-    "claude-code",
-    "codex"
+    "mcp-server",
+    "model-context-protocol",
+    "human-in-the-loop",
+    "playwright",
+    "web-scraping",
+    "audit-log",
+    "nodejs",
+    "typescript",
+    "sdk"
   ],
   "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./sdk/index.d.mts",
+        "default": "./sdk/index.mjs"
+      },
+      "require": {
+        "types": "./sdk/index.d.cts",
+        "default": "./sdk/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./sdk/index.cjs",
+  "types": "./sdk/index.d.cts",
   "bin": {
     "waymark-browser": "bin/waymark-browser.mjs"
   },
   "files": [
     "bin",
+    "sdk",
     "README.md"
   ],
   "engines": {

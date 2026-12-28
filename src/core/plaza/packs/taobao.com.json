@@ -1,0 +1,46 @@
+{
+  "kind": "site-pack",
+  "id": "site.taobao.com",
+  "version": "0.1.0",
+  "name": "Taobao",
+  "description": "Taobao: how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "origins": [],
+    "lastVerified": "2026-12-18",
+    "verifiedAs": "not yet checked against real accounts; written from what the site served",
+    "signIn": {
+      "site": "taobao.com",
+      "probe": {
+        "url": "https://i.taobao.com/my_taobao.htm",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": {
+          "redirectTo": "https://login.taobao.com/"
+        }
+      },
+      "sessionCookies": [
+        "unb"
+      ],
+      "verified": false,
+      "note": "My Taobao is for signed-in visitors; signed out it redirects to login.taobao.com. unb is the account cookie; cna, _m_h5_tk and the like are given to every visitor."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "body": "<!doctype html><title>我的淘宝</title>"
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 302,
+            "location": "https://login.taobao.com/member/login.jhtml"
+          }
+        ]
+      }
+    }
+  }
+}

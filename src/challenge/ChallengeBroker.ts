@@ -9,6 +9,7 @@ import { bounded, originOf, probeKey, type PageFacts } from './settle.js';
 export { probeKey, type PageFacts } from './settle.js';
 import { challengeFrameUrl, challengePage, detectInFrames, detectWidgetOnTarget, FACTS, INTERSTITIAL_TITLE, tencentDragTemplate, titleNamesChallenge, worthChecking, type Detection } from './widgetDetector.js';
 export { challengeFrameUrl, challengePage, FACTS, tencentDragTemplate, titleNamesChallenge, worthChecking };
+import { renderState } from './renderState.js';
 import { runLocalAttempt, runOcrAttempt, solveClicksChallenge, solveSliderChallenge, type SolverHost } from './localSolvers.js';
 
 const OPEN: ChallengeStatus[] = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
@@ -33,10 +34,12 @@ export class ChallengeBroker {
   private jobs = new Map<string, ChallengeJob>();
   private byPage = new Map<number, string>();
   private probes = new Map<number, string>();
+  /** What the page had drawn before the last look, for challenges whose widget is not known yet (#170). */
+  private drawn = new Map<number, string>();
   readonly frames = new Map<string, Frame>();
 
   constructor(readonly runtime: BrowserRuntime, readonly config: AppConfig, readonly capabilities: CapabilityRegistry) {
-    runtime.setAutomationGuard(pageId => this.assertAutomationAllowed(pageId));
+    runtime.setAutomationGuard((pageId, asking) => this.assertAutomationAllowed(pageId, asking));
     runtime.setSettledHook(pageId => this.onSettled(pageId));
     runtime.setRecheckHook(pageId => this.recheck(pageId), pageId => this.isOpen(this.activeForPage(pageId)));
     runtime.setChallengeCloseHook(pageId => {
@@ -45,6 +48,7 @@ export class ChallengeBroker {
       if (job) this.frames.delete(job.id);
       this.byPage.delete(pageId);
       this.probes.delete(pageId);
+      this.drawn.delete(pageId);
     });
   }
 
@@ -63,6 +67,9 @@ export class ChallengeBroker {
     const page = await this.runtime.getPage(pageId);
     const facts = known ?? await this.facts(page.mainFrame()).catch(() => undefined);
     if (facts) this.probes.set(pageId, probeKey(page.url(), facts));
+    // Taken before the look, so a widget that appears during it still counts as a change.
+    if (facts && !this.cockpit(page.url()) && (this.isOpen(existing) || worthChecking(facts))) this.drawn.set(pageId, await renderState(page, facts));
+    else this.drawn.delete(pageId);
     let closed: ChallengeJob | undefined;
     if (existing && this.isOpen(existing)) {
       const outcome = await this.reevaluate(existing, page, facts);
@@ -71,7 +78,7 @@ export class ChallengeBroker {
     }
     if (this.cockpit(page.url())) return closed ?? null;
     const detection = await this.detectSafely(page, { facts });
-    if (detection === undefined) this.probes.delete(pageId);
+    if (detection === undefined || detection?.unread) this.probes.delete(pageId);
     if (!detection || page.isClosed()) return closed ?? null;
     const concurrent = this.activeForPage(pageId);
     if (concurrent && this.isOpen(concurrent)) return concurrent;
@@ -83,7 +90,7 @@ export class ChallengeBroker {
     const job: ChallengeJob = {
       id: randomUUID(), pageId, origin: new URL(page.url()).origin, kind: detection.kind,
       status: 'detected', createdAt: now, updatedAt: now, ocrAttempts: 0, aiAttempts: 0,
-      checkpointActionId: this.runtime.lastSuccessfulActionId(), checkpointUrl: page.url(), detail: detection.detail
+      checkpointActionId: this.runtime.lastSuccessfulActionId(pageId), checkpointUrl: page.url(), detail: detection.detail
     };
     this.jobs.set(job.id, job);
     this.byPage.set(pageId, job.id);
@@ -111,7 +118,8 @@ export class ChallengeBroker {
       return 'left';
     }
     const detection = await this.detectSafely(page, { facts, frames: true });
-    if (detection === undefined) { this.probes.delete(job.pageId); return 'kept'; }
+    if (detection === undefined || detection?.unread) this.probes.delete(job.pageId);
+    if (detection === undefined) return 'kept';
     if (!detection) {
       this.transition(job, 'resolved_unverified', 'The challenge signals are no longer on the page (checked again after it changed); verify the business result');
       return 'gone';
@@ -119,10 +127,11 @@ export class ChallengeBroker {
     job.updatedAt = new Date().toISOString();
     job.checkpointUrl = url;
     this.runtime.audit.record({ pageId: job.pageId, action: 'challenge.still_present', status: 'info', detail: { jobId: job.id, kind: job.kind, seen: detection.kind, state: job.status } });
-    if (job.kind === 'interactive' && detection.kind !== 'interactive' && job.status !== 'human_required' && job.ocrAttempts < this.config.challenge.maxOcrAttempts) {
+    if (job.kind === 'interactive' && detection.kind !== 'interactive') {
       this.runtime.audit.record({ pageId: job.pageId, action: 'challenge.reclassified', status: 'info', detail: { jobId: job.id, from: job.kind, to: detection.kind } });
       job.kind = detection.kind;
-      await this.attempt(job, detection);
+      // What it is does not depend on whose turn it is; a local attempt does.
+      if (job.status !== 'human_required' && job.ocrAttempts < this.config.challenge.maxOcrAttempts) await this.attempt(job, detection);
     }
     return 'kept';
   }
@@ -134,9 +143,10 @@ export class ChallengeBroker {
       const page = await this.runtime.getPage(pageId);
       const open = this.isOpen(before);
       if (open || !this.cockpit(page.url())) {
-        const facts = await this.facts(page.mainFrame());
+        // Every look at a page waits for this one, so a page that does not answer must not hold them all.
+        const facts = await bounded(this.facts(page.mainFrame()), 3000);
         const key = probeKey(page.url(), facts);
-        if (key !== this.probes.get(pageId)) {
+        if (key !== this.probes.get(pageId) || await this.drewMore(before, pageId, page, facts)) {
           this.probes.set(pageId, key);
           if (open || worthChecking(facts)) await this.onSettled(pageId, facts);
         }
@@ -145,6 +155,15 @@ export class ChallengeBroker {
     const job = this.activeForPage(pageId);
     if (!job) return undefined;
     return this.isOpen(job) || job !== before || `${job.status}|${job.updatedAt}` !== was ? challengeSummary(job) : undefined;
+  }
+
+  /**
+   * `interactive` says that no known widget was found, which holds only for what had been drawn by then. So does "no
+   * challenge" where a known frame stands: the page around it stays as it is when the frame fills itself (#364).
+   */
+  private async drewMore(job: ChallengeJob | undefined, pageId: number, page: Page, facts: PageFacts): Promise<boolean> {
+    const again = job && this.isOpen(job) ? job.kind === 'interactive' && job.status !== 'human_takeover' : facts.knownFrame && job?.checkpointUrl !== page.url();
+    return again && await renderState(page, facts) !== this.drawn.get(pageId);
   }
 
   private isOpen(job: ChallengeJob | undefined): boolean { return !!job && OPEN.includes(job.status); }
@@ -160,6 +179,10 @@ export class ChallengeBroker {
       void provider.warm?.();
     } catch { /* missing provider reported on use */ }
   }
+
+  /** Challenges somebody still works on, for the process that goes on after a planned restart (#142). */
+  remember(): ChallengeJob[] { return this.list().filter(job => this.isOpen(job)); }
+  recall(jobs: ChallengeJob[]): void { for (const job of jobs) { this.jobs.set(job.id, job); this.byPage.set(job.pageId, job.id); } }
 
   list(): ChallengeJob[] { return [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
   get(id: string): ChallengeJob { const job = this.jobs.get(id); if (!job) throw new Error(`Unknown challenge job: ${id}`); return job; }
@@ -199,7 +222,10 @@ export class ChallengeBroker {
     this.runtime.humanHelp?.on('change', request => {
       if (!request.challengeId || (request.status !== 'resolved' && request.status !== 'cancelled')) return;
       const job = this.jobs.get(request.challengeId);
-      if (job && this.isOpen(job)) this.transition(job, request.status === 'resolved' ? 'resolved_unverified' : 'cancelled', request.note ?? 'Human help ended');
+      if (!job || !this.isOpen(job)) return;
+      this.transition(job, request.status === 'resolved' ? 'resolved_unverified' : 'cancelled', request.note ?? 'Human help ended');
+      // The person says it is done, and an unchanged page would not be looked at again: the next look finds out.
+      if (request.status === 'resolved') this.probes.delete(job.pageId);
     });
   }
 
@@ -254,10 +280,10 @@ export class ChallengeBroker {
     return id ? this.jobs.get(id) : undefined;
   }
 
-  private assertAutomationAllowed(pageId: number): void {
+  private assertAutomationAllowed(pageId: number, asking = false): void {
     const job = this.activeForPage(pageId);
     if (job && ['human_required', 'human_takeover'].includes(job.status)) {
-      this.runtime.audit.record({ pageId, action: 'challenge.automation_blocked', status: 'failure', detail: { jobId: job.id, state: job.status } });
+      if (!asking) this.runtime.audit.record({ pageId, action: 'challenge.automation_blocked', status: 'failure', detail: { jobId: job.id, state: job.status } });
       throw new Error(`Page is paused for human challenge recovery (job ${job.id}); automated writes are blocked`);
     }
   }
@@ -291,7 +317,7 @@ export class ChallengeBroker {
     const inspectFrames = options.frames || (facts.frames > 0 && (facts.length <= 200 || facts.knownFrame || isChallenge));
     const inFrames = inspectFrames ? await detectInFrames(page, frame => this.facts(frame), isChallenge) : null;
     if (inFrames && inFrames.kind !== 'interactive') return inFrames;
-    if (isChallenge) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, detail: 'Interactive or unrecognized challenge signal detected' };
+    if (isChallenge) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, ...(inFrames === undefined || inFrames?.unread ? { unread: true } : {}), detail: 'Interactive or unrecognized challenge signal detected' };
     return inFrames;
   }
 }

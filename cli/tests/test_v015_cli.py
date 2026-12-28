@@ -36,6 +36,13 @@ class V015CliTests(unittest.TestCase):
             "includeSso": False, "allowAnonymousImport": True
         })
 
+        tool.return_value = {"from": "browser", "browser": "chrome", "sourceProfile": "Default", "bookmarks": {"added": 2, "known": 1, "left": 0, "folder": "Google Chrome"}, "history": {"skipped": "the source browser has none"},
+                             "storage": {"origins": [{"origin": "https://x.com", "keys": 4, "databases": [{"name": "auth", "records": 9, "left": {"a key": 1}}], "session": {"keys": 1, "page": 12}}], "skipped": [{"domain": "y.com", "reason": "none"}]}}
+        out = self.execute("cookies", "import", "--from-browser", "chrome", "--domain", "x.com", "--parts", "storage, bookmarks,history")
+        tool.assert_called_with("cookies", {"action": "import", "domains": ["x.com"], "fromBrowser": "chrome", "parts": ["storage", "bookmarks", "history"]})
+        for said in ("From chrome [Default]:", "Copied 4 localStorage item(s) for https://x.com", "IndexedDB auth: 9 record(s), 1 left out (a key)", "are in page 12", "No site storage for y.com: none", "Bookmarks: 2 new, 1 there already", "No history: the source browser has none"):
+            self.assertIn(said, out)
+
     @patch("waymark_browser.cli.Client")
     def test_plugin_and_traces_commands(self, mocked):
         tool = mocked.return_value.call

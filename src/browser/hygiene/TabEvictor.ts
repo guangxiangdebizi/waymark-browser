@@ -1,12 +1,15 @@
 import { currentActor, runAs, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
 import type { HygieneSettings } from '../../core/options.js';
-import { activeTask } from '../../core/taskPorts.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
 import { isRestorableUrl } from '../WorkspaceStore.js';
+import { hasUnsavedInput } from './leases.js';
+import { keepSignInsOfLastTab } from './ProfileParking.js';
+import { heldByRun } from './runHolds.js';
+import { mayReturn, ownerOf } from './tabOwners.js';
 import type { ParkedTab, RuntimeState } from '../session/RuntimeState.js';
 
-function isWaymarkInternalUrl(s: RuntimeState, url: string): boolean {
+export function isWaymarkInternalUrl(s: RuntimeState, url: string): boolean {
   if (!url) return false;
   const base = `http://${s.config.server.host}:${s.config.server.port}`;
   return url.startsWith(`${base}/home`) || url.startsWith(`${base}/audit`) || url.startsWith(`${base}/insights`) || url.startsWith(`${base}/agents`) || url.startsWith(`${base}/copilot/`);
@@ -38,8 +41,10 @@ function availableAgentTab(s: RuntimeState, id: number): boolean {
   const opener = s.openers.get(id);
   if (!agentOwned(opener, ownership?.taskId) || ownership?.touched) return false;
   if (s.held(id) || s.waiting.has(id) || s.pinnedPages.has(id)) return false;
+  // A recipe run holds its profile between phases (#94).
+  if (heldByRun(s.pageProfiles.get(id) ?? DEFAULT_PROFILE)) return false;
   if (s.tabTakeovers.has(id) || (ownership?.taskId && s.takeover.has(ownership.taskId))) return false;
-  if (s.challengeOpen(id) || s.humanHelp?.pending(id)) return false;
+  if (s.challengeOpen(id) || s.humanHelp?.pending(id) || s.asking.has(id) || s.uploads.waiting(page)) return false;
   let url = s.lazyTabs.get(id)?.url ?? '';
   try { url ||= page.url(); } catch { /* closing */ }
   if (isWaymarkInternalUrl(s, url)) return false;
@@ -66,7 +71,9 @@ function canAdoptForCaller(s: RuntimeState, ownerTaskId: string | undefined, ope
   }
   if (caller?.taskId && ownerTaskId === caller.taskId) return true;
   const ownerTask = s.tasks?.get(ownerTaskId);
-  return !ownerTask || !activeTask(ownerTask);
+  if (!ownerTask || !mayReturn(s, ownerTask)) return true;
+  // A program that starts anew under another name takes up its own tab again, not that of another program.
+  return !mayReturn(s, ownerTask, false) && opener !== undefined && opener.agent === caller?.agent;
 }
 
 function transferTabToCaller(s: RuntimeState, id: number, caller: Actor | undefined): void {
@@ -104,7 +111,7 @@ export async function findReusableTabForProfile(s: RuntimeState, profile: string
     return chosen;
   }
   for (const [id, parked] of [...s.parked]) {
-    if (s.reusing.has(id) || parked.profile !== profile || parked.ownership?.touched) continue;
+    if (parked.notRestored || s.reusing.has(id) || parked.profile !== profile || parked.ownership?.touched) continue;
     if (!agentOwned(parked.opener, parked.ownership?.taskId)) continue;
     if (!canAdoptForCaller(s, parked.ownership?.taskId, parked.opener, caller)) continue;
     s.reusing.add(id);
@@ -118,7 +125,10 @@ export async function findReusableTabForProfile(s: RuntimeState, profile: string
   return undefined;
 }
 
-export async function parkSingleTab(s: RuntimeState, id: number, idleMs?: number): Promise<ParkedTab | undefined> {
+/** `parkable` is asked again after the waits here; without one, agent tabs idle for `idleMs` by the wall clock qualify. */
+export async function parkSingleTab(
+  s: RuntimeState, id: number, idleMs?: number, parkable: () => boolean = () => isEvictableAgentTab(s, id, idleMs)
+): Promise<ParkedTab | undefined> {
   const page = s.pages.get(id);
   if (!page || page.isClosed()) return undefined;
   const profile = await s.profileOf(id);
@@ -135,7 +145,9 @@ export async function parkSingleTab(s: RuntimeState, id: number, idleMs?: number
     openedBy,
     wholeContext: false,
   };
-  if (s.pages.get(id) !== page || !isEvictableAgentTab(s, id, idleMs) || (s.lazyTabs.get(id)?.url ?? page.url()) !== url) return undefined;
+  // In a browser of its own the session ends with the last tab, and the sign-ins of the session with it.
+  const stays = await keepSignInsOfLastTab(s, id, page);
+  if (s.pages.get(id) !== page || !parkable() || (s.lazyTabs.get(id)?.url ?? page.url()) !== url) { stays(); return undefined; }
   s.parked.set(id, parked);
   s.ops.unregister(id, null);
   try {
@@ -160,8 +172,15 @@ export async function enforceProfileTabCap(
     if ((p ?? DEFAULT_PROFILE) === profile) profileTabs.push(id);
   }
   if (profileTabs.length <= maxTabsPerProfile) return [];
+  // Making room for one agent does not take the page another is at (Z10). Its own tabs count towards its own room.
+  const caller = currentActor()?.taskId;
+  const spare = (id: number) => {
+    const owner = ownerOf(s, id);
+    // A connection that gave no name and is over has nobody who comes back, though its task ends a little later.
+    return !owner || owner.id === caller || !mayReturn(s, owner, false) || (!owner.mcpSession && !s.tasks?.reach?.(owner.id));
+  };
   const evictable = profileTabs
-    .filter(id => id !== keepPageId && isEvictableAgentTab(s, id))
+    .filter(id => id !== keepPageId && isEvictableAgentTab(s, id) && spare(id))
     .sort((a, b) => lastActivityOfTab(s, a) - lastActivityOfTab(s, b));
   const excess = profileTabs.length - maxTabsPerProfile;
   const overCap = () => profileTabs.filter(id => s.alive(id) && !s.pendingClose.has(id)).length > maxTabsPerProfile;
@@ -171,7 +190,8 @@ export async function enforceProfileTabCap(
     const page = s.pages.get(id);
     const url = redactUrl(s.pages.get(id)?.url() ?? '');
     try {
-      const result = await runAs(SYSTEM_ACTOR, () => s.ops.closeTab(id, () => s.pages.get(id) === page && overCap() && isEvictableAgentTab(s, id)));
+      if (await hasUnsavedInput(s, [id])) continue;
+      const result = await runAs(SYSTEM_ACTOR, () => s.ops.closeTab(id, () => s.pages.get(id) === page && overCap() && isEvictableAgentTab(s, id) && spare(id)));
       if (!result.closed) continue;
       evicted.push(id);
       s.audit.record({ actor: SYSTEM_ACTOR, action: 'system/reconcile', status: 'info', pageId: id, detail: { stage: 'tab_cap', reason, profile, maxTabsPerProfile, url } });
@@ -201,7 +221,7 @@ export async function sweepIdleAndExcessAgentTabs(
       if (page.isClosed() || !isEvictableAgentTab(s, id)) continue;
       if (s.driver && id === s.activePage && s.pages.size <= 1) continue;
       const last = lastActivityOfTab(s, id);
-      if (last > 0 && now - last >= settings.idleAgentTabTtlMs) {
+      if (last > 0 && now - last >= settings.idleAgentTabTtlMs && !await hasUnsavedInput(s, [id])) {
         const record = await parkSingleTab(s, id, settings.idleAgentTabTtlMs);
         if (record) {
           parked.push(id);

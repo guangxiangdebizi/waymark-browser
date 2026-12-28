@@ -1,11 +1,12 @@
 import { freeLoopbackPort } from './fixtures/freePort.js';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { loadConfig } from '../src/config.js';
 import { startServer } from '../src/server.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 function stubRuntime(audit: AuditLog) {
   return {
@@ -39,8 +40,8 @@ test('console restores #/insights route, serves charts/insights assets, and expo
     assert.match(homeHtml, /\/assets\/charts\.js/);
     assert.match(homeHtml, /\/assets\/console-insights\.js/);
 
-    const consoleJs = await fetch(base + '/assets/console.js').then(r => r.text());
-    assert.match(consoleJs, /#\/insights/);
+    const places = await fetch(base + '/assets/console-places.js').then(r => r.text());
+    assert.match(places, /insights: \{ label/);
 
     const insightsAsset = await fetch(base + '/assets/console-insights.js');
     assert.equal(insightsAsset.status, 200);
@@ -60,6 +61,6 @@ test('console restores #/insights route, serves charts/insights assets, and expo
     assert.match(await classic.text(), /Waymark · Insights/);
   } finally {
     await server.close();
-    rmSync(root, { recursive: true, force: true });
+    removeDir(root);
   }
 });

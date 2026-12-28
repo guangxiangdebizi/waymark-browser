@@ -21,8 +21,8 @@ export class ContentDiscriminatorHeuristic implements ContentDiscriminator {
 
   scoreContent(input: ContentScoreInput): ContentScoreResult {
     const text = (input.text ?? '').trim();
-    const reasons: string[] = [];
-    if (text.length < 12) reasons.push('content too short');
+    const reasons: string[] = [], { minLength } = input, short = text.length < (minLength ?? 12);
+    if (short) reasons.push('content too short');
     const lower = text.toLowerCase();
     const slopHits = AI_SLOP_MARKERS.filter(m => lower.includes(m));
     if (slopHits.length) reasons.push(`ai-slop markers: ${slopHits.slice(0, 3).join(', ')}`);
@@ -30,7 +30,7 @@ export class ContentDiscriminatorHeuristic implements ContentDiscriminator {
     if (hashtags > 4) reasons.push(`excessive hashtags (${hashtags})`);
     const urls = (text.match(/https?:\/\//gi) ?? []).length;
     if (urls > 2) reasons.push(`excessive links (${urls})`);
-    const quality = Math.max(0, Math.min(1, (text.length >= 24 ? 0.88 : text.length / 28) - urls * 0.12 - (hashtags > 4 ? 0.25 : 0)));
+    const quality = Math.max(0, Math.min(1, (text.length >= 24 || minLength !== undefined && !short ? 0.88 : text.length / 28) - urls * 0.12 - (hashtags > 4 ? 0.25 : 0)));
     const humanLikeness = Math.max(0, Math.min(1, 0.92 - slopHits.length * 0.28 - (hashtags > 4 ? 0.2 : 0)));
     let relevance = 0.85;
     if (input.topic?.trim()) {
@@ -40,7 +40,7 @@ export class ContentDiscriminatorHeuristic implements ContentDiscriminator {
       if (relevance < 0.45) reasons.push('low topical relevance');
     }
     const minScore = Math.min(quality, humanLikeness, relevance);
-    return { quality: round2(quality), humanLikeness: round2(humanLikeness), relevance: round2(relevance), allowAction: minScore >= 0.45 && text.length >= 12, reasons };
+    return { quality: round2(quality), humanLikeness: round2(humanLikeness), relevance: round2(relevance), allowAction: minScore >= 0.45 && !short, reasons };
   }
 
   async invoke(input: ContentScoreInput): Promise<ContentScoreResult> { return this.scoreContent(input); }

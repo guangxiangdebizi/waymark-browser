@@ -62,9 +62,16 @@ export interface TaskTab extends PageSummary {
 
 export interface CloseFilter { task?: 'mine'; error?: true; idleMinutes?: number }
 
+/** An open MCP `session` or browser lease, an open `connection` that gave no name, or a `name` that a later call may give again. */
+export type TaskReach = 'session' | 'connection' | 'name';
+
 export interface TaskStorePort {
   get(id: string): Task | undefined;
   page(id: string): number | undefined;
+  /** How whoever began a task can still come back to it (TaskStore.reach). */
+  reach?(id: string): TaskReach | undefined;
+  /** The program that ran the task has ended, and nobody else goes by its name (#319). */
+  callerEnded?(id: string): boolean;
   addThumbnail(id: string, file: string): void;
   on(event: 'task', listener: (task: Task) => void): unknown;
 }

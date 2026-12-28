@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as schedule } from 'node:timers';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { normalizeOmniboxInput, type HistoryStep } from './menus.js';
+import { pageCatalog } from '../i18n.js';
 
 export type ShellInsets = Record<'top' | 'right' | 'bottom' | 'left', number>;
 
@@ -16,6 +17,9 @@ export interface ShellIpcDeps<T extends ShellIpcTabEntry> {
   apiBase: string;
   homeUrl: string;
   appVersion: () => string;
+  /** Closing the window leaves Waymark running (windowPresence.ts), so the window's menu has a way to end it. */
+  outlivesWindow: () => boolean;
+  quit: () => void;
   tabs: Map<number, T>;
   listTabs: () => Array<{ id: number; owner: 'agent' | 'user'; url: string }>;
   activeId: () => number;
@@ -27,7 +31,8 @@ export interface ShellIpcDeps<T extends ShellIpcTabEntry> {
   setOverlayOpen: (open: boolean) => void;
   getPanel: () => boolean;
   setPanel: (open: boolean, manual: boolean) => void;
-  createUserTab: (token: string, url: string) => number;
+  createUserTab: (token: string, url?: string, profile?: string) => number | Promise<number>;
+  listProfiles?: () => unknown[];
   activate: (id: number) => void;
   selectByUser: (id: number) => void;
   closeByUser: (id: number) => void;
@@ -39,7 +44,7 @@ export interface ShellIpcDeps<T extends ShellIpcTabEntry> {
   replaceTabOrder: (entries: [number, T][]) => void;
   publish: () => void;
   refreshInputShield: () => void;
-  api: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<unknown>;
+  api: (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<unknown>;
   openWindow: (kind: 'agents' | 'insights') => boolean;
   notifyTest: () => boolean;
   runtime: () => BrowserRuntime | undefined;
@@ -47,10 +52,17 @@ export interface ShellIpcDeps<T extends ShellIpcTabEntry> {
 
 export function registerShellIpcHandlers<T extends ShellIpcTabEntry>(d: ShellIpcDeps<T>): void {
   let overlayVersion = 0;
+  // Synchronous: the preload needs the catalog before the shell's first script runs.
+  ipcMain.on('i18n:catalog', (event, locale: unknown) => { event.returnValue = pageCatalog(typeof locale === 'string' ? locale : undefined); });
   const consolePending = new Map<number, string>();
 
   ipcMain.handle('tabs:list', () => d.listTabs());
-  ipcMain.handle('tabs:new', (_event, url?: string) => d.createUserTab(randomUUID(), url ? normalizeOmniboxInput(url) : d.homeUrl));
+  ipcMain.handle('tabs:new', (_event, url?: string, profile?: string) => {
+    const cleanProfile = typeof profile === 'string' && profile.trim() ? profile.trim() : undefined;
+    const targetUrl = typeof url === 'string' && url.trim() ? normalizeOmniboxInput(url) : undefined;
+    return d.createUserTab(randomUUID(), targetUrl, cleanProfile);
+  });
+  ipcMain.handle('profiles:list', () => d.listProfiles?.() ?? []);
   ipcMain.handle('tabs:active', (_event, id: number, fromInput: boolean) => { if (fromInput === true) d.selectByUser(id); else d.activate(id); });
   ipcMain.handle('tabs:close', (_event, id: number) => d.closeByUser(id));
   ipcMain.handle('tabs:closeMany', (_event, ids: number[]) => {
@@ -99,7 +111,17 @@ export function registerShellIpcHandlers<T extends ShellIpcTabEntry>(d: ShellIpc
     }
     return d.api('POST', path, body ?? {});
   });
-  ipcMain.handle('app:info', () => ({ api: d.apiBase, home: d.homeUrl, mcp: `${d.apiBase}/mcp`, platform: process.platform, version: d.appVersion() }));
+  ipcMain.handle('api:patch', (_event, path: string, body?: unknown) => d.api('PATCH', path, body ?? {}));
+  ipcMain.handle('api:delete', (_event, path: string) => d.api('DELETE', path));
+  ipcMain.handle('api:request', (_event, method: string, path: string, body?: unknown) => {
+    const upper = String(method || 'GET').toUpperCase();
+    if (upper !== 'GET' && upper !== 'POST' && upper !== 'PATCH' && upper !== 'DELETE') {
+      throw new Error(`Unsupported HTTP method: ${upper}`);
+    }
+    return d.api(upper, path, upper === 'GET' || upper === 'DELETE' ? undefined : (body ?? {}));
+  });
+  ipcMain.handle('app:info', () => ({ api: d.apiBase, home: d.homeUrl, mcp: `${d.apiBase}/mcp`, platform: process.platform, version: d.appVersion(), outlivesWindow: d.outlivesWindow() }));
+  ipcMain.handle('app:quit', () => d.quit());
 
   registerOverlayAndConsoleIpc(d, () => ++overlayVersion, () => overlayVersion, consolePending);
 }
@@ -141,14 +163,16 @@ function registerOverlayAndConsoleIpc<T extends ShellIpcTabEntry>(
     return still;
   });
   ipcMain.handle('window:open', (_event, kind: string) => d.openWindow(kind === 'insights' ? 'insights' : 'agents'));
-  ipcMain.handle('console:open', (_event, section?: string) => {
+  ipcMain.handle('console:open', async (_event, section?: string) => {
     const route = section === 'clients' ? 'agents' : section === 'home' ? '' : section;
-    const url = d.homeUrl + '#/' + (route && /^(?:insights|history(?:\/[a-f0-9]{8})?|skills|agents|settings)$/.test(route) ? route : '');
+    const url = d.homeUrl + '#/' + (route && /^(?:network|names|proxies|rules|sign-ins|tabs|downloads(?:\?open=[\w-]+)?|schedules|capabilities|automations|insights|history(?:\/[a-f0-9]{8})?|skills|agents|settings(?:\?section=[a-z-]+)?)$/.test(route) ? route : '');
     const found = d.listTabs().find(tab => tab.owner === 'user' && (tab.url.split('#')[0] === d.homeUrl || consolePending.has(tab.id)));
     if (found && consolePending.has(found.id)) { consolePending.set(found.id, url); d.activate(found.id); return found.id; }
     if (found) { if (found.url !== url) void d.navigate(found.id, url); d.activate(found.id); return found.id; }
-    const id = d.createUserTab(randomUUID(), url);
-    const contents = d.tabs.get(id)!.view.webContents;
+    const id = await d.createUserTab(randomUUID(), url);
+    const entry = d.tabs.get(id);
+    if (!entry) return id;
+    const contents = entry.view.webContents;
     consolePending.set(id, url);
     contents.once('did-stop-loading', () => {
       const destination = consolePending.get(id);

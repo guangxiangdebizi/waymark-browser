@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { SAFE_POINT } from '../src/browser/IdleController.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #8, secondary: an idle "click on page background" opened an SPA search card. The safe-point rule must refuse
 // every part of a card (padding, image, title), while plain background and plain text stay clickable.
@@ -53,5 +54,5 @@ try {
 } finally {
   await browser.close();
   fixture.close();
-  rmSync(profile, { recursive: true, force: true });
+  removeDir(profile);
 }

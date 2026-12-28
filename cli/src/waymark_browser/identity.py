@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Mapping, Optional
 from urllib.parse import quote
 from . import __version__
+from .callers import caller
 
 # (agent id, exact variable names, variable-name prefixes). The first match wins; extend to recognise more agents.
 ENV_MARKERS = [
@@ -40,10 +41,13 @@ class Identity:
     session: Optional[str] = None
     session_source: Optional[str] = None
     window: Optional[str] = None
+    job: Optional[str] = None
 
     def cli_headers(self) -> dict:
-        headers = self.headers()
-        headers.setdefault("X-Waymark-Session", f"terminal-{os.getppid()}")
+        """Of one command: without a session of its own, the program that runs it is the caller (callers.py)."""
+        headers, running = self.headers(), caller()
+        headers.setdefault("X-Waymark-Session", running.session)
+        headers["X-Waymark-Process"] = running.header
         return headers
 
     def headers(self) -> dict:
@@ -56,6 +60,8 @@ class Identity:
             headers["X-Waymark-Session-Source"] = self.session_source or "declared"
         if self.window:
             headers["X-Waymark-Window"] = self.window
+        if self.job:
+            headers["X-Waymark-Job"] = self.job
         return headers
 
 
@@ -69,7 +75,8 @@ def _ascii(value: Optional[str], limit: int = 120) -> Optional[str]:
 
 
 def detect(agent: Optional[str] = None, session: Optional[str] = None, window: Optional[str] = None,
-           env: Optional[Mapping[str, str]] = None, interactive: Optional[bool] = None) -> Identity:
+           env: Optional[Mapping[str, str]] = None, interactive: Optional[bool] = None,
+           job: Optional[str] = None) -> Identity:
     env = os.environ if env is None else env
     if interactive is None:
         interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
@@ -95,4 +102,5 @@ def detect(agent: Optional[str] = None, session: Optional[str] = None, window: O
             if name == found and env.get(var):
                 session_value, session_source = f"{name}-{_ascii(env[var], 40)}", "env"
                 break
-    return Identity(found, source if found else "unknown", session_value, session_source, window)
+    return Identity(found, source if found else "unknown", session_value, session_source, window,
+                    _ascii(job or env.get("WAYMARK_JOB")))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -13,11 +13,12 @@ import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { loadConfig } from '../src/config.js';
 import { frameVisibility } from '../src/challenge/surface.js';
 import type { PageSummary } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const actorA: Actor = { agent: 'agent-a', session: 'sess-a', source: 'declared', transport: 'mcp-http', isolation: 'shared-stateless' };
 
 function makeRuntimeConfig(dir: string) {
-  const cfg = loadConfig('server', { quiet: true });
+  const cfg = { ...loadConfig('server', { quiet: true }) };
   cfg.browser.headless = true;
   cfg.browser.userDataDir = join(dir, 'profile');
   cfg.browser.restoreWorkspace = true;
@@ -27,6 +28,7 @@ function makeRuntimeConfig(dir: string) {
   cfg.audit.directory = join(dir, 'audit');
   cfg.audit.captureScreenshots = false;
   cfg.challenge.ocrPrewarm = 'off';
+  cfg.profiles = { 'collect-1': { cookies: { anonymous: true } } };
   return cfg;
 }
 
@@ -70,7 +72,7 @@ test('lazy workspace restart recovery, nested two-level frame slider (#18), and 
     const caps1 = await createCapabilities(cfg1);
     const r1 = new BrowserRuntime(cfg1, new AuditLog(cfg1.audit.directory), caps1);
     const broker = new ChallengeBroker(r1, cfg1, caps1);
-    let tab1Id = 0, tab2Id = 0, tab3Id = 0;
+    let tab1Id = 0, tab2Id = 0, tab3Id = 0, visitorTab = 0;
     try {
       tab1Id = ((await r1.tabs('new', undefined, `${base}/page1`)) as { id: number }).id;
       const page1 = await r1.getPage(tab1Id);
@@ -103,6 +105,7 @@ test('lazy workspace restart recovery, nested two-level frame slider (#18), and 
       await r1.tabs('close', artTab);
 
       tab2Id = ((await runAs(actorA, () => r1.tabs('new', undefined, `${base}/page2`))) as { id: number }).id;
+      visitorTab = ((await r1.tabs('new', undefined, `${base}/visited`, { profile: 'collect-1' })) as { id: number }).id;
       tab3Id = ((await runAs(actorA, () => r1.tabs('new', undefined, `${base}/form`))) as { id: number }).id;
       const snap = await runAs(actorA, () => r1.snapshot(tab3Id));
       const btnRef = Object.values(snap.refs).find(x => x.name === 'Submit Order')!.ref;
@@ -126,6 +129,7 @@ test('lazy workspace restart recovery, nested two-level frame slider (#18), and 
       assert.equal(t2.url, `${base}/page2`);
       assert.equal(t2.openedBy?.session, 'sess-a');
       assert.equal(listed.some(t => t.id === tab3Id), false);
+      assert.equal(listed.some(t => t.id === visitorTab), false, 'a page that a run had open ends with it (#330)');
 
       const read2 = await runAs(actorA, () => r2.read(tab2Id));
       assert.match(read2.text, /Body for \/page2/);
@@ -151,6 +155,6 @@ test('lazy workspace restart recovery, nested two-level frame slider (#18), and 
     srvInner.closeAllConnections?.();
     srvMain.close();
     srvInner.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    removeDir(dir);
   }
 });

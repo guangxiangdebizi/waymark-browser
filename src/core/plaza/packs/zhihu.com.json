@@ -1,0 +1,120 @@
+{
+  "kind": "site-pack",
+  "id": "site.zhihu.com",
+  "version": "0.2.0",
+  "name": "Zhihu",
+  "description": "Zhihu: the questions that are hot now, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "知乎",
+      "zh-TW": "知乎",
+      "en": "Zhihu"
+    },
+    "origins": [
+      "https://www.zhihu.com",
+      "https://api.zhihu.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, through free public nodes; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "zhihu.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "signIn": {
+      "site": "zhihu.com",
+      "probe": {
+        "url": "https://www.zhihu.com/api/v4/me",
+        "loggedIn": {
+          "status": 200,
+          "bodyIncludes": "\"url_token\""
+        },
+        "loggedOut": {
+          "status": 401
+        }
+      },
+      "sessionCookies": [
+        "z_c0"
+      ],
+      "account": {
+        "regex": "\"name\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "verified": false,
+      "note": "The signed-in user's own profile: 200 with url_token and name; signed out the API refuses with 401."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "id": "0f1e2d",
+              "url_token": "someone",
+              "name": "知乎用户"
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 401,
+            "json": {
+              "error": {
+                "code": 100
+              }
+            }
+          }
+        ]
+      }
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "知乎热榜",
+        "routes": [
+          {
+            "id": "api",
+            "surface": "api",
+            "open": "https://api.zhihu.com/topstory/hot-lists/total?limit=50",
+            "rows": {
+              "response": "/topstory/hot-lists/total",
+              "path": "data"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": [
+            "target.id",
+            "card_id"
+          ],
+          "title": [
+            "target.title",
+            "target.title_area.text"
+          ],
+          "url": {
+            "template": "https://www.zhihu.com/question/{target.id}"
+          },
+          "heat": [
+            "detail_text (count)",
+            "target.metrics_area.text (count)"
+          ],
+          "text": [
+            "target.excerpt",
+            "target.excerpt_area.text"
+          ],
+          "comments": "target.answer_count (count)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

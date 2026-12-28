@@ -1,15 +1,19 @@
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { atomicWriteFileSync } from '../core/atomicWrite.js';
 import type { AuditMode, AuditOptions, SnapshotResult } from '../core/options.js';
 import { fromRoot } from '../core/paths.js';
-import { currentActor, type Actor } from './Actor.js';
+import { inThread } from '../core/thread.js';
+import { currentActor, SYSTEM_ACTOR, type Actor } from './Actor.js';
 import { AuditWriter, DEFAULT_WRITER_OPTIONS, listLedgerSegments, pendingLines, readFileTailLines } from './AuditWriter.js';
 import type { AuditEvent } from './AuditEvent.js';
-import { countsAsStep, forEachLine, forEachLineAsync, LedgerWindow } from './ledgerRead.js';
+import { countsAsStep, forEachLine, forEachLineAsync, type LedgerOutput, LedgerWindow } from './ledgerRead.js';
+import type { findInLedger, holdsOlder, sweepLedger, sweepScreens } from './ledgerSweep.js';
 
 export type { AuditEvent };
+
+const SWEEP = new URL('./ledgerSweep.js', import.meta.url).href;
 
 const SECRET_PARAM = /pass|pwd|token|secret|api[-_]?key|apikey|access[-_]?key|auth|sig(nature)?$|session|sid$|ticket|otp|code$|credential/i;
 const COMPACT_SKIP_ACTIONS = new Set(['tabs.list', 'wait', 'mouse.ambient', 'history.visit']);
@@ -64,6 +68,7 @@ export class AuditLog {
   private labels = new Map<string, string>();
   private cache = new Map<string, { sig: string; events: AuditEvent[]; timer: NodeJS.Timeout }>();
   private today = { day: '', count: 0 };
+  private sweeping: Promise<unknown> = Promise.resolve();
   readonly run = randomUUID().slice(0, 8);
   private static readonly RECENT_LIMIT = 1000;
   private static readonly CACHE_MS = 15000;
@@ -82,6 +87,7 @@ export class AuditLog {
     this.eventsPath = join(this.directory, 'events.jsonl');
     registerMediaExitFlush();
     this.writer = AuditWriter.for(this.directory);
+    this.writer.onEvicted = eviction => { this.recordRetention(eviction); };
     this.configure(options);
     this.load();
   }
@@ -95,6 +101,7 @@ export class AuditLog {
       flushIntervalMs: options.flushIntervalMs ?? DEFAULT_WRITER_OPTIONS.flushIntervalMs,
       maxSnapshots: options.maxSnapshots ?? DEFAULT_WRITER_OPTIONS.maxSnapshots,
       maxScreenshots: options.maxScreenshots ?? DEFAULT_WRITER_OPTIONS.maxScreenshots,
+      maxScreenshotBytes: options.maxScreenshotBytes ?? DEFAULT_WRITER_OPTIONS.maxScreenshotBytes,
     });
   }
 
@@ -179,6 +186,7 @@ export class AuditLog {
     const name = `${eventId}.${extension}`;
     if (!AuditLog.safeName(name)) return undefined;
     writeFileSync(join(this.directory, 'screens', name), bytes);
+    this.writer.countScreenshot(bytes.length);
     return name;
   }
 
@@ -236,8 +244,8 @@ export class AuditLog {
 
   private shouldPersistToDisk(event: AuditEvent): boolean {
     if (!this.persist) return false;
-    // Even with the step ledger off, who changed settings, who connected and what stopped for a person stays on record.
-    if (this.mode === 'off') return /^(?:settings|agent|challenge)\./.test(event.action);
+    // Even with the step ledger off, who changed settings, who connected or was refused, what stopped for a person and what a limit removed stays on record.
+    if (this.mode === 'off') return /^(?:settings|agent|access|challenge|audit)\./.test(event.action);
     if (this.mode === 'compact') {
       if (event.status !== 'failure' && (COMPACT_SKIP_ACTIONS.has(event.action) || event.action.startsWith('idle.'))) return false;
     }
@@ -269,6 +277,13 @@ export class AuditLog {
     return result;
   }
 
+  /** As `list`, for any number: what is no longer in memory comes from the ledger files. */
+  async latest(limit = 100, filter?: (event: AuditEvent) => boolean): Promise<AuditEvent[]> {
+    const near = this.list(limit, filter);
+    if (near.length >= limit || limit <= AuditLog.RECENT_LIMIT || this.completeInMemory) return near;
+    return (await this.scan('', filter, Math.trunc(limit) || Infinity)).reverse();
+  }
+
   private signature(segments: string[]): string {
     return `${this.sequence}:${segments.map(p => `${p}:${existsSync(p) ? statSync(p).size : 0}`).join('|')}`;
   }
@@ -282,6 +297,7 @@ export class AuditLog {
     });
   }
 
+  /** Reads the files in one go: for tests. Whatever serves requests uses read(). */
   all(since = ''): AuditEvent[] {
     const segments = this.segmentsSince(since);
     const sig = this.signature(segments);
@@ -295,27 +311,41 @@ export class AuditLog {
   }
 
   async read(since = '', filter?: (event: AuditEvent) => boolean): Promise<AuditEvent[]> {
-    if (this.coversSince(since)) return this.readRecent(since, filter);
+    return this.scan(since, filter);
+  }
+
+  /** Stream each distinct event in order. No later screenshot links are attached to already visited rows. */
+  async visit(since: string, visitor: (event: AuditEvent) => void): Promise<void> {
+    await this.scan(since, undefined, visitor);
+  }
+
+  private async scan(since: string, filter?: (event: AuditEvent) => boolean, output?: LedgerOutput): Promise<AuditEvent[]> {
+    const window = new LedgerWindow(since, filter, output);
+    if (this.coversSince(since)) {
+      for (const item of this.recent) if (!since || item.timestamp >= since) window.push(item.screenshot ? item : { ...item });
+      return window.events;
+    }
     // One tick: which files, the lines not on disk yet, and the active file itself, which a rotation may rename while this reads.
-    const segments = this.segmentsSince(since), pending = pendingLines(this.directory), sig = this.signature(segments);
-    const cached = filter ? undefined : this.cache.get(since);
+    const segments = this.segmentsSince(since), pending = pendingLines(this.directory);
+    const sig = since && !filter && output === undefined ? this.signature(segments) : undefined;
+    const cached = sig ? this.cache.get(since) : undefined;
     if (cached && cached.sig === sig) return cached.events;
     const active = segments.at(-1) === this.eventsPath ? openSync(this.eventsPath, 'r') : undefined;
-    const window = new LedgerWindow(since, filter);
-    for (const seg of active === undefined ? segments : segments.slice(0, -1)) {
-      await forEachLineAsync(seg, line => window.add(line)).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
+    try {
+      for (const seg of active === undefined ? segments : segments.slice(0, -1)) {
+        await forEachLineAsync(seg, line => window.add(line)).catch((error: NodeJS.ErrnoException) => {
+          if (error?.code !== 'ENOENT' || error.syscall !== 'open' || error.path !== seg) throw error;
+        });
+      }
+    } catch (error) {
+      if (active !== undefined) closeSync(active);
+      throw error;
     }
     if (active !== undefined) await forEachLineAsync(active, line => window.add(line));
     for (const line of pending) window.add(line);
-    if (!filter) this.remember(since, sig, window.events);
-    return window.events;
-  }
-
-  /** The same window out of memory, for a span the resident tail covers. */
-  private readRecent(since: string, filter?: (event: AuditEvent) => boolean): AuditEvent[] {
-    const window = new LedgerWindow(since, filter);
-    for (const item of this.recent) if (!since || item.timestamp >= since) window.push(item.screenshot ? item : { ...item });
-    return window.events;
+    const events = window.events;
+    if (sig) this.remember(since, sig, events);
+    return events;
   }
 
   private remember(since: string, sig: string, events: AuditEvent[]): void {
@@ -328,123 +358,69 @@ export class AuditLog {
     this.cache.set(since, { sig, events, timer });
   }
 
-  get(id: string): { event: AuditEvent; snapshot?: SnapshotResult } | undefined {
-    const event = this.recent.find(item => item.id === id) ?? this.scan(id);
+  /** An entry with its basis. One outside the resident tail is looked for in all of the ledger. */
+  async get(id: string): Promise<{ event: AuditEvent; snapshot?: SnapshotResult } | undefined> {
+    const event = this.recent.find(item => item.id === id) ?? await this.stored(id);
     if (!event) return undefined;
     if (!event.screenshot) {
       const link = this.recent.find(item => item.action === 'trace.screenshot' && (item.detail as { eventId?: string })?.eventId === id);
       const file = (link?.detail as { file?: string } | undefined)?.file ?? (this.screenshotPath(`${id}.jpg`) ? `${id}.jpg` : undefined);
       if (file) event.screenshot = file;
     }
-    let snapshot: SnapshotResult | undefined;
-    if (event.basisSnapshotId) {
-      const path = resolve(this.directory, 'snapshots', `${event.basisSnapshotId}.json`);
-      snapshot = pendingSnapshots.get(path) ?? (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as SnapshotResult : undefined);
-    }
-    return { event, snapshot };
+    return { event, snapshot: event.basisSnapshotId ? this.storedSnapshot(event.basisSnapshotId) : undefined };
   }
 
-  /** An entry outside the resident tail: newest segment first, done at the one that holds it. */
-  private scan(id: string): AuditEvent | undefined {
-    const token = JSON.stringify(id);
-    let event: AuditEvent | undefined, file: string | undefined;
-    const look = (line: string) => {
-      if (!line.includes(token)) return;
-      try {
-        const row = JSON.parse(line) as AuditEvent;
-        if (row.id === id) event = row;
-        const link = row.action === 'trace.screenshot' ? row.detail as { eventId?: string; file?: string } | undefined : undefined;
-        if (link?.eventId === id && link.file) file = link.file;
-      } catch { /* torn line */ }
-    };
-    for (const line of pendingLines(this.directory)) look(line);
-    for (const seg of listLedgerSegments(this.directory).reverse()) {
-      if (event) break;
-      forEachLine(seg, look);
-    }
-    if (event && file) event.screenshot = file;
-    return event;
+  storedSnapshot(id: string): SnapshotResult | undefined {
+    const path = resolve(this.directory, 'snapshots', `${id}.json`);
+    return pendingSnapshots.get(path) ?? (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as SnapshotResult : undefined);
   }
 
-  prune(days: number, dryRun = false): PruneResult {
+  private async stored(id: string): Promise<AuditEvent | undefined> {
+    if (!id) return undefined;
+    await this.writer.flush();
+    return await inThread<typeof findInLedger>(SWEEP, 'findInLedger', this.directory, id);
+  }
+
+  /** Removes what is older than `days`. One sweep at a time; entries are recorded and read meanwhile. */
+  async prune(days: number, dryRun = false): Promise<PruneResult> {
     if (!(days > 0)) throw new Error('days must be a positive number');
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString();
-    const keptIds = new Set<string>(), removedIds = new Set<string>(), keptSnapshots = new Set<string>();
-    /** The lines of one segment that stay, or undefined when all of them do. */
-    const sift = (lines: Iterable<string>): string[] | undefined => {
-      const kept: string[] = [];
-      let dropped = false;
-      for (const line of lines) {
-        let event: AuditEvent;
-        try { event = JSON.parse(line) as AuditEvent; } catch { kept.push(line); continue; }
-        if (event.timestamp < cutoff) { removedIds.add(event.id); dropped = true; continue; }
-        if (event.id && keptIds.has(event.id)) { dropped = true; continue; }
-        keptIds.add(event.id);
-        kept.push(line);
-        if (event.basisSnapshotId) keptSnapshots.add(event.basisSnapshotId);
-        const target = event.target as { snapshotId?: string } | undefined;
-        if (target?.snapshotId) keptSnapshots.add(target.snapshotId);
-      }
-      return dropped ? kept : undefined;
-    };
-    for (const seg of listLedgerSegments(this.directory)) {
-      const lines: string[] = [];
-      forEachLine(seg, line => { lines.push(line); });
-      // What is still on its way to the active file goes into its rewrite, so replacing the file cannot lose it.
-      if (seg === this.eventsPath) lines.push(...pendingLines(this.directory));
-      const kept = sift(lines);
-      if (dryRun || !kept) continue;
-      if (!kept.length && seg !== this.eventsPath) unlinkSync(seg);
-      else atomicWriteFileSync(seg, kept.length ? kept.join('\n') + '\n' : '');
-      if (seg === this.eventsPath) this.writer.settled();
-    }
-    const { snapshotsRemoved, screenshotsRemoved } = this.pruneMedia(cutoff, keptSnapshots, removedIds, dryRun);
-    if (!dryRun && removedIds.size) {
-      for (const entry of this.cache.values()) clearTimeout(entry.timer);
-      this.cache.clear();
-      const sequence = this.sequence;
-      this.load();
-      this.sequence = Math.max(this.sequence, sequence);
-    }
-    return { cutoff, kept: keptIds.size, removed: removedIds.size, snapshotsRemoved, screenshotsRemoved, dryRun };
+    const run = this.sweeping.then(() => this.sweep(new Date(Date.now() - days * 86400000).toISOString(), dryRun));
+    this.sweeping = run.catch(() => undefined);
+    return await run;
   }
 
-  private pruneMedia(cutoff: string, keptSnapshots: Set<string>, removedIds: Set<string>, dryRun: boolean) {
-    let snapshotsRemoved = 0;
-    let screenshotsRemoved = 0;
-    const snapshotDir = join(this.directory, 'snapshots');
-    for (const file of existsSync(snapshotDir) ? readdirSync(snapshotDir) : []) {
-      if (file.startsWith('.')) continue;
-      const id = file.replace(/\.json$/, '');
-      const path = join(snapshotDir, file);
-      if (!keptSnapshots.has(id) && statSync(path).mtime.toISOString() < cutoff) { snapshotsRemoved++; if (!dryRun) unlinkSync(path); }
-    }
-    const screenDir = join(this.directory, 'screens');
-    for (const file of existsSync(screenDir) ? readdirSync(screenDir) : []) {
-      if (file.startsWith('.')) continue;
-      const path = join(screenDir, file);
-      if (removedIds.has(file.replace(/\.(jpg|png)$/, '')) || statSync(path).mtime.toISOString() < cutoff) { screenshotsRemoved++; if (!dryRun) unlinkSync(path); }
-    }
-    return { snapshotsRemoved, screenshotsRemoved };
+  private async sweep(cutoff: string, dryRun: boolean): Promise<PruneResult> {
+    await this.writer.flush();
+    // Old entries in the file that is written now go with it into a closed segment, which can be rewritten.
+    if (!dryRun && existsSync(this.eventsPath) && await inThread<typeof holdsOlder>(SWEEP, 'holdsOlder', this.eventsPath, cutoff)) await this.writer.closeSegment();
+    const day = localDay(new Date().toISOString());
+    const { oldest, stepsOfDay, ...swept } = await inThread<typeof sweepLedger>(SWEEP, 'sweepLedger', this.directory, cutoff, day, dryRun);
+    if (!dryRun && swept.removed) this.forget(cutoff, oldest, day, stepsOfDay);
+    return { cutoff, ...swept, dryRun };
   }
 
-  pruneScreenshots(days: number): number {
-    if (!(days > 0)) return 0;
-    const cutoff = Date.now() - days * 86400000;
-    const screenDir = join(this.directory, 'screens');
-    let removed = 0;
-    for (const file of existsSync(screenDir) ? readdirSync(screenDir) : []) {
-      if (file.startsWith('.')) continue;
-      const path = join(screenDir, file);
-      if (statSync(path).mtimeMs < cutoff) { unlinkSync(path); removed++; }
-    }
-    return removed;
+  /** What was removed on disk goes from memory too. */
+  private forget(cutoff: string, oldest: string | undefined, day: string, stepsOfDay: number): void {
+    for (const entry of this.cache.values()) clearTimeout(entry.timer);
+    this.cache.clear();
+    this.recent = this.recent.filter(event => event.timestamp >= cutoff);
+    if (this.today.day === day) this.today.count = Math.max(0, this.today.count - stepsOfDay);
+    if (oldest === undefined || this.recent.length > 0 && this.recent[0].timestamp < oldest) this.completeInMemory = true;
   }
 
-  /** Keep at most this many snapshot and screenshot files (0 = all), in the background. */
-  async enforceMediaBudgets(maxSnapshots: number, maxScreenshots: number): Promise<void> {
+  async pruneScreenshots(days: number): Promise<number> {
+    return days > 0 ? await inThread<typeof sweepScreens>(SWEEP, 'sweepScreens', this.directory, Date.now() - days * 86400000) : 0;
+  }
+
+  /** Keep at most this many snapshot and screenshot files, and screenshots of at most this many bytes (0 = all), in the background. */
+  async enforceMediaBudgets(maxSnapshots: number, maxScreenshots: number, maxScreenshotBytes = 0): Promise<void> {
     await this.writer.evictExcessFiles('snapshots', maxSnapshots);
-    await this.writer.evictExcessFiles('screens', maxScreenshots);
+    await this.writer.evictExcessFiles('screens', maxScreenshots, maxScreenshotBytes);
+  }
+
+  /** What a limit removed: a picture that an entry names and that is gone was not lost, and the setting that did it is named (#89). */
+  recordRetention(detail: { folder: string; removed: number; freedBytes?: number; setting: string; limit: number; oldestKept?: string }): void {
+    this.record({ action: 'audit.retention', status: 'info', actor: SYSTEM_ACTOR, detail });
   }
 }
 

@@ -11,6 +11,9 @@
   "ambientMouse": {
     "enabled": false
   },
+  "protectedSites": ["mail.example.com"],
+  "configProtectedSites": [],
+  "agentInactiveMinutes": 5,
   "profiles": [
     {
       "name": "default",

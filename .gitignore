@@ -13,3 +13,11 @@ __pycache__/
 执行记录.md
 benchmarks/agentshield/instances/
 benchmarks/agentshield/AgentShield/
+
+# Benchmark runs that are not kept; results to keep get a folder with a date.
+benchmarks/*/results/latest/
+benchmarks/concurrency/results/longrun/
+benchmarks/concurrency/results/faults/
+.wm-e2e-shots/
+.wm-test/
+dist-installer/

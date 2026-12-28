@@ -158,6 +158,37 @@ class RolloutTests(unittest.TestCase):
             self.assertEqual(explicit.port, 9511)
             self.assertEqual(routing.snapshot(self.ledger)["pinCounts"], {})
 
+    def test_retired_generations_lose_their_pins_and_are_never_chosen_again(self):
+        """#49: 28 pins to retired 9510 and 9562 stayed in rollout.sqlite and choose() kept returning those dead ports."""
+        home = self.ledger.parent
+        self.assertEqual(self.route("open", "old"), "http://127.0.0.1:9560")
+        routing.promote(home, 9562, [(routing.key(f"s{i}"), 9510) for i in range(20)], expected=9560)
+        self.assertEqual(routing.snapshot(self.ledger)["pinCounts"], {"9510": 20, "9560": 1})
+        with self.assertRaises(RuntimeError):
+            routing.retire(home, 9562)
+        self.assertEqual(routing.retire(home, 9510), 20)
+        self.assertEqual(routing.retire(home, 9560), 1)
+        snap = routing.snapshot(self.ledger, "old")
+        self.assertEqual((snap["pinCounts"], snap["retiredPorts"]), ({}, [9510, 9560]))
+        self.assertEqual(self.route("open", "old"), "http://127.0.0.1:9562", "a session of a retired generation starts on the current one")
+        # A pin written by an older CLI to a retired port is still no route.
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            db.execute("INSERT OR REPLACE INTO pins VALUES (?,?)", (routing.key("legacy"), 9510))
+        self.assertEqual(self.route("read", "legacy"), "http://127.0.0.1:9562")
+        self.assertEqual(routing.snapshot(self.ledger, "legacy")["sessionPort"], 9562)
+        # Promoting again cleans what is left, and a port that comes back is a route again.
+        routing.promote(home, 9563, expected=9562)
+        self.assertNotIn("9510", routing.snapshot(self.ledger)["pinCounts"])
+        routing.promote(home, 9510, expected=9563)
+        self.assertNotIn(9510, routing.snapshot(self.ledger).get("retiredPorts", []))
+
+    def test_dead_pinned_ports_of_old_ledgers_are_pruned_by_the_deployment(self):
+        home = self.ledger.parent
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            db.executemany("INSERT INTO pins VALUES (?,?)", [(routing.key(f"p{i}"), port) for i, port in enumerate([9510] * 3 + [9561] * 2 + [9560])])
+        self.assertEqual(routing.prune_dead(home, lambda port: port == 9561), {9510: 3})
+        self.assertEqual(routing.snapshot(self.ledger)["pinCounts"], {"9560": 1, "9561": 2})
+
     def test_reject_invalid_legacy_hash_atomically(self):
         with self.assertRaises(ValueError):
             routing.promote(self.ledger.parent, 9561, [(routing.key("a"), 9560), ("x" * 64, 9560)], expected=9560)

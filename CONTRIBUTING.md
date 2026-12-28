@@ -1,80 +1,80 @@
 # Contributing to Waymark Browser
 
-[中文](CONTRIBUTING.zh-CN.md) · [Roadmap](ROADMAP.md)
+[简体中文](CONTRIBUTING.zh-CN.md) · [Roadmap](ROADMAP.md)
 
-Thanks for helping build Waymark Browser. Issues, discussions and pull requests in English or Chinese are all welcome.
+Issues, discussions and pull requests in English or Chinese are welcome.
 
-## Three ways in
+## Getting started
 
-1. **Use it and tell us where it got stuck.** Run the [local demo](docs/quickstart/README.md#run-the-local-demo) and open a **Trial report** issue, whether you got through or not. The last lines of output are the most useful part.
-2. **Write a plugin.** Pointer paths, typing cadence, pacing, idle behaviour, CAPTCHA OCR and the clipboard are capability slots. A plugin is a JavaScript module or a process in any language that computes one result (a path, a delay, a text); Waymark runs it and records which provider did the work. You do not need to know the rest of the browser. Start with [docs/plugins.md](docs/plugins.md) and `examples/plugins/`, and open a **Plugin proposal** if you want feedback first.
-3. **Take a roadmap item.** Every item in [ROADMAP.md](ROADMAP.md) says what problem it solves, where the code stands, which files to start from and when it is done. Issues labelled `good first issue` are scoped small.
+- Try the [local demo](docs/quickstart/README.md#run-the-local-demo). Open a Trial report and tell us how far you got. Remove personal details from the output first.
+- Pick a [roadmap item](ROADMAP.md) or an issue labelled `good first issue`. Comment on an issue before starting work. If you stop, let others know.
+- To propose a provider, see the [plugin guide](docs/plugins.md) and [examples](examples/plugins/). Describe its dependencies and what data it receives. Review any code you install. A workflow module needs a manifest and approval for its code hash.
 
-## Taking an issue
+For larger changes, discuss the approach in an issue or draft pull request first. Some numbers in old source comments, regression test names and fixtures belong to a separate development tracker. Check the public issue before linking or closing it.
 
-- Comment on the issue to claim it, so two people do not build the same thing. If you stop, say so and it goes back to the pool.
-- For anything larger than a bug fix, describe your approach in the issue before writing much code; a draft PR works too.
-- One change per pull request. Link the issue it closes.
+## From clone to demo to tests
 
-## From clone to demo to tests (about 10 minutes)
+Use Git, Node.js 22.13 or newer and Python 3.9 or newer. In the first terminal, start the app from source. The first `npm ci` downloads Electron.
 
-You need Git, Node.js 22+ and Python 3.9+. Every command runs from the repository folder.
-
-**1. Get the code and start the app** (first terminal; the first `npm ci` downloads Electron):
-
-```bash
+```sh
 git clone https://github.com/guangxiangdebizi/waymark-browser
 cd waymark-browser
 npm ci
-npm run app                      # builds, then opens the desktop app; MCP at http://127.0.0.1:9510/mcp
+npm run app
 ```
 
-**2. Run the demo against it** (second terminal, same folder):
+In a second terminal in the same directory, activate a Python virtual environment and install the CLI from your checkout. Use a test profile and local demo data.
 
-```bash
-python -m pip install -e ./cli   # the `waymark` CLI from this checkout (use a venv if your Python asks for one)
-waymark demo                     # a scripted agent fills a local mock ticket; you pause it, edit, and find the step
-waymark demo --auto              # the same hand-over unattended; prints "demo --auto: OK" when every check passes
+```sh
+python -m pip install -e ./cli
+waymark demo
+waymark demo --auto
 ```
 
-**3. Run the tests** (second terminal, same folder):
+The first demo lets you pause an agent and edit a mock ticket in the same tab. The second checks the handover automatically. A successful run prints `demo --auto: OK`.
 
-```bash
-npm run build && npm test                      # TypeScript build + unit tests
-python -m unittest discover -s cli/tests       # CLI tests
-npm run test:electron                          # end-to-end against the app from step 1 (port 9510)
-npm run test:demo                              # starts its own app on a random port with its own data, then runs waymark demo --auto
-npm run test:idle                              # idle behaviour and restore, headless Chrome
+Run the build and checks from the repository root.
+
+```sh
+npm run build
+npm run lint:arch
+npm run lint:size
+npm test
+python -m unittest discover -s cli/tests
 ```
 
-`npm run test:demo` uses `python3` (`python` on Windows) and finds the CLI in `cli/src` by itself; set `WAYMARK_PYTHON` to use another interpreter. `package.json` lists the other end-to-end tests.
+Run the end-to-end check closest to your change. [package.json](package.json) lists the commands.
 
-On Linux without a display, run the app with `xvfb-run -a`. Set `WAYMARK_ELECTRON_ARGS="--no-sandbox"` if Electron's sandbox is unavailable.
+| Change | Check |
+|---|---|
+| Agent tools in the running desktop app | `npm run test:electron` uses the app on port 9510. `npm run test:electron:isolated` starts its own. |
+| CLI demo or startup | `npm run test:demo` starts an isolated app. `npm run test:start` covers startup failures and a second launch. |
+| Agent actions, input or accounts | `npm run test:agents`, `npm run test:input` or `npm run test:accounts` |
+| Window, console or schedules | `npm run test:window`, `npm run test:pages` or `npm run test:schedules` |
+| Translations | `npm run test:i18n` and the [localization guide](docs/localization.md) |
+| Benchmarks | `npm run test:bench` includes browser tests. |
+| Windows installer | `npm run installer` and the [installer guide](docs/windows-installer.md) |
 
-The headless-Chrome tests use `browser.executablePath: "auto"`, which takes the Chrome named in `WAYMARK_CHROME` and
-otherwise looks in the usual install paths (Chrome, Chromium, Edge). Set `WAYMARK_CHROME=/path/to/chrome` where Chrome
-lives elsewhere.
+Use `node scripts/run-e2e.mjs NAME` for a single case from a group. Register new end-to-end files in a group or explain manual checks in [release-checks.json](scripts/release-checks.json). [The release contract](tests/contract_release_docs.test.ts) checks coverage, tool names, documented paths and versions.
 
-## Guidelines
+Set `WAYMARK_PYTHON` to select the demo interpreter and `WAYMARK_CHROME` to point at Chrome outside the usual installation paths. On Linux without a display, use `xvfb-run -a` for window tests. Specify the engine when a test needs Electron tabs. A fresh profile may use an installed Chrome.
 
-- Follow the [backend architecture and CI rules](docs/architecture.md#1-模块边界) when adding or moving source code.
-- Keep low-level work in the browser and out of the model. New features should make agents emit less, not more.
-- New behaviour models and solvers belong behind a capability slot (`src/capabilities/`). Read [docs/plugins.md](docs/plugins.md) first.
-- Keep secrets where they belong. What an agent receives and what the ledger keeps are different:
-  - **Tool results** show the agent the page as it is: `snapshot` gives ordinary fields' values (`filled value="…"`, first 60 characters) and `act` reports changed values, but password, payment-card and one-time-code fields only as `filled (value hidden)`. OCR answers never reach the agent. Cookie values leave Waymark only through the explicit `cookies` export, never in other results (`auth_status` reports state, not values).
-  - **The ledger and its snapshot files** never hold field values: fills and typed text are recorded as their length, stored snapshots keep only `filled` / `empty`, and OCR answers and cookies are not written at all.
-  - New code keeps both rules, and a test should show it (search the serialized result or ledger line for the value).
-- Page-derived data goes back to agents only inside the untrusted-content envelope.
-- Add or extend a test with every change. UI changes to the shell should keep `tests/dashboard.test.ts` passing; it forbids inline event handlers, which the shell CSP blocks.
+## Compare with Waymark Range
+
+Use [Waymark Range](https://github.com/guangxiangdebizi/waymark-range) when changing a [persona](docs/profiles.md), browser launch switches or keyboard and pointer input. It records what a website can observe.
+
+1. Follow the setup in the Range repository. Use disposable profiles without saved accounts. Keep the machine, browser version and test page the same where possible.
+2. Visit the page in ordinary Chrome, then in Waymark before and after the change. Repeat the same interactions. Change one setting at a time.
+3. Compare the fields relevant to the change, such as a language reported by the page or the sequence of input events. Explain any difference you expected and any that surprised you.
+4. Include a short, sanitized comparison in the pull request. Leave out raw captures, IPs, device identifiers and session data. Turn the case into a repeatable local test where possible. See [persona](tests/persona_coherence.test.ts) and [input](tests/input_events.test.ts) examples.
 
 ## Pull requests
 
-- Say what changed and why, and how you tested it (commands and what they printed). Screenshots for UI changes.
-- Tests: `npm run build && npm test` and the CLI tests always; the end-to-end test closest to what you touched (`package.json` lists them).
-- New behaviour gets a test; a bug fix gets a test that failed before the fix.
-- Docs and README in the same PR when behaviour changes. The README has an English and a Chinese version; if you write only one, say so and someone will add the other.
-- Small, readable commits in English. No generated files (`dist/`, `node_modules/`) and no personal settings.
+- Keep one change per pull request. Explain the problem, link the public issue if there is one and list the checks you ran. Include redacted screenshots for UI changes.
+- Follow the [module boundaries](docs/architecture.md#1-module-boundaries). Keep low-level browser work in the runtime. Check the shell's content security policy with [dashboard tests](tests/dashboard.test.ts).
+- Cover new behaviour with a test. For a bug, show that it fails before the fix. Check what reaches the agent and what reaches the [ledger](docs/provenance.md) separately. Treat page content as untrusted. Use synthetic secrets to check redaction of passwords, card numbers, codes, cookies and typed values in stored records.
+- Update both README languages and relevant guides when behaviour changes. Flag any translation still needed. Use small commits with English messages. Leave build output, local settings and personal data out of the patch.
 
 ## Releasing
 
-Bump `cli/src/waymark_browser/__init__.py` and `package.json`, add a section to `CHANGELOG.md`, then push a `vX.Y.Z` tag. The release workflow publishes the CLI to PyPI through Trusted Publishing and creates the GitHub release.
+Maintainers keep the version in `package.json`, both root entries in `package-lock.json`, `npm/package.json` and `cli/src/waymark_browser/__init__.py` in sync. Update [the changelog](CHANGELOG.md) with upgrade steps. The `vX.Y.Z` tag must match. Check the [release workflow](.github/workflows/release.yml) and [verification steps](docs/release-verification.md) for the PyPI package, GitHub archive, manifest, checksums and test evidence.

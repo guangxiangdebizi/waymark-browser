@@ -10,6 +10,17 @@
   });
   var L = window.AgentLabels;
   var ctx = { home: location.origin + '/home', api: location.origin };
+  var safetySel = document.getElementById('s-safety');
+  if (safetySel) {
+    safetySel.addEventListener('change', async function(e) {
+      e.target.disabled = true;
+      try {
+        var r = await fetch('/api/safety', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: e.target.value }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+      } catch (err) { alert(t('操作失败：') + err.message); }
+      finally { e.target.disabled = false; }
+    });
+  }
   document.getElementById('search').addEventListener('submit', function(event){
     event.preventDefault();
     var value = document.getElementById('q').value.trim();
@@ -38,6 +49,7 @@
       document.getElementById('s-today').textContent = s.todayActions + t(" 次");
       document.getElementById('s-ch').innerHTML = pending ? '<span class="status warn">' + pending + (" " + th("个需要处理") + "</span>") : ("<span class=\"status ok\">" + th("无") + "</span>");
     }).catch(function(){ document.getElementById('s-ai').innerHTML = ("<span class=\"dot bad\"></span>" + th("内核未连接") + ""); });
+    if (safetySel) fetch('/api/safety').then(function(r){ return r.json(); }).then(function(d){ if (d && d.config && d.config.mode) safetySel.value = d.config.mode; }).catch(function(){});
     fetch('/api/audit/events?limit=60&ambient=0').then(function(r){ return r.json(); }).then(function(events){
       var rows = L.collapseStarted(events).filter(function(e){ return L.ACT_ACTIONS.indexOf(e.action) >= 0; }).slice(0, 6);
       document.getElementById('recent').innerHTML = rows.length ? rows.map(function(e){

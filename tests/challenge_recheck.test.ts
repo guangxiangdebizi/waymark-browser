@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AppConfig, ChallengeJob } from '../src/types.js';
@@ -71,6 +72,7 @@ test('empty documents get a note instead of an empty result', () => {
 // A broker over a fake page: what the page shows is set by the test; counts how often each script runs.
 function harness(start: { url: string; facts: PageFacts; widget?: unknown }) {
   const state = { ...start, factsRuns: 0, detectRuns: 0 };
+  let allowed: (pageId: number, asking?: boolean) => void = () => undefined;
   const frame = { evaluate: async (script: string) => { if (!script.includes('knownFrame')) throw new Error('unexpected frame script'); state.factsRuns++; return state.facts; } };
   const page = {
     url: () => state.url,
@@ -82,14 +84,26 @@ function harness(start: { url: string; facts: PageFacts; widget?: unknown }) {
   };
   const events: Array<{ action: string; detail?: unknown }> = [];
   const runtime = {
-    setAutomationGuard: () => undefined, setSettledHook: () => undefined, setRecheckHook: () => undefined, setChallengeCloseHook: () => undefined,
-    getPage: async () => page, lastSuccessfulActionId: () => 'a1',
+    setAutomationGuard: (guard: typeof allowed) => { allowed = guard; }, setSettledHook: () => undefined, setRecheckHook: () => undefined, setChallengeCloseHook: () => undefined,
+    getPage: async () => page, lastSuccessfulActionId: (pageId: number) => `last act on ${pageId}`,
     audit: { record: (event: { action: string; detail?: unknown }) => { events.push(event); return event; } }
   };
   const config = { server: { host: '127.0.0.1', port: 9510 }, capabilities: { challengeOcr: 'challenge.ocr.ddddocr' }, challenge: { maxOcrAttempts: 1, maxAiAttempts: 2, autoSubmit: true } } as unknown as AppConfig;
   const broker = new ChallengeBroker(runtime as never, config, { get: () => ({}) } as never);
-  return { broker, state, events, page, frame };
+  return { broker, state, events, page, frame, allowed: (pageId: number, asking?: boolean) => allowed(pageId, asking) };
 }
+
+test('#346: an act on a page that waits for a person is refused and recorded; the pointer that only asks leaves nothing', async () => {
+  const { broker, events, allowed } = harness({ url: 'https://shop.example/', facts: facts({ title: '百度安全验证', length: 80, textSignal: true }) });
+  allowed(1);
+  await broker.onSettled(1);
+  broker.transition(broker.list()[0], 'human_required', 'Slider needs a person');
+  const blocked = () => events.filter(event => event.action === 'challenge.automation_blocked').length;
+  for (let i = 0; i < 50; i++) assert.throws(() => allowed(1, true), /paused for human challenge recovery/);
+  assert.equal(blocked(), 0, 'asked every other second for as long as nobody comes');
+  assert.throws(() => allowed(1), /automated writes are blocked/);
+  assert.equal(blocked(), 1);
+});
 
 test('recheck: a changed page with a signal gets a job; an unchanged page costs one small evaluate', async () => {
   const { broker, state } = harness({ url: 'https://tieba.baidu.com/f?kw=x', facts: facts({ title: '打印机吧', length: 3000 }) });
@@ -104,6 +118,7 @@ test('recheck: a changed page with a signal gets a job; an unchanged page costs 
   assert.equal((await broker.recheck(1))?.id, summary?.id, 'an open job is reported on every read');
   assert.equal(state.detectRuns, 2, 'and not detected again while the page is unchanged');
   assert.equal(broker.list().length, 1);
+  assert.equal(broker.list()[0].checkpointActionId, 'last act on 1', 'of this page, not the last act of anybody');
 });
 
 test('recheck: an article that changes is looked at, and still not a challenge', async () => {
@@ -208,4 +223,23 @@ test('a challenge inside a frame of an emptied document keeps the job open', asy
   state.facts = facts({ title: '', length: 70, frames: 1 });
   assert.equal((await broker.recheck(1))?.status, 'resolved_unverified');
   assert.equal(job!.status, 'resolved_unverified');
+});
+
+test('a person hands the tab back and the challenge is still there: the next look says so (#150)', async () => {
+  const { broker, state } = harness({ url: 'https://shop.example/pay', facts: facts({ title: 'Security check', length: 80, textSignal: true }) });
+  const help = new EventEmitter();
+  Object.assign(broker.runtime, { humanHelp: Object.assign(help, { request: () => undefined, byChallenge: () => undefined, finish: () => undefined }), tabOwnership: new Map() });
+  broker.bindHumanHelp();
+  const job = await broker.onSettled(1);
+  await broker.command('human_start', job!.id);
+  help.emit('change', { challengeId: job!.id, status: 'resolved' });
+  assert.equal(broker.get(job!.id).status, 'resolved_unverified');
+  // Nothing on the page has changed.
+  const again = await broker.recheck(1);
+  assert.equal(again?.status, 'ai_recovery_required');
+  assert.notEqual(again?.id, job!.id);
+  await broker.command('human_start', again!.id);
+  state.facts = facts({ title: 'Pay', length: 900 });
+  help.emit('change', { challengeId: again!.id, status: 'resolved' });
+  assert.equal(await broker.recheck(1), undefined, 'a page without a challenge is left alone');
 });

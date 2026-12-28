@@ -1,94 +1,38 @@
 import type { AuthMatcher, AuthRecipe } from '../core/options.js';
+import { BUILTIN_SITE_PACKS } from '../core/plaza/builtinPacks.js';
 export type { AuthMatcher, AuthRecipe };
 // Site recipes for auth_status (docs/auth-status.md): which address tells a signed-in visitor from a signed-out one,
 // and how to read the answer. A recipe only describes a GET; Waymark sends it with the site's own cookies and never runs
 // the page. The built-in recipes marked verified were checked against signed-in and signed-out profiles on 2026-12-01.
 
 /**
- * One way a probe response can look. Every field given must match; a list of matchers (loggedIn / loggedOut) matches
- * when any of them does.
+ * The sign-in probes of site packs (#129), in pack order; a pack's note on its probe stays in the pack. The recipes
+ * marked verified were checked against signed-in and signed-out profiles on 2026-12-01; the others report confidence
+ * "medium" until they are (docs/auth-status.md lists what to look for).
  */
+export function recipesFromPacks(packs: Array<{ sitePack?: { signIn?: Record<string, unknown> } }>): AuthRecipe[] {
+  return packs.flatMap(pack => {
+    if (!pack.sitePack?.signIn) return [];
+    const { note: _note, ...recipe } = pack.sitePack.signIn;
+    return [recipe as unknown as AuthRecipe];
+  });
+}
+
+/** Built in: the sign-in probes of the site packs that ship with Waymark (src/core/plaza/packs). */
+export const BUILTIN_RECIPES: AuthRecipe[] = recipesFromPacks(BUILTIN_SITE_PACKS);
+
+let fromPlaza: { recipes: AuthRecipe[]; generation: number } = { recipes: BUILTIN_RECIPES, generation: 0 };
+
 /**
- * Built in. Every one is unverified: the addresses and markers are what the sites served when this was written and
- * must be checked against real accounts (docs/auth-status.md lists how). Unverified recipes report confidence
- * "medium" instead of "high".
+ * The plaza calls this when a site pack is installed, updated or rolled back: the probes of the packs in force replace
+ * the built-in ones, without a Waymark release. Owner recipes in settings still win over both.
  */
-export const BUILTIN_RECIPES: AuthRecipe[] = [
-  {
-    site: 'github.com',
-    probe: { url: 'https://github.com/settings/profile', loggedIn: { status: 200 }, loggedOut: { redirectTo: '/login' } },
-    // logged_in=yes outlives the session; only user_session says the session is there.
-    sessionCookies: ['user_session', '__Host-user_session_same_site'],
-    account: { meta: 'user-login' },
-    verified: true
-  },
-  {
-    site: 'google.com',
-    // accounts.google.com/ListAccounts answers 400 to a plain GET, signed in or not.
-    probe: { url: 'https://myaccount.google.com/', loggedIn: { status: 200 }, loggedOut: [{ redirectTo: '/intro' }, { redirectTo: 'https://accounts.google.com/' }] },
-    sessionCookies: ['SID', '__Secure-1PSID', '__Secure-3PSID'],
-    verified: true
-  },
-  {
-    site: 'x.com',
-    aliases: ['twitter.com'],
-    // Signed out, /home answers 307 to the front page.
-    probe: { url: 'https://x.com/home', loggedIn: { status: 200 }, loggedOut: [{ redirectTo: '/i/flow/login' }, { redirectTo: '/login' }, { status: [302, 307], redirectTo: 'https://x.com/' }] },
-    sessionCookies: ['auth_token'],
-    verified: true
-  },
-  {
-    site: 'claude.ai',
-    probe: { url: 'https://claude.ai/api/organizations', loggedIn: { status: 200 }, loggedOut: { status: [401, 403] } },
-    sessionCookies: ['sessionKey'],
-    verified: true
-  },
-  // Sites much used in China (issue #15). Not yet checked against real accounts: each says what its answer is based on,
-  // and docs/auth-status.md lists what to look for when checking them.
-  {
-    site: 'bilibili.com',
-    // The navigation bar's own call. Signed out: {"code":-101,"message":"账号未登录","data":{"isLogin":false,...}};
-    // signed in: code 0 with data.isLogin true and data.uname.
-    probe: { url: 'https://api.bilibili.com/x/web-interface/nav', loggedIn: { status: 200, bodyMatches: '"isLogin"\\s*:\\s*true' }, loggedOut: [{ bodyMatches: '"isLogin"\\s*:\\s*false' }, { bodyMatches: '"code"\\s*:\\s*-101\\b' }] },
-    sessionCookies: ['SESSDATA'],
-    account: { regex: '"uname"\\s*:\\s*"([^"]+)"' },
-    verified: false
-  },
-  {
-    site: 'xiaohongshu.com',
-    // The web app's own "who am I" call answers visitors too: data.guest says which. Signed out it is guest: true (or
-    // code -101 未登录); signed in, guest: false with the user's nickname. web_session is set for visitors as well, so
-    // no cookie name tells a signed-in visitor apart and none is listed.
-    probe: { url: 'https://edith.xiaohongshu.com/api/sns/web/v2/user/me', loggedIn: { status: 200, bodyMatches: '"guest"\\s*:\\s*false' }, loggedOut: [{ bodyMatches: '"guest"\\s*:\\s*true' }, { bodyMatches: '"code"\\s*:\\s*-101\\b' }] },
-    account: { regex: '"nickname"\\s*:\\s*"([^"]+)"' },
-    verified: false
-  },
-  {
-    site: 'douyin.com',
-    // The creator centre's account call returns a "user" object (nickname, sec_uid) only to a signed-in visitor; signed
-    // out there is no user and status_code is an error code. sessionid/sessionid_ss are the cookies the sign-in sets.
-    probe: { url: 'https://creator.douyin.com/web/api/media/user/info/', loggedIn: { status: 200, bodyMatches: '"user"\\s*:\\s*\\{' }, loggedOut: [{ bodyMatches: '"status_code"\\s*:\\s*[1-9]' }, { bodyMatches: '"user"\\s*:\\s*null' }, { status: 401 }] },
-    sessionCookies: ['sessionid', 'sessionid_ss'],
-    account: { regex: '"nickname"\\s*:\\s*"([^"]+)"' },
-    verified: false
-  },
-  {
-    site: 'zhihu.com',
-    // The signed-in user's own profile: 200 with url_token and name; signed out the API refuses with 401.
-    probe: { url: 'https://www.zhihu.com/api/v4/me', loggedIn: { status: 200, bodyIncludes: '"url_token"' }, loggedOut: { status: 401 } },
-    sessionCookies: ['z_c0'],
-    account: { regex: '"name"\\s*:\\s*"([^"]+)"' },
-    verified: false
-  },
-  {
-    site: 'taobao.com',
-    // 我的淘宝 is for signed-in visitors; signed out it redirects to login.taobao.com (member/login.jhtml or
-    // havanaone/login). unb is the account cookie; cna, _m_h5_tk and the like are given to every visitor.
-    probe: { url: 'https://i.taobao.com/my_taobao.htm', loggedIn: { status: 200 }, loggedOut: { redirectTo: 'https://login.taobao.com/' } },
-    sessionCookies: ['unb'],
-    verified: false
-  }
-];
+export function useSitePackRecipes(recipes: AuthRecipe[]): void {
+  fromPlaza = { recipes, generation: fromPlaza.generation + 1 };
+}
+
+/** The probes the site packs give now, and a number that changes whenever they do. */
+export function sitePackRecipes(): { recipes: AuthRecipe[]; generation: number } { return fromPlaza; }
 
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -164,7 +108,7 @@ export function validateRecipe(raw: unknown): string[] {
  * a site replaces the built-in one; owner recipes count as verified unless they say otherwise. Invalid ones are left out
  * and reported.
  */
-export function loadRecipes(extra: unknown[] | undefined, builtin: AuthRecipe[] = BUILTIN_RECIPES): { recipes: AuthRecipe[]; errors: string[] } {
+export function loadRecipes(extra: unknown[] | undefined, builtin: AuthRecipe[] = sitePackRecipes().recipes): { recipes: AuthRecipe[]; errors: string[] } {
   const bySite = new Map<string, AuthRecipe>();
   for (const recipe of builtin) bySite.set(recipe.site, recipe);
   const errors: string[] = [];
@@ -178,8 +122,13 @@ export function loadRecipes(extra: unknown[] | undefined, builtin: AuthRecipe[] 
   return { recipes: [...bySite.values()], errors };
 }
 
-/** The recipe for a host: the most specific site that covers it. */
+/**
+ * The recipe for a host: the one whose covering name (site or alias) is most specific. On a tie the later one wins, so
+ * an owner's recipe for weibo.cn is used before the built-in weibo.com recipe that lists weibo.cn as an alias.
+ */
 export function recipeFor(recipes: AuthRecipe[], host: string): AuthRecipe | undefined {
-  return recipes.filter(recipe => recipeCovers(recipe, host))
-    .sort((a, b) => b.site.length - a.site.length)[0];
+  const reach = (recipe: AuthRecipe) => Math.max(...[recipe.site, ...recipe.aliases ?? []].filter(site => hostMatches(host, site)).map(site => site.length));
+  return recipes.map((recipe, index) => ({ recipe, index, length: recipeCovers(recipe, host) ? reach(recipe) : -1 }))
+    .filter(item => item.length >= 0)
+    .sort((a, b) => b.length - a.length || b.index - a.index)[0]?.recipe;
 }

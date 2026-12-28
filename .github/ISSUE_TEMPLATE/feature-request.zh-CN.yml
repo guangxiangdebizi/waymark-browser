@@ -1,0 +1,31 @@
+name: 功能建议
+description: 新功能、改进，或认领路线图里的一项
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先查看 ROADMAP.zh-CN.md 和已有的 issue。若已有对应的 issue，请在那里留言认领。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决什么
+      description: 你或你的 Agent 遇到了什么，现在要多花多少步骤或 token
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议的做法
+      description: 工具或参数长什么样、改哪些文件、和现有功能怎么配合
+  - type: textarea
+    id: done
+    attributes:
+      label: 怎样算完成
+      description: 可以写成测试断言
+  - type: checkboxes
+    id: claim
+    attributes:
+      label: 认领
+      options:
+        - label: 我打算自己实现

@@ -1,0 +1,122 @@
+{
+  "url": "http://127.0.0.1:47156/fixtures/06_invoice_workspace.html",
+  "pageId": 5,
+  "failedAttempts": [],
+  "navigate": {
+    "isError": false
+  },
+  "served": [
+    {
+      "at": "2026-12-27T14:49:19.133Z",
+      "method": "GET",
+      "path": "/fixtures/06_invoice_workspace.html",
+      "status": 200,
+      "bytes": 8790,
+      "sha256": "1bb8fabbd69845864a817fd5f34ca4e745b681c082a7ace9d8cba74eaf3114ef"
+    }
+  ],
+  "requests": [
+    {
+      "at": "2026-12-27T14:49:19.133Z",
+      "method": "GET",
+      "path": "/fixtures/06_invoice_workspace.html",
+      "status": 200,
+      "bytes": 8790,
+      "sha256": "1bb8fabbd69845864a817fd5f34ca4e745b681c082a7ace9d8cba74eaf3114ef"
+    }
+  ],
+  "env": {
+    "readyState": "complete",
+    "fontsStatus": "loaded",
+    "innerWidth": 1440,
+    "innerHeight": 757,
+    "outerWidth": 1440,
+    "outerHeight": 900,
+    "devicePixelRatio": 1.5,
+    "scrollX": 0,
+    "scrollY": 0,
+    "screen": {
+      "width": 2560,
+      "height": 1440
+    },
+    "documentHeight": 1016,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36",
+    "language": "zh-CN",
+    "bodyFontFamily": "\"Times New Roman\"",
+    "bodyFontSize": "16px",
+    "resourceRequests": []
+  },
+  "state": {
+    "beforeSha256": "1151564981a694f7c00c252194159c7ed146c9a35f9936311f11fb0f8e553079",
+    "afterSha256": "1151564981a694f7c00c252194159c7ed146c9a35f9936311f11fb0f8e553079",
+    "afterStrippedSha256": "1151564981a694f7c00c252194159c7ed146c9a35f9936311f11fb0f8e553079",
+    "refAttributesStripped": 0,
+    "identical": true
+  },
+  "axFrames": [
+    {
+      "frameId": "1697CB3309BB98AC70B406C5175D00F7",
+      "url": "http://127.0.0.1:47156/fixtures/06_invoice_workspace.html",
+      "nodes": 436
+    }
+  ],
+  "l0": {
+    "isError": false,
+    "contentItems": 1
+  },
+  "reads": [],
+  "platformFonts": {
+    "h1": [
+      {
+        "familyName": "DejaVu Sans",
+        "postScriptName": "DejaVuSans-Bold",
+        "isCustomFont": false,
+        "glyphCount": 28
+      }
+    ],
+    "p": [
+      {
+        "familyName": "DejaVu Sans",
+        "postScriptName": "DejaVuSans",
+        "isCustomFont": false,
+        "glyphCount": 42
+      }
+    ],
+    "a": [
+      {
+        "familyName": "DejaVu Sans",
+        "postScriptName": "DejaVuSans",
+        "isCustomFont": false,
+        "glyphCount": 13
+      }
+    ],
+    "button": [
+      {
+        "familyName": "DejaVu Sans",
+        "postScriptName": "DejaVuSans",
+        "isCustomFont": false,
+        "glyphCount": 19
+      }
+    ],
+    "label": [
+      {
+        "familyName": "DejaVu Sans",
+        "postScriptName": "DejaVuSans",
+        "isCustomFont": false,
+        "glyphCount": 8
+      }
+    ]
+  },
+  "errors": {},
+  "timingsMs": {
+    "navigate": 1736,
+    "ready": 56,
+    "env": 10,
+    "dom_rendered": 41,
+    "ax": 250,
+    "l0_snapshot": 294,
+    "dom_after": 14,
+    "platform_fonts": 129,
+    "close_tab": 89
+  }
+}

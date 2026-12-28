@@ -1,0 +1,132 @@
+RootWebArea "Workspace Pro Onboarding & Checkout - SaaS Platform" url="http://127.0.0.1:47156/fixtures/04_saas_checkout_form.html"
+  banner
+    link "CloudFlow" url="http://127.0.0.1:47156/"
+    navigation "Checkout steps"
+      link "Pricing" url="http://127.0.0.1:47156/pricing"
+      link "Docs" url="http://127.0.0.1:47156/docs"
+      link "Support" url="http://127.0.0.1:47156/support"
+  main
+    heading "Complete Your Workspace Setup" level=1
+    paragraph
+      StaticText "Fill in organization profile, security verification, and billing details to activate your monthly subscription."
+    form
+      heading "1. Organization & Contact" level=2
+      LabelText
+        StaticText "Full Name"
+      textbox "Full Name" value="Xingyu Chen"
+        StaticText "Xingyu Chen"
+      LabelText
+        StaticText "Work Email"
+      textbox "Work Email"
+      LabelText
+        StaticText "Phone Number"
+      textbox "Phone Number"
+      LabelText
+        StaticText "Company Name"
+      textbox "Company Name"
+      LabelText
+        StaticText "Country / Region"
+      combobox "Country / Region" value="United States"
+        MenuListPopup
+          option "United States" selected
+          option "China"
+          option "Singapore"
+          option "United Kingdom"
+          option "Canada"
+          option "Germany"
+          option "Japan"
+          option "Australia"
+          option "France"
+          option "Netherlands"
+          option "South Korea"
+          option "India"
+          option "Switzerland"
+          option "Sweden"
+          option "Norway"
+          option "Spain"
+          option "Italy"
+          option "Brazil"
+          option "Mexico"
+          option "Ireland"
+          option "New Zealand"
+          option "Belgium"
+          option "Austria"
+          option "Denmark"
+          option "Finland"
+      LabelText
+        StaticText "State / Province"
+      textbox "State / Province"
+      LabelText
+        StaticText "City"
+      textbox "City"
+      LabelText
+        StaticText "Team Role"
+      combobox "Team Role" value="Engineering"
+        MenuListPopup
+          option "Engineering" selected
+          option "Security & Compliance"
+          option "Operations"
+          option "Leadership"
+      heading "2. Account Security & Verification" level=2
+      LabelText
+        StaticText "Account Password"
+      textbox "Account Password" value="••••••••••••••••••••"
+        StaticText "••••••••••••••••••••"
+      LabelText
+        StaticText "Email Verification Code (OTP)"
+      textbox "Email Verification Code (OTP)" value="849201"
+        StaticText "849201"
+      heading "3. Billing & Payment" level=2
+      radio "Monthly ($19 / seat)" checked
+      radio "Annual ($180 / seat, save 20%)"
+      StaticText " "
+      LabelText
+        StaticText "Card Number"
+      textbox "Card Number" value="4242424242424242"
+        StaticText "4242424242424242"
+      LabelText
+        StaticText "Expiration (MM/YY)"
+      textbox "Expiration (MM/YY)" value="12/29"
+        StaticText "12/29"
+      LabelText
+        StaticText "Security Code (CVV)"
+      textbox "Security Code (CVV)" value="731"
+        StaticText "731"
+      LabelText
+        StaticText "Deployment Notes"
+      textbox "Deployment Notes" value="Provision EU/US low-latency region with SOC2 audit logging enabled for 12 engineers and automated invoice export weekly."
+        StaticText "Provision EU/US low-latency region with SOC2 audit logging enabled for 12 engineers and automated invoice export weekly."
+      checkbox "I agree to the Terms of Service and Data Processing Addendum" checked
+      checkbox "Receive release changelog emails"
+      LabelText
+        StaticText "Dynamic Hidden Field 1"
+      textbox "Dynamic Hidden Field 1"
+      LabelText
+        StaticText "Dynamic Hidden Field 2"
+      textbox "Dynamic Hidden Field 2"
+      LabelText
+        StaticText "Dynamic Hidden Field 3"
+      textbox "Dynamic Hidden Field 3"
+      LabelText
+        StaticText "Dynamic Hidden Field 4"
+      textbox "Dynamic Hidden Field 4"
+      LabelText
+        StaticText "Dynamic Hidden Field 5"
+      textbox "Dynamic Hidden Field 5"
+      LabelText
+        StaticText "Dynamic Hidden Field 6"
+      textbox "Dynamic Hidden Field 6"
+      LabelText
+        StaticText "Dynamic Hidden Field 7"
+      textbox "Dynamic Hidden Field 7"
+      LabelText
+        StaticText "Dynamic Hidden Field 8"
+      textbox "Dynamic Hidden Field 8"
+      LabelText
+        StaticText "Dynamic Hidden Field 9"
+      textbox "Dynamic Hidden Field 9"
+      LabelText
+        StaticText "Dynamic Hidden Field 10"
+      textbox "Dynamic Hidden Field 10"
+      button "Save Draft"
+      button "Activate Pro Plan"

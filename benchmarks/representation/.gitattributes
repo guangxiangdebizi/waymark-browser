@@ -1,0 +1,4 @@
+# Byte-exact inputs and captured outputs: no end-of-line conversion.
+fixtures/** -text
+historical/** -text
+results/** -text

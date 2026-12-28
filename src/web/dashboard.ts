@@ -92,7 +92,7 @@ main{max-width:1440px;margin:0 auto;padding:18px 24px 40px}
   </aside>
 </section>
 </main>
-<script src="/assets/translations.cjs"></script>
+<script src="/assets/i18n/${normalizeLanguage(locale)}.js"></script>
 <script src="/assets/i18n.cjs"></script>
 <script src="/assets/labels.js"></script>
 <script src="/assets/dashboard.js"></script></body></html>`;

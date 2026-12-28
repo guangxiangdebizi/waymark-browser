@@ -1,4 +1,4 @@
-"""Tests for CLI additions: typed read (--open, --profile, --requested-url), profiles --configure, new exit codes."""
+"""Tests for v0.16.0 CLI additions: typed read (--open, --profile, --requested-url), profiles --health, new exit codes."""
 import contextlib
 import io
 import json
@@ -19,8 +19,9 @@ class V016CliTests(unittest.TestCase):
         return output.getvalue()
 
     def test_new_error_codes_share_the_degraded_exit_code(self):
+        self.assertEqual(EXIT_CODES["EGRESS_DEGRADED"], 7)
         self.assertEqual(EXIT_CODES["ENGINE_BUSY"], 7)
-        self.assertEqual(exit_code("ENGINE_BUSY"), exit_code("CONNECTION_LOST"))
+        self.assertEqual(exit_code("EGRESS_DEGRADED"), exit_code("CONNECTION_LOST"))
 
     @patch("waymark_browser.cli.Client")
     def test_read_url_profile_and_requested_url_reach_the_tool(self, mocked):
@@ -55,8 +56,8 @@ class V016CliTests(unittest.TestCase):
     def test_profiles_configure(self, mocked):
         tool = mocked.return_value.call
         tool.return_value = {"configured": True}
-        self.execute("profiles", "--configure", "fleet", "--proxy", "direct")
-        tool.assert_called_with("profiles", {"action": "configure", "profile": "fleet", "proxy": "direct"})
+        self.execute("profiles", "--configure", "fleet", "--proxy", "direct", "--geo", "CN")
+        tool.assert_called_with("profiles", {"action": "configure", "profile": "fleet", "proxy": "direct", "geo": "CN"})
 
     def test_launch_mode(self):
         from pathlib import Path
@@ -65,6 +66,25 @@ class V016CliTests(unittest.TestCase):
         launch_command(Path("."), "node", env)
         self.assertNotIn("ELECTRON_RUN_AS_NODE", env)
         self.assertEqual(env["WAYMARK_PORT"], "9876")
+
+    @patch("waymark_browser.cli.Client")
+    def test_profiles_health(self, mocked):
+        tool = mocked.return_value.call
+        tool.return_value = {"profiles": [{
+            "profile": "fleet", "samples": 14, "successRate": 0.071, "p50CommitMs": 42, "p90CommitMs": 80,
+            "byLayer": {"proxy": 3, "tls": 0, "dns": 0, "connect": 0, "http": 10, "page": 0},
+            "egress": [{"egress": "http://127.0.0.1:8888", "state": "open", "retryAfter": 12000, "consecutiveEgressFailures": 3, "trips": 1}],
+            "reads": {"total": 2, "byOutcome": {"content": 1, "network": 1, "challenge": 0}}
+        }]}
+        out = self.execute("profiles", "--health", "--profile", "fleet")
+        tool.assert_called_with("profiles", {"action": "health", "profile": "fleet"})
+        self.assertIn("fleet: success 7% of 14", out)
+        self.assertIn("failures: proxy 3, http 10", out)
+        self.assertIn("egress http://127.0.0.1:8888: open, retry in 12 s", out)
+        self.assertIn("reads: content 1, network 1", out)
+        raw = self.execute("--json", "profiles", "--health")
+        tool.assert_called_with("profiles", {"action": "health"})
+        self.assertEqual(json.loads(raw)["profiles"][0]["profile"], "fleet")
 
     @patch("waymark_browser.cli.Client")
     def test_type_and_fill_speed_tier_reaches_act(self, mocked):

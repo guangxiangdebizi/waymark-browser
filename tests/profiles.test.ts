@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { join } from 'node:path';
 import {
   DEFAULT_PROFILE, ProfileConfigError, checkProfile, describeProfiles, describeRoute, describeServer, hostMatches, pacAnswer, pacScript,
-  parseProxyServer, profileDir, profileNames, profileSettings, proxyCredentials, proxyPlan, redactProxyText, routeFor, usesProxy
+  parseProxyServer, profileDir, profileNames, profileSettings, proxyCredentials, proxyPlan, redactProxyText, requiresLocalBridge, routeFor, usesProxy
 } from '../src/profiles.js';
 import { WaymarkError } from '../src/errors.js';
 
@@ -35,9 +35,16 @@ test('proxy addresses: direct, system and scheme://host:port, with default ports
   assert.equal((parseProxyServer('https://p.example', 'x') as { port: number }).port, 443);
   assert.equal((parseProxyServer('socks5://p.example', 'x') as { port: number }).port, 1080);
   assert.deepEqual(parseProxyServer('http://me:p%40ss@p.example:3128', 'x'), { kind: 'proxy', scheme: 'http', host: 'p.example', port: 3128, username: 'me', password: 'p@ss' });
-  for (const bad of ['', 'ftp://p:1', '127.0.0.1:7890', 'http://p.example:1/path', 'socks5://u:p@p.example:1']) {
+  assert.deepEqual(parseProxyServer('socks5://u:p%40ss@p.example:1080', 'x'), { kind: 'proxy', scheme: 'socks5', host: 'p.example', port: 1080, username: 'u', password: 'p@ss' });
+  for (const bad of ['', 'ftp://p:1', '127.0.0.1:7890', 'http://p.example:1/path', 'http://p.example:0', 'socks4://u:p@p.example:1']) {
     assert.throws(() => parseProxyServer(bad, 'proxy.default'), (error: Error) => error instanceof ProfileConfigError && error.message.startsWith('proxy.default'), bad);
   }
+  assert.equal(requiresLocalBridge(proxyPlan({ proxy: { default: 'http://p.example:3128' } }, DEFAULT_PROFILE)), false);
+  assert.equal(requiresLocalBridge(proxyPlan({ proxy: { default: 'http://u:p@p.example:3128' } }, DEFAULT_PROFILE)), true);
+  assert.equal(requiresLocalBridge(proxyPlan({ proxy: { default: 'socks5://u:p@p.example:1080' } }, DEFAULT_PROFILE)), true);
+  assert.equal(requiresLocalBridge(proxyPlan({ proxy: { default: 'direct', rules: [{ match: '*.example.com', server: 'socks5://u:p@p.example:1080' }] } }, DEFAULT_PROFILE)), true);
+  assert.equal(requiresLocalBridge(proxyPlan(issue23(), DEFAULT_PROFILE)), false);
+  assert.equal(requiresLocalBridge(proxyPlan(issue23(), DEFAULT_PROFILE), { nonChromium: true }), true);
   // A password in a setting that does not parse is not repeated in the error.
   assert.throws(() => parseProxyServer('http//me:secret@p', 'x'), (error: Error) => !error.message.includes('secret'));
   assert.equal(redactProxyText('http://me:secret@p.example:1'), 'http://me:***@p.example:1');

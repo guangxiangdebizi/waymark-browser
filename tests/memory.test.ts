@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { DdddOcrWorker } from '../src/challenge/DdddOcrWorker.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 test('ledger keeps only a bounded tail in memory, counts today without scanning, and reads windows from disk', async () => {
   mkdirSync(join(process.cwd(), 'data'), { recursive: true });
@@ -25,7 +26,7 @@ test('ledger keeps only a bounded tail in memory, counts today without scanning,
     assert.equal(recent.length, 4, 'old lines are skipped by timestamp');
     assert.equal(audit.all(since).length, 4);
     assert.equal((await audit.read()).length, 3004);
-    assert.equal(audit.get('old-5')?.event.id, 'old-5', 'entries outside the resident tail are found on disk');
+    assert.equal((await audit.get('old-5'))?.event.id, 'old-5', 'entries outside the resident tail are found on disk');
     // A window the resident tail covers comes from memory (#21); one that reaches the disk is cached, four at most.
     for (let i = 1; i <= 10; i++) audit.all(new Date(Date.now() - i * 60_000).toISOString());
     assert.equal(audit['cache'].size, 4);
@@ -34,7 +35,7 @@ test('ledger keeps only a bounded tail in memory, counts today without scanning,
     assert.deepEqual(filtered.map(event => event.id), ['old-5']);
     assert.equal(audit['cache'].size, 4, 'task-specific and full-ledger reads do not add cache windows');
     await audit.flush();
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeDir(root); }
 });
 
 test('OCR worker warms in the background and unloads after idle; warm() is cheap when loaded', async () => {

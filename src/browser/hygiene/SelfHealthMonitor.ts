@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import type { HygieneSettings } from '../../core/options.js';
 import { WaymarkError } from '../../errors.js';
+import { HostStrain } from './HostStrain.js';
 
 /** One process of the browser, as Electron's app.getAppMetrics() reports it. */
 export interface ProcessMetric { type: string; pid?: number; memory?: { workingSetSize?: number; privateBytes?: number } }
@@ -8,27 +9,31 @@ export type AppMetricsProvider = () => ProcessMetric[];
 export type EngineIntent = 'open' | 'navigate' | 'act' | 'read';
 export interface LagSummary { p50: number; p90: number; max: number }
 
-/** The newest `capacity` samples of a measurement, for percentiles that follow the present, not the whole run. */
+/** The newest `capacity` samples of a measurement, none older than `windowMs`, for percentiles that follow the present, not the whole run. */
 export class RingBuffer {
-  private readonly values: number[] = [];
+  private readonly samples: Array<{ value: number; at: number }> = [];
   private next = 0;
-  constructor(private readonly capacity = 128) {}
+  constructor(private readonly capacity = 128, private readonly windowMs = Infinity, private readonly now: () => number = () => performance.now()) {}
   push(value: number): void {
     if (!Number.isFinite(value) || value < 0) return;
-    if (this.values.length < this.capacity) this.values.push(value);
-    else this.values[this.next] = value;
+    this.samples[this.next] = { value, at: this.now() };
     this.next = (this.next + 1) % this.capacity;
   }
-  get size(): number { return this.values.length; }
+  get size(): number { return this.samples.length; }
   percentile(q: number): number {
-    if (!this.values.length) return 0;
-    const sorted = [...this.values].sort((a, b) => a - b);
+    const from = this.now() - this.windowMs, sorted = this.samples.filter(({ at }) => at >= from).map(({ value }) => value).sort((a, b) => a - b);
+    if (!sorted.length) return 0;
     return round(sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))]);
   }
 }
 
 const round = (ms: number) => Math.round(ms * 10) / 10;
 const LAG_WINDOW_MS = 10000;
+/**
+ * How long a DevTools round trip says something about now: two of the regular looks at a browser. A tab that is refused
+ * takes no new measurement, so without an end one slow answer kept refusing for minutes after the computer was quick again (#308).
+ */
+export const RTT_WINDOW_MS = 30_000;
 /** The histogram samples a timer of this period; what it reports includes the period itself, which is not lag. */
 const RESOLUTION_MS = 20;
 const SESSION_LIMIT = 200;
@@ -42,14 +47,18 @@ export class SelfHealthMonitor {
   private histogram?: IntervalHistogram;
   private window?: ReturnType<typeof setInterval>;
   private previous: LagSummary = { p50: 0, p90: 0, max: 0 };
-  private readonly cdp = new RingBuffer();
+  private readonly cdp: RingBuffer;
   private readonly opens = new RingBuffer();
   private readonly sessions = new Map<string, RingBuffer>();
   private overload?: string;
+  readonly strain: HostStrain;
   inFlightOpens = 0;
   private navCounts: () => { inFlight: number; queued: number } = () => ({ inFlight: 0, queued: 0 });
 
-  constructor(readonly thresholds: HygieneSettings, readonly getAppMetrics?: AppMetricsProvider) {}
+  constructor(readonly thresholds: HygieneSettings, readonly getAppMetrics?: AppMetricsProvider, now?: () => number) {
+    this.cdp = new RingBuffer(128, RTT_WINDOW_MS, now);
+    this.strain = new HostStrain({ memoryHardRatio: thresholds.memoryHardRatio, retryAfterMs: thresholds.busyRetryAfterMs });
+  }
 
   bindNavigationCounts(provider: () => { inFlight: number; queued: number }): void {
     this.navCounts = provider;
@@ -138,11 +147,12 @@ export class SelfHealthMonitor {
   assertEngineReady(intent: EngineIntent): void {
     const reason = this.busyReason(intent);
     if (!reason) return;
-    throw new WaymarkError('ENGINE_BUSY', 'Waymark engine is busy or overloaded; retry after backoff.', {
+    const busy = new WaymarkError('ENGINE_BUSY', 'Waymark engine is busy or overloaded; retry after backoff.', {
       retryAfter: this.thresholds.busyRetryAfterMs, reason, intent, inFlightOpens: this.inFlightOpens,
       inFlightNavigations: this.inFlightNavigations, queuedNavigations: this.queuedNavigations,
       eventLoopLagP90Ms: this.eventLoopLagMs().p90, cdpRttP90Ms: this.cdpRttP90Ms()
     });
+    throw this.strain.explain(busy, this.strain.now());
   }
 
   /** Electron's own process list when the shell provides it, otherwise undefined (see ResourceReconciler.census). */

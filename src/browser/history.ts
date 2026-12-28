@@ -1,5 +1,6 @@
 import { redactUrl, type AuditEvent, type AuditLog } from '../audit/AuditLog.js';
 import { SYSTEM_ACTOR } from '../audit/Actor.js';
+import { recordVisible } from '../core/auth/access.js';
 import { usage, WaymarkError } from '../errors.js';
 import type { Page } from 'playwright-core';
 
@@ -16,7 +17,7 @@ export async function recordVisit(audit: AuditLog, page: Page, pageId: number, p
 const ownedVisit = (event: AuditEvent, taskId?: string) => taskId !== undefined && event.actor?.taskId === taskId;
 
 export function historyVisibleInAudit(event: AuditEvent, taskId: string | undefined, forbidCrossTask: boolean) {
-  return event.action !== 'history.visit' || !forbidCrossTask || ownedVisit(event, taskId);
+  return recordVisible(event) && (event.action !== 'history.visit' || !forbidCrossTask || ownedVisit(event, taskId));
 }
 
 type HistoryQuery = { query?: string; since?: string; until?: string; limit?: number; scope?: 'mine' | 'all' };
@@ -32,7 +33,7 @@ export async function searchHistory(audit: AuditLog, options: HistoryQuery, task
   if (end && end < start) throw usage('until must be on or after since.');
   const needle = query.toLowerCase();
   const visits = await audit.read(start, event => event.action === 'history.visit' && !!event.after &&
-    (scope === 'all' || ownedVisit(event, taskId)) &&
+    (scope === 'all' ? recordVisible(event) : ownedVisit(event, taskId)) &&
     (!end || event.timestamp <= end) && [event.after.title, event.after.url].some(value => value.toLowerCase().includes(needle)));
   return {
     total: visits.length,

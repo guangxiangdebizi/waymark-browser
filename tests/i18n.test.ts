@@ -1,63 +1,159 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
+import express from 'express';
 import { createTranslator, normalizeLanguage } from '../src/i18n.js';
 import { homeHtml } from '../src/web/home.js';
 import { dashboardHtml } from '../src/web/dashboard.js';
+import { copilotHtml } from '../src/web/copilot.js';
+import { mountConsole } from '../src/web/consoleRoutes.js';
+import { dialogText, pillText } from '../src/app/windowText.js';
 import { loadConfig } from '../src/config.js';
+import { plazaAnswer } from './fixtures/consoleSettings.js';
 
-const { rows, codes } = createRequire(import.meta.url)('../src/app/shell/i18n.cjs');
+// #122: every language is a file (src/app/shell/i18n/<locale>.json) and every UI file is found by itself. A string a
+// person can see that has no message key, or a language that lacks a key, fails here: nothing falls back to English
+// unnoticed.
+const I = createRequire(import.meta.url)('../src/app/shell/i18n.cjs');
+const keys = new Set<string>(I.keys());
+/** t() finds a key used with spaces around it (' · 元素 {0}') too. */
+const known = (text: string) => keys.has(text) || keys.has(text.trim());
+const TRANSLATE = /^(?:(?:I|i18n|translator|this\.d)\.)?(?:t|th)$/;
+const isKeyArgument = (node: ts.Node, file: ts.SourceFile) => ts.isCallExpression(node.parent) && node.parent.arguments[0] === node && TRANSLATE.test(node.parent.expression.getText(file));
 const placeholders = (text: string) => [...text.matchAll(/\{\d+\}/g)].map(match => match[0]).sort();
+const HAN = /\p{Script=Han}/u;
 
-test('every static label and literal translation call has a catalog entry', () => {
-  const keys = new Set((rows as string[][]).map(row => row[0]));
-  for (const path of ['src/app/shell/renderer.js', 'src/app/shell/labels.js', 'src/app/shell/console.js', 'src/app/shell/home.js', 'src/app/shell/dashboard.js', 'src/app/electron-main.ts', 'src/app/menus.ts', 'src/app/shellNotifications.ts', 'src/app/macos.ts']) {
+/** Not shown to anyone as Waymark's own words: a stand-in bridge with sample pages, and translations themselves. */
+const NOT_UI = [/^src\/app\/shell\/mock-bridge\.js$/, /^src\/app\/shell\/i18n\//, /^src\/web\/mock\//];
+function uiFiles(): string[] {
+  const list = (dir: string, pattern: RegExp) => readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .map(name => join(dir, name).replaceAll('\\', '/')).filter(path => pattern.test(path) && !NOT_UI.some(skip => skip.test(path)));
+  return [...list('src/app/shell', /\.(?:js|cjs|html)$/), ...list('src/web', /\.ts$/), ...list('src/app', /^src\/app\/[^/]+(?:\/[^/]+)?\.c?ts$/)];
+}
+
+/** Han text in an HTML piece: text between tags and the attributes people see. */
+function htmlTexts(html: string): string[] {
+  const found: string[] = [];
+  for (const match of html.matchAll(/(?:title|placeholder|aria-label|alt)="([^"<>]*)"|>([^<>]+)</g)) {
+    for (const part of (match[1] ?? match[2]).split(/\$\{[^}]*\}/)) if (HAN.test(part)) found.push(part.trim());
+  }
+  return found;
+}
+
+/** Each string in a script that a person may see. A line that says i18n-ignore holds data, not Waymark's words. */
+function scriptTexts(path: string, source: string): Array<{ text: string; line: number }> {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const lines = source.split('\n'), found: Array<{ text: string; line: number }> = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      const line = file.getLineAndCharacterOfPosition(node.getStart()).line;
+      const ignored = /i18n-ignore/.test(lines[line] ?? '') || /i18n-ignore/.test(lines[line - 1] ?? '');
+      // A key handed to t() is checked as written by the next test.
+      if (HAN.test(node.text) && !ignored && !isKeyArgument(node, file)) {
+        const parts = /[<>]/.test(node.text) ? htmlTexts('>' + node.text + '<') : [node.text.trim()];
+        for (const text of parts) found.push({ text, line: line + 1 });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+test('every string a person sees in a shell or web file has a message key', () => {
+  const files = uiFiles();
+  assert.ok(files.includes('src/app/shell/console-insights.js') && files.includes('src/web/copilot.ts') && files.includes('src/app/shell/console-schedules.js'));
+  const missing: string[] = [];
+  for (const path of files) {
+    const source = readFileSync(path, 'utf8');
+    const texts = path.endsWith('.html') ? htmlTexts(source).map(text => ({ text, line: 0 })) : scriptTexts(path, source);
+    for (const { text, line } of texts) if (!keys.has(text)) missing.push(`${path}:${line} ${text}`);
+  }
+  assert.deepEqual(missing, [], 'add each to src/app/shell/i18n/en.json and every other language, or call t() on a key that exists');
+});
+
+test('every literal translation call names a key', () => {
+  const missing: string[] = [];
+  for (const path of uiFiles().filter(path => !path.endsWith('.html'))) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ['t', 'th'].includes(node.expression.getText(source))) {
+      if (ts.isCallExpression(node) && TRANSLATE.test(node.expression.getText(source))) {
         const key = node.arguments[0];
-        if (key && ts.isStringLiteral(key)) assert.ok(keys.has(key.text), `${path}: ${key.text}`);
+        if (key && ts.isStringLiteral(key) && !known(key.text)) missing.push(`${path}: ${key.text}`);
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
   }
-  for (const html of [readFileSync('src/app/shell/index.html', 'utf8'), homeHtml({ ...loadConfig(), home: undefined, uiLanguage: 'zh-CN' }).replace(/<span class="qi"[^>]*>[^<]*<\/span>/g, ''), dashboardHtml()]) {
-    const pattern = /(?:title|placeholder|aria-label)="([^"<>]*[\p{Script=Han}][^"<>]*)"|(?:^|>)([^<>]*[\p{Script=Han}][^<>]*)(?=<|$)/gu;
-    for (const match of html.matchAll(pattern)) {
-      const key = (match[1] ?? match[2]).trim();
-      assert.ok(keys.has(key), `static label: ${key}`);
-    }
-  }
+  assert.deepEqual(missing, []);
 });
 
-test('legacy labels cover all languages; 0.9 labels may fall back to English with matching placeholders', () => {
-  assert.equal(codes.length, 8);
-  const seen = new Set();
-  let consoleLabels = false;
-  for (const row of rows as string[][]) {
-    if (row[0] === '等你处理') consoleLabels = true;
-    if (consoleLabels && row.length === 2) {
-      for (const locale of codes.slice(2)) {
-        assert.equal(createTranslator(locale).t(row[0]), createTranslator('en').t(row[0]), row[0]);
-      }
-    } else assert.equal(row.length, 8, row[0]);
-    assert.ok(!seen.has(row[0]), `duplicate: ${row[0]}`);
-    seen.add(row[0]);
-    for (const translated of row.slice(1)) {
-      assert.ok(translated.trim(), row[0]);
-      assert.deepEqual(placeholders(translated), placeholders(row[0]), row[0]);
+test('what does a step of the browser is told in the language of the page, not in the words of its manifest', () => {
+  // The providers and the example packages describe themselves in English; a page shows those words only for a package
+  // that somebody added (console-plaza.js, #239).
+  const { slots, packages } = plazaAnswer(), page: any = { WaymarkI18n: createTranslator('zh-CN') };
+  page.window = page;
+  for (const file of ['labels.js', 'console-plaza.js']) vm.runInNewContext(readFileSync(`src/app/shell/${file}`, 'utf8'), page);
+  const { SLOTS, PROVIDERS, slotCard, aloneLine, alone } = page.WaymarkPlaza;
+  const ids = [...slots.flatMap(slot => slot.providers.map(({ id }) => id)), ...packages.map(({ manifest }) => manifest.capability.provider)];
+  assert.ok(ids.length >= 25, String(ids));
+  assert.deepEqual([...new Set(ids)].filter(id => !HAN.test(PROVIDERS[id]?.[1] ?? '')), [], 'add each to PROVIDERS in console-plaza.js');
+  assert.deepEqual(slots.map(({ slot }) => slot).filter(slot => !HAN.test(SLOTS[slot]?.[0] ?? '')), []);
+  const english: string[] = [];
+  for (const slot of slots) {
+    const html: string = alone(slot) ? aloneLine(slot) : slotCard(slot);
+    for (const text of html.replace(/<[^>]+>/g, '\n').split('\n').map(line => line.trim())) if (/[a-z]+ [a-z]+ [a-z]+/.test(text)) english.push(`${slot.slot}: ${text}`);
+  }
+  assert.deepEqual(english, [], 'no English sentence in the Chinese page');
+});
+
+test('#341 the word for a switch that is off names no button', () => {
+  // In Chinese "off" and "close" are one word, and the catalogs have the first. "关闭标签" and "关闭窗口" close something.
+  assert.deepEqual(uiFiles().filter(path => /\bth?\('关闭'\)/.test(readFileSync(path, 'utf8'))), []);
+});
+
+test('every language has every key, with the same placeholders, and nothing else', () => {
+  const english = I.catalog('en');
+  assert.ok(Object.keys(english).length > 1000);
+  const report: string[] = [];
+  for (const locale of I.codes.filter((code: string) => code !== I.source)) {
+    const file = readFileSync(`src/app/shell/i18n/${locale}.json`, 'utf8');
+    const messages = JSON.parse(file) as Record<string, string>;
+    const lines = [...file.matchAll(/^\s*"((?:[^"\\]|\\.)*)":/gm)].length;
+    if (lines !== Object.keys(messages).length) report.push(`${locale}: a key is written twice`);
+    const lacking = [...keys].filter(key => !Object.hasOwn(messages, key));
+    const extra = Object.keys(messages).filter(key => !keys.has(key));
+    if (lacking.length) report.push(`${locale}: ${lacking.length} missing, e.g. ${lacking.slice(0, 5).join(' | ')}`);
+    if (extra.length) report.push(`${locale}: ${extra.length} not keys, e.g. ${extra.slice(0, 5).join(' | ')}`);
+    for (const [key, text] of Object.entries(messages)) {
+      if (!String(text).trim()) report.push(`${locale}: empty ${key}`);
+      else if (placeholders(text).join() !== placeholders(key).join()) report.push(`${locale}: placeholders of ${key}`);
     }
   }
+  assert.deepEqual(report, []);
+});
+
+test('traditional Chinese is a language of its own, and an RTL catalog turns the page around', () => {
+  assert.ok(I.codes.includes('zh-TW'));
+  for (const [tag, locale] of [['zh-TW', 'zh-TW'], ['zh-HK', 'zh-TW'], ['zh-Hant', 'zh-TW'], ['zh_Hans', 'zh-CN'], ['zh', 'zh-CN'], ['fr-CA', 'fr'], ['ar', 'en']]) assert.equal(normalizeLanguage(tag), locale, tag);
+  assert.equal(createTranslator('zh-TW').t('设置'), '設定');
+  assert.equal(createTranslator('zh-TW').dir, 'ltr');
+  const arabic = I.create('ar', undefined, { catalog: { '语言': 'اللغة' } });
+  assert.equal(arabic.dir, 'rtl');
+  assert.equal(arabic.t('语言'), 'اللغة');
+  const root = { lang: '', dir: '' };
+  const document = { documentElement: root, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  I.applyStatic(document, arabic);
+  assert.deepEqual(root, { lang: 'ar', dir: 'rtl' });
+  I.applyStatic(document, I.create('fr'));
+  assert.deepEqual(root, { lang: 'fr', dir: 'ltr' });
 });
 
 test('language fallback and escaped interpolation keep page data inert', () => {
-  assert.equal(normalizeLanguage('fr-CA'), 'fr');
-  assert.equal(normalizeLanguage('zh_Hans'), 'zh-CN');
-  assert.equal(normalizeLanguage('ar'), 'en');
   const en = createTranslator('invalid');
   assert.equal(en.t('暂停 AI'), 'Pause AI');
   assert.equal(en.t('plugin.custom'), 'plugin.custom');
@@ -66,24 +162,29 @@ test('language fallback and escaped interpolation keep page data inert', () => {
 });
 
 test('activity labels, dates and challenge statuses localize in every language', () => {
-  for (const locale of codes) {
-    const I = createTranslator(locale);
-    const context: any = { WaymarkI18n: I, URL, Date, Intl };
+  for (const locale of I.codes) {
+    const T = createTranslator(locale);
+    const context: any = { WaymarkI18n: T, URL, Date, Intl };
     vm.runInNewContext(readFileSync('src/app/shell/labels.js', 'utf8'), context);
     const L = context.AgentLabels;
-    assert.equal(L.describe({ action: 'click', target: { ref: 'e3' } }).what, I.t('点击') + I.t(' · 元素 {0}', ['e3']));
-    assert.equal(L.CHALLENGE_LABEL.failed, I.t('失败'));
-    assert.equal(L.dayLabel(new Date().toISOString()), I.t('今天'));
+    assert.equal(L.describe({ action: 'click', target: { ref: 'e3' } }).what, T.t('点击') + T.t(' · 元素 {0}', ['e3']));
+    assert.equal(L.CHALLENGE_LABEL.failed, T.t('失败'));
+    assert.equal(L.dayLabel(new Date().toISOString()), T.t('今天'));
     assert.equal(L.place({ after: { title: '用户原文', url: 'https://example.test/' } }), '用户原文 · example.test');
   }
 });
 
-test('local pages carry the persisted locale and external localization assets', () => {
+test('local pages load only their own language, as a script the page CSP allows', async () => {
   const config = loadConfig();
-  for (const locale of codes) {
+  for (const locale of I.codes) {
     config.uiLanguage = locale;
+    const live = copilotHtml(1,locale);
+    assert.ok(live.includes(`lang="${locale}"`));
+    assert.ok(live.includes('/assets/i18n.cjs'));
+    assert.doesNotMatch(live, /<script(?![^>]*\bsrc=)/);
     for (const html of [homeHtml(config), dashboardHtml(locale)]) {
       assert.ok(html.includes(`lang="${locale}"`));
+      assert.ok(html.includes(`/assets/i18n/${locale}.js`));
       assert.ok(html.includes('/assets/i18n.cjs'));
       assert.ok(html.includes('data-language-select'));
       assert.equal(html.includes('<script>'), false);
@@ -92,4 +193,35 @@ test('local pages carry the persisted locale and external localization assets', 
   config.home = { quickLinks: [{ name: '溯源记录', url: 'https://example.test/' }] };
   assert.match(homeHtml(config), /translate="no"[^>]*href="https:\/\/example.test\/"/);
   assert.ok(homeHtml(config).includes('<span>溯源记录</span>'));
+
+  const app = express();
+  mountConsole(app, { ...config, server: { ...config.server, port: 1 } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const read = async (name: string) => {
+      const res = await fetch(`${base}/assets/i18n/${name}`);
+      const context: any = {};
+      vm.runInNewContext(await res.text(), { globalThis: context });
+      return { type: res.headers.get('content-type'), catalog: context.WaymarkCatalog };
+    };
+    const french = await read('fr.js');
+    assert.match(String(french.type), /javascript/);
+    assert.equal(french.catalog.locale, 'fr');
+    assert.equal(french.catalog.messages['设置'], 'Paramètres');
+    assert.equal(Object.keys(french.catalog.fallback).length, 0, 'French lacks nothing');
+    assert.equal(Object.keys((await read('zh-CN.js')).catalog.messages).length, 0, 'the source language needs no catalog');
+    assert.equal((await read('xx.js')).catalog.locale, 'en');
+    assert.equal((await fetch(`${base}/assets/i18n/..%2Fen.json`)).status, 404);
+  } finally { server.close(); }
+});
+
+test('the co-pilot view, the confirmation pill and page dialogs speak the console language', () => {
+  const html = copilotHtml(7, 'de');
+  assert.match(html, /<html lang="de" dir="ltr">/);
+  assert.equal(HAN.test(html), false, 'no Chinese left in the German page');
+  assert.equal(pillText('ja').allow, createTranslator('ja').t('允许一次'));
+  assert.equal(dialogText('ko').says.replace('{0}', 'example.test'), createTranslator('ko').t('{0} 显示', ['example.test']));
+  assert.equal(dialogText('zh-TW').locale, 'zh-TW');
 });

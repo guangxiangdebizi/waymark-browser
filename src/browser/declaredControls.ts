@@ -131,10 +131,11 @@ export async function readDeclaredControls(page: Page, budgetMs = 4000): Promise
       const pictures = countPictures(snapshot);
       for (const frameId of flatten(tree.frameTree)) {
         if (seen.has(frameId) || seen.size >= 40 || Date.now() >= deadline) continue;
-        seen.add(frameId);
         const isMain = index === 0 && frameId === tree.frameTree.frame.id;
         const ax = await within(session.send('Accessibility.getFullAXTree', { frameId }) as Promise<{ nodes: AXNode[] }>).catch(() => undefined);
+        // The page's own tree also lists out-of-process frames it cannot read: those are left for their own session (#85).
         if (!ax) continue;
+        seen.add(frameId);
         const { counts, frames } = countAxNodes(ax.nodes);
         const drawn = pictures.get(frameId);
         if (drawn) { counts.canvas = drawn.canvas; counts.images = drawn.images; }

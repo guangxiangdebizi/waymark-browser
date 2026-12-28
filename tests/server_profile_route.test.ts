@@ -19,7 +19,7 @@ test('#47 explicit server chromium keeps separate native profile contexts, launc
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/';
   const form = join(root, 'config.json'), userDataDir = join(root, 'profile'), settingsFile = join(root, 'settings.json');
-  writeFileSync(settingsFile, JSON.stringify({}));
+  writeFileSync(settingsFile, JSON.stringify({ network: { checkEgress: false } }));
   writeFileSync(form, JSON.stringify({
     settingsFile,
     browser: { userDataDir, engine: 'chromium', headless: true, restoreWorkspace: false, ambientMouse: { enabled: false } },
@@ -28,6 +28,7 @@ test('#47 explicit server chromium keeps separate native profile contexts, launc
     uploads: { allowedRoots: [root] }
   }));
   const config = loadConfig('server', { form, local: join(root, 'absent.json'), quiet: true });
+  assert.equal(config.network?.checkEgress, false);
   const audit = new AuditLog(config.audit.directory);
   const runtime = new BrowserRuntime(config, audit, await createLocalCapabilities(config));
   t.after(async () => {
@@ -61,8 +62,8 @@ test('#47 explicit server chromium keeps separate native profile contexts, launc
     assert(existsSync(join(dir, 'Default')));
     assert(!existsSync(join(dir, 'engine-chromium')));
     const [profile] = await runtime.profiles(name);
-    assert.equal(profile.engine, 'chromium');
-    assert.ok(profile.tabs >= 1);
+    assert.equal(profile.identity.engine, 'chromium');
+    assert.equal(profile.identity.applied, true);
     const launches = audit.list(10, event => event.action === 'browser.launch')
       .map(event => event.detail as Record<string, unknown>).filter(detail => detail.profile === name);
     assert.equal(launches.length, 1);

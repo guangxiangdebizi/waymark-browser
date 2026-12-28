@@ -1,0 +1,164 @@
+{
+  "kind": "automation",
+  "id": "watch.words",
+  "version": "1.0.0",
+  "name": "What is new about a word",
+  "description": "What was published about a word since the last time, on the sites you choose, and what of it is seen most.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "words",
+          "sites"
+        ],
+        "order": [
+          "words",
+          "sites",
+          "tell"
+        ],
+        "properties": {
+          "words": {
+            "type": "string",
+            "title": "Words",
+            "description": "Separate several with commas."
+          },
+          "sites": {
+            "type": "array",
+            "title": "Where to look",
+            "items": {
+              "type": "string",
+              "enum": [
+                "news.google.com",
+                "bilibili.com",
+                "youtube.com",
+                "news.ycombinator.com"
+              ]
+            },
+            "minItems": 1,
+            "default": [
+              "news.google.com",
+              "bilibili.com",
+              "youtube.com"
+            ]
+          },
+          "tell": {
+            "type": "boolean",
+            "title": "Tell me when there is something",
+            "description": "Sends the finding to the chat that is set up under Notifications.",
+            "default": false
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Search each site",
+          "effect": "read",
+          "budgetMs": 1800000,
+          "steps": [
+            {
+              "kind": "collect",
+              "view": "found",
+              "purposes": [
+                "search.works"
+              ],
+              "words": "{{inputs.words}}",
+              "sites": "{{inputs.sites}}",
+              "tell": "{{inputs.tell}}"
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      }
+    }
+  },
+  "words": {
+    "zh-CN": {
+      "What is new about a word": "盯关键词",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "选好的平台上，关于这个词新发了什么，哪条看的人最多。",
+      "Search each site": "逐个平台搜",
+      "Words": "关键词",
+      "Separate several with commas.": "多个词用逗号隔开。",
+      "Where to look": "去哪几个平台搜",
+      "Tell me when there is something": "有发现就发消息给我",
+      "Sends the finding to the chat that is set up under Notifications.": "发到“通知”里设置好的群或手机。"
+    },
+    "zh-TW": {
+      "What is new about a word": "追蹤關鍵字",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "在你選的平台上，這個關鍵字從上次之後有什麼新內容，哪則最多人看。",
+      "Search each site": "逐一搜尋各平台",
+      "Words": "關鍵字",
+      "Separate several with commas.": "多個關鍵字用逗號隔開。",
+      "Where to look": "要搜尋哪些平台",
+      "Tell me when there is something": "有發現就傳訊息給我",
+      "Sends the finding to the chat that is set up under Notifications.": "傳到「通知」裡設定好的群組或手機。"
+    },
+    "ja": {
+      "What is new about a word": "キーワードの新着",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "選んだサイトで、前回以降にそのキーワードについて公開されたものと、最も見られているものを知らせます。",
+      "Search each site": "サイトごとに検索",
+      "Words": "キーワード",
+      "Separate several with commas.": "複数ある場合はカンマで区切ります。",
+      "Where to look": "検索するサイト",
+      "Tell me when there is something": "見つかったらメッセージで知らせる",
+      "Sends the finding to the chat that is set up under Notifications.": "「通知」で設定したグループやスマートフォンに送ります。"
+    },
+    "ko": {
+      "What is new about a word": "키워드 새 소식",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "선택한 사이트에 지난번 이후 키워드와 관련해 새로 올라온 것과, 그중 가장 많이 본 것을 알려 줍니다.",
+      "Search each site": "사이트별로 검색",
+      "Words": "키워드",
+      "Separate several with commas.": "여러 개면 쉼표로 구분하세요.",
+      "Where to look": "검색할 사이트",
+      "Tell me when there is something": "새로운 것이 있으면 메시지로 알리기",
+      "Sends the finding to the chat that is set up under Notifications.": "“알림”에서 설정한 그룹이나 휴대폰으로 보냅니다."
+    },
+    "es": {
+      "What is new about a word": "Palabras clave",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "Qué se ha publicado sobre una palabra desde la última vez, en los sitios que elijas, y qué es lo más visto.",
+      "Search each site": "Buscar en cada sitio",
+      "Words": "Palabras clave",
+      "Separate several with commas.": "Si son varias, sepáralas con comas.",
+      "Where to look": "Dónde buscar",
+      "Tell me when there is something": "Avisarme cuando haya novedades",
+      "Sends the finding to the chat that is set up under Notifications.": "Se envía al móvil o grupo configurado en «Notificaciones»."
+    },
+    "fr": {
+      "What is new about a word": "Mots-clés",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "Ce qui a été publié sur un mot depuis la dernière fois, sur les sites que vous choisissez, et ce qui est le plus vu.",
+      "Search each site": "Chercher sur chaque site",
+      "Words": "Mots-clés",
+      "Separate several with commas.": "S’il y en a plusieurs, séparez-les par des virgules.",
+      "Where to look": "Où chercher",
+      "Tell me when there is something": "Me prévenir quand il y a du nouveau",
+      "Sends the finding to the chat that is set up under Notifications.": "Envoyé au téléphone ou au groupe configuré dans « Notifications »."
+    },
+    "de": {
+      "What is new about a word": "Stichwörter",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "Was seit dem letzten Mal auf den gewählten Websites zu einem Stichwort erschienen ist und was davon am meisten gesehen wird.",
+      "Search each site": "Jede Website durchsuchen",
+      "Words": "Stichwörter",
+      "Separate several with commas.": "Mehrere mit Kommas trennen.",
+      "Where to look": "Wo gesucht wird",
+      "Tell me when there is something": "Bescheid geben, wenn es etwas Neues gibt",
+      "Sends the finding to the chat that is set up under Notifications.": "Geht an Handy oder Gruppenchat, wie unter „Benachrichtigungen“ eingerichtet."
+    },
+    "pt": {
+      "What is new about a word": "Palavras-chave",
+      "What was published about a word since the last time, on the sites you choose, and what of it is seen most.": "O que foi publicado sobre uma palavra desde a última vez, nos sites que você escolher, e o que é mais visto.",
+      "Search each site": "Pesquisar em cada site",
+      "Words": "Palavras-chave",
+      "Separate several with commas.": "Se forem várias, separe com vírgulas.",
+      "Where to look": "Onde pesquisar",
+      "Tell me when there is something": "Me avisar quando houver novidades",
+      "Sends the finding to the chat that is set up under Notifications.": "Vai para o celular ou grupo configurado em “Notificações”."
+    }
+  }
+}

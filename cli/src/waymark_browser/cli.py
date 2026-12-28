@@ -13,8 +13,8 @@ from itertools import zip_longest
 from typing import Any, Callable, Optional
 
 from . import __version__, app, bridge, identity, neo_tools, trace_commands
-from .cli_input import read_text
-from .client import Client, WaymarkError, exit_code
+from .cli_input import as_typed, pattern_of, read_text
+from .client import Client, WaymarkError, address_profile, exit_code
 from .ext_commands import METRIC_LABELS, add_ext_parsers, fmt_duration, fmt_time, run_batch_cmd, run_profiles_cmd, run_scripts_cmd, show_agents, show_sessions, show_stats
 from .ext_commands import show_session as _show_session
 from .profile_output import show_profiles
@@ -150,7 +150,7 @@ def parse_call_args(tokens: list, tool: Optional[str] = None, tools: Optional[Ca
         elif sep == "==":
             value = raw
         else:
-            value = coerce(raw, props.get(key) if "." not in key else None)
+            value = coerce(as_typed(raw) if key in ("grep", "pattern") else raw, props.get(key) if "." not in key else None)
         target = result
         *parents, last = key.split(".")
         for part in parents:
@@ -164,6 +164,8 @@ def parse_call_args(tokens: list, tool: Optional[str] = None, tools: Optional[Ca
 # ----- PAGE is optional: left out, the app uses the tab this agent session worked in last.
 
 PAGE_WORDS = ("current", "opened", "active")
+# Something outside the tabs, e.g. desktop.native:window/12 (src/channels/address.ts has the same rule).
+CHANNEL_ADDRESS = re.compile(r"[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+:(?:page|window|app|device)/.+")
 
 
 def page_arg(text: str) -> Any:
@@ -175,7 +177,7 @@ def is_page(value: Any) -> bool:
     if isinstance(value, int):
         return True
     text = str(value)
-    return text.isdigit() or text.lower() in PAGE_WORDS or (text.lower().startswith("url:") and len(text) > 4)
+    return text.isdigit() or text.lower() in PAGE_WORDS or (text.lower().startswith("url:") and len(text) > 4) or CHANNEL_ADDRESS.fullmatch(text) is not None
 
 
 # The positionals after PAGE, per command. `waymark click e12` puts e12 in PAGE first; it is moved along here.
@@ -214,13 +216,25 @@ def with_page(args: argparse.Namespace, arguments: dict) -> dict:
     return {"page": page, **arguments} if page is not None else dict(arguments)
 
 
+def say_which(args: argparse.Namespace, reply: dict, as_json: bool) -> None:
+    """Names the tab an answer is about when the command did not (#374): another agent of this session may have opened one since.
+
+    On stderr, in front of the answer, so that what a script keeps of the answer stays the text of the page.
+    """
+    if as_json or getattr(args, "page", None) is not None or not isinstance(reply, dict) or reply.get("page") is None:
+        return
+    title = " ".join(str(reply.get("title") or "").split())[:80]
+    print(f"[tab {reply['page']}{': ' + title if title else ''}{'  ' + str(reply['url']) if reply.get('url') else ''}]", file=sys.stderr, flush=True)
+
+
 
 from .cli_format import (
     AUTH_STATES, FILL_EXAMPLE, POINT, REF,
-    auth_expires, auth_how, check_ref, collapse_started, describe_download,
+    auth_expires, auth_how, check_ref, collapse_started, describe_download, emit_saved,
     describe_restore, describe_shot, drag_arguments, examples, is_mine, number,
+    point_arguments, scroll_arguments,
     opened_by, parse_fields, read_script, save_download, show_audit, show_auth,
-    show_downloads, show_read, show_session, show_status, show_tabs, show_task_tabs, tab_error,
+    show_downloads, show_read, show_session, show_snapshot, show_status, show_tabs, show_task_tabs, tab_error,
 )
 from .cli_extra import run_extra
 from .cli_parsers import build_parser as _build_parser
@@ -235,20 +249,58 @@ def run(args: argparse.Namespace) -> int:
     if args.command == "rollout":
         emit(routing.status(args), True)
         return 0
+    if args.command == "install-skills":
+        from . import skill_install
+        return skill_install.run(args)
+    if args.command == "service":  # about every instance of this computer, so no route is chosen
+        from . import service
+        found, code = service.run(args)
+        emit(found, True)
+        return code
+    if args.command == "forget" or (args.command == "start" and any(
+            getattr(args, key, None) for key in ("new", "adopt", "headless", "data", "name"))):
+        from . import project_instances
+        return project_instances.run(args)
+    if args.command == "stop" and args.port and not args.id:  # this one and no other, so there is nothing to choose
+        from . import stopping
+        print(stopping.stop_port(args.port, args.force))
+        return 0
     routing.apply(args)
     command, as_json = args.command, args.json
     if command == "setup":
-        app.setup(args.dir, args.ref, args.no_build, args.archive)
+        app.setup(args.dir, args.ref, args.no_build, args.archive, args.allow_unverified, args.allow_downgrade)
         return 0
     if command == "start":
         return app.start(args.app_dir, args.port, args.foreground, args.timeout, args.url)
     if command == "stop" and not args.id:
         return app.stop()
+    if command == "run":
+        from . import job_run
+        return job_run.run(args)
+    if command == "schedules" and args.operation in ("install", "installed", "uninstall", "replay"):
+        from .commands.schedules_cmd import os_entries, replay
+        emit(replay(args) if args.operation == "replay" else os_entries(args), args.operation != "replay" or as_json)
+        return 0
     if command == "doctor":
+        if getattr(args, "doctor_cmd", None) == "fingerprint":
+            from . import doctor_fingerprint
+            return doctor_fingerprint.run_doctor_fingerprint(args.url, getattr(args, "profile", None), as_json, getattr(args, "compare_profile", None))
         return app.doctor(args.app_dir, args.url, args.mcp_endpoint)
+    if command == "clients":
+        from .commands import clients_cmd
+        result, lines, code = clients_cmd.run(args)
+        emit(result if as_json else "\n".join(lines), as_json)
+        return code
+    if command == "experiment":
+        from .commands.experiment_cmd import run_experiment_cmd
+        return run_experiment_cmd(args)
     if command == "demo":
         from . import demo
         return demo.run(args.url, args.port, args.auto, args.lang)
+    if command == "verify":
+        from . import verify
+        return verify.run(args.url, args.offline, args.report_dir, args.fingerprint,
+                          [name.strip() for name in args.profiles.split(",") if name.strip()] if args.profiles else None, args.app_dir)
 
     OUTPUT["ascii"] = wants_ascii(args)
     # Malformed input is reported before anything connects or waits (issue #6: a bad fill took 8 s to fail).
@@ -257,15 +309,18 @@ def run(args: argparse.Namespace) -> int:
         args.direction = args.direction or "down"
         if args.direction not in ("up", "down", "left", "right"):
             raise SystemExit(f"scroll: direction must be up, down, left or right, not {args.direction!r}")
+        if args.ref:
+            check_ref(args.ref)
     fields = parse_fields(args.pairs) if command == "fill" else None
     if command in ("click", "hover"):
         if args.ref:
             check_ref(args.ref)
-        elif not getattr(args, "selector", None) and not getattr(args, "text", None):
-            raise SystemExit(f"{command} needs a REF or --selector / --text")
+        elif not getattr(args, "selector", None) and not getattr(args, "text", None) and not args.at:
+            raise SystemExit(f"{command} needs a REF, --selector / --text, or --at X,Y")
     elif command in ("select", "paste", "drag") or (command == "type" and args.ref):
         check_ref(args.ref)
     drag = drag_arguments(args) if command == "drag" else None
+    exact = point_arguments(args) if command in ("click", "hover") else {}
     if command == "tabs":
         filter = {key: value for key, value in {"task": args.task, "error": args.errors or None, "idleMinutes": args.idle_minutes}.items() if value is not None}
         if (filter or args.except_page is not None) and (args.action != "close" or args.page is not None or not filter):
@@ -274,6 +329,8 @@ def run(args: argparse.Namespace) -> int:
             raise SystemExit(f"tabs {args.action} needs a PAGE or a batch close filter")
     if command == "help-request" and bool(args.reason) == bool(args.id):
         raise SystemExit("help-request needs a reason or --id ID, not both")
+    if command == "help-request" and getattr(args, "cancel", False) and not args.id:
+        raise SystemExit("help-request --cancel requires --id ID")
     script = read_script(args) if command == "eval" else None
     if command == "download" and not REF.match(args.target) and not re.match(r"^(https?://|/)", args.target, re.I):
         raise SystemExit(f"download: {args.target!r} is neither an http(s) URL, a path on the tab's site (/...), nor a ref like e12")
@@ -288,12 +345,14 @@ def run(args: argparse.Namespace) -> int:
     if command == "type" and args.text is None:
         raise SystemExit("type needs TEXT or --text-file PATH, e.g. waymark type 'hello' --ref e4")
 
-    who = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None))
+    who = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None), job=getattr(args, "job", None))
     if command == "mcp":
         # The bridge speaks for the MCP client that spawned it: its clientInfo identifies it, unless --agent says otherwise.
-        explicit = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None), env={}, interactive=False)
-        headers = explicit.headers() if explicit.agent or explicit.session or explicit.window else {}
+        explicit = identity.detect(getattr(args, "agent", None), getattr(args, "session", None), getattr(args, "window", None), env={}, interactive=False, job=who.job)
+        headers = explicit.headers() if explicit.agent or explicit.session or explicit.window or explicit.job else {}
         headers.pop("X-Waymark-Client", None)
+        if tool_profile := args.tool_profile or address_profile(args.url):
+            headers["X-Waymark-Tool-Profile"] = tool_profile
         client = Client(args.url, headers=headers, stateless=False)
         def autostart() -> bool:
             # Keep startup and any child build tools off the JSON-RPC stdout stream.
@@ -311,6 +370,12 @@ def run(args: argparse.Namespace) -> int:
     elif command in ("pause", "resume"):
         result = client.api("control", {"paused": command == "pause"})
         emit(result if as_json else ("Automation paused; agents are refused until `waymark resume`." if result["paused"] else "Automation resumed."), as_json)
+    elif command == "schedules":
+        from .commands.schedules_cmd import schedules
+        emit(schedules(client, args), True)
+    elif command == "recipes":
+        from .commands.recipes_cmd import recipes
+        emit(recipes(client, args, as_json), as_json)
     elif command == "tasks":
         from urllib.parse import urlencode
         query = {key: value for key, value in vars(args).items() if key in {"status", "client", "q", "before", "limit"} and value is not None}
@@ -325,7 +390,8 @@ def run(args: argparse.Namespace) -> int:
         emit(result, True)
     elif command == "help-request":
         if args.id:
-            result = client.call("await_human_help", {"id": args.id, **({"timeoutMs": args.timeout} if args.timeout is not None else {})})
+            payload = {"id": args.id, **({"timeoutMs": args.timeout} if args.timeout is not None else {}), **({"cancel": True} if getattr(args, "cancel", False) else {})}
+            result = client.call("await_human_help", payload)
         else:
             result = client.call("request_human_help", {"kind": args.kind, "reason": args.reason, **({"page": args.page} if args.page is not None else {})})
         emit(result, True)
@@ -360,13 +426,23 @@ def run(args: argparse.Namespace) -> int:
         if args.profile: nav_args["profile"] = args.profile
         if getattr(args, "reuse_tab", False): nav_args["reuseTab"] = True
         if getattr(args, "ready_when", None): nav_args["readyWhen"] = args.ready_when
+        if args.keep_on_error: nav_args["keepOnError"] = True
         emit(client.call("navigate", with_page(args, nav_args)), True)
     elif command == "passwords":
         patch = {key: value == "on" for key, value in (("enabled", args.enabled), ("autoSave", args.auto_save)) if value}
+        if args.approval: patch["approval"] = args.approval
+        client.headers["X-Waymark-Local-Settings"] = "cli"
+        if args.remove: emit(client.api(f"sign-ins/{args.remove}/remove", {}), True)
+        elif args.list_sign_ins and not patch: emit(client.api("sign-ins"), True)
+        else: emit(client.api("login-settings", patch or None), True)
+    elif command == "secrets":
         client.headers["X-Waymark-Local-Settings"] = "1"
-        emit(client.api("login-settings", patch or None), True)
+        emit(client.api("secrets/rotate", {}) if args.rotate else client.api("secrets"), True)
+    elif command == "network":
+        from .commands.network_cmd import run_network
+        return run_network(client, args, as_json, emit)
     elif command == "profiles":
-        run_profiles_cmd(client, args, as_json, emit)
+        return run_profiles_cmd(client, args, as_json, emit)
     elif command == "batch": return run_batch_cmd(client, args, emit)
     elif command == "scripts": return run_scripts_cmd(client, args, emit)
     elif command in ("back", "forward", "reload"):
@@ -375,17 +451,27 @@ def run(args: argparse.Namespace) -> int:
         emit(client.call("tabs", {"action": "close", "page": args.page}), True)
     elif command == "snapshot":
         snap = client.call("snapshot", with_page(args, {"since": args.since} if getattr(args, "since", None) else {}))
-        emit(snap if as_json else ("unchanged" if snap.get("unchanged") else snap["text"]), as_json)
+        say_which(args, snap, as_json)
+        emit(snap if as_json else show_snapshot(snap), as_json)
     elif command == "read":
         arguments = with_page(args, {"format": "html" if args.html else "text"})
-        for k, m in (("limit", "limit"), ("offset", "offset"), ("grep", "grep"), ("if_none_match", "ifNoneMatch"), ("open_url", "url"), ("profile", "profile"), ("ready_when", "readyWhen"), ("requested_url", "requestedUrl")):
+        args.grep = pattern_of(args)
+        for k, m in (("limit", "limit"), ("offset", "offset"), ("grep", "grep"), ("if_none_match", "ifNoneMatch"), ("open_url", "url"), ("profile", "profile"), ("ready_when", "readyWhen"), ("requested_url", "requestedUrl"), ("whole", "whole"), ("scrolls", "scrolls"), ("timeout_ms", "timeoutMs"), ("extraction", "as")):
             if getattr(args, k, None) is not None: arguments[m] = getattr(args, k)
+        # The page is not gone through again for the next part, so a terminal gets all of it.
+        if args.whole and args.limit is None and not args.output: arguments["limit"] = 2 ** 53 - 1
         if getattr(args, "reuse_tab", False): arguments["reuseTab"] = True
+        if args.keep_on_error: arguments["keepOnError"] = True
+        if args.output:
+            arguments["save"] = True
         page = client.call("read", arguments)
-        emit(page if as_json else show_read(page, args), as_json)
+        say_which(args, page, as_json)
+        if args.output:
+            return emit_saved(client, page, args, emit, as_json)
+        emit(page if as_json or args.extraction else show_read(page, args), as_json or bool(args.extraction))
     elif command in ("click", "hover"):
-        payload = {"kind": command, **({"ref": args.ref} if args.ref else {})}
-        for k in ("selector", "text", "frame", "nth"):
+        payload = {"kind": command, **({"ref": args.ref} if args.ref else {}), **exact}
+        for k in ("selector", "text", "frame", "nth", "button"):
             if getattr(args, k, None) is not None:
                 payload[k] = getattr(args, k)
         emit(client.call("act", with_page(args, payload)), True)
@@ -413,10 +499,10 @@ def run(args: argparse.Namespace) -> int:
     elif command == "press":
         emit(client.call("act", with_page(args, {"kind": "press", "key": args.key})), True)
     elif command == "scroll":
-        emit(client.call("act", with_page(args, {"kind": "scroll", "direction": args.direction, "amount": args.amount})), True)
+        emit(client.call("act", with_page(args, scroll_arguments(args))), True)
     elif command == "wait":
         kind, value = ("text", args.text) if args.text is not None else ("selector", args.selector) if args.selector is not None else ("time", args.ms)
-        result = client.call("wait", with_page(args, {"for": kind, "value": value, "timeout": args.timeout}))
+        result = client.call("wait", with_page(args, {"for": kind, "value": value, **({} if args.timeout is None else {"timeout": args.timeout})}))
         emit(result, True)
         return 0 if result.get("matched") else 1
     elif command == "audit":
@@ -441,6 +527,7 @@ def run(args: argparse.Namespace) -> int:
         if args.max_width:
             arguments["maxWidth"] = args.max_width
         shot = client.call("screenshot", arguments)
+        say_which(args, shot, as_json)
         if args.base64 or args.output == "-":
             data = shot.pop("base64")
             if args.base64:
@@ -490,7 +577,10 @@ def run(args: argparse.Namespace) -> int:
                 emit({**record, "savedTo": saved} if as_json else describe_download(record, saved), as_json)
     elif command == "eval":
         limit = {"maxChars": args.max_chars} if args.max_chars is not None else {}
-        emit(client.call("evaluate", with_page(args, {"expression": script, "timeoutMs": args.timeout, **limit})), True)
+        reply = client.call("evaluate", with_page(args, {"expression": script, "timeoutMs": args.timeout, **limit, **({"save": True} if args.output else {})}))
+        if args.output:
+            return emit_saved(client, reply, args, emit, as_json)
+        emit(reply, True)
     else:
         run_extra(command, args, client, who, as_json, emit, parse_call_args)
     return 0

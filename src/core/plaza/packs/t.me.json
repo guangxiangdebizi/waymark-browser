@@ -1,0 +1,126 @@
+{
+  "kind": "site-pack",
+  "id": "site.t.me",
+  "version": "0.1.0",
+  "name": "t.me",
+  "description": "Public channels of Telegram, as they are shown in a browser.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "Telegram",
+      "zh-TW": "Telegram",
+      "en": "Telegram"
+    },
+    "origins": [
+      "https://t.me"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "t.me",
+      "telegram.me"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:t|telegram)\\.me/(?:s/)?(\\w{4,})/(\\d+)",
+        "purpose": "work",
+        "inputs": {
+          "channel": "$1",
+          "id": "$2"
+        },
+        "label": "$1"
+      },
+      {
+        "match": "^(?:t|telegram)\\.me/(?:s/)?(\\w{4,})",
+        "purpose": "creator.works",
+        "inputs": {
+          "channel": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "channel": "string"
+        },
+        "routes": [
+          {
+            "id": "preview",
+            "surface": "channel",
+            "open": "https://t.me/s/{channel}",
+            "rows": {
+              "each": ".tgme_widget_message[data-post]"
+            },
+            "about": {
+              "rows": {
+                "each": "html"
+              },
+              "fields": {
+                "name": ".tgme_channel_info_header_title",
+                "followers": ".tgme_channel_info_counter .counter_value (count)"
+              }
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE, CA"
+          }
+        ],
+        "fields": {
+          "id": "@data-post",
+          "title": [
+            ".tgme_widget_message_text",
+            ".link_preview_title"
+          ],
+          "url": {
+            "template": "https://t.me/{id}"
+          },
+          "author": ".tgme_widget_message_owner_name",
+          "published": ".tgme_widget_message_date time@datetime (time)",
+          "views": ".tgme_widget_message_views (count)",
+          "likes": {
+            "select": ".tgme_reaction",
+            "unit": "count",
+            "sum": true
+          }
+        }
+      },
+      "work": {
+        "inputs": {
+          "channel": "string",
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "message",
+            "surface": "channel",
+            "open": "https://t.me/{channel}/{id}?embed=1",
+            "rows": {
+              "each": ".tgme_widget_message[data-post]"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          }
+        ],
+        "fields": {
+          "id": "@data-post",
+          "title": ".tgme_widget_message_text",
+          "url": {
+            "template": "https://t.me/{id}"
+          },
+          "author": ".tgme_widget_message_owner_name",
+          "published": ".tgme_widget_message_date time@datetime (time)",
+          "views": ".tgme_widget_message_views (count)"
+        }
+      }
+    }
+  }
+}

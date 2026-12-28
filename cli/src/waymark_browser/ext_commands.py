@@ -1,4 +1,4 @@
-"""Extended Waymark CLI helpers: statistics formatting, batch execution, and profile tools."""
+"""Extended Waymark CLI helpers: statistics formatting, batch execution, and profile persona tools."""
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,8 @@ from typing import Any, Callable
 
 from .cli_input import json_source
 from .client import Client
-from .profile_output import show_profiles
+from .commands.profiles_cmd import add_lifecycle_args, run_lifecycle, wants_lifecycle
+from .profile_output import show_profile_health, show_profiles
 
 
 def fmt_time(ts: str) -> str:
@@ -101,15 +102,32 @@ def show_stats(report: dict, suggestions_only: bool = False) -> str:
 
 
 def add_ext_parsers(sub: Any, page_arg: Callable[[str], Any]) -> None:
-    p = sub.add_parser("passwords", help="show or change local protected sign-in settings (no credentials)")
-    p.add_argument("--enabled", choices=["on", "off"], help="allow protected sign-in on enrolled forms")
-    p.add_argument("--auto-save", choices=["on", "off"], help="default to remembering successful local sign-ins")
+    p = sub.add_parser("passwords", help="saved sign-ins: show or change the settings, list or remove what is kept (no credentials)")
+    p.add_argument("--enabled", choices=["on", "off"], help="use saved sign-ins when a task needs them")
+    p.add_argument("--auto-save", choices=["on", "off"], help="keep a sign-in that worked")
+    p.add_argument("--approval", choices=["auto", "ask"], help="ask: a person approves every use (default: auto)")
+    p.add_argument("--list", action="store_true", dest="list_sign_ins", help="list the saved sign-ins, accounts shown in part")
+    p.add_argument("--remove", metavar="ID", help="remove one saved sign-in by the id from --list")
 
-    p = sub.add_parser("profiles", help="list, configure, or park browser profiles")
+    p = sub.add_parser("secrets", help="show how stored passwords and sessions are protected, or change their key")
+    p.add_argument("--rotate", action="store_true", help="make a new key and seal everything with it again")
+
+    from .commands.network_cmd import add_network
+    add_network(sub)
+    p = sub.add_parser("profiles", help="list profiles, rotate persona, or run 468-dim FP-Agent benchmark")
     p.add_argument("--configure", metavar="NAME", help="update a named profile; route changes close its tabs")
     p.add_argument("--park", metavar="NAME", help="release an idle named profile browser; keep tabs for lazy restoration")
-    for field in ("proxy", "label", "color", "typing"):
-        p.add_argument("--" + field, dest="patch_" + field, help="with --configure: new " + field)
+    hints = {"engine": " (auto, chrome, edge, chromium, camoufox, firefox, electron)", "persona": " (auto, on, off)", "languages": ", most wanted first (zh-CN,zh,ja-JP); the time zone still follows geo", "device": ': JSON, or "gpu=RTX 5070,RTX 5080; screen=1536x864@1.25; cores=16; change=exit" (docs/profiles.md)'}
+    hints["extensions"] = ": extension ids, comma-separated (--list-extensions); empty to take them all off"
+    hints["direct-hosts"] = ": hosts that go around its proxy, comma-separated (intranet.example.com, *.corp.example.com, 10.0.0.0/8); empty to clear"
+    for field in ("proxy", "direct-hosts", "geo", "engine", "persona", "languages", "extensions", "device", "label", "color", "typing"):
+        p.add_argument("--" + field, dest="patch_" + {"direct-hosts": "directHosts"}.get(field, field), help="with --configure: new " + field + hints.get(field, ""))
+    p.add_argument("--retire", metavar="NAME", help="retire this profile's persona and cookies, issuing a new device identity")
+    p.add_argument("--region", metavar="CODE", help="optional target region code (US, JP, SG, ...)")
+    p.add_argument("--benchmark", action="store_true", help="run 468-dim FP-Agent self-consistency benchmark across all profiles")
+    p.add_argument("--health", action="store_true", help="navigation health: success rate, commit times, failures by layer, egress circuits, read outcomes")
+    p.add_argument("--profile", dest="health_profile", metavar="NAME", help="with --health: only this profile")
+    add_lifecycle_args(p)
 
     p = sub.add_parser("batch", help="execute a sequence of micro-actions in one call with human jitter", epilog=(
         "examples:\n"
@@ -121,48 +139,87 @@ def add_ext_parsers(sub: Any, page_arg: Callable[[str], Any]) -> None:
     p.add_argument("--budget-ms", type=int)
     p.add_argument("--continue-on-failure", action="store_true")
 
-    p = sub.add_parser("scripts", help="list, save, synthesize from ledger, or replay declarative scripts")
-    p.add_argument("--run", metavar="NAME", help="replay saved declarative script by name")
+    p = sub.add_parser("scripts", help="turn repeated work into a script with inputs, prove it and run it", epilog=(
+        "examples:\n"
+        "  waymark scripts --synthesize --save refund        # from your last work and every session that did the same\n"
+        "  waymark scripts --run refund --input order=1004 --input amount=12.50\n"
+        "  waymark scripts --validate refund --input order=1005 --input amount=3   # after the page or the steps changed\n"
+        "docs/scripts.md says what a script keeps and when it is trusted."))
+    p.add_argument("--run", metavar="NAME", help="run a saved script; a new one proves itself first, for real, on a new tab")
+    p.add_argument("--validate", metavar="NAME", help="run it for real on a new tab and check its end state")
+    p.add_argument("--input", action="append", default=[], metavar="NAME=VALUE", help="with --run or --validate: a value for an input (repeat for more)")
+    p.add_argument("--expect-text", metavar="TEXT", help="with --save or --synthesize: what the page shows when the work is done")
     p.add_argument("--save", metavar="NAME", help="save --steps JSON under this script name")
     p.add_argument("--steps", help="JSON step array, @file.json, or - for stdin")
     p.add_argument("--file", metavar="PATH", help="with --save: read the JSON step array from this file (- for stdin)")
-    p.add_argument("--synthesize", action="store_true", help="distill latest audit session into zero-DOM declarative steps")
-    p.add_argument("--source-session", help="session key to distill (with --synthesize)")
+    p.add_argument("--synthesize", action="store_true", help="make a script from past sessions; --save NAME keeps it")
+    p.add_argument("--source-session", action="append", help="with --synthesize: a session that did the task (repeat for more)")
     p.add_argument("--delete", metavar="NAME", help="delete a saved script")
     p.add_argument("--page", type=page_arg)
 
 
+def script_inputs(pairs: list[str]) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for pair in pairs:
+        name, sign, value = pair.partition("=")
+        if not sign or not name:
+            raise SystemExit(f"scripts: {pair!r} is not NAME=VALUE, e.g. --input order=1004")
+        values[name] = value
+    return values
+
+
 def run_scripts_cmd(client: Client, args: argparse.Namespace, emit: Callable[[Any, bool], None]) -> int:
     payload: dict[str, Any] = {"action": "list"}
-    if getattr(args, "run", None):
-        payload = {"action": "run", "name": args.run, **({"page": args.page} if args.page is not None else {})}
+    expect = {"expect": {"text": args.expect_text}} if getattr(args, "expect_text", None) else {}
+    if getattr(args, "run", None) or getattr(args, "validate", None):
+        inputs = script_inputs(args.input)
+        payload = {"action": "run" if args.run else "validate", "name": args.run or args.validate,
+                   **({"inputs": inputs} if inputs else {}), **({"page": args.page} if args.page is not None else {})}
     elif getattr(args, "delete", None):
         payload = {"action": "delete", "name": args.delete}
     elif getattr(args, "synthesize", False):
-        payload = {"action": "synthesize", **({"name": args.save} if args.save else {}), **({"session": args.source_session} if args.source_session else {})}
+        payload = {"action": "synthesize", **({"name": args.save} if args.save else {}), **({"session": args.source_session} if args.source_session else {}), **expect}
     elif getattr(args, "save", None):
         steps = json_source(args.steps, args.file, "scripts --steps") if args.steps or args.file else []
-        payload = {"action": "save", "name": args.save, "steps": steps}
+        payload = {"action": "save", "name": args.save, "steps": steps, **expect}
     res = client.call("scripts", payload)
     emit(res, True)
     return 0 if res.get("ok", True) else 1
 
 
-def run_profiles_cmd(client: Client, args: argparse.Namespace, as_json: bool, emit: Callable[[Any, bool], None]) -> None:
+def run_profiles_cmd(client: Client, args: argparse.Namespace, as_json: bool, emit: Callable[[Any, bool], None]) -> int:
     patch = {k[6:]: v for k, v in vars(args).items() if k.startswith("patch_") and v is not None}
+    if "directHosts" in patch:
+        patch["directHosts"] = [host.strip() for host in patch["directHosts"].split(",") if host.strip()]
+    if wants_lifecycle(args):
+        if patch or args.configure or args.park or args.health or args.benchmark or args.retire:
+            raise ValueError("a profile's create, copy, trash, group, template, export or import goes alone")
+        return run_lifecycle(client, args, emit)
     if patch and not getattr(args, "configure", None):
         raise ValueError("profile changes require --configure NAME")
     if getattr(args, "park", None):
-        if args.configure:
+        if args.configure or args.health or args.benchmark or args.retire or args.region or args.health_profile:
             raise ValueError("--park cannot be combined with another profile action")
         emit(client.call("profiles", {"action": "park", "profile": args.park}), True)
     elif getattr(args, "configure", None):
-        if not patch:
+        if not patch or args.health or args.benchmark or args.retire:
             raise ValueError("--configure needs at least one setting and no other action")
         emit(client.call("profiles", {"action": "configure", "profile": args.configure, **patch}), True)
+    elif getattr(args, "benchmark", False):
+        emit(client.call("profiles", {"action": "benchmark"}), True)
+    elif getattr(args, "health", False):
+        payload = {"action": "health", **({"profile": args.health_profile} if getattr(args, "health_profile", None) else {})}
+        result = client.call("profiles", payload)
+        emit(result if as_json else show_profile_health(result.get("profiles") or []), as_json)
+    elif getattr(args, "retire", None):
+        payload: dict[str, Any] = {"action": "retire", "profile": args.retire}
+        if args.region:
+            payload["region"] = args.region
+        emit(client.call("profiles", payload), True)
     else:
         result = client.call("profiles", {})
         emit(result if as_json else show_profiles(result.get("profiles") or [], result.get("settings")), as_json)
+    return 0
 
 
 def run_batch_cmd(client: Client, args: argparse.Namespace, emit: Callable[[Any, bool], None]) -> int:

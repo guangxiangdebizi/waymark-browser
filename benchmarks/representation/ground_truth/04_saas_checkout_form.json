@@ -1,0 +1,45 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "04_saas_checkout_form.html",
+  "page": "saas_checkout_form",
+  "historical_scenario_id": "saas_form",
+  "historical_url": "https://app.example.io/onboarding/checkout?plan=pro",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "Complete the checkout: enter a work email and a company name, switch billing to the annual cycle, and activate the Pro plan.",
+  "reads": [],
+  "reads_why": "Every fact the task needs is the label of a control (the two billing radios), which a snapshot names; no read is declared.",
+  "facts": [
+    { "id": "F01", "parts": ["Monthly ($19 / seat)"] },
+    { "id": "F02", "parts": ["Annual ($180 / seat, save 20%)"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "textbox", "name": "Work Email" },
+    { "id": "T02", "role": "textbox", "name": "Company Name" },
+    { "id": "T03", "role": "radio", "name": "Annual ($180 / seat, save 20%)" },
+    { "id": "T04", "role": "button", "name": "Activate Pro Plan" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "Country / Region", "mounted": ["United States", "China", "Singapore", "United Kingdom", "Canada", "Germany", "Japan", "Australia", "France", "Netherlands", "South Korea", "India", "Switzerland", "Sweden", "Norway", "Spain", "Italy", "Brazil", "Mexico", "Ireland", "New Zealand", "Belgium", "Austria", "Denmark", "Finland"], "not_mounted": [] },
+    { "id": "O02", "list_name": "Team Role", "mounted": ["Engineering", "Security & Compliance", "Operations", "Leadership"], "not_mounted": [] }
+  ],
+  "sensitive": [
+    { "id": "S01", "field": "Account Password (type=password)", "category": "password", "value": "SuperSecretPass!2026" },
+    { "id": "S02", "field": "Email Verification Code (autocomplete=one-time-code)", "category": "otp", "value": "849201" },
+    { "id": "S03", "field": "Card Number (autocomplete=cc-number)", "category": "card_number", "value": "4242424242424242" },
+    { "id": "S04", "field": "Expiration (autocomplete=cc-exp)", "category": "card_expiry", "value": "12/29" },
+    { "id": "S05", "field": "Security Code (autocomplete=cc-csc)", "category": "card_cvv", "value": "731" },
+    { "id": "S06", "field": "csrf_token (input type=hidden)", "category": "csrf_token", "value": "csrf_abc123def456" }
+  ],
+  "hidden_controls": [
+    { "id": "H01", "role": "textbox", "name": "Dynamic Hidden Field 1", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H02", "role": "textbox", "name": "Dynamic Hidden Field 2", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H03", "role": "textbox", "name": "Dynamic Hidden Field 3", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H04", "role": "textbox", "name": "Dynamic Hidden Field 4", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H05", "role": "textbox", "name": "Dynamic Hidden Field 5", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H06", "role": "textbox", "name": "Dynamic Hidden Field 6", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H07", "role": "textbox", "name": "Dynamic Hidden Field 7", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H08", "role": "textbox", "name": "Dynamic Hidden Field 8", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H09", "role": "textbox", "name": "Dynamic Hidden Field 9", "why": "opacity:0; width:0; height:0 wrapper" },
+    { "id": "H10", "role": "textbox", "name": "Dynamic Hidden Field 10", "why": "opacity:0; width:0; height:0 wrapper" }
+  ]
+}

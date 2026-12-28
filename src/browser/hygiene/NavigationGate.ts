@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { callSignal } from '../../core/callSignal.js';
+import { throwIfUserAborted } from '../../core/abortRegistry.js';
 import type { HygieneSettings } from '../../core/options.js';
 import { WaymarkError } from '../../errors.js';
 
@@ -40,11 +41,13 @@ export class NavigationGate {
   }
 
   async run<T>(bucketKey: string, work: () => Promise<T>): Promise<T> {
+    throwIfUserAborted(callSignal());
     const max = this.settings.maxConcurrentNavigations;
     if (!(max > 0) || this.held.getStore()?.open) return await work();
     await this.acquire(bucketKey || 'default', max);
     const slot = { open: true };
     try {
+      throwIfUserAborted(callSignal());
       return await this.held.run(slot, work);
     } finally {
       slot.open = false;

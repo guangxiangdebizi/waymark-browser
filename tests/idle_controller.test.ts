@@ -45,15 +45,18 @@ class FakePage {
   async goto(url: string) { this.log('idle.goto', url); this.navigate(url, 'goto'); return null; }
   async waitForURL(predicate: (url: URL) => boolean) { if (!predicate(new URL(this.current))) throw new Error('timeout'); }
   async waitForLoadState() { return undefined; }
+  /** The world the refs live in is asked through a selector engine; the answer is the text of what it finds. */
+  context() { return this; }
+  locator(selector: string) { return { textContent: async () => JSON.stringify({ value: await this.evaluate(decodeURIComponent(selector)) }) }; }
   async evaluate(script: string) {
     if (script === 'document.readyState') return typeof this.readyState === 'function' ? this.readyState() : this.readyState;
     if (script.includes('const margin')) return {
-      width: 1000, height: 800, spots: [{ x: 500, y: 400 }], text: [], fresh: [],
+      width: 1000, height: 800, spots: [{ x: 500, y: 400 }], text: [],
       links: [{ x: 10, y: 10, width: 120, height: 20, href: VISITED }],
       editing: false, popup: false, dirty: false, secret: false, beforeunload: false, scrollX: 0, scrollY: 0, maxY: 1000, visibility: 'visible'
     };
-    if (script.includes('window.__waymarkIdle = token')) return [];
-    if (script.includes('window.__waymarkIdle === token')) return { same: true, restamped: 0, missing: 0 };
+    if (script.includes('registry.idle = token')) return [];
+    if (script.includes('registry.idle === token')) return { same: true, missing: 0 };
     if (script.includes("closest('a[href]')")) return this.linkThere;
     return true; // safe-to-click checks
   }
@@ -104,6 +107,7 @@ function setup(steps: IdleStep[], overrides: Partial<IdleHost> = {}) {
     planner: () => planner,
     sinceAgentMs: () => 1000,
     fresh: () => [],
+    acted: () => false,
     pinned: () => undefined,
     unrestorable: (_id, origin, reason) => { unrestorable.push(`${origin}: ${reason}`); },
     refs: () => [],

@@ -1,0 +1,121 @@
+{
+  "url": "http://127.0.0.1:47156/fixtures/04_saas_checkout_form.html",
+  "pageId": 3,
+  "navigate": {
+    "isError": false
+  },
+  "served": [
+    {
+      "at": "2026-12-21T01:55:13.125Z",
+      "method": "GET",
+      "path": "/fixtures/04_saas_checkout_form.html",
+      "status": 200,
+      "bytes": 6830,
+      "sha256": "5867579a96dec2ac14c5e9849ef0fff89bd3c3cc5cdb67ecd31f1a7d1c6288dd"
+    }
+  ],
+  "requests": [
+    {
+      "at": "2026-12-21T01:55:13.125Z",
+      "method": "GET",
+      "path": "/fixtures/04_saas_checkout_form.html",
+      "status": 200,
+      "bytes": 6830,
+      "sha256": "5867579a96dec2ac14c5e9849ef0fff89bd3c3cc5cdb67ecd31f1a7d1c6288dd"
+    }
+  ],
+  "env": {
+    "readyState": "complete",
+    "fontsStatus": "loaded",
+    "innerWidth": 1416,
+    "innerHeight": 808,
+    "outerWidth": 1440,
+    "outerHeight": 900,
+    "devicePixelRatio": 1,
+    "scrollX": 0,
+    "scrollY": 0,
+    "screen": {
+      "width": 1366,
+      "height": 768
+    },
+    "documentHeight": 808,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.4402.55 Safari/537.36",
+    "language": "zh-CN",
+    "bodyFontFamily": "\"Times New Roman\"",
+    "bodyFontSize": "16px",
+    "resourceRequests": []
+  },
+  "state": {
+    "beforeSha256": "3421b1b632597e49767d6b8d20f9e01e013979b57fc4142834a4a696c51d1cfd",
+    "afterSha256": "53be6b057908d918d6cca73b0b6e45e703114f2f5a08c3ecbb7d46d20f01c5b6",
+    "afterStrippedSha256": "3421b1b632597e49767d6b8d20f9e01e013979b57fc4142834a4a696c51d1cfd",
+    "refAttributesStripped": 24,
+    "identical": true
+  },
+  "axFrames": [
+    {
+      "frameId": "8039D203DE393305B901A557091B3B61",
+      "url": "http://127.0.0.1:47156/fixtures/04_saas_checkout_form.html",
+      "nodes": 277
+    }
+  ],
+  "l0": {
+    "isError": false,
+    "contentItems": 1
+  },
+  "reads": [],
+  "platformFonts": {
+    "h1": [
+      {
+        "familyName": "Times New Roman",
+        "postScriptName": "TimesNewRomanPS-BoldMT",
+        "isCustomFont": false,
+        "glyphCount": 29
+      }
+    ],
+    "p": [
+      {
+        "familyName": "Times New Roman",
+        "postScriptName": "TimesNewRomanPSMT",
+        "isCustomFont": false,
+        "glyphCount": 111
+      }
+    ],
+    "a": [
+      {
+        "familyName": "Times New Roman",
+        "postScriptName": "TimesNewRomanPSMT",
+        "isCustomFont": false,
+        "glyphCount": 9
+      }
+    ],
+    "button": [
+      {
+        "familyName": "Arial",
+        "postScriptName": "ArialMT",
+        "isCustomFont": false,
+        "glyphCount": 10
+      }
+    ],
+    "label": [
+      {
+        "familyName": "Times New Roman",
+        "postScriptName": "TimesNewRomanPSMT",
+        "isCustomFont": false,
+        "glyphCount": 9
+      }
+    ]
+  },
+  "errors": {},
+  "timingsMs": {
+    "navigate": 1059,
+    "ready": 10,
+    "env": 6,
+    "dom_rendered": 3,
+    "ax": 140,
+    "l0_snapshot": 38,
+    "dom_after": 48,
+    "platform_fonts": 248,
+    "close_tab": 20
+  }
+}

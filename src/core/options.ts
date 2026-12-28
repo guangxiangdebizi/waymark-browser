@@ -1,6 +1,15 @@
+import type { DeviceOptions } from './deviceOptions.js';
+import { type PacingOptions } from './pacingOptions.js';
 import type { Page } from 'playwright-core';
+import type { IdleGating } from './idleSettings.js';
+import type { NetworkOptions } from './networkSettings.js';
 import type { IdentityRule, SessionCadenceOptions } from './readTypes.js';
-export type { IdentityRule, SessionCadenceOptions };
+import type { SafetyOptions } from './safetyTypes.js';
+import type { InstanceEnvironment } from './instanceEnvironment.js';
+import type { ProfileHabits } from './profileHabits.js';
+import type { HygieneOptions } from './hygieneOptions.js';
+import type { KernelSource } from './engineProvider.js'; import type { IsolationOptions } from './isolationOptions.js';
+export type { IdentityRule, SessionCadenceOptions, SafetyOptions };
 
 export type CapabilityKind =
   | 'perception'
@@ -10,7 +19,7 @@ export type CapabilityKind =
   | 'recovery'
   | 'audit'
   | 'discriminator'
-  | 'policy';
+  | 'policy' | 'notification' | 'storage';
 
 export interface CapabilityManifest {
   id: string;
@@ -27,11 +36,17 @@ export interface CapabilityProvider<I = unknown, O = unknown> {
   health?(): Promise<{ ok: boolean; detail?: string }>;
   close?(): Promise<void>;
 }
-
-export type EngineKind = 'auto' | 'electron' | 'chrome' | 'edge' | 'chromium' | 'firefox';
+export type EngineKind = 'auto' | 'electron' | 'chrome' | 'edge' | 'chromium' | 'camoufox' | 'firefox';
 export type ConcreteEngine = Exclude<EngineKind, 'auto'>;
-export const ENGINE_KINDS: readonly EngineKind[] = ['auto', 'electron', 'chrome', 'edge', 'chromium', 'firefox'];
+export const ENGINE_KINDS: readonly EngineKind[] = ['auto', 'electron', 'chrome', 'edge', 'chromium', 'camoufox', 'firefox'];
 export interface EngineRule { match: string | string[]; engine: ConcreteEngine }
+
+/** Issue #15: whether a profile presents its Persona; `auto` decides once per profile and keeps the decision. */
+export const PERSONA_SETTINGS = ['auto', 'on', 'off'] as const;
+export type PersonaSetting = typeof PERSONA_SETTINGS[number];
+/** Issue #15: where a profile's Persona takes its time zone and languages from; or an ISO country code (geoRegions.ts). */
+export const GEO_KEYWORDS = ['auto', 'host', 'domestic', 'international'] as const;
+export type GeoSetting = typeof GEO_KEYWORDS[number] | (string & {});
 
 export interface CookieReuseOptions {
   autoReuse?: 'off' | 'allowlist' | 'auto';
@@ -40,21 +55,40 @@ export interface CookieReuseOptions {
   anonymous?: boolean;
 }
 
-export interface ProfileOptions {
+/** A Persona of another operating system than this machine's; refused unless allowed (#97). */
+export interface CrossOsOptions { personaOs?: 'windows' | 'macos' | 'linux'; allowCrossOs?: boolean }
+
+export interface ProfileOptions extends CrossOsOptions {
   label?: string;
   color?: string;
   userDataDir?: string;
   proxy?: string;
+  /** Hosts that go around this profile's proxy and see this computer's own address (core/hostPatterns.ts). */
+  directHosts?: string[];
   engine?: EngineKind;
   cookies?: CookieReuseOptions;
-  /** Per-profile typing speed tier or custom typing cadence parameters. */
+  /** Let Waymark move this profile to another pool node when its egress circuit opens; anonymous profiles only (#9). */
+  rotateEgressOnDegraded?: boolean;
+  /** Per-profile typing speed tier or custom typing cadence parameters (#14). */
   typing?: TypingSpeedTier | Partial<TypingCadenceOptions>;
+  /** Present the profile's Persona: auto (decided once), on, off (#15). Falls back to browser.persona. */
+  persona?: PersonaSetting;
+  /** Persona time zone and languages: auto, host, domestic, international or a country code (#15). Falls back to browser.geo. */
+  geo?: GeoSetting;
+  /** navigator.languages and Accept-Language, first one also the locale; the time zone still follows `geo` (#79). */
+  languages?: string[];
+  /** Service Worker blocking and allow-listed launch switches for isolated runs; off by default (#155). */ isolation?: IsolationOptions;
+  /** The device its Persona presents and when it changes (#144). */
+  device?: DeviceOptions;
+  extensions?: string[]; // managed-store ids, loaded in this profile's own browser only (#120)
 }
 
 export interface ProxyRule { match: string | string[]; server: string }
 export interface ProxyOptions {
   default?: string;
   rules?: ProxyRule[];
+  /** Hosts that go around the proxy in every profile, whatever its own proxy says. */
+  directHosts?: string[];
 }
 
 export interface PacingContext {
@@ -62,8 +96,14 @@ export interface PacingContext {
   sinceObservedMs: number;
   shownLines: number;
   commit: boolean;
+  /** `field`: its place in the fill. `batch-step` and `requested-wait`: the step's place in its batch. */
   index?: number;
+  /** Batch pauses only: which batch of this session it is, counted from 1. With `kind` and `index` it names the pause. */
+  block?: number;
 }
+
+/** Where a pacing model gets its chance from: `at` gives numbers in [0, 1) for one named draw. */
+export interface RandomSource { at(position: string): () => number }
 
 export interface PacingModel {
   readonly manifest: CapabilityManifest;
@@ -72,27 +112,7 @@ export interface PacingModel {
   close?(): Promise<void>;
 }
 
-export interface PacingOptions {
-  reactionMs: Record<string, number>;
-  reactionSpread: number;
-  readPerLineMs: number;
-  readCapMs: number;
-  commitMs: [number, number];
-  fieldGapMs: number;
-}
-
-export const DEFAULT_PACING: PacingOptions = {
-  reactionMs: { click: 850, hover: 600, fill: 1000, type: 950, select: 1000, press: 450, scroll: 550, paste: 900, copy: 700, navigate: 700 },
-  reactionSpread: 0.35,
-  readPerLineMs: 90,
-  readCapMs: 2200,
-  commitMs: [300, 900],
-  fieldGapMs: 520
-};
-
-export function clampDelay(ms: unknown): number {
-  return Number.isFinite(ms) ? Math.max(0, Math.min(8000, Number(ms))) : 0;
-}
+export * from './pacingOptions.js';
 
 export const TYPING_SPEED_TIERS = ['slow', 'normal', 'fast', 'burst-paste', 'instant'] as const;
 export type TypingSpeedTier = typeof TYPING_SPEED_TIERS[number];
@@ -118,6 +138,8 @@ export interface TypingCadenceOptions extends TypingOptions {
   tier?: TypingSpeedTier;
   burstLength?: [number, number];
   burstFactor?: number;
+  /** Share of key pairs in which the next key goes down before the last one is up, 0 to 1 (#180). */
+  overlap?: number;
   punctuationPauseMultiplier?: number;
   newlinePauseMultiplier?: number;
   chunkSize?: [number, number];
@@ -128,6 +150,7 @@ export interface TypingCadenceOptions extends TypingOptions {
 }
 
 export type TypingStep =
+  /** `gapMs` runs from this key's release to the next key's press. Below 0 the next key goes down that long before this one is up. */
   | { kind: 'key'; char: string; dwellMs: number; gapMs: number }
   | { kind: 'typo'; wrong: string; char: string; dwellMs: number; gapMs: number; backspaceGapMs?: number }
   | { kind: 'insert'; text: string; pauseMs: number }
@@ -151,11 +174,16 @@ export interface TypingModel {
 export interface KeyboardContext {
   speed?: TypingSpeedTier;
   typing?: Partial<TypingCadenceOptions>;
+  /** How the profile's person types (#180); below every number set by hand. */
+  habits?: ProfileHabits;
   profile?: string;
   url?: string;
   isContentEditable?: boolean;
   ensureFocus?: () => Promise<void>;
   newlineKey?: () => Promise<'Enter' | 'Shift+Enter'>;
+  signal?: AbortSignal;
+  /** The text is a saved password: it goes to no plugin, and no slip of the finger is acted out. */
+  secret?: true;
 }
 
 export interface KeyboardInput extends KeyboardContext { page: Page; text: string }
@@ -175,10 +203,24 @@ export const DEFAULT_TYPING: TypingOptions = {
   typoChance: 0.02
 };
 
-export interface PointerInput { page: Page; x: number; y: number; signal?: AbortSignal }
+/** The mouse buttons a click can use. The primary one is the default and never has to be named. */
+export const POINTER_BUTTONS = ['left', 'right'] as const;
+export type PointerButton = typeof POINTER_BUTTONS[number];
+
+export interface PointerInput {
+  page: Page; x: number; y: number; signal?: AbortSignal;
+  /** Set only for a secondary click, and only for a provider that lists it in `buttons`. */
+  button?: PointerButton;
+  /** Go straight to the point and click without a trajectory (typing speed "instant"). */
+  instant?: boolean;
+  /** Size of what is pointed at, in CSS pixels: a small target takes longer to reach than a large one. */
+  target?: { width: number; height: number };
+}
 
 export interface PointerActor {
   readonly manifest: CapabilityManifest;
+  /** The buttons `invoke` can press. Left out: only the primary one, so a secondary click is refused before it starts. */
+  readonly buttons?: readonly PointerButton[];
   invoke(input: PointerInput): Promise<void>;
   move(input: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<void>;
   position?(page: Page): { x: number; y: number } | undefined;
@@ -192,6 +234,7 @@ export interface TrajectoryRequest {
   from: { x: number; y: number };
   to: { x: number; y: number };
   viewport?: { width: number; height: number };
+  target?: { width: number; height: number };
   purpose: 'click' | 'hover' | 'ambient';
 }
 
@@ -224,7 +267,8 @@ export type IdleStep =
   | { type: 'visit'; link: number; dwellMs: number };
 
 
-export interface ContentScoreInput { url?: string; text: string; title?: string; topic?: string; action?: string }
+/** `minLength`: how short the text may be, for a caller that knows; left out, a text for readers has some length. */
+export interface ContentScoreInput { url?: string; text: string; title?: string; topic?: string; action?: string; minLength?: number }
 export interface ContentScoreResult { quality: number; humanLikeness: number; relevance: number; allowAction: boolean; reasons: string[] }
 export interface ContentDiscriminator {
   readonly manifest: CapabilityManifest;
@@ -234,7 +278,7 @@ export interface ContentDiscriminator {
 }
 
 export type RiskState = 'clean' | 'otp_verification' | 'soft_block' | 'shadowban' | 'captcha';
-export interface RiskAssessInput { url: string; title?: string; text?: string; httpStatus?: number; authState?: string; challengeKind?: string }
+export interface RiskAssessInput { url: string; title?: string; text?: string; httpStatus?: number; authState?: string; challengeKind?: string; action?: { kind: string; targetRole?: string; targetName?: string; valueLength?: number } }
 export interface RiskAssessResult { state: RiskState; confidence: number; haltWrites: boolean; signals: string[] }
 export interface RiskDiscriminator {
   readonly manifest: CapabilityManifest;
@@ -259,7 +303,7 @@ export interface IdlePlanner {
   close?(): Promise<void>;
 }
 
-export interface IdleOptions {
+export interface IdleOptions extends IdleGating {
   minPauseMs: number;
   maxPauseMs: number;
   marginPx: number;
@@ -323,7 +367,7 @@ export const DEFAULT_ASSUMPTIONS: EstimateAssumptions = {
 };
 
 export const taskDefaults = {
-  notifyWhenStuck: true, tidyOnFinish: true, tidyOnIdle: true, showWorking: true, lockInputWhileWorking: true, forbidCrossTask: false,
+  notifyWhenStuck: true, tidyOnFinish: true, tidyOnIdle: false, showWorking: true, lockInputWhileWorking: true, forbidCrossTask: false,
   historyDays: 30, idleEndMinutes: 15, theme: 'system' as 'system' | 'light' | 'dark'
 };
 export type TaskSettings = typeof taskDefaults;
@@ -345,13 +389,13 @@ export function taskSettings(input?: Record<string, unknown>, defaults = taskDef
   return next;
 }
 
-export type PluginSlot = 'pointer' | 'keyboard' | 'ocr' | 'pacing' | 'idle' | 'discriminator.content' | 'discriminator.risk' | 'policy.browser' | 'session.cadence';
+export type PluginSlot = 'scroll' | 'pointer' | 'keyboard' | 'ocr' | 'pacing' | 'idle' | 'discriminator.content' | 'discriminator.risk' | 'policy.browser' | 'session.cadence' | 'notifier';
 
 export type PluginEntry =
   | { module: string }
   | { id: string; command: string[]; kind?: PluginSlot; version?: string; description?: string; timeoutMs?: number };
 
-export interface PageSummary { id: number; url: string; title: string; active: boolean; profile?: string; engine?: string; openedBy?: { agent: string; session?: string; window?: string } }
+export interface PageSummary { id: number; url: string; title: string; active: boolean; profile?: string; engine?: string; notRestored?: string; openedBy?: { agent: string; session?: string; window?: string } }
 export interface RefInfo { ref: string; role: string; name: string; nameInferred?: boolean; snapshotId: string; line?: string; frame?: number }
 export interface SnapshotResult {
   id: string;
@@ -406,39 +450,7 @@ export const ENGINE_DEFAULTS = { shards: 1, maxPagesPerShard: 20, maxShards: 8, 
 export type EngineSettings = { shards: 'auto' | number; maxPagesPerShard: number; maxShards: number; scaleUpLagMs: number; scaleUpCdpP90Ms: number; workerTimeoutMs: number };
 export const engineSettings = (config: Pick<AppConfig, 'engine'>): EngineSettings => ({ ...ENGINE_DEFAULTS, ...config.engine });
 
-/** Long-run resource hygiene (issues #11, #19, #20): orphan reconciliation, concurrency gates, tab budgets and back-pressure. */
-export interface HygieneOptions {
-  enabled?: boolean;
-  reconcileIntervalMs?: number;
-  createGraceMs?: number;
-  rendererSlack?: number;
-  maxOrphansBeforeRecycle?: number;
-  maxRenderersPerShard?: number;
-  maxEventLoopLagMs?: number;
-  maxCdpRttP90Ms?: number;
-  maxInFlightOpens?: number;
-  maxConcurrentNavigations?: number;
-  maxQueuedNavigations?: number;
-  navQueueTimeoutMs?: number;
-  maxConcurrentLaunches?: number;
-  externalBrowserIdleMs?: number;
-  maxConcurrentExternalBrowsers?: number;
-  launchCdpTimeoutMs?: number;
-  maxTabsPerProfile?: number;
-  idleAgentTabTtlMs?: number;
-  busyRetryAfterMs?: number;
-}
-export const HYGIENE_DEFAULTS = {
-  enabled: true, reconcileIntervalMs: 15000, createGraceMs: 5000, rendererSlack: 6, maxOrphansBeforeRecycle: 4, maxRenderersPerShard: 48,
-  maxEventLoopLagMs: 350, maxCdpRttP90Ms: 2000, maxInFlightOpens: 0,
-  maxConcurrentNavigations: 8, maxQueuedNavigations: 128, navQueueTimeoutMs: 15000,
-  maxConcurrentLaunches: 3, launchCdpTimeoutMs: 35000,
-  externalBrowserIdleMs: 0, maxConcurrentExternalBrowsers: 0,
-  maxTabsPerProfile: 0, idleAgentTabTtlMs: 0,
-  busyRetryAfterMs: 1500
-} as const;
-export type HygieneSettings = { [K in keyof typeof HYGIENE_DEFAULTS]: (typeof HYGIENE_DEFAULTS)[K] extends boolean ? boolean : number };
-export const hygieneSettings = (config: Pick<AppConfig, 'browser'>): HygieneSettings => ({ ...HYGIENE_DEFAULTS, ...config.browser.hygiene });
+export * from './hygieneOptions.js';
 
 /** Issue #17: commit-first navigation readiness specification and partial-load diagnostics. */
 export type ReadyWhenSpec = string | {
@@ -468,28 +480,40 @@ export interface AuditOptions {
   maxSegments?: number;
   maxSnapshots?: number;
   maxScreenshots?: number;
+  /** Room all pictures of the ledger may take; the oldest go first. 0: no limit. */
+  maxScreenshotBytes?: number;
   flushIntervalMs?: number;
 }
 
+/** A key of a configuration or settings file that has no effect there (#138). It names keys and files, never values. */
+export interface SettingProblem { file: string; path: string; message: string; suggestions?: string[] }
+
 export interface AppConfig {
+  /** Settings of this instance that are environment variables, without their WAYMARK_ (instanceEnvironment.ts). */
+  environment?: InstanceEnvironment;
   uiLanguage?: string;
+  uiTimezone?: string;
   settingsFile: string;
-  configProvenance?: { sources: string[]; local: string; localFound: boolean; settingsFile: string; settingsFound: boolean };
+  network?: NetworkOptions;
+  configProvenance?: { sources: string[]; local: string; localFound: boolean; settingsFile: string; settingsFound: boolean; problems?: SettingProblem[] };
   taskDirectory?: string;
-  tasks?: { closeTabsOnEnd?: boolean; idleEndMinutes?: number; forbidCrossTask?: boolean };
-  taskSettings?: TaskSettings;
-  mode?: 'server' | 'desktop';
+  tasks?: { closeTabsOnEnd?: boolean; tidyOnIdle?: boolean; idleEndMinutes?: number; forbidCrossTask?: boolean };
+  taskSettings?: TaskSettings; notifications?: import('./notifications.js').NotificationOptions;
+  mode?: 'server' | 'desktop'; access?: import('./auth/policy.js').AccessOptions;
   server: { host: string; port: number };
-  browser: {
+  browser: CrossOsOptions & {
     executablePath: string;
     userDataDir: string;
     persistSessionCookies?: boolean;
     headless: boolean;
     settleMs: number;
+    /** How long after a page came a read waits for its first text, while it shows none; 0 reads at once. Default 5000 (#379). */
+    firstTextMs?: number;
     readLimit: number;
+    /** How long a paste may take to show in the page before the text is typed in instead (both clipboard providers). */
     systemPasteSettleMs: number;
     automationViewport?: { width: number; height: number };
-    ambientMouse: { enabled: boolean; minPauseMs: number; maxPauseMs: number; marginPx: number; protectedSites?: string[] };
+    ambientMouse: IdleOptions & { enabled: boolean };
     pacing?: Partial<PacingOptions>;
     mouse: { minSteps: number; maxSteps: number; minDelayMs: number; maxDelayMs: number };
     typing?: Partial<TypingCadenceOptions>;
@@ -500,25 +524,36 @@ export interface AppConfig {
     allowPageScripts?: boolean;
     engine?: EngineKind;
     engineRules?: EngineRule[];
+    /** A user-supplied patched Chromium kernel pinned by SHA-256 (#99); every profile's isolation unless it sets its own (#155). */ kernel?: KernelSource; isolation?: IsolationOptions;
     restoreWorkspace?: boolean;
     showAgentPointer?: boolean;
     identityRules?: IdentityRule[];
+    /** The owner's word on how careful input is on an origin (#101). */
+    inputRules?: import('./inputPolicyTypes.js').InputRule[];
     cadence?: SessionCadenceOptions;
     hygiene?: HygieneOptions;
     /** Where named profiles live when it is not userDataDir (engine shards keep their own default profile). */
     profilesRoot?: string;
-    /** Whether desktop boot navigates the initial tab to /home (default true; false for headless fleets). */
+    /** The default profile's persona and geo settings, and the fallback of declared profiles (#15; docs/profiles.md). */
+    persona?: PersonaSetting;
+    geo?: GeoSetting;
+    languages?: string[];
+    /** Issue #20: whether desktop boot navigates the initial tab to /home (default true; false for headless fleets). */
     openHomeOnStartup?: boolean;
     /** Issue #17: commit timeout (default 30000 ms) and post-commit DOM readiness budget before returning partial. */
     navCommitTimeoutMs?: number;
+    gpuWatchMs?: number;
     navReadinessMs?: number;
   };
   engine?: EngineScaleOptions;
+  safety?: SafetyOptions;
   downloads?: DownloadOptions;
   uploads?: { maxBytes?: number; allowedRoots?: string[] };
+  extensions?: { agentInstall?: boolean }; // whether agents may install, remove and assign extensions (#120)
   auth?: { sites?: string[]; recipes?: AuthRecipe[] };
   capabilities: {
     pointer: string;
+    scroll?: string;
     keyboard?: string;
     pacing?: string;
     idle?: string;
@@ -527,11 +562,13 @@ export interface AppConfig {
     discriminatorContent?: string;
     discriminatorRisk?: string;
     policyBrowser?: string;
-    sessionCadence?: string;
+    policySafety?: string;
+    sessionCadence?: string; notifier?: string; policyInput?: string; syncStorage?: string;
     plugins?: PluginEntry[];
   };
-  ecosystem?: { pluginsDir?: string; autoDiscoverPlugins?: boolean };
-  audit: AuditOptions;
+  /** trustedModules: SHA-256 hashes of workflow code this user allowed to run (docs/plugins.md). */
+  ecosystem?: { pluginsDir?: string; autoDiscoverPlugins?: boolean; trustedModules?: string[]; /** Workflow modules of schedules that run side by side; 3 when left out (#218). */ modulesAtOnce?: number; /** Local folders the plaza offers packages from (#125). */ plazaFolders?: string[] };
+  audit: AuditOptions; netlog?: import('./netlogOptions.js').NetlogOptions; schedules?: import('./scheduleOptions.js').ScheduleOptions; collecting?: import('./collectOptions.js').CollectOptions;
   insights?: Partial<EstimateAssumptions>;
   home?: { quickLinks?: Array<{ name: string; url: string; color?: string; icon?: string }> };
   profiles?: Record<string, ProfileOptions>;

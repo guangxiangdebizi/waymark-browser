@@ -1,0 +1,405 @@
+{
+  "kind": "site-pack",
+  "id": "site.douyin.com",
+  "version": "0.3.0",
+  "name": "Douyin",
+  "description": "Douyin: what people search for now, the newest works of a creator, a single work, a category's feed, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "抖音",
+      "zh-TW": "抖音",
+      "en": "Douyin"
+    },
+    "origins": [
+      "https://www.douyin.com",
+      "https://www.iesdouyin.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, exits outside mainland China; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "douyin.com",
+      "iesdouyin.com"
+    ],
+    "short": [
+      "v.douyin.com"
+    ],
+    "addresses": [
+      {
+        "match": "^www\\.douyin\\.com/.*[?&]modal_id=(\\d{15,})",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      },
+      {
+        "match": "^www\\.douyin\\.com/user/([\\w-]{20,})",
+        "purpose": "creator.works",
+        "inputs": {
+          "creatorId": "$1"
+        }
+      },
+      {
+        "match": "^www\\.iesdouyin\\.com/share/user/.*[?&]sec_uid=([\\w-]{20,})",
+        "purpose": "creator.works",
+        "inputs": {
+          "creatorId": "$1"
+        }
+      },
+      {
+        "match": "^www\\.(?:ies)?douyin\\.com/(?:share/)?(?:video|note)/(\\d{15,})",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      },
+      {
+        "match": "^www\\.douyin\\.com/music/(\\d+)(?:[/?#]|$)",
+        "purpose": "topic.works",
+        "inputs": {
+          "id": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "signIn": {
+      "site": "douyin.com",
+      "probe": {
+        "url": "https://creator.douyin.com/web/api/media/user/info/",
+        "loggedIn": {
+          "status": 200,
+          "bodyMatches": "\"user\"\\s*:\\s*\\{"
+        },
+        "loggedOut": [
+          {
+            "bodyMatches": "\"status_code\"\\s*:\\s*[1-9]"
+          },
+          {
+            "bodyMatches": "\"user\"\\s*:\\s*null"
+          },
+          {
+            "status": 401
+          }
+        ]
+      },
+      "sessionCookies": [
+        "sessionid",
+        "sessionid_ss"
+      ],
+      "account": {
+        "regex": "\"nickname\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "verified": false,
+      "note": "The creator centre's account call returns a user object (nickname, sec_uid) only to a signed-in visitor; signed out there is no user and status_code is an error code."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "status_code": 0,
+              "user": {
+                "nickname": "抖音用户",
+                "sec_uid": "MS4wLjABAAAA"
+              }
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 200,
+            "json": {
+              "status_code": 8,
+              "status_msg": "用户未登录"
+            }
+          },
+          {
+            "status": 200,
+            "json": {
+              "status_code": 0,
+              "user": null
+            }
+          }
+        ]
+      },
+      "rows": {
+        "creator.works": {
+          "aweme_id": "7450000000000000001",
+          "desc": "示例作品",
+          "create_time": 1766102400,
+          "duration": 15300,
+          "statistics": {
+            "digg_count": 340,
+            "comment_count": 21,
+            "share_count": 5,
+            "collect_count": 17
+          }
+        }
+      }
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "creatorId": "string"
+        },
+        "routes": [
+          {
+            "id": "creator-page",
+            "surface": "creator",
+            "open": "https://www.douyin.com/user/{creatorId}",
+            "rows": {
+              "response": "/aweme/v1/web/aweme/post/",
+              "path": "aweme_list",
+              "how": "the page's own response while it loads; never called by Waymark"
+            },
+            "note": "First page only (18 to 21 works). Lists shown to signed-out visitors run several days behind.",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in CA",
+            "robots": {
+              "result": "allowed",
+              "note": "Not read when this pack was written.",
+              "checked": "2026-12-26"
+            },
+            "about": {
+              "rows": {
+                "each": "[data-e2e=\"user-info\"]"
+              },
+              "fields": {
+                "name": "h1",
+                "followers": "[data-e2e=\"user-info-fans\"] (count)",
+                "likesTotal": "[data-e2e=\"user-info-like\"] (count)"
+              }
+            }
+          }
+        ],
+        "fields": {
+          "id": "aweme_id",
+          "title": "desc",
+          "published": "create_time (unix s)",
+          "duration": "duration (ms)",
+          "likes": "statistics.digg_count",
+          "comments": "statistics.comment_count",
+          "shares": "statistics.share_count",
+          "favourites": "statistics.collect_count",
+          "views": null,
+          "url": {
+            "template": "https://www.douyin.com/video/{aweme_id}"
+          },
+          "author": "author.nickname"
+        }
+      },
+      "category.feed": {
+        "inputs": {
+          "category": "string"
+        },
+        "routes": [
+          {
+            "id": "featured-tab",
+            "surface": "feed",
+            "open": "https://www.douyin.com/jingxuan",
+            "target": {
+              "tab": "{category}"
+            },
+            "note": "The tab list differs between visits: a named tab may be missing.",
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            }
+          }
+        ]
+      },
+      "hot.list": {
+        "title": "抖音热榜",
+        "routes": [
+          {
+            "id": "words",
+            "surface": "api",
+            "open": "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
+            "rows": {
+              "response": "/web/api/v2/hotsearch/billboard/word/",
+              "find": "word,hot_value"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "word",
+          "title": "word",
+          "url": {
+            "template": "https://www.douyin.com/search/{word}"
+          },
+          "heat": "hot_value (count)",
+          "views": "view_count (count)",
+          "videos": "video_count (count)",
+          "label": "label"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      },
+      "work": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "page",
+            "surface": "video",
+            "open": "https://www.douyin.com/video/{id}",
+            "rows": {
+              "response": "/aweme/v1/web/aweme/detail/",
+              "path": "aweme_detail"
+            },
+            "keepWhen": {
+              "aweme_id": "{id}"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in GB, CA, BE",
+            "cursor": {
+              "next": "cursor",
+              "more": "has_more",
+              "on": "related"
+            },
+            "related": {
+              "rows": {
+                "response": "/aweme/v1/web/comment/list/",
+                "path": "comments"
+              },
+              "keepWhen": {
+                "aweme_id": "{id}"
+              },
+              "fields": {
+                "id": "cid",
+                "text": "text",
+                "likes": "digg_count (count)",
+                "published": "create_time (unix s)"
+              }
+            }
+          }
+        ],
+        "fields": {
+          "id": "aweme_id",
+          "title": "desc",
+          "url": {
+            "template": "https://www.douyin.com/video/{aweme_id}"
+          },
+          "author": "author.nickname",
+          "published": "create_time (unix s)",
+          "likes": "statistics.digg_count (count)",
+          "comments": "statistics.comment_count (count)",
+          "shares": "statistics.share_count (count)",
+          "favourites": "statistics.collect_count (count)",
+          "duration": [
+            "video.duration (ms)",
+            "duration (ms)"
+          ]
+        }
+      },
+      "topic.works": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "music",
+            "lastVerified": "2026-12-27",
+            "verifiedAs": "Signed out on a direct line (country unknown): 11 works and a use count.",
+            "surface": "music",
+            "open": "https://www.douyin.com/music/{id}",
+            "pageMs": 90000,
+            "rows": {
+              "response": "/aweme/v1/web/music/aweme/",
+              "path": "aweme_list"
+            },
+            "about": {
+              "rows": {
+                "response": "/aweme/v1/web/music/detail/",
+                "path": "music_info"
+              },
+              "fields": {
+                "name": "title",
+                "author": "author",
+                "uses": "user_count (count)",
+                "duration": "duration"
+              },
+              "waitFor": "uses"
+            },
+            "cursor": {
+              "next": "cursor",
+              "more": "has_more"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-27",
+              "note": "No restriction on /music/ for the wildcard user agent."
+            },
+            "note": "Public page responses observed in #376. Page budget allows a second document after a slow initial load."
+          }
+        ],
+        "fields": {
+          "id": "aweme_id",
+          "title": "desc",
+          "published": "create_time (unix s)",
+          "duration": "duration (ms)",
+          "likes": "statistics.digg_count",
+          "comments": "statistics.comment_count",
+          "shares": "statistics.share_count",
+          "favourites": "statistics.collect_count",
+          "views": null,
+          "url": {
+            "template": "https://www.douyin.com/video/{aweme_id}"
+          },
+          "author": "author.nickname"
+        }
+      }
+    },
+    "refusals": [
+      {
+        "when": "#captcha_container is present",
+        "scope": "site",
+        "match": {
+          "selector": "#captcha_container"
+        }
+      }
+    ],
+    "gone": [
+      {
+        "selector": "[data-e2e=\"error-page\"]:has-text(\"不存在\")"
+      }
+    ],
+    "boards": {
+      "beijing": {
+        "title": "抖音北京",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      },
+      "shanghai": {
+        "title": "抖音上海",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      },
+      "social": {
+        "title": "抖音社会",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      },
+      "challenge": {
+        "title": "抖音挑战",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      },
+      "entertainment": {
+        "title": "抖音娱乐",
+        "unavailable": "No verified selected scope and matching public response. Use the national list."
+      }
+    }
+  }
+}

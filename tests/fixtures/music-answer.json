@@ -1,0 +1,9 @@
+{
+  "detail": { "status_code": 0, "music_info": { "user_count": 272958, "duration": 145 } },
+  "later": { "status_code": 0, "music_info": { "user_count": 272962, "duration": 145 } },
+  "prefetch": [
+    { "cursor": 24, "has_more": 1, "status_code": 0, "aweme_list": [{ "aweme_id": "7706567303841141435", "create_time": 1794325026 }] },
+    { "cursor": 36, "has_more": 1, "status_code": 0, "aweme_list": [{ "aweme_id": "7702783808631266920", "create_time": 1793444113 }] }
+  ],
+  "works": { "cursor": 12, "has_more": 1, "status_code": 0, "aweme_list": [{ "aweme_id": "7697612177306668218", "create_time": 1792239999 }] }
+}

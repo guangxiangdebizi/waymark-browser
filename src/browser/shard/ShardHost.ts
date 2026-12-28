@@ -3,16 +3,25 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Actor } from '../../audit/Actor.js';
+import { callSignal } from '../../core/callSignal.js';
+import { timerMs } from '../../core/deadline.js';
 import type { AuditEvent } from '../../audit/AuditLog.js';
+import { LOCAL_PREVIEW, type ConfirmDecision, type ConfirmRequest } from '../../core/safetyTypes.js';
 import type { Task } from '../../core/taskPorts.js';
 import { WaymarkError } from '../../errors.js';
+import type { CancelScope } from '../session/ActionGuardBundle.js';
 import { reviveBuffers, reviveError, type ShardBoot, type ShardHealth, type ShardMessage, type ShardMethod, type ShardRequest, type ShardTab } from './ShardProtocol.js';
+
+/** What a call that names its own time gets on top of it, to finish and to answer. */
+const ANSWER_MS = 15_000;
 
 export interface ShardHostEvents {
   audit(shardId: number, event: AuditEvent): void;
   tabs(shardId: number, tabs: ShardTab[]): void;
   health(shardId: number, health: ShardHealth): void;
   exit(shardId: number, host: ShardHost, detail: { code: number | null; signal: NodeJS.Signals | null }): void;
+  confirm(shardId: number, request: ConfirmRequest): Promise<ConfirmDecision>;
+  confirmCancel(requestId: string): void;
 }
 
 /** Loader flags of this process (tsx under `npx tsx` / `tsx --test`), so a worker started from src/*.ts runs too. */
@@ -37,7 +46,14 @@ export function workerEntry(): { entry: string; execArgv: string[] } {
   return { entry: existsSync(ts) ? ts : js, execArgv: loaders.length ? loaders : ['--import', 'tsx'] };
 }
 
-interface Pending { resolve(value: { value: unknown; tabs: ShardTab[] }): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
+interface Pending {
+  resolve(value: { value: unknown; tabs: ShardTab[] }): void;
+  reject(error: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+  restart(): void;
+  detach(): void;
+  confirming: Set<string>;
+}
 
 /** One engine shard process seen from the control plane: spawn, typed RPC with timeouts, exit detection. */
 export class ShardHost {
@@ -82,6 +98,29 @@ export class ShardHost {
 
   private onMessage(message: ShardMessage): void {
     if (message.type === 'audit') { this.events.audit(this.shardId, message.event); return; }
+    if (message.type === 'confirm') {
+      const requestId = message.request.requestId;
+      const call = this.pending.get(message.callId);
+      if (!call) {
+        this.send({ type: 'confirm-result', decision: { requestId, decision: 'cancelled', decidedBy: 'system', reason: 'Call is no longer pending.' } });
+        return;
+      }
+      call.confirming.add(requestId);
+      clearTimeout(call.timer);
+      void this.events.confirm(this.shardId, message.request)
+        .catch((): ConfirmDecision => ({ requestId, decision: 'unavailable', decidedBy: 'system', reason: 'Confirmation surface failed.' }))
+        .then(decision => {
+          if (!this.resume(call, requestId)) return;
+          if (this.child?.connected) this.child.send({ type: 'confirm-result', decision } satisfies ShardRequest);
+        });
+      return;
+    }
+    if (message.type === 'confirm-cancel') {
+      for (const call of this.pending.values()) {
+        if (this.resume(call, message.requestId)) this.events.confirmCancel(message.requestId);
+      }
+      return;
+    }
     if (message.type === 'health') {
       this.lastHealth = message.health;
       this.lastHeartbeat = Date.now();
@@ -93,10 +132,23 @@ export class ShardHost {
     const pending = this.pending.get(message.id);
     if (!pending) return;
     this.pending.delete(message.id);
-    clearTimeout(pending.timer);
+    this.finish(pending);
     this.lastHeartbeat = Date.now();
     if (message.ok) pending.resolve({ value: reviveBuffers(message.value), tabs: message.tabs });
     else { this.events.tabs(this.shardId, message.tabs); pending.reject(reviveError(message.error, this.shardId)); }
+  }
+
+  private resume(call: Pending, requestId: string) {
+    if (!call.confirming.delete(requestId)) return false;
+    if (!call.confirming.size) call.restart();
+    return true;
+  }
+
+  private finish(call: Pending) {
+    call.detach();
+    clearTimeout(call.timer);
+    for (const requestId of call.confirming) this.events.confirmCancel(requestId);
+    call.confirming.clear();
   }
 
   private onExit(code: number | null, signal: NodeJS.Signals | null): void {
@@ -104,23 +156,49 @@ export class ShardHost {
     this.state = expected ? 'stopped' : 'crashed';
     this.child = undefined;
     const lost = new WaymarkError('CONNECTION_LOST', `Engine shard ${this.shardId} stopped while this step ran; Waymark restarts it and restores its tabs. The step may or may not have taken effect.`, { shard: this.shardId, mayHaveTakenEffect: true });
-    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(lost); }
+    for (const pending of this.pending.values()) { this.finish(pending); pending.reject(lost); }
     this.pending.clear();
     if (!expected) this.events.exit(this.shardId, this, { code, signal });
   }
 
   /** Call a runtime method in the shard as `actor`; resolves with its value and the shard's tab table. */
-  call(method: ShardMethod, args: unknown[], actor: Actor | undefined, reserve?: number, task?: Task): Promise<{ value: unknown; tabs: ShardTab[] }> {
+  call(method: ShardMethod, args: unknown[], actor: Actor | undefined, reserve?: number, task?: Task, forMs = 0): Promise<{ value: unknown; tabs: ShardTab[] }> {
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const limit = method === 'shutdown' ? 10000 : timerMs(Math.max(this.timeoutMs, forMs ? forMs + ANSWER_MS : 0));
+      const signal = method === 'shutdown' || method === 'restoreLazyTabs' ? undefined : callSignal();
+      if (signal?.aborted) return reject(new WaymarkError('USER_ABORTED', 'Shard call cancelled before dispatch.'));
+      const cancel = (error: Error) => {
+        const pending = this.pending.get(id);
+        if (!pending) return;
         this.pending.delete(id);
-        reject(new WaymarkError('TIMEOUT', `Engine shard ${this.shardId} did not answer ${method} within ${this.timeoutMs} ms.`, { shard: this.shardId, method }));
-      }, method === 'shutdown' ? 10000 : this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      try { this.send({ type: 'call', id, method, args, actor: actor ? { ...actor } : undefined, reserve, task }); }
-      catch (error) { clearTimeout(timer); this.pending.delete(id); reject(error as Error); }
+        this.finish(pending);
+        reject(error);
+        if (this.child?.connected) this.child.send({ type: 'abort-call', id } satisfies ShardRequest);
+      };
+      const expire = () => cancel(new WaymarkError('TIMEOUT', `Engine shard ${this.shardId} did not answer ${method} within ${limit} ms.`, { shard: this.shardId, method }));
+      const abort = () => cancel(new WaymarkError('USER_ABORTED', 'Caller cancelled the shard request.'));
+      const timer = setTimeout(expire, limit);
+      const detach = () => signal?.removeEventListener('abort', abort);
+      signal?.addEventListener('abort', abort, { once: true });
+      this.pending.set(id, { resolve, reject, timer, detach, confirming: new Set(), restart() { this.timer = setTimeout(expire, limit); } });
+      // V8 drops symbol keys. Only the host can mint this flag, never a caller's JSON options.
+      const localPreview = method === 'openTab' && (args[1] as { [LOCAL_PREVIEW]?: boolean } | undefined)?.[LOCAL_PREVIEW] === true;
+      try { this.send({ type: 'call', id, method, args, actor: actor ? { ...actor } : undefined, reserve, task, localPreview }); }
+      catch (error) { detach(); clearTimeout(timer); this.pending.delete(id); reject(error as Error); }
     });
+  }
+
+  cancel(scope: CancelScope): void {
+    if (this.child?.connected) this.child.send({ type: 'cancel', ...scope });
+  }
+
+  safety(frame: Omit<Extract<ShardRequest, { type: 'safety' }>, 'type'>): void {
+    if (this.child?.connected && this.state === 'ready') this.child.send({ type: 'safety', ...frame });
+  }
+
+  idle(frame: Omit<Extract<ShardRequest, { type: 'idle' }>, 'type'>): void {
+    if (this.child?.connected && this.state === 'ready') this.child.send({ type: 'idle', ...frame });
   }
 
   get alive(): boolean { return Boolean(this.child?.connected) && this.state !== 'crashed'; }

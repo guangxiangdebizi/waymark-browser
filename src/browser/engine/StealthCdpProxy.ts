@@ -1,6 +1,37 @@
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
+import { layer } from '../../core/experiment.js';
+import type { CdpDoor } from '../../core/cdpGovernance.js';
+import type { DevicePersona } from '../persona/PersonaCatalog.js';
+import { applyPersonaCdpOverrides, buildEngineInitScript } from '../persona/PersonaInjector.js';
+import { leavingPageScript } from '../persona/leavingPage.js';
+import { PHONE_HEIGHT_METHOD, PHONE_NETWORK, phoneKeeps } from '../persona/phonePersona.js';
+import {
+  clearSessionTimers,
+  createSessionState,
+  emitContextDestroyed,
+  emitContextsCleared,
+  enqueueSession,
+  finishRuntimeEnable,
+  isSessionRoot,
+  LIFECYCLE_RETRY,
+  READY_LIFECYCLE,
+  retryMissingWorlds,
+  syncUtilityWorldAcrossTree,
+  synthesizeFrameWorlds,
+  WORKER_TYPES,
+  type SendClient,
+  type SessionState,
+  type UpCall,
+  type WorldSynthesisDeps
+} from './stealthWorlds.js';
+import { isTapped, leavesDocument, type NetworkTap, type TapConnection } from './networkTap.js';
+import { behindDoor, GovernedClient } from './governedClient.js';
+import { dropHeldFrame, holdFrame, isRestore, restorePage, watchHistory } from './pageRestore.js';
+import { DownloadOrder } from './downloadOrder.js';
+import { captureByOwner, phoneHeight, restoreIdentity, TargetOwners, type AppCapture } from './targetOwners.js';
 
 const require = createRequire(import.meta.url);
 const pwDir = dirname(require.resolve('playwright-core/package.json'));
@@ -10,44 +41,74 @@ const { ws: WebSocket, wsServer: WebSocketServer } = require(join(pwDir, 'lib', 
 };
 
 const INTERNAL_ID_BASE = 900_000_000;
+const DEFAULT_CALL_TIMEOUT_MS = 4000;
+const WORKER_DISABLE_FALLBACK_MS = 250;
 
 export interface StealthProxyOptions {
-  /** Electron shell tabs: window.chrome and outerWidth geometry compatibility. */
+  /** Electron shell tabs: window.chrome and outerWidth geometry. Their identity (UA, UA-CH) is set by src/app/personaApplier.ts. */
   stealthShell?: boolean;
-  /** Clamp offscreen negative screenX/screenY coordinates to normal desktop coordinates. */
-  stealthOffscreen?: boolean;
+  /** The profile's persona, bound to this engine's Chrome version (IdentityResolver); absent in host mode (issue #15). */
+  persona?: DevicePersona;
+  /** Another client has stopped every page and worker (#142): workers start with `go()` and not before. */
+  standstill?: boolean;
+  /** Another program's own way in (#106): only behind this door, one client, and every message by its rules. */
+  door?: CdpDoor;
+  /** Called after the persona reached a page target (the identity ledger records it). */
+  onApplied?: () => void;
+  /** The desktop app holds its tabs' identity in a DevTools client of its own; that one takes the pictures (#178). */
+  capture?: AppCapture;
+  /** Listens to what the tabs send and receive (#196). */
+  tap?: NetworkTap;
+  /** Every command goes on as it came, Runtime.enable too; the persona is still applied (#199). */
+  transparent?: boolean;
 }
 
 export interface StealthProxyHandle {
   endpoint: string;
   port: number;
+  /** Says once more what requests carry, on every target: Chrome drops part of it when another DevTools client leaves (#142). */
+  present(): Promise<void>;
+  /** Ends `standstill`. */
+  go(): void;
+  /** Frames whose next document was asked for from another host than their page's and has not come. */
+  framesUnderWay(): number;
   close(): Promise<void>;
 }
 
-interface SessionState {
-  type: string;
-  utilityWorld: string;
-  runtimeEnabled: boolean;
-  stealthInjected: boolean;
-  waitingForDebugger?: boolean;
-  pendingEnableId?: number;
-  /** The injection under way or done, which a paused target waits for before it may run. */
-  stealth?: Promise<void>;
-  chain: Promise<void>;
-  frameCtxs: Map<string, number[]>;
+/** One client's connection. */
+interface Bridge { present(): Promise<void>; go(): void; underWay: ReadonlyMap<string, SessionState> }
+
+interface PendingCall {
+  res: (v: any) => void;
+  rej: (e: Error) => void;
+  sessionId?: string;
+  timer: NodeJS.Timeout;
 }
 
-const OFFSCREEN_SCRIPT = `(() => {
-  try {
-    for (const [prop, fallback] of [['screenX', 48], ['screenLeft', 48], ['screenY', 36], ['screenTop', 36]]) {
-      const d = Object.getOwnPropertyDescriptor(window, prop) || Object.getOwnPropertyDescriptor(Window.prototype, prop);
-      if (d && d.get) {
-        const orig = d.get;
-        Object.defineProperty(window, prop, { ...d, get: function () { const v = orig.call(this); return v < -100 ? fallback : v; } });
-      }
-    }
-  } catch {}
-})();`;
+interface BridgeContext {
+  sessions: Map<string, SessionState>;
+  pending: Map<number, PendingCall>;
+  deps: WorldSynthesisDeps;
+  getSess: (sid?: string) => SessionState;
+  sendUp: (raw: string) => void;
+  sendRawClient: (raw: string) => void;
+  sendClient: SendClient;
+  /** Shared workers whose session the proxy keeps after the client detached (persona mode). */
+  keepsSharedWorkers: boolean;
+  persona?: DevicePersona;
+  owners: TargetOwners;
+  /** Frames inside pages, by id, from the request for a document to its arrival. */
+  underWay: Map<string, SessionState>;
+  /** Workers that wait for the end of a standstill. */
+  toStart?: Set<string>;
+  appCapture?: AppCapture;
+  tap?: TapConnection;
+  shell: boolean;
+  files: DownloadOrder;
+  transparent: boolean;
+  applyShellStealth: (sid: string | undefined, sess: SessionState) => Promise<void>;
+  disableWorkerRuntime: (sid: string | undefined, sess: SessionState) => void;
+}
 
 const SHELL_STEALTH_SCRIPT = `(() => {
   try {
@@ -70,28 +131,24 @@ const SHELL_STEALTH_SCRIPT = `(() => {
   } catch {}
 })();`;
 
-function parseContextId(objectId: unknown): number {
-  if (typeof objectId !== 'string' || !objectId) return 0;
-  if (objectId.startsWith('{')) {
-    try { return Number(JSON.parse(objectId).injectedScriptId) || 0; } catch { return 0; }
-  }
-  return Number(objectId.split('.')[1]) || 0;
-}
-
 /**
- * Local loopback CDP proxy. Page targets use synthetic contexts; out-of-process
- * iframe targets use Chromium's native Runtime context lifecycle.
+ * Local loopback CDP proxy. Both page and out-of-process iframe targets use
+ * zero-Runtime.enable synthetic execution contexts (#63).
  */
-export async function startStealthCdpProxy(upstreamEndpoint: string, options: StealthProxyOptions = {}): Promise<StealthProxyHandle> {
+export async function startStealthCdpProxy(upstreamEndpoint: string, given: StealthProxyOptions = {}): Promise<StealthProxyHandle> {
+  const options = { ...given, transparent: given.transparent ?? !layer('cdp.proxy') };
   const upstreamUrl = new URL(upstreamEndpoint);
   const upstreamHost = `${upstreamUrl.hostname}:${upstreamUrl.port}`;
   const sockets = new Set<any>();
+  const bridges = new Set<Bridge>();
 
   const server = http.createServer(async (req, res) => {
     try {
-      const up = await fetch(`http://${upstreamHost}${req.url ?? '/'}`);
+      const path = options.door ? behindDoor(options.door, req) : req.url ?? '/';
+      if (!path) { res.writeHead(404).end(); return; }
+      const up = await fetch(`http://${upstreamHost}${path}`);
       const addr = server.address() as { port: number };
-      const body = (await up.text()).replaceAll(upstreamHost, `127.0.0.1:${addr.port}`);
+      const body = (await up.text()).replaceAll(upstreamHost, `127.0.0.1:${addr.port}${options.door ? `/${options.door.secret}` : ''}`);
       res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json' });
       res.end(body);
     } catch (error) {
@@ -103,7 +160,13 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, options: St
   const wss = new WebSocketServer({ noServer: true });
   server.on('connection', sock => { sockets.add(sock); sock.on('close', () => sockets.delete(sock)); });
   server.on('upgrade', (req, socket, head) => {
-    wss.handleUpgrade(req, socket, head, (clientWs: any) => bridgeCdpSocket(clientWs, upstreamHost, req.url ?? '/', options));
+    const path = options.door ? behindDoor(options.door, req) : req.url ?? '/';
+    if (!path || options.door && bridges.size) { socket.end(`HTTP/1.1 ${path ? '409 Conflict' : '404 Not Found'}\r\nConnection: close\r\n\r\n`); return; }
+    wss.handleUpgrade(req, socket, head, (clientWs: any) => {
+      const bridge = bridgeCdpSocket(clientWs, upstreamHost, path, options);
+      bridges.add(bridge);
+      clientWs.on('close', () => bridges.delete(bridge));
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -111,238 +174,410 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, options: St
     server.listen(0, '127.0.0.1', () => resolve());
   });
   const port = (server.address() as { port: number }).port;
+  const release = ownLoopbackPort(port);
   return {
     port,
     endpoint: `http://127.0.0.1:${port}`,
+    present: async () => { await Promise.all([...bridges].map(bridge => bridge.present())); },
+    go() { options.standstill = false; for (const bridge of bridges) bridge.go(); },
+    framesUnderWay: () => [...bridges].reduce((sum, { underWay }) => sum + underWay.size, 0),
     async close() {
       for (const client of wss.clients) { try { client.terminate(); } catch {} }
       for (const sock of sockets) { try { sock.destroy(); } catch {} }
       await new Promise<void>(resolve => wss.close(() => server.close(() => resolve())));
+      release();
     }
   };
 }
 
-function injectStealth(options: StealthProxyOptions, sid: string | undefined, sess: SessionState, upCall: (m: string, p?: Record<string, unknown>, sid?: string) => Promise<any>): Promise<void> {
+const overrideTarget = (type: string) => WORKER_TYPES.has(type) ? 'worker' : type === 'page' ? 'page' : 'iframe';
+
+/** The persona on one target session, before its first script runs: DevTools overrides, then the init script if it has one. */
+async function injectPersona(persona: DevicePersona, type: string, sid: string | undefined, upCall: UpCall): Promise<boolean> {
+  const worker = WORKER_TYPES.has(type), target = overrideTarget(type);
+  const source = buildEngineInitScript(persona, target) + (worker ? '' : leavingPageScript(persona)), applied = applyPersonaCdpOverrides((method, params) => upCall(method, params, sid), persona, target);
+  if (source) {
+    await (worker ? upCall('Runtime.evaluate', { expression: source, silent: true }, sid) : upCall('Page.addScriptToEvaluateOnNewDocument', { source }, sid)).catch(() => undefined);
+  }
+  return await applied && type === 'page';
+}
+
+/** The same once more, on every target of a client (#142). */
+async function presentAgain(options: StealthProxyOptions, sessions: Map<string, SessionState>, upCall: UpCall): Promise<void> {
+  const { persona } = options;
+  if (persona) await Promise.all([...sessions].map(async ([sid, sess]) => {
+    // The client asks for a frame of another origin in its own time; the frame must not run before that.
+    if (!sess.stealthInjected) return sid ? injectStealth(options, sid, sess, upCall) : undefined;
+    await applyPersonaCdpOverrides((method, params) => upCall(method, params, sid || undefined), persona, overrideTarget(sess.type));
+  }));
+}
+
+function injectStealth(options: StealthProxyOptions, sid: string | undefined, sess: SessionState, upCall: UpCall): Promise<void> {
   if (sess.stealth) return sess.stealth;
+  if (sess.guestOf) return Promise.resolve();
   const frame = sess.type === 'page' || sess.type === 'iframe';
-  if ((!options.stealthShell && !options.stealthOffscreen) || sess.stealthInjected || !frame) return Promise.resolve();
+  if ((!options.stealthShell && !options.persona) || sess.stealthInjected || (!frame && !(options.persona && WORKER_TYPES.has(sess.type)))) return Promise.resolve();
   sess.stealthInjected = true;
+  const personaPromise = options.persona ? injectPersona(options.persona, sess.type, sid, upCall) : Promise.resolve(false);
   const extra: Array<Promise<unknown>> = [];
-  if (options.stealthShell) extra.push(upCall('Page.addScriptToEvaluateOnNewDocument', { source: SHELL_STEALTH_SCRIPT }, sid).catch(() => undefined));
-  if (options.stealthOffscreen) extra.push(upCall('Page.addScriptToEvaluateOnNewDocument', { source: OFFSCREEN_SCRIPT }, sid).catch(() => undefined));
-  sess.stealth = Promise.all(extra).then(() => undefined, () => undefined);
+  if (frame && options.stealthShell) extra.push(upCall('Page.addScriptToEvaluateOnNewDocument', { source: SHELL_STEALTH_SCRIPT }, sid).catch(() => undefined));
+  sess.stealth = Promise.all([personaPromise, ...extra]).then(([applied]) => { if (applied) options.onApplied?.(); }, () => undefined);
   return sess.stealth;
 }
 
-function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions): void {
-  const upWs = new WebSocket(`ws://${upstreamHost}${path}`);
+function armWorkerDisable(ctx: BridgeContext, sid: string | undefined, sess: SessionState, after?: Promise<void>): void {
+  const schedule = () => {
+    if (!sess.pendingWorkerDisable || !ctx.deps.isSessionAlive(sid, sess)) return;
+    if (sess.workerContextSeen) { ctx.disableWorkerRuntime(sid, sess); return; }
+    if (sess.workerDisableTimer) return;
+    sess.workerDisableTimer = setTimeout(() => {
+      sess.workerDisableTimer = undefined;
+      ctx.disableWorkerRuntime(sid, sess);
+    }, WORKER_DISABLE_FALLBACK_MS);
+    sess.workerDisableTimer.unref?.();
+  };
+  if (after) void after.then(schedule, schedule);
+  else schedule();
+}
+
+function endBridge({ pending, sessions, tap, files }: BridgeContext, reason: Error): void {
+  files.close();
+  for (const entry of pending.values()) { clearTimeout(entry.timer); entry.rej(reason); }
+  pending.clear();
+  for (const sess of sessions.values()) clearSessionTimers(sess);
+  sessions.clear();
+  tap?.closed();
+}
+
+function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions): Bridge {
+  const upWs = new WebSocket(`ws://${upstreamHost}${path}`, { perMessageDeflate: false });
   const sessions = new Map<string, SessionState>();
-  const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void }>();
+  const pending = new Map<number, PendingCall>();
   let nextId = INTERNAL_ID_BASE;
   let upOpen = false;
+  let closed = false;
   const queue: string[] = [];
 
-  const sendUp = (raw: string) => { if (upOpen && upWs.readyState === WebSocket.OPEN) upWs.send(raw); else if (!upOpen) queue.push(raw); };
-  const sendClient = (obj: Record<string, unknown>) => { if (clientWs.readyState === WebSocket.OPEN) clientWs.send(JSON.stringify(obj)); };
+  const sendUp = (raw: string) => {
+    if (closed) return;
+    if (upOpen && upWs.readyState === WebSocket.OPEN) upWs.send(raw);
+    else if (!upOpen) queue.push(raw);
+  };
+  const sendRawClient = (raw: string) => { if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw); };
+  const sendClient: SendClient = obj => sendRawClient(JSON.stringify(obj));
   const getSess = (sid = ''): SessionState => {
     let s = sessions.get(sid);
-    if (!s) { s = { type: 'page', utilityWorld: '__playwright_utility_world__', runtimeEnabled: false, stealthInjected: false, chain: Promise.resolve(), frameCtxs: new Map() }; sessions.set(sid, s); }
+    if (!s) { s = createSessionState(); sessions.set(sid, s); }
     return s;
   };
-  const upCall = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> => new Promise((res, rej) => {
+  const isSessionAlive = (sid: string | undefined, sess: SessionState) => !closed && sessions.get(sid ?? '') === sess;
+  const upCall: UpCall = (method, params = {}, sessionId, timeoutMs = DEFAULT_CALL_TIMEOUT_MS) => new Promise((res, rej) => {
+    if (closed) { rej(new Error('Upstream CDP socket closed')); return; }
     const id = ++nextId;
-    pending.set(id, { res, rej });
+    const timer = setTimeout(() => { if (pending.delete(id)) rej(new Error(`CDP timeout: ${method}`)); }, timeoutMs);
+    timer.unref?.();
+    pending.set(id, { res, rej, sessionId, timer });
     sendUp(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    setTimeout(() => { if (pending.delete(id)) rej(new Error(`CDP timeout: ${method}`)); }, 4000).unref();
   });
 
-  const applyShellStealth = (sid: string | undefined, sess: SessionState) => injectStealth(options, sid, sess, upCall);
-
-  const synthesizeFrame = async (sid: string | undefined, frameId: string, origin: string, isMain: boolean) => {
-    const sess = getSess(sid);
-    const created: number[] = [];
-    const resolveMainCtx = async (): Promise<number> => {
-      try {
-        let backendNodeId: number | undefined;
-        if (isMain) backendNodeId = (await upCall('DOM.getDocument', { depth: 0 }, sid))?.root?.backendNodeId;
-        else {
-          const owner = await upCall('DOM.getFrameOwner', { frameId }, sid);
-          const desc = await upCall('DOM.describeNode', { backendNodeId: owner.backendNodeId, depth: 1, pierce: true }, sid);
-          backendNodeId = desc?.node?.contentDocument?.backendNodeId;
-        }
-        if (!backendNodeId) return 0;
-        const resolved = await upCall('DOM.resolveNode', { backendNodeId }, sid);
-        return parseContextId(resolved?.object?.objectId);
-      } catch { return 0; }
-    };
-    let mainId = await resolveMainCtx();
-    if (!mainId) { await new Promise(r => setTimeout(r, 25)); mainId = await resolveMainCtx(); }
-    if (mainId > 0) {
-      created.push(mainId);
-      sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextCreated', params: { context: { id: mainId, origin, name: '', uniqueId: `main-${frameId}-${mainId}`, auxData: { isDefault: true, type: 'default', frameId } } } });
-    }
-    if (sess.utilityWorld) {
-      try {
-        const iso = await upCall('Page.createIsolatedWorld', { frameId, worldName: sess.utilityWorld, grantUniveralAccess: true }, sid);
-        if (iso?.executionContextId) {
-          created.push(iso.executionContextId);
-          sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextCreated', params: { context: { id: iso.executionContextId, origin, name: sess.utilityWorld, uniqueId: `util-${frameId}-${iso.executionContextId}`, auxData: { isDefault: false, type: 'isolated', frameId } } } });
-        }
-      } catch {}
-    }
-    sess.frameCtxs.set(frameId, created);
+  const cleanupAll = (reason: string) => {
+    if (closed) return;
+    closed = true;
+    queue.length = 0;
+    endBridge(ctx, new Error(reason));
   };
 
-  upWs.on('open', () => { upOpen = true; while (queue.length) upWs.send(queue.shift()!); });
-  clientWs.on('message', (data: Buffer | string) => handleClientMessage(typeof data === 'string' ? data : data.toString(), getSess, sendUp, sendClient, upCall, applyShellStealth, synthesizeFrame, () => ++nextId));
-  upWs.on('message', (data: Buffer | string) => handleUpstreamMessage(typeof data === 'string' ? data : data.toString(), pending, getSess, sendClient, synthesizeFrame, clientWs));
-  clientWs.on('close', () => { try { upWs.close(); } catch {} });
-  upWs.on('close', () => { try { clientWs.close(); } catch {} });
-  clientWs.on('error', () => { try { upWs.close(); } catch {} });
-  upWs.on('error', () => { try { clientWs.close(); } catch {} });
+  const ctx: BridgeContext = {
+    sessions,
+    pending,
+    deps: { upCall, sendClient, isSessionAlive },
+    getSess,
+    sendUp,
+    sendRawClient,
+    sendClient,
+    keepsSharedWorkers: Boolean(options.persona),
+    persona: options.persona,
+    owners: new TargetOwners(),
+    underWay: new Map(), toStart: options.standstill ? new Set() : undefined,
+    appCapture: options.capture,
+    tap: options.tap?.connect(upCall),
+    shell: options.stealthShell === true, files: new DownloadOrder(sendRawClient),
+    transparent: options.transparent === true,
+    applyShellStealth: (sid, sess) => injectStealth(options, sid, sess, upCall),
+    disableWorkerRuntime: (sid, sess) => {
+      if (!sess.pendingWorkerDisable || !isSessionAlive(sid, sess)) return;
+      sess.pendingWorkerDisable = false;
+      if (sess.workerDisableTimer) { clearTimeout(sess.workerDisableTimer); sess.workerDisableTimer = undefined; }
+      sendUp(JSON.stringify({ id: ++nextId, ...(sid ? { sessionId: sid } : {}), method: 'Runtime.disable', params: {} }));
+    }
+  };
+
+  upWs.on('open', () => { upOpen = true; while (queue.length && !closed) upWs.send(queue.shift()!); });
+  const governed = options.door && govern(options.door.governance, clientWs, ctx);
+  clientWs.on('message', (data: Buffer | string) => governed ? governed.fromClient(String(data)) : handleClientMessage(String(data), ctx));
+  upWs.on('message', (data: Buffer | string) => { if (governed?.passes(String(data)) !== false) handleUpstreamMessage(String(data), ctx); });
+  const closeBoth = (target: any, reason: string) => { cleanupAll(reason); try { target.close(); } catch {} };
+  clientWs.on('close', () => closeBoth(upWs, 'Client CDP socket closed'));
+  clientWs.on('error', () => closeBoth(upWs, 'Client CDP socket error'));
+  for (const event of ['close', 'error']) upWs.on(event, () => closeBoth(clientWs, 'Upstream CDP socket closed'));
+  return {
+    underWay: ctx.underWay,
+    present: () => presentAgain(options, sessions, upCall),
+    go: () => {
+      ctx.toStart?.forEach(sid => void upCall('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => undefined));
+      ctx.toStart = undefined;
+    }
+  };
 }
 
-async function finishRuntimeEnable(
-  sid: string | undefined,
-  msgId: number,
-  upCall: (m: string, p?: Record<string, unknown>, sid?: string) => Promise<any>,
-  synthesizeFrame: (sid: string | undefined, fid: string, origin: string, isMain: boolean) => Promise<void>,
-  sendClient: (o: Record<string, unknown>) => void
-): Promise<void> {
-  try {
-    const tree = await upCall('Page.getFrameTree', {}, sid);
-    const walk = async (node: any, isMain: boolean): Promise<void> => {
-      if (!node?.frame?.id) return;
-      await synthesizeFrame(sid, node.frame.id, node.frame.securityOrigin ?? '', isMain);
-      for (const child of node.childFrames ?? []) await walk(child, false);
-    };
-    await walk(tree?.frameTree, true);
-  } catch {}
-  sendClient({ id: msgId, ...(sid ? { sessionId: sid } : {}), result: {} });
+function govern(rules: CdpDoor['governance'], clientWs: any, ctx: BridgeContext): GovernedClient {
+  rules.connected();
+  clientWs.on('close', () => rules.disconnected());
+  return new GovernedClient(rules, { toBrowser: raw => handleClientMessage(raw, ctx), toClient: ctx.sendClient as (message: object) => void, ask: ctx.deps.upCall });
 }
 
-function handleClientMessage(
-  raw: string,
-  getSess: (sid?: string) => SessionState,
-  sendUp: (s: string) => void,
-  sendClient: (o: Record<string, unknown>) => void,
-  upCall: (m: string, p?: Record<string, unknown>, sid?: string) => Promise<any>,
-  applyShellStealth: (sid: string | undefined, sess: SessionState) => Promise<void>,
-  synthesizeFrame: (sid: string | undefined, fid: string, origin: string, isMain: boolean) => Promise<void>,
-  allocId: () => number
-): void {
+function handleClientMessage(raw: string, ctx: BridgeContext): void {
   let msg: any;
-  try { msg = JSON.parse(raw); } catch { sendUp(raw); return; }
+  try { msg = JSON.parse(raw); } catch { ctx.sendUp(raw); return; }
   const sid: string | undefined = msg.sessionId;
-  const sess = getSess(sid);
+  const sess = ctx.getSess(sid);
+
   if (msg.method === 'Page.addScriptToEvaluateOnNewDocument' && msg.params?.worldName) {
     const nextWorld = String(msg.params.worldName);
     const changed = nextWorld !== sess.utilityWorld;
     sess.utilityWorld = nextWorld;
-    sendUp(raw);
-    if (changed && sess.runtimeEnabled && !sess.waitingForDebugger && sess.type !== 'worker' && sess.type !== 'service_worker') {
-      sess.chain = sess.chain.then(async () => {
-        try {
-          const tree = await upCall('Page.getFrameTree', {}, sid);
-          const walk = async (node: any): Promise<void> => {
-            if (!node?.frame?.id) return;
-            const frameId = node.frame.id;
-            const origin = node.frame.securityOrigin ?? '';
-            try {
-              const iso = await upCall('Page.createIsolatedWorld', { frameId, worldName: nextWorld, grantUniveralAccess: true }, sid);
-              if (iso?.executionContextId) {
-                const list = sess.frameCtxs.get(frameId) ?? [];
-                list.push(iso.executionContextId);
-                sess.frameCtxs.set(frameId, list);
-                sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextCreated', params: { context: { id: iso.executionContextId, origin, name: nextWorld, uniqueId: `util-${frameId}-${iso.executionContextId}`, auxData: { isDefault: false, type: 'isolated', frameId } } } });
-              }
-            } catch {}
-            for (const child of node.childFrames ?? []) await walk(child);
-          };
-          await walk(tree?.frameTree);
-        } catch {}
-      });
+    ctx.sendUp(raw);
+    if (changed && sess.runtimeEnabled && !sess.waitingForDebugger && !WORKER_TYPES.has(sess.type)) {
+      enqueueSession(sess, () => syncUtilityWorldAcrossTree(ctx.deps, sid, sess, nextWorld));
     }
     return;
   }
-  if (msg.method === 'Page.enable') void applyShellStealth(sid, sess);
+  if (msg.method === 'Target.detachFromTarget' && keepSharedWorker(msg, ctx)) return;
+  if (msg.method === 'Target.detachFromTarget') {
+    ctx.sendUp(raw);
+    // Right behind it, so that the page does not run without them until Chrome has answered.
+    const guest = ctx.sessions.get(String(msg.params?.sessionId ?? ''));
+    if (guest?.guestOf) restoreAfter(guest, ctx);
+    return;
+  }
+  // The desktop window takes the files of its tabs itself (src/app/tabDownloads.ts); Playwright would put them where nobody looks.
+  if (phoneKeeps(ctx.persona, msg.method) || ctx.shell && msg.method === 'Browser.setDownloadBehavior') { ctx.sendClient({ id: msg.id, result: {}, ...(sid ? { sessionId: sid } : {}) }); return; }
+  if (msg.method === PHONE_HEIGHT_METHOD) return phoneHeight(msg, sid, sess, ctx.persona, ctx.deps);
+  if (msg.method === 'Page.captureScreenshot' && captureByOwner(msg, sid, sess, { ...ctx.deps, app: ctx.appCapture, owners: ctx.owners })) return;
+  const seenOut = ctx.tap && leavesDocument(msg.method) ? ctx.tap.before(sid, msg.method, msg.params) : undefined;
+  if (seenOut) { void seenOut.finally(() => ctx.sendUp(raw)); return; }
+  if (msg.method === 'Page.enable') void ctx.applyShellStealth(sid, sess);
   if (msg.method === 'Runtime.runIfWaitingForDebugger') {
-    // Queue stealth overrides onto upWs synchronously before resuming the paused target (#42).
-    sess.waitingForDebugger = false;
-    const pendingId = sess.pendingEnableId;
-    sess.pendingEnableId = undefined;
-    const stealthDone = applyShellStealth(sid, sess);
-    sendUp(raw);
-    sess.chain = sess.chain.then(async () => {
-      await stealthDone;
-      if (pendingId !== undefined) await finishRuntimeEnable(sid, pendingId, upCall, synthesizeFrame, sendClient);
-    });
+    handleRunIfWaiting(raw, sid, sess, ctx);
     return;
   }
-  if (msg.method !== 'Runtime.enable') { sendUp(raw); return; }
-  // An out-of-process iframe owns its own execution contexts. Its frame parent belongs
-  // to a different target, so use the browser's native Runtime events for this session.
-  if (sess.type === 'iframe') { sendUp(raw); return; }
-  if (sess.type === 'worker' || sess.type === 'service_worker') {
-    sendUp(raw);
-    sendUp(JSON.stringify({ id: allocId(), ...(sid ? { sessionId: sid } : {}), method: 'Runtime.disable', params: {} }));
+  if (msg.method === 'Runtime.enable' && !ctx.transparent) {
+    handleRuntimeEnable(raw, msg.id, sid, sess, ctx);
     return;
   }
-  sess.runtimeEnabled = true;
-  if (sess.waitingForDebugger) {
-    sess.pendingEnableId = msg.id;
+  if (sess.runtimeEnabled && sess.missingWorlds?.size && (msg.method === 'Page.createIsolatedWorld' || String(msg.method ?? '').startsWith('DOM.'))) {
+    enqueueSession(sess, () => retryMissingWorlds(ctx.deps, sid, sess, { all: true }));
+  }
+  ctx.sendUp(raw);
+}
+
+/**
+ * Playwright detaches from a shared worker as soon as it runs, and Chrome then drops the worker's overrides: it would
+ * tell the host's cores and languages. The client gets its answer, the session stays (#144).
+ */
+function keepSharedWorker(msg: any, ctx: BridgeContext): boolean {
+  const target = String(msg.params?.sessionId ?? '');
+  const sess = ctx.keepsSharedWorkers ? ctx.sessions.get(target) : undefined;
+  if (sess?.type !== 'shared_worker') return false;
+  sess.kept = true;
+  const via = msg.sessionId ? { sessionId: msg.sessionId } : {};
+  ctx.sendClient({ id: msg.id, result: {}, ...via });
+  ctx.sendClient({ method: 'Target.detachedFromTarget', params: { sessionId: target }, ...via });
+  return true;
+}
+
+function handleRunIfWaiting(raw: string, sid: string | undefined, sess: SessionState, ctx: BridgeContext): void {
+  // Queue stealth/persona overrides onto upWs synchronously before resuming the paused target (#15, #42).
+  const waited = sess.waitingForDebugger;
+  sess.waitingForDebugger = false;
+  const pendingId = sess.pendingEnableId;
+  sess.pendingEnableId = undefined;
+  const stealthDone = ctx.applyShellStealth(sid, sess);
+  // To a worker that already runs this means nothing, unless another client has stopped it: then it would go on (#142).
+  const late = waited && sid && ctx.toStart;
+  if (late && WORKER_TYPES.has(sess.type)) late.add(sid);
+  if (!WORKER_TYPES.has(sess.type) || waited && !late) ctx.sendUp(raw);
+  else ctx.sendClient({ id: JSON.parse(raw).id, result: {}, ...(sid ? { sessionId: sid } : {}) });
+  if (WORKER_TYPES.has(sess.type)) {
+    if (sess.pendingWorkerDisable) armWorkerDisable(ctx, sid, sess, stealthDone);
     return;
   }
-  sess.chain = sess.chain.then(async () => {
-    await applyShellStealth(sid, sess);
-    await finishRuntimeEnable(sid, msg.id, upCall, synthesizeFrame, sendClient);
+  enqueueSession(sess, async () => {
+    await stealthDone;
+    if (pendingId !== undefined && ctx.deps.isSessionAlive(sid, sess)) {
+      await finishRuntimeEnable(ctx.deps, sid, sess, pendingId);
+    }
   });
 }
 
-function handleUpstreamMessage(
-  raw: string,
-  pending: Map<number, { res: (v: any) => void; rej: (e: Error) => void }>,
-  getSess: (sid?: string) => SessionState,
-  sendClient: (o: Record<string, unknown>) => void,
-  synthesizeFrame: (sid: string | undefined, fid: string, origin: string, isMain: boolean) => Promise<void>,
-  clientWs: any
-): void {
-  let msg: any;
-  try { msg = JSON.parse(raw); } catch { if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw); return; }
-  if (typeof msg.id === 'number' && msg.id >= INTERNAL_ID_BASE) {
-    const entry = pending.get(msg.id);
-    if (entry) { pending.delete(msg.id); if (msg.error) entry.rej(new Error(msg.error.message ?? 'CDP error')); else entry.res(msg.result); }
+function handleRuntimeEnable(raw: string, msgId: number, sid: string | undefined, sess: SessionState, ctx: BridgeContext): void {
+  sess.runtimeEnabled = true;
+  if (WORKER_TYPES.has(sess.type)) {
+    sess.pendingWorkerDisable = true;
+    ctx.sendUp(raw);
+    if (!sess.waitingForDebugger) armWorkerDisable(ctx, sid, sess);
     return;
   }
+  if (sess.waitingForDebugger) {
+    sess.pendingEnableId = msgId;
+    return;
+  }
+  enqueueSession(sess, async () => {
+    await ctx.applyShellStealth(sid, sess);
+    if (ctx.deps.isSessionAlive(sid, sess)) await finishRuntimeEnable(ctx.deps, sid, sess, msgId);
+  });
+}
+
+/** A session is leaving: what Chrome drops with it for others is set again. */
+function restoreAfter(left: SessionState, ctx: BridgeContext): void {
+  restoreIdentity(ctx.owners, ctx.persona, left, sid => ctx.sessions.get(sid)?.type ?? '', (method, params, sid) => { void ctx.deps.upCall(method, params, sid).catch(() => undefined); });
+}
+
+function detachSession(detachedSid: string, ctx: BridgeContext): void {
+  const old = ctx.sessions.get(detachedSid);
+  ctx.owners.detached(detachedSid, old);
+  if (old && !old.guestOf) ctx.tap?.detached(detachedSid);
+  if (old) { clearSessionTimers(old); forgetUnderWay(old, ctx.underWay); ctx.sessions.delete(detachedSid); restoreAfter(old, ctx); }
+  for (const [id, entry] of [...ctx.pending]) {
+    if (entry.sessionId !== detachedSid) continue;
+    clearTimeout(entry.timer);
+    ctx.pending.delete(id);
+    entry.rej(new Error('CDP target detached'));
+  }
+}
+
+/**
+ * A frame in another process arrives as a target of the session that holds it, after that session's Page events for the
+ * frames around it. Those wait in a queue (handlePageEvent); a target sent ahead of them is placed under the wrong
+ * parent by Playwright, and a challenge's slider frame is then not found inside the challenge (#85).
+ */
+function forwardTargetEvent(raw: string, parentSid: string | undefined, type: string, ctx: BridgeContext): void {
+  if (type === 'iframe') enqueueSession(ctx.getSess(parentSid), () => ctx.sendRawClient(raw));
+  else ctx.sendRawClient(raw);
+}
+
+function handleUpstreamMessage(raw: string, ctx: BridgeContext): void {
+  let msg: any;
+  try { msg = JSON.parse(raw); } catch { ctx.sendRawClient(raw); return; }
+  if (typeof msg.id === 'number' && msg.id >= INTERNAL_ID_BASE) {
+    const entry = ctx.pending.get(msg.id);
+    if (entry) {
+      clearTimeout(entry.timer);
+      ctx.pending.delete(msg.id);
+      if (msg.error) entry.rej(new Error(msg.error.message ?? 'CDP error'));
+      else entry.res(msg.result);
+    }
+    return;
+  }
+  if (typeof msg.id === 'number') { ctx.sendRawClient(raw); return; }
   if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
-    const child = getSess(msg.params.sessionId);
+    const child = ctx.getSess(String(msg.params.sessionId));
     child.type = msg.params.targetInfo?.type ?? 'page';
     child.waitingForDebugger = Boolean(msg.params.waitingForDebugger);
+    if (typeof msg.params.targetInfo?.targetId === 'string' && msg.params.targetInfo.targetId) {
+      child.rootFrameId = String(msg.params.targetInfo.targetId);
+      child.host = hostOf(msg.params.targetInfo.url);
+      ctx.underWay.delete(child.rootFrameId);
+    }
+    ctx.owners.attached(String(msg.params.targetInfo?.targetId ?? ''), String(msg.params.sessionId), child);
+    if (!child.guestOf) ctx.tap?.attached(String(msg.params.sessionId), { type: child.type, targetId: child.targetId ?? '', url: String(msg.params.targetInfo?.url ?? ''), parent: msg.sessionId });
+    // Chrome sets up each session's network again in the next document, one after the other, and a guest that says nothing takes the phone's connection away (measured on 156 and 159).
+    else if (ctx.persona?.phone) void ctx.deps.upCall(...PHONE_NETWORK, String(msg.params.sessionId)).catch(() => undefined);
+    // One that does not wait to be let go runs already: it gets the persona at once, not when the client asks.
+    if (child.type === 'iframe' && !child.waitingForDebugger) void ctx.applyShellStealth(String(msg.params.sessionId), child);
+    if (child.type !== 'iframe' || !holdFrame(ctx.getSess(msg.sessionId), msg.params, raw)) forwardTargetEvent(raw, msg.sessionId, child.type, ctx);
+    return;
   }
-  if (typeof msg.id === 'number') {
-    if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw);
+  if (msg.method === 'Target.detachedFromTarget' && msg.params?.sessionId) {
+    const { type, kept } = ctx.getSess(String(msg.params.sessionId));
+    dropHeldFrame(ctx.getSess(msg.sessionId), String(msg.params.sessionId));
+    detachSession(String(msg.params.sessionId), ctx);
+    if (kept) return;
+    forwardTargetEvent(raw, msg.sessionId, type, ctx);
     return;
   }
   const sid: string | undefined = msg.sessionId;
-  const sess = getSess(sid);
-  sess.chain = sess.chain.then(async () => {
-    if (sess.runtimeEnabled && msg.method === 'Page.frameNavigated' && msg.params?.frame) {
-      const f = msg.params.frame;
-      if (!f.parentId) { sess.frameCtxs.clear(); sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextsCleared', params: {} }); }
-      else for (const cid of sess.frameCtxs.get(f.id) ?? []) sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextDestroyed', params: { executionContextId: cid } });
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw);
-      await synthesizeFrame(sid, f.id, f.securityOrigin ?? '', !f.parentId);
-      return;
+  const sess = ctx.getSess(sid);
+  if (ctx.tap && sid && !sess.guestOf && isTapped(msg.method) && ctx.tap.event(sid, msg.method, msg.params)) return;
+  if (sess.kept) return;
+  if (WORKER_TYPES.has(sess.type)) {
+    ctx.sendRawClient(raw);
+    if (msg.method === 'Runtime.executionContextCreated') {
+      sess.workerContextSeen = true;
+      if (sess.pendingWorkerDisable && !sess.waitingForDebugger) armWorkerDisable(ctx, sid, sess, sess.stealth);
     }
-    if (sess.runtimeEnabled && msg.method === 'Page.frameAttached' && msg.params?.frameId) {
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw);
-      await synthesizeFrame(sid, msg.params.frameId, '', false);
-      return;
+    return;
+  }
+  if (typeof msg.method === 'string' && msg.method.startsWith('Page.')) {
+    noteUnderWay(msg, sess, ctx.underWay);
+    if (msg.method === 'Page.frameNavigated' && !sess.guestOf && sess.targetId && msg.params?.frame?.id === sess.rootFrameId) ctx.owners.navigated(sess.targetId);
+    if (!isRestore(msg)) watchHistory(msg, sess, frame => forwardTargetEvent(frame, sid, 'iframe', ctx));
+    enqueueSession(sess, () => handlePageEvent(raw, msg, sid, sess, ctx));
+    if (msg.method === 'Page.downloadWillBegin') enqueueSession(sess, () => ctx.files.pageTold(msg.params.guid));
+    return;
+  }
+  if (!String(msg.method).startsWith('Browser.download') || !ctx.files.holds(raw, msg.method, msg.params, frame => [...ctx.sessions.values()].some(known => known.rootFrameId === frame))) ctx.sendRawClient(raw);
+}
+
+const hostOf = (url: unknown): string | undefined => { try { return new URL(String(url)).host || undefined; } catch { return undefined; } };
+
+function noteUnderWay({ method, params }: any, sess: SessionState, underWay: Map<string, SessionState>): void {
+  const { rootFrameId } = sess;
+  // A frame on the page's own host shares its process, and with it the session that has the persona. Any other may get its own.
+  if (method === 'Page.frameStartedNavigating' && params.frameId !== rootFrameId && hostOf(params.url) !== sess.host && !/sameDocument/i.test(String(params.navigationType))) underWay.set(params.frameId, sess);
+  else if (method === 'Page.frameNavigated' && params.frame.id === rootFrameId) { sess.host = hostOf(params.frame.url); forgetUnderWay(sess, underWay); }
+  else if (method === 'Page.frameNavigated') underWay.delete(params.frame.id);
+  else if (method === 'Page.frameStoppedLoading' || method === 'Page.frameDetached') underWay.delete(params.frameId);
+}
+/** The document around them is gone. */
+function forgetUnderWay(sess: SessionState, underWay: Map<string, SessionState>): void {
+  for (const [frame, owner] of underWay) if (owner === sess) underWay.delete(frame);
+}
+
+/** A promise only where the client has to wait for the contexts of a document; the rest is handed on at once. */
+function handlePageEvent(raw: string, msg: any, sid: string | undefined, sess: SessionState, ctx: BridgeContext): Promise<void> | void {
+  if (isRestore(msg)) return restorePage(ctx.deps, raw, msg.params.frame, sid, sess, ctx.sendRawClient);
+  if (sess.runtimeEnabled && msg.method === 'Page.frameNavigated' && msg.params?.frame) {
+    const frame = msg.params.frame;
+    const isRoot = isSessionRoot(sess, frame);
+    if (isRoot) {
+      sess.generation++;
+      sess.frameCtxs.clear();
+      sess.missingWorlds?.clear();
+      emitContextsCleared(ctx.sendClient, sid);
+    } else {
+      emitContextDestroyed(ctx.sendClient, sid, sess.frameCtxs.get(frame.id) ?? []);
+      sess.frameCtxs.delete(frame.id);
+      sess.missingWorlds?.delete(frame.id);
     }
-    if (sess.runtimeEnabled && msg.method === 'Page.frameDetached' && msg.params?.frameId) {
-      for (const cid of sess.frameCtxs.get(msg.params.frameId) ?? []) sendClient({ ...(sid ? { sessionId: sid } : {}), method: 'Runtime.executionContextDestroyed', params: { executionContextId: cid } });
-      sess.frameCtxs.delete(msg.params.frameId);
-    }
-    if (clientWs.readyState === WebSocket.OPEN) clientWs.send(raw);
-  });
+    ctx.sendRawClient(raw);
+    return synthesizeFrameWorlds(ctx.deps, sid, sess, frame.id, frame.securityOrigin ?? '', isRoot);
+  }
+  if (msg.method === 'Page.frameAttached') {
+    ctx.sendRawClient(raw);
+    return;
+  }
+  if (sess.runtimeEnabled && msg.method === 'Page.frameDetached' && msg.params?.frameId) {
+    const frameId = String(msg.params.frameId);
+    emitContextDestroyed(ctx.sendClient, sid, sess.frameCtxs.get(frameId) ?? []);
+    sess.frameCtxs.delete(frameId);
+    sess.missingWorlds?.delete(frameId);
+    ctx.sendRawClient(raw);
+    return;
+  }
+  if (sess.runtimeEnabled && sess.missingWorlds?.size && LIFECYCLE_RETRY.has(msg.method) && (msg.method !== 'Page.lifecycleEvent' || READY_LIFECYCLE.has(msg.params?.name))) {
+    const frameId = typeof msg.params?.frameId === 'string' ? msg.params.frameId : undefined;
+    return retryMissingWorlds(ctx.deps, sid, sess, frameId ? { frameId } : undefined).finally(() => ctx.sendRawClient(raw));
+  }
+  ctx.sendRawClient(raw);
 }

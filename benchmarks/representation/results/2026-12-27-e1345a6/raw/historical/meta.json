@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "python": "historical/.venv/bin/python",
+  "pythonVersion": "3.12.16",
+  "beautifulsoup4": "4.13.4",
+  "lxml": "6.0.0.0",
+  "script": "run_token_bench.py",
+  "scriptSha256": "339bf17606e5fcc8185dd0e3591dd0f7445863ca686e6f00cc52a23f827f6cb1",
+  "scenarios": {
+    "01_search_results.html": {
+      "scenario_id": "search_list",
+      "url": "https://catalog.example.edu/search?q=browser+agent&page=1",
+      "interactive_refs": 113,
+      "headings": 22
+    },
+    "02_data_table.html": {
+      "scenario_id": "data_table",
+      "url": "https://erp.example.com/orders?status=pending&page=1",
+      "interactive_refs": 136,
+      "headings": 1
+    },
+    "03_portal_article.html": {
+      "scenario_id": "portal_article",
+      "url": "https://tech.example.org/articles/waymark-behavior-benchmark",
+      "interactive_refs": 31,
+      "headings": 7
+    },
+    "04_saas_checkout_form.html": {
+      "scenario_id": "saas_form",
+      "url": "https://app.example.io/onboarding/checkout?plan=pro",
+      "interactive_refs": 24,
+      "headings": 4
+    },
+    "05_admin_dashboard.html": {
+      "scenario_id": "admin_dashboard",
+      "url": "https://console.example.net/overview",
+      "interactive_refs": 46,
+      "headings": 7
+    },
+    "06_invoice_workspace.html": {
+      "scenario_id": "invoice_workspace",
+      "url": "https://box1.qa1.example/app",
+      "interactive_refs": 77,
+      "headings": 5
+    }
+  }
+}

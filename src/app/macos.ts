@@ -1,10 +1,10 @@
 import type { Input, MenuItemConstructorOptions } from 'electron';
 
 // Where the desktop shell differs on macOS. Each helper takes the platform, so tests can check every platform's answer;
-// on Windows and Linux they return what electron-main.ts did before macOS was supported.
+// on Windows and Linux they return what desktopMain.ts did before macOS was supported.
 
 /**
- * Chromium features switched off so a covered window keeps drawing its pages (electron-main.ts explains why).
+ * Chromium features switched off so a covered window keeps drawing its pages (desktopMain.ts explains why).
  * CalculateNativeWinOcclusion is Windows' occlusion tracking; MacWebContentsOcclusion is macOS's, which marks a
  * window's pages hidden while another window covers it.
  */
@@ -15,7 +15,7 @@ export function occlusionFeatures(platform: NodeJS.Platform): string {
 /**
  * The application menu. Windows and Linux have none: the tab strip is the window's chrome. macOS needs one, since
  * without it Cmd+C/V/X/A/Z do nothing in page fields and Cmd+Q, Cmd+H and Cmd+M do nothing at all. Only standard
- * roles: the tab shortcuts (Cmd+T, Cmd+W, Cmd+R...) stay in electron-main.ts shortcut(), which sees keys first.
+ * roles: the tab shortcuts (Cmd+T, Cmd+W, Cmd+R...) stay in desktopMain.ts shortcut(), which sees keys first.
  */
 export function applicationMenu(platform: NodeJS.Platform, t: (key: string) => string): MenuItemConstructorOptions[] | null {
   if (platform !== 'darwin') return null;

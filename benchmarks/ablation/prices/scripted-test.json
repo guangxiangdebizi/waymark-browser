@@ -1,0 +1,14 @@
+{
+  "schema": "wm-ablation-prices/1",
+  "version": "scripted-test-1",
+  "synthetic": true,
+  "sources": "Not a real price. Currency XTS is the ISO 4217 code reserved for testing. Used only with the scripted provider, whose usage numbers are synthetic too.",
+  "models": {
+    "scripted": {
+      "provider": "scripted",
+      "currency": "XTS",
+      "dimensions": [],
+      "rates": { "default": { "input_plain": 1.0, "input_cache_hit": 0.1, "output": 2.0 } }
+    }
+  }
+}

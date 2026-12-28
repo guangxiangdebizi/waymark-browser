@@ -1,0 +1,67 @@
+{
+  "kind": "site-pack",
+  "id": "site.trends.google.com",
+  "version": "0.1.0",
+  "name": "trends.google.com",
+  "description": "What is hot on Google Trends (US) now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "谷歌热搜（美国）",
+      "zh-TW": "Google 熱搜（美國）",
+      "en": "Google Trends (US)"
+    },
+    "origins": [
+      "https://trends.google.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "trends.google.com"
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "Google Trends",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "feed",
+            "open": "https://trends.google.com/trending/rss?geo=US",
+            "rows": {
+              "feed": true,
+              "path": "items"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "title",
+          "title": "title",
+          "url": [
+            {
+              "path": "news_item",
+              "match": "(https?://\\S+)"
+            },
+            "link"
+          ],
+          "heat": "approx_traffic (count)",
+          "text": {
+            "path": "news_item",
+            "match": "^\\s*(.+)"
+          },
+          "published": "pubDate (time)"
+        },
+        "expect": {
+          "minRows": 5
+        }
+      }
+    }
+  }
+}

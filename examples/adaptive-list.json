@@ -1,0 +1,15 @@
+{
+  "name": "Channels, most promising first",
+  "enabled": false,
+  "items": [
+    { "name": "Channel A", "url": "https://example.com/@channel-a" },
+    { "name": "Channel B", "url": "https://example.com/@channel-b" },
+    { "name": "Channel C", "url": "https://example.org/@channel-c", "weight": 2 }
+  ],
+  "visits": 2,
+  "maxAgeDays": 7,
+  "time": "00:00",
+  "timezone": "Asia/Shanghai",
+  "days": [1, 2, 3, 4, 5, 6, 7],
+  "interval": { "unit": "hours", "every": 6, "anchor": "2026-01-01T00:00:00Z" }
+}

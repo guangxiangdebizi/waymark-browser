@@ -92,7 +92,7 @@ try {
   assert.equal(seen.ups.length, 1);
   assert.equal(seen.ups[0].id, 'drop', 'let go over the target');
   assert.ok(seen.moves >= 12, `a human-like path while held (${seen.moves} moves)`);
-  const entry = audit.get(first.traceId)?.event as { action: string; status: string; target?: { ref?: string; to?: unknown } } | undefined;
+  const entry = (await audit.get(first.traceId))?.event as { action: string; status: string; target?: { ref?: string; to?: unknown } } | undefined;
   assert.equal(entry?.action, 'drag');
   assert.equal(entry?.status, 'success');
   assert.equal(entry?.target?.to, drop, 'the ledger names both ends');

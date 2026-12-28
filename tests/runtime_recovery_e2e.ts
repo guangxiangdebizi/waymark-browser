@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,12 +9,14 @@ import { chromium } from 'playwright-core';
 import { ExternalEnginePool, findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
 import { loadConfig } from '../src/config.js';
 import { freeLoopbackPort } from './fixtures/freePort.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const root = mkdtempSync(join(tmpdir(), 'wm-recovery-'));
 const directory = join(root, 'profile');
-const site = createServer((req, res) => {
+const site = createServer((_req, res) => {
   res.setHeader('Content-Type', 'text/html');
-  res.end('<title>fixture</title><main>' + (req.headers.cookie === 'fixture=ok' ? 'restored' : 'fresh') +
+  // Kept in the site's own storage: cookies are not written where Windows cannot encrypt them (#143).
+  res.end('<title>fixture</title><main><span id=s>fresh</span><script>if(localStorage.fixture==="ok")s.textContent="restored"</script>' +
     '<input type=file aria-label="Attach" id=f><button onclick="g.click()">Choose</button><input type=file hidden id=g>' +
     '<p id=out></p><script>document.onchange=e=>out.textContent=e.target.id+":"+e.target.files[0].size</script></main>');
 });
@@ -27,11 +29,11 @@ const file = join(root, 'large.mp4');
 writeFileSync(file, '');
 truncateSync(file, 67108864);
 const configPath = join(root, 'config.json');
-const profiles = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, { engine: i ? 'electron' : engine, proxy: 'direct' }]));
+const profiles = Object.fromEntries(Array.from({ length: 10 }, (_, i) => ['p' + i, { engine: i ? 'electron' : engine, proxy: 'direct', geo: 'CN' }]));
 const config = {
   server: { port }, browser: { userDataDir: directory, headless: true, restoreWorkspace: true, openHomeOnStartup: false },
   profiles, settingsFile: join(root, 'settings.json'), taskDirectory: join(root, 'tasks'),
-  audit: { directory: join(root, 'audit'), captureScreenshots: false },
+  network: { checkEgress: false }, audit: { directory: join(root, 'audit'), captureScreenshots: false },
   challenge: { ocrPrewarm: 'off' }, uploads: { allowedRoots: [root] }
 };
 writeFileSync(configPath, JSON.stringify(config));
@@ -56,9 +58,10 @@ async function call(name: string, args: unknown) {
   return JSON.parse(body.slice(body.indexOf('\n') + 1, body.lastIndexOf('\n[END_UNTRUSTED')));
 }
 const loaded = loadConfig('desktop', { form: configPath, quiet: true });
-const pool = new ExternalEnginePool(loaded);
+const pool = new ExternalEnginePool(loaded, async () => 0);
 const seed = await pool.openPage('p0', engine, () => undefined);
-await seed.context().addCookies([{ name: 'fixture', value: 'ok', url, expires: Date.now() / 1000 + 3600 }]);
+await seed.goto(url);
+await seed.evaluate('localStorage.fixture = "ok"');
 await pool.closeAll();
 const started = Date.now();
 const child = spawn(process.execPath, [resolve('dist/app/launcher.js')], {
@@ -140,5 +143,5 @@ try {
   }
   site.closeAllConnections();
   site.close();
-  rmSync(root, { recursive: true, force: true, maxRetries: 8 });
+  removeDir(root);
 }

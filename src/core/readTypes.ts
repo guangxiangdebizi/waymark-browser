@@ -4,8 +4,20 @@
  */
 
 /** What a read found, decided from protocol codes, DOM structure and capability slots, never from site names. */
-export type ReadOutcomeKind = 'content' | 'challenge' | 'unavailable' | 'login_wall' | 'identity_mismatch' | 'media_only' | 'empty' | 'network';
-export const READ_OUTCOMES: readonly ReadOutcomeKind[] = ['content', 'challenge', 'unavailable', 'login_wall', 'identity_mismatch', 'media_only', 'empty', 'network'];
+export type ReadOutcomeKind = 'content' | 'challenge' | 'unavailable' | 'login_wall' | 'identity_mismatch' | 'media_only' | 'empty' | 'network' | 'download';
+export const READ_OUTCOMES: readonly ReadOutcomeKind[] = ['content', 'challenge', 'unavailable', 'login_wall', 'identity_mismatch', 'media_only', 'empty', 'network', 'download'];
+
+/** What ends `read {whole}` before the end of the page: so many scrolls, or a time. A feed without an end needs one. */
+export interface WholeStops { scrolls?: number; timeoutMs?: number }
+/** How long `read {whole}` goes on when nobody says how long: well within the two minutes that a tool call has by default. */
+const WHOLE_MS = 90_000;
+/** One scroll of a list with the look for what it brought, at its slowest. */
+export const SCROLL_MS = 4_000;
+/** The time for going through a page: what the caller gives it, or enough for the scrolls the caller asks for. */
+export const wholeMs = ({ timeoutMs, scrolls = 0 }: WholeStops): number => timeoutMs ?? Math.max(WHOLE_MS, scrolls * SCROLL_MS);
+
+/** Whether a `read` does more than look: it moves what is on the page, or keeps something for the next time. */
+export const doesMoreThanLook = (args: Record<string, unknown> | undefined): boolean => Number(args?.scrolls) > 0 || Boolean(args?.whole) || Boolean(args?.as && args.fields);
 
 /**
  * How one site names an item in its URLs (browser.identityRules). A rule applies to hosts matching `hostPattern`
@@ -41,12 +53,18 @@ export interface SessionCadenceOptions {
   minSpeedFactor?: number;
   recoveryStep?: number;
   windowSize?: number;
+  /** What an agent gets that goes to a site which has had enough: `advise` (the plan says when to come back) or `refuse` (SITE_PACED). Schedules are always refused. */
+  enforce?: 'advise' | 'refuse';
 }
 
 export type CadencePhase = 'dwell' | 'pick' | 'rest' | 'away';
 
-export interface CadenceOutcomeInput { profile: string; outcome: ReadOutcomeKind; at?: number }
-export interface CadencePlanInput { profile: string; textLength: number; outcome: ReadOutcomeKind }
+/**
+ * `site` is the registrable domain, `exit` an opaque name for where the traffic leaves (#135). Pace belongs to the two
+ * together: profiles behind one exit share it, and a site that pushes back slows no other. A provider may ignore both.
+ */
+export interface CadenceOutcomeInput { profile: string; outcome: ReadOutcomeKind; at?: number; site?: string; exit?: string }
+export interface CadencePlanInput { profile: string; textLength: number; outcome: ReadOutcomeKind; site?: string; exit?: string }
 
 /** When to read next: dwell on this page, then wait nextDelayMs (phase says why) before the next page. */
 export interface CadencePlan {
@@ -57,6 +75,11 @@ export interface CadencePlan {
   effectivePagesPerHour: number;
   speedFactor: number;
   pagesRead: number;
+  site?: string;
+  /** Why the site should be left alone for longer than the plan alone says: a limit it reached, or its own refusal. */
+  resting?: string;
+  /** While this site rests: others this profile has been to, and when each may be visited next, the longest waiting first. */
+  otherSites?: Array<{ site: string; readyAt: string }>;
 }
 
 export interface CadenceProfileState {

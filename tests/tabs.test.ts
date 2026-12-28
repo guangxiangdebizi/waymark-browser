@@ -2,7 +2,7 @@ import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -10,6 +10,7 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 class FakePage extends EventEmitter {
   closed = false;
@@ -47,6 +48,6 @@ test('closing tabs preserves a live active page for CLI and ambient input', asyn
     assert.deepEqual(await active(), [4]);
   } finally {
     await runtime.close();
-    rmSync(directory, { recursive: true, force: true });
+    removeDir(directory);
   }
 });

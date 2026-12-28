@@ -6,8 +6,14 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from .cli_format import show_auth, show_session
+from .commands.backup_cmd import run_backup_cmd
 from .commands.cookies_cmd import run_cookies_cmd
 from .commands.plugins_cmd import run_plugin_cmd
+from .commands.claims_cmd import run_claims_cmd
+from .commands.confirm_cmd import run_confirm_cmd
+from .commands.requests_cmd import run_requests_cmd
+from .commands.sync_cmd import run_sync_cmd
+from .commands.tokens_cmd import run_tokens_cmd
 from .commands.traces_cmd import run_traces_cmd
 from .ext_commands import show_agents, show_sessions, show_stats
 
@@ -38,6 +44,8 @@ def run_extra(command: str, args: Any, client: Any, who: Any, as_json: bool, emi
     elif command == "session":
         detail = client.api(f"sessions/{quote(args.key, safe='')}" + ("?idle=1" if args.idle else ""))
         emit(detail if as_json else show_session(detail), as_json)
+    elif command == "stats" and args.format:
+        emit(client.call("stats", {"days": args.days, "format": args.format, **({"agent": args.of_agent} if args.of_agent else {})}), True)
     elif command in ("stats", "insights"):
         query = f"insights?days={args.days}"
         if command == "stats" and args.of_agent:
@@ -73,6 +81,20 @@ def run_extra(command: str, args: Any, client: Any, who: Any, as_json: bool, emi
         run_plugin_cmd(client, args, as_json, emit)
     elif command == "traces":
         run_traces_cmd(client, args, as_json, emit)
+    elif command == "claims":
+        run_claims_cmd(client, args, as_json, emit)
+    elif command == "confirm":
+        run_confirm_cmd(client, args, as_json, emit)
+    elif command == "requests":
+        run_requests_cmd(client, args, as_json, emit)
+    elif command == "tokens":
+        run_tokens_cmd(client, args, as_json, emit)
+    elif command == "sync":
+        run_sync_cmd(client, args, as_json, emit)
+    elif command in ("backup", "restore"):
+        code = run_backup_cmd(client, args, emit)
+        if code:
+            raise SystemExit(code)
     elif command == "ui":
         arguments = {"action": args.action}
         for attr, key in (("preset", "preset"), ("toolbar", "toolbarActions"), ("focus_policy", "focusPolicy"), ("thumbnails", "thumbnailPolicy")):
@@ -80,7 +102,13 @@ def run_extra(command: str, args: Any, client: Any, who: Any, as_json: bool, emi
                 arguments[key] = getattr(args, attr)
         if args.action == "get" and len(arguments) > 1:
             arguments["action"] = "update"
-        emit(client.call("ui_config", arguments), True)
+        if "focusPolicy" in arguments:
+            # Who owns the keyboard is the person's to say, so the ui_config tool refuses it; the settings route takes it.
+            if arguments.pop("action") != "update":
+                raise SystemExit("--focus-policy changes a setting; use it with `waymark ui` or `waymark ui update`")
+            emit(client.api("ui-config", arguments), True)
+        else:
+            emit(client.call("ui_config", arguments), True)
     elif command == "auth":
         arguments = {}
         if args.sites:

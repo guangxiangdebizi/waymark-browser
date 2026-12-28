@@ -1,0 +1,18 @@
+{
+  "kind": "capability",
+  "id": "idle.reader",
+  "version": "1.0.0",
+  "name": "Idle reader",
+  "description": "Follows text line by line while the agent thinks; never clicks.",
+  "author": "Waymark examples",
+  "files": [
+    "idle-reader.mjs"
+  ],
+  "capability": {
+    "slot": "idle",
+    "provider": "idle.reader",
+    "runtime": "node",
+    "dataEgress": "local-only",
+    "module": "idle-reader.mjs"
+  }
+}

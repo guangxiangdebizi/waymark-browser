@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -12,10 +12,11 @@ import { describeTab, matchesCloseFilter, partitionTabs } from '../src/tasks/tab
 import { identifyTaskClient, TASK_DISCONNECT_MS, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
 import { clients, connectClient } from '../src/tasks/clients.js';
 import { buildTaskSteps } from '../src/tasks/stepFormat.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 function temp(t: { after(fn: () => void): void }) {
   const folder = mkdtempSync(join(tmpdir(), 'waymark-backend-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  t.after(() => removeDir(folder));
   return folder;
 }
 

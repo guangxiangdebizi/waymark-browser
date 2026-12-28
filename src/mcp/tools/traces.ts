@@ -16,8 +16,8 @@ export function registerTracesTools({ server, runtime, wrap, tasks }: ToolContex
       outputPath: z.string().min(1).max(400).optional()
     }
   }, wrap('traces', async args => {
-    if (args.action === 'summary') return exporter.summary(args.days);
-    return exporter.export({
+    if (args.action === 'summary') return await exporter.summary(args.days);
+    return await exporter.export({
       format: args.format, days: args.days, session: args.session,
       onlySuccess: args.onlySuccess, redact: args.redact, outputPath: args.outputPath
     });

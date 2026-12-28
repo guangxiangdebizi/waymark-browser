@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { AppConfig } from './options.js';
+import type { AppConfig, ProfileOptions } from './options.js';
 import { fromRoot } from './paths.js';
 
 /**
@@ -21,7 +21,20 @@ export interface SettingsProvenance {
   layers: SettingsLayer[];
   /** Profile names declared in an earlier file whose entry a later file replaces. */
   shadowed: Array<{ profile: string; file: string; by: string }>;
+  /** Keys of the configuration and settings files that have no effect (#138). */
+  problems?: string[];
 }
+
+/** The settings files this mode reads, in the order they apply; they need not exist. */
+export function settingsCandidates(config: Pick<AppConfig, 'settingsFile' | 'mode'>): string[] {
+  const fallback = config.mode === 'desktop' && config.settingsFile === './data/electron-settings.json' ? ['./data/settings.json'] : [];
+  return [...fallback, ...(config.settingsFile ? [config.settingsFile] : [])];
+}
+
+/** Profiles the configuration files declared before any settings file applied (#79): what stays when a settings file drops one. */
+const declared = new WeakMap<object, Record<string, ProfileOptions>>();
+export function noteDeclaredProfiles(config: Pick<AppConfig, 'profiles'>): void { declared.set(config, { ...config.profiles }); }
+export function declaredProfiles(config: Pick<AppConfig, 'profiles'>): Record<string, ProfileOptions> | undefined { return declared.get(config); }
 
 /** The file runtime settings changes are written to: the configured settingsFile, resolved as the writers resolve it. */
 export function settingsWriteTarget(config: Pick<AppConfig, 'settingsFile'>): string {
@@ -32,7 +45,7 @@ export function settingsWriteTarget(config: Pick<AppConfig, 'settingsFile'>): st
  * The settings files loadConfig applied. configProvenance.sources lists the config layers (defaults, the mode's file,
  * config/local.json when found) followed by the settings files in the order they were applied.
  */
-function appliedSettingsFiles(config: Pick<AppConfig, 'settingsFile' | 'configProvenance'>): string[] {
+export function appliedSettingsFiles(config: Pick<AppConfig, 'settingsFile' | 'configProvenance'>): string[] {
   const provenance = config.configProvenance;
   if (!provenance) return existsSync(settingsWriteTarget(config)) ? [settingsWriteTarget(config)] : [];
   return provenance.sources.slice(provenance.localFound ? 3 : 2).map(file => resolve(file));
@@ -56,5 +69,6 @@ export function settingsProvenance(config: Pick<AppConfig, 'settingsFile' | 'con
       if (by) shadowed.push({ profile, file: layer.file, by: by.file });
     }
   });
-  return { writeTarget, writeTargetExists: existsSync(writeTarget), layers, shadowed };
+  const problems = config.configProvenance?.problems?.map(item => item.message);
+  return { writeTarget, writeTargetExists: existsSync(writeTarget), layers, shadowed, ...(problems?.length ? { problems } : {}) };
 }

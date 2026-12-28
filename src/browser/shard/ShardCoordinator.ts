@@ -1,20 +1,29 @@
 import { join } from 'node:path';
-import { currentActor, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
+import { currentActor, SYSTEM_ACTOR, withAuth, type Actor } from '../../audit/Actor.js';
+import { withoutAccess } from '../../core/auth/access.js';
 import { engineSettings, type EngineSettings, type PageSummary } from '../../core/options.js';
 import { fromRoot } from '../../core/paths.js';
+import type { ConfirmDecision, ConfirmPort, ConfirmRequest } from '../../core/safetyTypes.js';
+import { WaymarkError } from '../../errors.js';
 import { checkProfile, DEFAULT_PROFILE } from '../../profiles.js';
 import type { ShardHealthSummary } from '../hygiene/healthReport.js';
+import type { MemoryShardPort } from '../hygiene/MemoryGovernor.js';
 import type { ShardHygienePort } from '../hygiene/ResourceReconciler.js';
 import type { SelfHealthMonitor } from '../hygiene/SelfHealthMonitor.js';
 import { parsePageRef, type PageRef } from '../PageRef.js';
+import type { CancelScope } from '../session/ActionGuardBundle.js';
+import { SEVERAL_PROGRAMS } from '../session/PageResolver.js';
 import type { RuntimeState, ShardPort } from '../session/RuntimeState.js';
 import { ProfileShardRouter } from './ProfileShardRouter.js';
 import { ShardHost } from './ShardHost.js';
+import type { Task } from '../../core/taskPorts.js';
+import { assertMayClose } from '../hygiene/tabOwners.js';
 import { plain, type ShardMethod } from './ShardProtocol.js';
 import { persistShardSnapshot, ShardTabTable } from './ShardTabTable.js';
 
 const HEARTBEAT_MS = 2000;
-export interface ShardCallOptions { write?: boolean; ref?: PageRef; reserve?: boolean; open?: boolean }
+/** `forMs`: how long the call wants to work by its own arguments; it gets that long, and no less than any other. */
+export interface ShardCallOptions { write?: boolean; ref?: PageRef; reserve?: boolean; open?: boolean; forMs?: number }
 
 /**
  * Issue #10: the control plane in front of N engine shards. This process keeps MCP/HTTP, sessions, ownership, tasks
@@ -22,7 +31,7 @@ export interface ShardCallOptions { write?: boolean; ref?: PageRef; reserve?: bo
  * for good), page ids are allocated here so they stay globally unique, and a shard that dies is restarted with its
  * tabs back as lazy tabs under their old ids while every other shard keeps serving.
  */
-export class ShardCoordinator implements ShardPort, ShardHygienePort {
+export class ShardCoordinator implements ShardPort, ShardHygienePort, MemoryShardPort {
   private readonly settings: EngineSettings;
   private readonly hosts = new Map<number, ShardHost>();
   private readonly recovering = new Map<number, Promise<void>>();
@@ -32,6 +41,9 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
   private started?: Promise<void>;
   private scaling?: Promise<void>;
   private closing = false;
+  /** The control plane's confirmation surface; shard actions that need the person are answered through it. */
+  private confirmPort?: ConfirmPort;
+  private readonly confirming = new Map<string, AbortController>();
 
   constructor(private readonly s: RuntimeState, private readonly monitor: SelfHealthMonitor) {
     this.settings = engineSettings(s.config);
@@ -45,7 +57,7 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
 
   start(): Promise<void> {
     if (!this.isEnabled()) return Promise.resolve();
-    this.started ??= this.boot();
+    this.started ??= withoutAccess(() => this.boot());
     return this.started;
   }
 
@@ -63,7 +75,9 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
       audit: (_id, event) => { this.s.audit.ingest(event); },
       tabs: (id, tabs) => { if (!this.recovering.has(id)) this.table.apply(id, tabs); },
       health: () => undefined,
-      exit: (id, host, detail) => { if (this.hosts.get(id) === host && !this.closing) void this.recover(id, 'crash', detail).catch(() => undefined); }
+      exit: (id, host, detail) => { if (this.hosts.get(id) === host && !this.closing) void this.recover(id, 'crash', detail).catch(() => undefined); },
+      confirm: (_id, request) => this.confirmForShard(request),
+      confirmCancel: requestId => this.confirming.get(requestId)?.abort()
     }, this.settings.workerTimeoutMs);
   }
 
@@ -72,6 +86,7 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
     this.hosts.set(shardId, host);
     try { await host.start(); }
     catch (error) { if (this.hosts.get(shardId) === host) this.hosts.delete(shardId); throw error; }
+    host.safety(this.safetyFrame());
     this.s.audit.record({ actor: SYSTEM_ACTOR, action: 'shard.started', status: 'info', detail: { shardId, pid: host.pid, restarts: this.restarts.get(shardId) ?? 0 } });
     return host;
   }
@@ -86,7 +101,7 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
     const full = this.table.tabs.size >= this.hosts.size * this.settings.maxPagesPerShard;
     if (!full && this.monitor.eventLoopLagMs().p90 <= this.settings.scaleUpLagMs && cdp <= this.settings.scaleUpCdpP90Ms) return;
     const next = Math.max(0, ...this.hosts.keys()) + 1;
-    this.scaling = this.spawn(next).then(() => undefined, () => undefined).finally(() => { this.scaling = undefined; });
+    this.scaling = withoutAccess(() => this.spawn(next)).then(() => undefined, () => undefined).finally(() => { this.scaling = undefined; });
     await this.scaling;
   }
 
@@ -129,7 +144,10 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
       const matches = this.table.ownedBy(actor).filter(tab => tab.url.toLowerCase().includes(fragment));
       return matches.length === 1 ? matches[0].id : undefined;
     }
-    return key ? this.s.focus.get(key) : undefined;
+    if (!key) return undefined;
+    const { page, others } = this.s.focus.meant(key, actor?.program);
+    if (others) throw new WaymarkError('PAGE_REQUIRED', `${SEVERAL_PROGRAMS} Pass page with one of the tab ids listed in tabs.`, { example: { page: others[0] ?? 1 } });
+    return page;
   }
 
   private async ready(shardId: number): Promise<ShardHost> {
@@ -147,11 +165,12 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
     if (options.write) {
       this.s.assertNotPaused();
       const id = this.pageIdOf(options.ref, actor);
-      if (id !== undefined && this.table.tabs.has(id)) this.s.writeGuard(id);
+      if (id !== undefined && this.table.tabs.has(id)) { this.s.writeGuard(id); if (method === 'tabs' && args[0] === 'close') assertMayClose(this.s, id); }
     }
     const reserve = options.reserve ? this.s.nextPageId++ : undefined;
     const task = actor?.taskId ? this.s.tasks?.get(actor.taskId) : undefined;
-    const answer = await host.call(method, args, actor, reserve, task ? plain(task) : undefined);
+    // The shard holds the tab, so it makes the per-profile checks: the caller's rights go with the call.
+    const answer = await host.call(method, args, actor && withAuth(actor), reserve, task ? plain(task) : undefined, options.forMs);
     this.table.apply(shardId, answer.tabs, actor);
     this.noteFocus(answer.value, actor, Boolean(options.open));
     return answer.value as T;
@@ -167,7 +186,41 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
     if (opened && this.ownsDefault()) this.s.activePage = id;
   }
 
+  setConfirmPort(port?: ConfirmPort): void {
+    this.confirmPort = port;
+    this.syncSafety();
+  }
+
+  /** Shards boot with a copy of the config; the person's later safety changes and loop resets reach them here. */
+  syncSafety(resetLoop?: { pageId?: number }): void {
+    const frame = { ...this.safetyFrame(), ...(resetLoop ? { resetLoop } : {}) };
+    for (const host of this.hosts.values()) host.safety(frame);
+  }
+
+  /** The same for idle behaviour; a shard only knows a task as it was at its last call, so an ended one is passed on. */
+  syncIdle(task?: Task): void {
+    const frame = { ambientMouse: plain(this.s.config.browser.ambientMouse), ...(task ? { task: plain(task) } : {}) };
+    for (const host of this.hosts.values()) host.idle(frame);
+  }
+
+  private safetyFrame() {
+    return { safety: this.s.config.safety ? plain(this.s.config.safety) : undefined, confirmAvailable: Boolean(this.confirmPort) };
+  }
+
+  private async confirmForShard(request: ConfirmRequest): Promise<ConfirmDecision> {
+    const port = this.confirmPort;
+    if (!port?.isAvailable()) return { requestId: request.requestId, decision: 'unavailable', decidedBy: 'system', reason: 'No interactive approval surface is visible.' };
+    const controller = new AbortController();
+    this.confirming.set(request.requestId, controller);
+    try { return await port.requestConfirm(request, controller.signal); }
+    finally { this.confirming.delete(request.requestId); }
+  }
+
   /** Every shard, for calls that span them (tabs.close with a filter). */
+  cancel(scope: CancelScope): void {
+    for (const host of this.hosts.values()) host.cancel(scope);
+  }
+
   async each<T>(method: ShardMethod, args: unknown[]): Promise<Array<{ shardId: number; value?: T; error?: unknown }>> {
     if (!this.isEnabled() || !this.started) return [];
     return await Promise.all(this.workerIds().map(async shardId => {
@@ -219,9 +272,26 @@ export class ShardCoordinator implements ShardPort, ShardHygienePort {
 
   renderersByShard(): Array<{ shardId: number; renderers: number; responsive: boolean }> {
     const stale = Math.max(HEARTBEAT_MS * 5, this.settings.workerTimeoutMs);
+    // A worker is not to blame for the time this process itself did not get (#176).
+    const quiet = (since: number) => { const ms = Date.now() - since; return ms - (this.monitor.strain?.lostSince(this.monitor.strain.now() - ms) ?? 0); };
     return [...this.hosts.values()].filter(host => host.state === 'ready').map(host => ({
-      shardId: host.shardId, renderers: host.lastHealth?.renderers ?? 0, responsive: Date.now() - host.lastHeartbeat < stale
+      shardId: host.shardId, renderers: host.lastHealth?.renderers ?? 0, responsive: quiet(host.lastHeartbeat) < stale
     }));
+  }
+
+  private readyHosts(): ShardHost[] { return [...this.hosts.values()].filter(host => host.state === 'ready'); }
+  workers() { return this.readyHosts().flatMap(host => host.pid ? [{ shardId: host.shardId, pid: host.pid }] : []); }
+  engines() { return this.readyHosts().flatMap(host => (host.lastHealth?.engines ?? []).map(engine => ({ shardId: host.shardId, ...engine }))); }
+  /** A profile's tabs that have a page now; parked and not yet loaded ones hold no browser. */
+  liveTabs(profile: string): Array<{ id: number; idleMs: number }> {
+    return [...this.table.tabs.values()].filter(tab => tab.profile === profile && !tab.lazy).map(tab => ({ id: tab.id, idleMs: tab.idleMs ?? 0 }));
+  }
+  async parkProfile(shardId: number, profile: string, minIdleMs: number): Promise<void> {
+    await this.call(shardId, 'parkProfile', [profile, { minIdleMs, tasksChecked: true }], { write: true });
+  }
+  async parkTab(id: number, minIdleMs: number): Promise<boolean> {
+    const shardId = this.table.pageToShard.get(id);
+    return shardId !== undefined && await this.call<boolean>(shardId, 'parkTab', [id, minIdleMs], { write: true });
   }
 
   health(): ShardHealthSummary[] {

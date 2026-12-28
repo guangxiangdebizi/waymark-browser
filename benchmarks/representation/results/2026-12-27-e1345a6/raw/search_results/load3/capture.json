@@ -1,0 +1,129 @@
+{
+  "url": "http://127.0.0.1:47156/fixtures/01_search_results.html",
+  "pageId": 6,
+  "failedAttempts": [],
+  "navigate": {
+    "isError": false
+  },
+  "served": [
+    {
+      "at": "2026-12-27T14:49:21.904Z",
+      "method": "GET",
+      "path": "/fixtures/01_search_results.html",
+      "status": 200,
+      "bytes": 41708,
+      "sha256": "310071860a112c6edb8f167b5e7b09f48891f1dd5c368407a18ccb37f8c0ae89"
+    }
+  ],
+  "requests": [
+    {
+      "at": "2026-12-27T14:49:21.904Z",
+      "method": "GET",
+      "path": "/fixtures/01_search_results.html",
+      "status": 200,
+      "bytes": 41708,
+      "sha256": "310071860a112c6edb8f167b5e7b09f48891f1dd5c368407a18ccb37f8c0ae89"
+    }
+  ],
+  "env": {
+    "readyState": "complete",
+    "fontsStatus": "loaded",
+    "innerWidth": 1440,
+    "innerHeight": 757,
+    "outerWidth": 1440,
+    "outerHeight": 900,
+    "devicePixelRatio": 1.5,
+    "scrollX": 0,
+    "scrollY": 0,
+    "screen": {
+      "width": 2560,
+      "height": 1440
+    },
+    "documentHeight": 5121,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36",
+    "language": "zh-CN",
+    "bodyFontFamily": "\"Times New Roman\"",
+    "bodyFontSize": "16px",
+    "resourceRequests": []
+  },
+  "state": {
+    "beforeSha256": "c8f9699cec6d8570f9719ee6b6a565bc59de6d943d65c54da4eff72b900aaedb",
+    "afterSha256": "c8f9699cec6d8570f9719ee6b6a565bc59de6d943d65c54da4eff72b900aaedb",
+    "afterStrippedSha256": "c8f9699cec6d8570f9719ee6b6a565bc59de6d943d65c54da4eff72b900aaedb",
+    "refAttributesStripped": 0,
+    "identical": true
+  },
+  "axFrames": [
+    {
+      "frameId": "D33C325D24FA6332EB5AF7AA6B0968AC",
+      "url": "http://127.0.0.1:47156/fixtures/01_search_results.html",
+      "nodes": 771
+    }
+  ],
+  "l0": {
+    "isError": false,
+    "contentItems": 1
+  },
+  "reads": [
+    {
+      "args": {},
+      "isError": false,
+      "contentItems": 1
+    }
+  ],
+  "platformFonts": {
+    "h1": [
+      {
+        "familyName": "Noto Sans CJK SC",
+        "postScriptName": "NotoSansCJKsc-Bold",
+        "isCustomFont": false,
+        "glyphCount": 35
+      }
+    ],
+    "p": [
+      {
+        "familyName": "Noto Sans CJK SC",
+        "postScriptName": "NotoSansCJKsc-Regular",
+        "isCustomFont": false,
+        "glyphCount": 41
+      }
+    ],
+    "a": [
+      {
+        "familyName": "Noto Sans CJK SC",
+        "postScriptName": "NotoSansCJKsc-Regular",
+        "isCustomFont": false,
+        "glyphCount": 12
+      }
+    ],
+    "button": [
+      {
+        "familyName": "Noto Sans CJK SC",
+        "postScriptName": "NotoSansCJKsc-Regular",
+        "isCustomFont": false,
+        "glyphCount": 2
+      }
+    ],
+    "label": [
+      {
+        "familyName": "Noto Sans CJK SC",
+        "postScriptName": "NotoSansCJKsc-Regular",
+        "isCustomFont": false,
+        "glyphCount": 7
+      }
+    ]
+  },
+  "errors": {},
+  "timingsMs": {
+    "navigate": 1744,
+    "ready": 25,
+    "env": 8,
+    "dom_rendered": 8,
+    "ax": 111,
+    "l0_snapshot": 111,
+    "read_1": 41,
+    "dom_after": 6,
+    "platform_fonts": 38,
+    "close_tab": 49
+  }
+}

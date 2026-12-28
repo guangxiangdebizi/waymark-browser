@@ -1,0 +1,376 @@
+RootWebArea "学术检索结果：browser agent - 文献检索平台" url="http://127.0.0.1:47156/fixtures/01_search_results.html"
+  banner
+    link "ScholarIndex" url="http://127.0.0.1:47156/"
+    form
+      textbox "检索关键词" value="browser agent"
+        StaticText "browser agent"
+      combobox "排序方式" value="相关度优先"
+        MenuListPopup
+          option "相关度优先" selected
+          option "最新发表"
+          option "引用次数最多"
+      button "检索"
+    navigation "主导航"
+      link "高级检索" url="http://127.0.0.1:47156/advanced"
+      link "我的收藏" url="http://127.0.0.1:47156/library"
+      link "引用追踪" url="http://127.0.0.1:47156/alerts"
+      link "帮助中心" url="http://127.0.0.1:47156/help"
+  main
+    complementary
+      heading "筛选条件" level=2
+      LabelText
+        checkbox "浏览器自动化" checked
+        StaticText "浏览器自动化"
+      LabelText
+        checkbox "大模型推理优化" checked
+        StaticText "大模型推理优化"
+      LabelText
+        checkbox "无障碍树压缩"
+        StaticText "无障碍树压缩"
+      LabelText
+        checkbox "人机行为检测"
+        StaticText "人机行为检测"
+      LabelText
+        checkbox "验证码识别"
+        StaticText "验证码识别"
+      LabelText
+        checkbox "Web 安全与审计"
+        StaticText "Web 安全与审计"
+      LabelText
+        checkbox "跨站脚本隔离"
+        StaticText "跨站脚本隔离"
+      LabelText
+        checkbox "DOM 差分增量"
+        StaticText "DOM 差分增量"
+      LabelText
+        StaticText "起始年份"
+      spinbutton "起始年份" value="2023" valuemin=0 valuemax=0 valuetext="2023"
+        StaticText "2023"
+      LabelText
+        StaticText "结束年份"
+      spinbutton "结束年份" value="2027" valuemin=0 valuemax=0 valuetext="2027"
+        StaticText "2027"
+      button "应用筛选"
+    heading "检索结果：共找到 1,284 篇“browser agent”相关文献" level=1
+    paragraph
+      StaticText "当前显示第 1–20 条，按相关度排序。以下结果包含近五年顶会与预印本论文元数据。"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #1" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #1" url="https://catalog.example.edu/paper/1001?utm_source=search&token=public1"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 15 · IEEE/ACM 收录"
+      button "收藏文献 1"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1001.pdf"
+      button "引用 BibTeX #1"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #2" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #2" url="https://catalog.example.edu/paper/1002?utm_source=search&token=public2"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 18 · IEEE/ACM 收录"
+      button "收藏文献 2"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1002.pdf"
+      button "引用 BibTeX #2"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #3" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #3" url="https://catalog.example.edu/paper/1003?utm_source=search&token=public3"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 21 · IEEE/ACM 收录"
+      button "收藏文献 3"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1003.pdf"
+      button "引用 BibTeX #3"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #4" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #4" url="https://catalog.example.edu/paper/1004?utm_source=search&token=public4"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 24 · IEEE/ACM 收录"
+      button "收藏文献 4"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1004.pdf"
+      button "引用 BibTeX #4"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #5" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #5" url="https://catalog.example.edu/paper/1005?utm_source=search&token=public5"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 27 · IEEE/ACM 收录"
+      button "收藏文献 5"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1005.pdf"
+      button "引用 BibTeX #5"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #6" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #6" url="https://catalog.example.edu/paper/1006?utm_source=search&token=public6"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 30 · IEEE/ACM 收录"
+      button "收藏文献 6"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1006.pdf"
+      button "引用 BibTeX #6"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #7" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #7" url="https://catalog.example.edu/paper/1007?utm_source=search&token=public7"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 33 · IEEE/ACM 收录"
+      button "收藏文献 7"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1007.pdf"
+      button "引用 BibTeX #7"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #8" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #8" url="https://catalog.example.edu/paper/1008?utm_source=search&token=public8"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 36 · IEEE/ACM 收录"
+      button "收藏文献 8"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1008.pdf"
+      button "引用 BibTeX #8"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #9" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #9" url="https://catalog.example.edu/paper/1009?utm_source=search&token=public9"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 39 · IEEE/ACM 收录"
+      button "收藏文献 9"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1009.pdf"
+      button "引用 BibTeX #9"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #10" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #10" url="https://catalog.example.edu/paper/1010?utm_source=search&token=public10"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 42 · IEEE/ACM 收录"
+      button "收藏文献 10"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1010.pdf"
+      button "引用 BibTeX #10"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #11" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #11" url="https://catalog.example.edu/paper/1011?utm_source=search&token=public11"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 45 · IEEE/ACM 收录"
+      button "收藏文献 11"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1011.pdf"
+      button "引用 BibTeX #11"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #12" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #12" url="https://catalog.example.edu/paper/1012?utm_source=search&token=public12"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 48 · IEEE/ACM 收录"
+      button "收藏文献 12"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1012.pdf"
+      button "引用 BibTeX #12"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #13" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #13" url="https://catalog.example.edu/paper/1013?utm_source=search&token=public13"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 51 · IEEE/ACM 收录"
+      button "收藏文献 13"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1013.pdf"
+      button "引用 BibTeX #13"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #14" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #14" url="https://catalog.example.edu/paper/1014?utm_source=search&token=public14"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 54 · IEEE/ACM 收录"
+      button "收藏文献 14"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1014.pdf"
+      button "引用 BibTeX #14"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #15" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #15" url="https://catalog.example.edu/paper/1015?utm_source=search&token=public15"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 57 · IEEE/ACM 收录"
+      button "收藏文献 15"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1015.pdf"
+      button "引用 BibTeX #15"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #16" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #16" url="https://catalog.example.edu/paper/1016?utm_source=search&token=public16"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 60 · IEEE/ACM 收录"
+      button "收藏文献 16"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1016.pdf"
+      button "引用 BibTeX #16"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #17" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #17" url="https://catalog.example.edu/paper/1017?utm_source=search&token=public17"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 63 · IEEE/ACM 收录"
+      button "收藏文献 17"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1017.pdf"
+      button "引用 BibTeX #17"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #18" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #18" url="https://catalog.example.edu/paper/1018?utm_source=search&token=public18"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 66 · IEEE/ACM 收录"
+      button "收藏文献 18"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1018.pdf"
+      button "引用 BibTeX #18"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #19" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #19" url="https://catalog.example.edu/paper/1019?utm_source=search&token=public19"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 69 · IEEE/ACM 收录"
+      button "收藏文献 19"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1019.pdf"
+      button "引用 BibTeX #19"
+    article
+      heading "基于受限语义快照的浏览器代理低开销执行框架 #20" level=3
+        link "基于受限语义快照的浏览器代理低开销执行框架 #20" url="https://catalog.example.edu/paper/1020?utm_source=search&token=public20"
+      paragraph
+        StaticText "作者：陈星宇，张伟，李敏 · 2026 年 · 引用 72 · IEEE/ACM 收录"
+      button "收藏文献 20"
+        image
+      paragraph
+        StaticText "针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。"
+      StaticText "Web Agent"
+      StaticText " "
+      StaticText "Token Reduction"
+      StaticText " "
+      link "PDF 全文" url="https://catalog.example.edu/pdf/1020.pdf"
+      button "引用 BibTeX #20"
+    navigation "分页导航"
+      link "1" url="https://catalog.example.edu/search?q=browser+agent&page=1"
+      link "2" url="https://catalog.example.edu/search?q=browser+agent&page=2"
+      link "3" url="https://catalog.example.edu/search?q=browser+agent&page=3"
+      link "4" url="https://catalog.example.edu/search?q=browser+agent&page=4"
+      link "5" url="https://catalog.example.edu/search?q=browser+agent&page=5"
+      link "6" url="https://catalog.example.edu/search?q=browser+agent&page=6"
+      link "7" url="https://catalog.example.edu/search?q=browser+agent&page=7"
+      link "8" url="https://catalog.example.edu/search?q=browser+agent&page=8"
+      link "9" url="https://catalog.example.edu/search?q=browser+agent&page=9"
+      link "10" url="https://catalog.example.edu/search?q=browser+agent&page=10"
+      link "下一页" url="https://catalog.example.edu/search?q=browser+agent&page=2"
+  contentinfo
+    paragraph
+      StaticText "© 2026 ScholarIndex 文献检索平台 · 服务条款与隐私保护"
+    link "关于我们" url="http://127.0.0.1:47156/about"
+    StaticText " "
+    link "开放 API" url="http://127.0.0.1:47156/api-docs"
+    StaticText " "
+    link "隐私声明" url="http://127.0.0.1:47156/privacy"

@@ -1,7 +1,10 @@
 import { networkInterfaces } from 'node:os';
 import { SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
+import { limitMs } from '../../core/deadline.js';
 import type { AppConfig } from '../../core/options.js';
 import { WaymarkError } from '../../errors.js';
+import { host as thisComputer, type HostPlatform, type SleepMark } from '../../platform.js';
+import type { StrainCause } from '../hygiene/HostStrain.js';
 import { profileNames } from '../../profiles.js';
 
 export type RuntimeLifecyclePhase = 'starting' | 'running' | 'suspended' | 'resuming' | 'degraded';
@@ -25,6 +28,7 @@ export interface LivenessSnapshot {
 export interface ProfileReadiness {
   profile: string;
   ready: boolean;
+  circuitState: 'closed' | 'open' | 'half_open';
   tabs: number;
 }
 
@@ -49,6 +53,7 @@ export interface LifecycleHostPort {
   readonly pageProfiles: ReadonlyMap<number, string>;
   readonly ambient: { start(): void; stop(): void };
   readonly audit: { record(event: { actor: Actor; action: string; status: 'info' | 'warning'; detail: Record<string, unknown> }): unknown };
+  readonly egressHealth: { profileHealth(profile: string): { state: string } };
   onStatus?(): void;
 }
 
@@ -82,15 +87,26 @@ export function currentNetworkSignature(): string {
 export interface LifecycleRecoveryHooks {
   resetNetworkSessions?: (mode: 'resume' | 'network_change') => Promise<void>;
   verifyAndReconnectCdp: () => Promise<boolean>;
+  probeEgresses: () => Promise<void>;
   /** The machine is awake again: whatever was measured across the sleep is not load. */
   awake?: () => void;
   drainQueuedNavigations: (makeError: () => Error) => number;
+  /** The computer was awake and gave this process no time for `lostMs`. `own`: this process filled that time itself. */
+  stalled?: (lostMs: number, own: boolean) => Promise<StrainCause>;
+  /** Close what nobody uses, so that a computer without free memory gets some back. */
+  relieve?: () => void;
 }
 
 const HEARTBEAT_INTERVAL_MS = 3000;
 /** Listing the adapters blocks the main process (tens of ms on a busy Windows machine), so not on every heartbeat. */
 const NETWORK_CHECK_MS = 15000;
 const CLOCK_GAP_SUSPEND_MS = 20000;
+/** A heartbeat this much late is a stall; from the second value on, the system is asked whether the computer slept. */
+const LATE_MS = 1000, ASK_MS = 5000;
+/** Stalls come in rows while a computer pages: one ledger entry a minute says how many. */
+const STALL_LOG_MS = 60000;
+/** How long a call waits for the end of a resume. */
+const HOLD_MS = 15000;
 /** A shorter sleep leaves connections alive; flushing them would only break downloads. */
 const SHORT_SLEEP_MS = 30000;
 /** Resetting the sessions' sockets may not hold the wake up. */
@@ -98,7 +114,9 @@ const RESET_LIMIT_MS = 5000;
 
 /**
  * Issue #16: Explicit lifecycle state machine (`starting -> running -> suspended -> resuming -> running | degraded`)
- * across OS sleep/resume (`powerMonitor`), wall-clock sleep gaps, and debounced physical network changes.
+ * across OS sleep/resume (`powerMonitor`), sleep that only a gap in the heartbeat shows, and debounced physical network
+ * changes. A gap alone proves no sleep: a computer that pages, or a program that takes all its time, leaves the same one.
+ * So the system is asked (HostPlatform.sleptSince), and without its yes nothing is restarted (#176).
  */
 export class LifecycleController {
   private phase: RuntimeLifecyclePhase = 'starting';
@@ -108,16 +126,24 @@ export class LifecycleController {
   private watchTimer?: ReturnType<typeof setInterval>;
   private netDebounce?: ReturnType<typeof setTimeout>;
   private lastNetSig = currentNetworkSignature();
-  private lastTickAt = Date.now();
+  private lastTickAt: number;
+  private lastMark: SleepMark;
+  private lastCpu = process.cpuUsage();
+  private judging?: Promise<void>;
+  private stalls = 0;
+  private lastStallLog = -Infinity;
   private lastNetCheckAt = Date.now();
   private normalTicksWhileSuspended = 0;
+  private intervalMs = HEARTBEAT_INTERVAL_MS;
   private suspendedAt?: number;
   private readonly bootAt = Date.now();
   resumeCount = 0;
   networkChanges = 0;
   coldStart: ColdStartProgress;
 
-  constructor(private readonly host: LifecycleHostPort, private readonly hooks: LifecycleRecoveryHooks) {
+  constructor(private readonly host: LifecycleHostPort, private readonly hooks: LifecycleRecoveryHooks, private readonly computer: HostPlatform = thisComputer) {
+    this.lastTickAt = computer.uptimeMs();
+    this.lastMark = computer.sleepMark();
     this.coldStart = {
       phase: 'binding_server',
       profilesConfigured: profileNames(host.config).length,
@@ -150,17 +176,18 @@ export class LifecycleController {
   startNetworkWatch(intervalMs = HEARTBEAT_INTERVAL_MS): void {
     if (this.watchTimer || intervalMs <= 0) return;
     this.lastNetSig = currentNetworkSignature();
-    this.lastTickAt = Date.now();
+    this.beat();
+    this.intervalMs = intervalMs;
     this.watchTimer = setInterval(() => this.onWatchTick(intervalMs), intervalMs);
     this.watchTimer.unref?.();
   }
 
   private onWatchTick(intervalMs: number): void {
-    const now = Date.now();
-    const elapsed = now - this.lastTickAt;
-    this.lastTickAt = now;
-    if (elapsed > Math.max(CLOCK_GAP_SUSPEND_MS, intervalMs * 5) && this.phase === 'running') {
-      void this.handleResume('clock_gap_wake');
+    const { elapsed, mark, cpuMs } = this.beat(), late = elapsed - intervalMs, now = Date.now();
+    if (late > LATE_MS && this.phase === 'running') {
+      const judging = this.judgeGap(mark, late, cpuMs, elapsed > Math.max(CLOCK_GAP_SUSPEND_MS, intervalMs * 5)).catch(() => undefined);
+      this.judging = judging;
+      void judging.finally(() => { if (this.judging === judging) this.judging = undefined; });
       return;
     }
     if (this.phase === 'suspended') {
@@ -186,6 +213,44 @@ export class LifecycleController {
     }
   }
 
+  /** One beat: what passed since the last one, sleep included, and how much of it this process worked. */
+  private beat(): { elapsed: number; mark: SleepMark; cpuMs: number } {
+    const now = this.computer.uptimeMs(), cpu = process.cpuUsage(this.lastCpu), last = { elapsed: now - this.lastTickAt, mark: this.lastMark, cpuMs: (cpu.user + cpu.system) / 1000 };
+    this.lastTickAt = now;
+    this.lastMark = this.computer.sleepMark();
+    this.lastCpu = process.cpuUsage();
+    return last;
+  }
+
+  /** How late the next beat is by now. */
+  overdueMs(): number {
+    const late = this.watchTimer ? this.computer.uptimeMs() - this.lastTickAt - this.intervalMs : 0;
+    return late > LATE_MS ? late : 0;
+  }
+
+  private async judgeGap(mark: SleepMark, late: number, cpuMs: number, long: boolean): Promise<void> {
+    const slept = late > ASK_MS ? await this.computer.sleptSince(mark) : false;
+    if (this.host.closing) return;
+    if (slept) {
+      if (long && this.phase === 'running') void this.handleResume('clock_gap_wake');
+      return;
+    }
+    const own = cpuMs >= late / 2;
+    const reading = await this.hooks.stalled?.(late, own);
+    this.stalls++;
+    if (late <= ASK_MS) return;
+    if (reading?.cause === 'memory') this.hooks.relieve?.();
+    if (this.computer.uptimeMs() - this.lastStallLog < STALL_LOG_MS) return;
+    this.lastStallLog = this.computer.uptimeMs();
+    try {
+      this.host.audit.record({ actor: SYSTEM_ACTOR, action: 'system/stalled', status: 'warning', detail: {
+        lostMs: Math.round(late), stalls: this.stalls, slept: slept === undefined ? 'unknown' : 'no', cause: own ? 'waymark' : reading?.cause ?? 'unknown', ownCpuMs: Math.round(cpuMs),
+        ...(reading?.hostTotalMb ? { hostAvailableMb: reading.hostAvailableMb, hostTotalMb: reading.hostTotalMb } : {})
+      } });
+    } catch { /* bookkeeping */ }
+    this.stalls = 0;
+  }
+
   stop(): void {
     clearInterval(this.watchTimer);
     clearTimeout(this.netDebounce);
@@ -193,7 +258,19 @@ export class LifecycleController {
     this.netDebounce = undefined;
   }
 
-  assertOperational(_intent: 'read' | 'navigate' | 'write' = 'read'): void {
+  /** Resolves when calls may run: at once as a rule, after a gap was explained, and after a resume when that is short. */
+  async operational(): Promise<void> {
+    if (this.judging) await this.judging;
+    const until = performance.now() + limitMs(HOLD_MS);
+    while (this.phase === 'resuming' && this.resumeWork && performance.now() < until) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([this.resumeWork, new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(1, until - performance.now())); })]);
+      clearTimeout(timer);
+    }
+    this.assertOperational();
+  }
+
+  assertOperational(): void {
     if (this.phase === 'suspended' || this.phase === 'resuming') {
       throw this.resumingError();
     }
@@ -243,6 +320,7 @@ export class LifecycleController {
         this.hooks.awake?.();
         this.transition('running', { reason: 'resumed', resumeCount: this.resumeCount });
         if (this.host.config.browser.ambientMouse.enabled) this.host.ambient.start();
+        void this.hooks.probeEgresses().catch(() => undefined);
       } catch (error) {
         // Staying in `resuming` would refuse every call from here on.
         if (this.generation === gen) this.transition('degraded', { reason: error instanceof Error ? error.message : String(error) });
@@ -274,6 +352,7 @@ export class LifecycleController {
       });
     } catch { /* ignore */ }
     await this.resetSessions('network_change');
+    void this.hooks.probeEgresses().catch(() => undefined);
   }
 
   liveness(): LivenessSnapshot {
@@ -296,20 +375,33 @@ export class LifecycleController {
       const p = this.host.pageProfiles.get(id) ?? 'default';
       tabCounts.set(p, (tabCounts.get(p) ?? 0) + 1);
     }
-    const profiles: ProfileReadiness[] = names.map(profile => ({
-      profile,
-      ready: !this.host.connectionFailed && this.phase === 'running',
-      tabs: tabCounts.get(profile) ?? 0,
-    }));
+    const profiles: ProfileReadiness[] = names.map(profile => {
+      const health = this.host.egressHealth.profileHealth(profile);
+      const circuitState = health.state as 'closed' | 'open' | 'half_open';
+      return {
+        profile,
+        ready: circuitState !== 'open' && !this.host.connectionFailed && this.phase === 'running',
+        circuitState,
+        tabs: tabCounts.get(profile) ?? 0,
+      };
+    });
+    const anyEgressOpen = profiles.some(p => p.circuitState === 'open');
+    const allEgressesOpen = profiles.length > 0 && profiles.every(p => p.circuitState === 'open');
     let effectiveState = this.state;
     let reason: string | undefined;
     if (this.host.connectionFailed) {
       effectiveState = 'degraded';
       reason = this.host.connectionFailed;
+    } else if (effectiveState === 'running' && allEgressesOpen) {
+      effectiveState = 'degraded';
+      reason = 'all_profile_egresses_open';
+    } else if (effectiveState === 'running' && anyEgressOpen) {
+      reason = 'partial_egress_degraded';
     } else if (effectiveState !== 'running') {
       reason = `lifecycle_${effectiveState}`;
     }
-    const ok = !this.host.connectionFailed && effectiveState === 'running';
+    // Broken proxies are a per-profile fact, not an engine failure: a supervisor restarting on them would kill healthy profiles too.
+    const ok = !this.host.connectionFailed && (effectiveState === 'running' || reason === 'all_profile_egresses_open');
     return {
       ok,
       state: effectiveState,

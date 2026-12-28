@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
+import { currentAccess, withAccess } from '../core/auth/access.js';
+import { actorAuth, type ActorAuth } from '../core/auth/policy.js';
+import { programOf, type Program } from '../core/callers.js';
 
 /**
  * Who is driving the browser. Every ledger entry written while an agent call runs carries the actor, so the ledger can
@@ -17,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto';
  *  - `unknown`     nothing identified the caller; it is never guessed
  */
 export type IdentitySource = 'declared' | 'mcp-client' | 'env' | 'user-agent' | 'tty' | 'local-ui' | 'system' | 'unknown';
-export type Transport = 'mcp-http' | 'mcp-session' | 'cli' | 'cockpit' | 'internal';
+export type Transport = 'mcp-http' | 'mcp-session' | 'cli' | 'http-api' | 'cockpit' | 'schedule' | 'internal';
 
 export interface Actor {
   /** Normalized agent id: claude-code, codex, workbuddy, human, waymark, unknown, or the declared name as a slug. */
@@ -29,6 +32,8 @@ export interface Actor {
   /** Free label of the agent's own window or worker, e.g. "codex #2" or a tmux pane. */
   window?: string;
   client?: { name: string; version?: string };
+  /** The program on this computer that runs the command line (#319, #374). */
+  program?: Program;
   transport: Transport;
   /** One MCP tool call; every event the call writes shares it. */
   call?: string;
@@ -36,7 +41,17 @@ export interface Actor {
   taskId?: string;
   isolation?: 'per-connection' | 'shared-stateless';
   warnings?: string[];
+  /** false: this connection wants no `changes` in the replies of act (#154). A call can say otherwise. */
+  replyChanges?: boolean;
+  /** This connection asked for ?pace=fast: no human reaction times (src/browser/session/pauses.ts). A person's own settings stay. */
+  pace?: 'fast';
+  /** How many characters a reply may have (#185). A connection asks with ?budget=N or ?budget=off; for the time of a call, what holds for it. */
+  replyBudget?: number;
   pageUsed?: number;
+  /** The channel that served the call (#201). Without it, what happened was in a tab of the browser. */
+  channel?: string;
+  /** What the server found the caller's credentials to be worth (#112); only the server sets it. Absent without a token. */
+  auth?: ActorAuth;
 }
 
 export interface KnownAgent { id: string; label: string; pattern: RegExp }
@@ -117,6 +132,17 @@ export function identityHint(actor: Actor): string | undefined {
   return actor.transport === 'cli' ? `${cli} MCP clients: ${mcp}` : `${mcp} From the CLI: --agent NAME or WAYMARK_AGENT=NAME.`;
 }
 
+/** The job a caller says its calls belong to, however many connections it makes for them: ?job= in the MCP address or a header (#187). */
+export function jobName(headers: IdentityInput['headers'], query: Record<string, unknown> = {}): string | undefined { return header(headers, 'x-waymark-job') ?? clean(query.job, 200); }
+
+/** What a call says beside who it is: ?changes=off (#154), ?pace=fast, ?budget=N (#185), and the program that runs the command line (#374). */
+export function connectionOptions(headers: IdentityInput['headers'], query: Record<string, unknown> = {}): Pick<Actor, 'replyChanges' | 'pace' | 'replyBudget' | 'program'> {
+  const program = programOf(header(headers, 'x-waymark-process'));
+  const changes = header(headers, 'x-waymark-changes') ?? clean(query.changes), pace = header(headers, 'x-waymark-pace') ?? clean(query.pace);
+  const budget = header(headers, 'x-waymark-budget') ?? clean(query.budget), chars = /^(off|none)$/i.test(budget ?? '') ? Infinity : /^\d{1,8}$/.test(budget ?? '') ? Math.max(2_000, Number(budget)) : undefined;
+  return { ...(program ? { program } : {}), ...(chars !== undefined ? { replyBudget: chars } : {}), ...(/^(off|false|0|no)$/i.test(changes ?? '') ? { replyChanges: false } : {}), ...(/^fast$/i.test(pace ?? '') ? { pace: 'fast' as const } : {}) };
+}
+
 /** Resolve who made an HTTP request to Waymark. Precedence: declaration, MCP clientInfo, User-Agent, unknown. */
 export function identify(input: IdentityInput): Actor {
   const headers = input.headers ?? {};
@@ -142,7 +168,7 @@ export function identify(input: IdentityInput): Actor {
   if (declaredSession) { session = declaredSession; sessionSource = header(headers, 'x-waymark-session-source') === 'env' ? 'env' : 'declared'; }
   else if (input.mcpSession) { session = `mcp-${input.mcpSession.slice(0, 12)}`; sessionSource = 'mcp-session'; }
   return {
-    agent, source, session, sessionSource, window, client,
+    agent, source, session, sessionSource, window, client, ...connectionOptions(headers, query),
     transport: viaCli ? 'cli' : input.mcpSession ? 'mcp-session' : 'mcp-http'
   };
 }
@@ -159,7 +185,18 @@ const store = new AsyncLocalStorage<Actor>();
 export function currentActor(): Actor | undefined { return store.getStore(); }
 
 /** Run work as an actor; every ledger write inside it (including async continuations) is attributed to that actor. */
-export function runAs<T>(actor: Actor, work: () => T): T { return store.run(actor, work); }
+export function runAs<T>(actor: Actor, work: () => T): T {
+  const access = currentAccess();
+  // In an engine shard the caller's rights arrive with the actor; in this process they come from the request.
+  if (actor.auth && !access) return withAccess({ principal: actor.auth }, () => store.run(actor, work));
+  return store.run(withAuth(actor), work);
+}
+
+/** The actor with the rights of the request it acts in. Waymark's own steps stay its own. */
+export function withAuth(actor: Actor): Actor {
+  const auth = actor.source === 'system' || actor.auth ? undefined : actorAuth(currentAccess()?.principal);
+  return auth ? { ...actor, auth } : actor;
+}
 
 /** A fresh call id inside the current actor, for one MCP tool call. */
 export function withCall(actor: Actor, tool: string): Actor { return { ...actor, call: randomUUID().slice(0, 8), tool }; }
@@ -175,6 +212,10 @@ export class IdentityRegistry {
   private sessions = new Map<string, { clientInfo?: { name?: string; version?: string }; lastSeen: number }>();
   private declarations = new Map<string, { agent?: string; window?: string }>();
   private static readonly SESSION_TTL_MS = 6 * 3600 * 1000;
+
+  /** What callers said about themselves, for the process that goes on after a planned restart (#142). */
+  remember(): Array<[string, { agent?: string; window?: string }]> { return [...this.declarations]; }
+  recall(declarations: Array<[string, { agent?: string; window?: string }]>): void { for (const [key, value] of declarations) this.declarations.set(key, value); }
 
   noteSession(sessionId: string, clientInfo?: { name?: string; version?: string }): void {
     this.sessions.set(sessionId, { clientInfo: clientInfo ?? this.sessions.get(sessionId)?.clientInfo, lastSeen: Date.now() });

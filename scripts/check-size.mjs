@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { isTypeScript, lineCount, sizeVerdict, sourceFiles, typeScriptMetrics } from './source-metrics.mjs';
 
-const FILE_LIMIT = 600;
+// A file is split by what it is for. Its length only says when to ask: from 800 lines on it is named, above 1000 refused.
+const FILE_LIMIT = 1000, LONG_FILE = 800;
 const FUNCTION_LIMIT = 80;
 const items = new Map();
 for (const path of sourceFiles('src', isTypeScript)) {
@@ -37,6 +38,8 @@ if (process.argv[2] === '--report') {
   for (const key of Object.keys(baseline)) {
     if (!items.has(key)) console.log(`${key}: no longer present; remove this baseline entry.`);
   }
+  const long = [...items].filter(([, { lines, limit }]) => limit === FILE_LIMIT && lines > LONG_FILE && lines <= limit);
+  if (long.length) console.log(`Long files, perhaps with more than one job: ${long.map(([path, { lines }]) => `${path} (${lines})`).join(', ')}.`);
   if (failures) process.exitCode = 1;
   else console.log(`Size check passed (${items.size} files/functions).`);
 }

@@ -1,0 +1,59 @@
+{
+  "kind": "site-pack",
+  "id": "site.wallstreetcn.com",
+  "version": "0.1.0",
+  "name": "wallstreetcn.com",
+  "description": "What is hot on Wallstreetcn now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "华尔街见闻",
+      "zh-TW": "華爾街見聞",
+      "en": "Wallstreetcn"
+    },
+    "origins": [
+      "https://api-one-wscn.awtmt.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "wallstreetcn.com",
+      "awtmt.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "华尔街见闻日榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://api-one-wscn.awtmt.com/apiv1/content/articles/hot?period=all",
+            "rows": {
+              "response": "/apiv1/content/articles/hot",
+              "path": "data.day_items"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "id",
+          "title": "title",
+          "url": "uri",
+          "heat": "pageviews (count)",
+          "comments": "comment_count (count)",
+          "published": "display_time (unix s)"
+        },
+        "expect": {
+          "minRows": 5
+        }
+      }
+    }
+  }
+}

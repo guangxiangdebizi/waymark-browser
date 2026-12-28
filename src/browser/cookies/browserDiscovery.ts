@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, readlinkSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 
 /**
  * Finds the cookie stores of the browsers installed for this user, across Windows, macOS and Linux (#8). Reports only
@@ -25,6 +25,9 @@ export interface BrowserSource {
 export interface DiscoveredSource extends BrowserSource {
   family: 'chromium' | 'firefox';
   cookieDb: string;
+  /** The folder of this profile, and the one of the browser that it lies in. */
+  profileDir: string;
+  userDataDir: string;
   localState?: string;
 }
 
@@ -39,10 +42,15 @@ export interface DiscoveryDeps {
   probeCdp?: (userDataDir: string) => string | undefined;
   /** Returns a BrowserOS MCP endpoint (e.g. http://127.0.0.1:9010/mcp) if one answers. */
   probeMcp?: (browser: string) => string | undefined;
+  /** Whether a browser holds this user-data dir now; a lock a crashed browser left behind is not held (#87). */
+  lockHeld?: (userDataDir: string) => boolean;
+  /** The same for the folder of a Firefox profile. */
+  firefoxLockHeld?: (profileDir: string) => boolean;
 }
 
 const j = (...parts: string[]) => parts.join('/').replace(/\\/g, '/');
-interface Root { browser: string; display: string; dir: string }
+/** `browseros`: a BrowserOS build, which may declare its DevTools port in ~/.browseros/config.json (#87). */
+interface Root { browser: string; display: string; dir: string; browseros?: boolean }
 
 function chromiumRoots(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): Root[] {
   const la = (env.LOCALAPPDATA ?? j(home, 'AppData/Local')).replace(/\\/g, '/');
@@ -51,7 +59,9 @@ function chromiumRoots(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: 
     { browser: 'edge', display: 'Microsoft Edge', dir: j(la, 'Microsoft/Edge/User Data') },
     { browser: 'brave', display: 'Brave', dir: j(la, 'BraveSoftware/Brave-Browser/User Data') },
     { browser: 'vivaldi', display: 'Vivaldi', dir: j(la, 'Vivaldi/User Data') },
-    { browser: 'browseros', display: 'BrowserOS', dir: j(la, 'BrowserOS/User Data') },
+    { browser: 'browseros', display: 'BrowserOS', dir: j(la, 'BrowserOS/User Data'), browseros: true },
+    // BrowserOS Neo ships as BrowserClaw, with its own user-data folder (#87).
+    { browser: 'browserclaw', display: 'BrowserClaw', dir: j(la, 'BrowserClaw/User Data'), browseros: true },
     { browser: 'arc', display: 'Arc', dir: j(la, 'Packages/TheBrowserCompany.Arc/LocalCache/Local/Arc/User Data') },
   ];
   if (platform === 'darwin') { const s = j(home, 'Library/Application Support'); return [
@@ -60,7 +70,7 @@ function chromiumRoots(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: 
     { browser: 'brave', display: 'Brave', dir: j(s, 'BraveSoftware/Brave-Browser') },
     { browser: 'vivaldi', display: 'Vivaldi', dir: j(s, 'Vivaldi') },
     { browser: 'arc', display: 'Arc', dir: j(s, 'Arc/User Data') },
-    { browser: 'browseros', display: 'BrowserOS', dir: j(s, 'BrowserOS') },
+    { browser: 'browseros', display: 'BrowserOS', dir: j(s, 'BrowserOS'), browseros: true },
   ]; }
   const c = j(home, '.config'); return [
     { browser: 'chrome', display: 'Google Chrome', dir: j(c, 'google-chrome') },
@@ -68,7 +78,7 @@ function chromiumRoots(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: 
     { browser: 'edge', display: 'Microsoft Edge', dir: j(c, 'microsoft-edge') },
     { browser: 'brave', display: 'Brave', dir: j(c, 'BraveSoftware/Brave-Browser') },
     { browser: 'vivaldi', display: 'Vivaldi', dir: j(c, 'vivaldi') },
-    { browser: 'browseros', display: 'BrowserOS', dir: j(c, 'BrowserOS') },
+    { browser: 'browseros', display: 'BrowserOS', dir: j(c, 'BrowserOS'), browseros: true },
   ];
 }
 
@@ -95,13 +105,16 @@ function cookieDbIn(dir: string, exists: (p: string) => boolean): string | undef
   return undefined;
 }
 
-function scanChromium(root: Root, deps: Required<Pick<DiscoveryDeps, 'platform' | 'exists' | 'readText' | 'readdir'>> & DiscoveryDeps): DiscoveredSource[] {
+type ScanDeps = Required<Pick<DiscoveryDeps, 'platform' | 'exists' | 'readText' | 'readdir' | 'home' | 'lockHeld'>> & DiscoveryDeps;
+
+function scanChromium(root: Root, deps: ScanDeps): DiscoveredSource[] {
   const { exists, readText, readdir, platform } = deps;
   if (!exists(root.dir)) return [];
   const { enc, localState } = chromiumEncryption(platform, root.dir, readText, exists);
-  const live = deps.probeCdp?.(root.dir);
+  const lockHeld = deps.lockHeld(root.dir);
+  // A running BrowserOS-family browser may say where its DevTools listen only in its own config (#87).
+  const live = deps.probeCdp?.(root.dir) ?? (root.browseros && lockHeld ? browserOsDeclaredCdp(deps.home, exists, readText) : undefined);
   const mcp = root.browser === 'browseros' ? deps.probeMcp?.(root.browser) : undefined;
-  const lockHeld = ['SingletonLock', 'lockfile', 'SingletonSocket'].some(name => exists(j(root.dir, name)));
   const names = ['Default', ...readdir(root.dir).filter(d => /^Profile \d+$/.test(d) || d === 'Guest Profile')];
   const out: DiscoveredSource[] = [];
   for (const profile of [...new Set(names)]) {
@@ -110,13 +123,13 @@ function scanChromium(root: Root, deps: Required<Pick<DiscoveryDeps, 'platform' 
     out.push({
       browser: root.browser, profile, displayName: `${root.display} — ${profile}`, family: 'chromium',
       channel: mcp ? 'browseros-mcp' : live ? 'cdp' : 'sqlite', encryption: enc,
-      locked: lockHeld || Boolean(live), ...(mcp ?? live ? { liveEndpoint: mcp ?? live } : {}), cookieDb, ...(localState ? { localState } : {})
+      locked: lockHeld || Boolean(live), ...(mcp ?? live ? { liveEndpoint: mcp ?? live } : {}), cookieDb, profileDir: j(root.dir, profile), userDataDir: root.dir, ...(localState ? { localState } : {})
     });
   }
   return out;
 }
 
-function scanFirefox(dir: string, deps: Required<Pick<DiscoveryDeps, 'exists' | 'readdir'>>): DiscoveredSource[] {
+function scanFirefox(dir: string, deps: Required<Pick<DiscoveryDeps, 'exists' | 'readdir' | 'firefoxLockHeld'>>): DiscoveredSource[] {
   if (!deps.exists(dir)) return [];
   const out: DiscoveredSource[] = [];
   for (const profile of deps.readdir(dir)) {
@@ -124,7 +137,7 @@ function scanFirefox(dir: string, deps: Required<Pick<DiscoveryDeps, 'exists' | 
     if (!deps.exists(cookieDb)) continue;
     out.push({
       browser: 'firefox', profile, displayName: `Firefox — ${profile}`, family: 'firefox',
-      channel: 'sqlite', encryption: 'firefox', locked: ['lock', 'parent.lock', '.parentlock'].some(n => deps.exists(j(dir, profile, n))), cookieDb
+      channel: 'sqlite', encryption: 'firefox', locked: deps.firefoxLockHeld(j(dir, profile)), cookieDb, profileDir: j(dir, profile), userDataDir: j(dir, profile)
     });
   }
   return out;
@@ -139,18 +152,85 @@ export function discoverSources(options: DiscoveryDeps = {}): DiscoveredSource[]
     exists: options.exists ?? existsSync,
     readText: options.readText ?? ((p: string) => readFileSync(p, 'utf8')),
     readdir: options.readdir ?? ((p: string) => { try { return readdirSync(p); } catch { return []; } }),
-    probeCdp: options.probeCdp, probeMcp: options.probeMcp,
+    probeMcp: options.probeMcp,
   };
+  // Without an injected probe, a browser started with remote debugging is found by the DevToolsActivePort file it writes.
+  const probeCdp = options.probeCdp ?? (options.exists ? undefined : (dir: string) => readDevToolsPort(dir, deps.exists, deps.readText));
+  const lockHeld = options.lockHeld ?? (options.exists ? (dir: string) => LOCK_FILES.some(name => deps.exists(j(dir, name))) : (dir: string) => chromiumLockHeld(dir, deps.platform));
+  const scan = { ...deps, probeCdp, lockHeld };
   const found: DiscoveredSource[] = [];
-  for (const root of chromiumRoots(deps.platform, deps.env, deps.home)) found.push(...scanChromium(root, deps));
-  found.push(...scanFirefox(firefoxRoot(deps.platform, deps.env, deps.home), deps));
+  for (const root of chromiumRoots(deps.platform, deps.env, deps.home)) found.push(...scanChromium(root, scan));
+  const firefoxHeld = options.firefoxLockHeld ?? (options.exists ? (dir: string) => ['lock', 'parent.lock'].some(name => deps.exists(j(dir, name))) : (dir: string) => firefoxLockHeld(dir, deps.platform));
+  found.push(...scanFirefox(firefoxRoot(deps.platform, deps.env, deps.home), { ...deps, firefoxLockHeld: firefoxHeld }));
   return found;
 }
 
 /** The agent-facing view: drops the on-disk paths and the internal family tag. */
 export function publicSource(source: DiscoveredSource): BrowserSource {
-  const { cookieDb: _db, localState: _ls, family: _f, ...rest } = source;
+  const { cookieDb: _db, localState: _ls, family: _f, profileDir: _p, userDataDir: _u, ...rest } = source;
   return rest;
+}
+
+const LOCK_FILES = ['SingletonLock', 'lockfile', 'SingletonSocket'];
+
+/**
+ * Whether a Chromium browser holds `dir` now (#87). On Linux and macOS SingletonLock is a link to "host-pid": held while
+ * that process lives on this host. On Windows `lockfile` stays after a crash; it is held while it cannot be opened.
+ */
+export function chromiumLockHeld(dir: string, platform: NodeJS.Platform = process.platform, deps: { readLink?: (path: string) => string; alive?: (pid: number) => boolean; open?: (path: string) => void; exists?: (path: string) => boolean; host?: string } = {}): boolean {
+  const exists = deps.exists ?? existsSync;
+  if (platform === 'win32') {
+    const file = j(dir, 'lockfile');
+    if (!exists(file)) return false;
+    return heldOpen(file, deps.open);
+  }
+  let target: string;
+  try { target = (deps.readLink ?? readlinkSync)(j(dir, 'SingletonLock')); } catch { return false; }
+  const match = /^(.*)-(\d+)$/.exec(target);
+  if (!match) return true; // a lock in a form we do not know: say held rather than read a store in use
+  if (match[1] !== (deps.host ?? hostname())) return true; // another machine's browser on a shared folder
+  return (deps.alive ?? processAlive)(Number(match[2]));
+}
+
+/**
+ * The same for a Firefox profile. On Windows parent.lock cannot be opened while Firefox runs. Elsewhere `lock` is a link
+ * to "address:+pid"; .parentlock stays there after every run and says nothing.
+ */
+export function firefoxLockHeld(dir: string, platform: NodeJS.Platform = process.platform, deps: { readLink?: (path: string) => string; alive?: (pid: number) => boolean; open?: (path: string) => void } = {}): boolean {
+  if (platform === 'win32') return heldOpen(j(dir, 'parent.lock'), deps.open);
+  try { return (deps.alive ?? processAlive)(Number(/:\+?(\d+)$/.exec((deps.readLink ?? readlinkSync)(j(dir, 'lock')))?.[1])); } catch { return false; }
+}
+
+function heldOpen(file: string, open = (path: string) => closeSync(openSync(path, 'r+'))): boolean {
+  try { open(file); return false; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+}
+function processAlive(pid: number): boolean {
+  if (!pid) return true; // a lock in a form we do not know: say held rather than read a store in use
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/**
+ * The DevTools endpoint a BrowserOS-family browser declares in ~/.browseros/config.json (BrowserClaw puts its live CDP
+ * port there, e.g. 9138). The file's layout is not documented, so any numeric port under a key that names CDP or remote
+ * debugging is taken, and only for a browser whose lock is held.
+ */
+export function browserOsDeclaredCdp(home: string, exists: (p: string) => boolean = existsSync, readText: (p: string) => string = p => readFileSync(p, 'utf8')): string | undefined {
+  const file = j(home, '.browseros/config.json');
+  if (!exists(file)) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(readText(file)); } catch { return undefined; }
+  const found: number[] = [];
+  const walk = (value: unknown, path: string[]) => {
+    if (found.length || value === null || typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const where = [...path, key.toLowerCase()];
+      const port = typeof item === 'number' ? item : typeof item === 'string' && /^\d+$/.test(item) ? Number(item) : NaN;
+      if (Number.isInteger(port) && port > 1023 && port < 65536 && where.some(part => /cdp|devtools|remote.?debugging/.test(part))) { found.push(port); return; }
+      walk(item, where);
+    }
+  };
+  walk(parsed, []);
+  return found.length ? `http://127.0.0.1:${found[0]}` : undefined;
 }
 
 /** Default live-port probe: read a chromium user-data dir's DevToolsActivePort file if remote debugging is on. */

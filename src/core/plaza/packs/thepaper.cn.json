@@ -1,0 +1,60 @@
+{
+  "kind": "site-pack",
+  "id": "site.thepaper.cn",
+  "version": "0.1.0",
+  "name": "thepaper.cn",
+  "description": "What is hot on The Paper now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "澎湃新闻",
+      "zh-TW": "澎湃新聞",
+      "en": "The Paper"
+    },
+    "origins": [
+      "https://cache.thepaper.cn"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "thepaper.cn"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "澎湃热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar",
+            "rows": {
+              "response": "/contentapi/wwwIndex/rightSidebar",
+              "path": "data.hotNews"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "contId",
+          "title": "name",
+          "url": {
+            "template": "https://www.thepaper.cn/newsDetail_forward_{contId}"
+          },
+          "comments": "interactionNum (count)",
+          "likes": "praiseTimes (count)",
+          "published": "pubTimeLong (unix ms)"
+        },
+        "expect": {
+          "minRows": 8
+        }
+      }
+    }
+  }
+}

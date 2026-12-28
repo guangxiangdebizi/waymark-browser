@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -9,6 +9,7 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { WaymarkError, errorPayload } from '../src/errors.js';
 import type { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // auth_status (design E) against real Chrome and a local site whose session is the cookie `sid`, rotated on every
 // request, next to a long-lived `logged_in=yes` that outlives it (GitHub's trap). The eight acceptance checks of
@@ -199,5 +200,5 @@ try {
   await server?.close();
   await runtime.close();
   fixture.close();
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

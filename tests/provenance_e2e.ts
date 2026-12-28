@@ -170,7 +170,8 @@ try {
   const metric = (id: string) => insights.metrics.find((m: any) => m.id === id).value;
   assert.equal(metric('ocrSolved'), 1);
   assert.equal(metric('ocrRuns'), 1);
-  assert.ok(metric('pointerPaths') >= 7, `pointer paths ${metric('pointerPaths')}`);
+  // Three times Add to cart, the search field and Run search. A native list is set without the mouse.
+  assert.ok(metric('pointerPaths') >= 5, `pointer paths ${metric('pointerPaths')}`);
   assert.ok(metric('humanKeystrokes') >= 'Waymark provenance'.length);
   assert.ok(metric('tokensReported') === 20400);
   assert.ok(metric('tokensBrowserIo') > 0);

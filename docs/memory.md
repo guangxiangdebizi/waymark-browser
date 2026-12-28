@@ -24,13 +24,47 @@ Scripts that pause on purpose (a reader resting like a person for longer than `i
 
 The console API returns `Task.status: "idle"` as a terminal state. Retained tabs have no `groupId` after tidying, but keep `taskId` for History. Idle expiry leaves the MCP connection available for a new task.
 
+### What is left, and tidying it up
+
+**Tabs** in the console (`#/tabs`, also "State and tidy-up" in the desktop window's list of all tabs) shows every tab, how many are loaded, suspended (closed to save memory; id, address and owner kept) and not loaded since a restart, whose task each belongs to, how long it has been idle and why it stays. The pages finished tasks left can be tidied up from there: the list comes first, and only what is ticked in it goes.
+
+- Tabs of a task that is done, stopped or failed are closed. Those of a task that only went quiet are suspended, because its session may come back; after a day they are closed too.
+- Kept: tabs a person opened, used or took over, that wait for a person (help, a challenge, a confirmation), with an open file picker, with unsent input or that do not answer, that their address cannot bring back, that are on screen, and those nobody knows the task of. Each tab is judged again right before it goes.
+- The API is `GET /api/tabs` and `POST /api/tabs/tidy {"ids": [...]}` (a person's: admin). There is no limit on the number of tabs.
+
+**Suspend idle background tabs** in the settings (`browser.hygiene.idleAgentTabTtlMs`, off by default) does the second part by itself for agent tabs unused that long. It asks the page about unsent input first.
+
+A task that opens a tab per address is told in the reply, at its third page and whenever the number has doubled, how to go on in one it already has. `tabs new` still opens a new tab.
+
 ### Measurement and limits
 
 Run `npm run build`, then `npm run bench:memory`. The benchmark uses an isolated desktop profile and loopback port. See [the v0.9 comparison](../bench/comparison.md) for the 40-tab workload and ten close-and-reopen cycles.
 
 - A client without an open MCP event stream or a close request is detected by task inactivity. Closing an ordinary HTTP request is not a session disconnect.
 - Ordinary background tabs are not discarded. Electron's [renderer termination](https://www.electronjs.org/docs/latest/api/web-contents#contentsforcefullycrashrenderer) can affect other tabs that share a renderer; [navigation history restore](https://www.electronjs.org/docs/latest/api/navigation-history#navigationhistoryrestoreoptions) is best-effort and does not preserve arbitrary live page state.
-- Background throttling, process isolation and screenshot quality are unchanged.
+- Process isolation and screenshot quality are unchanged. A background tab of the desktop window draws at its full rate while an agent uses it and for 60 seconds after, which costs what the same page costs on screen; after that it is throttled as before.
+
+## Memory pressure across profiles
+
+Each profile in Chrome, Edge or Chromium has its own process tree. Waymark measures all of them together, those on engine shards included, and parks what nobody uses when memory runs short. A parked tab keeps its id, address and owner and loads again on its next use. A parked profile also gets its cookies back, session cookies included; until then they are held in memory only.
+
+| `browser.hygiene` setting | Default | Meaning |
+|---|---|---|
+| `memorySoftRatio` | `0.85` | From this share of memory in use, idle agent tabs are parked, up to three per run (every `reconcileIntervalMs`). |
+| `memoryHardRatio` | `0.93` | From this share, the browsers of idle profiles are closed, longest unused first, until use is below the soft limit. |
+| `maxBrowserMemoryMb` | `0` | A budget for all browsers together. The shares above then apply to it as well. `0`: only the memory of the computer or container counts. |
+| `idleProfileParkMs` | `300000` | How long a tab or profile must have been unused. `0` turns parking for memory off. |
+| `pinnedProfiles` | `[]` | Profiles that are never parked for memory. |
+
+A level ends 5 points below the share that started it. Idle time is measured on a monotonic clock, so setting the computer's clock changes nothing.
+
+These are never parked: a profile with a call, navigation or tab opening in progress; a tab of a working task; an open request for a person, challenge or takeover; a tab a person opened or used, or one on screen; a page its address cannot restore; a page with unsaved input, or one that does not answer when asked. If a profile cannot be parked, the next one is tried. Every step is a `system/reconcile` entry in the ledger.
+
+`GET /api/health` shows `memory`: the level, the share in use, and `profiles[]` with `memoryMb` and `processes` per browser. Each shard has `memoryMb`. Linux reports proportional set size, macOS resident size, Windows the smaller of working set and private bytes.
+
+Leaks are a separate matter from memory pressure. At each reconcile, Waymark closes pages and service workers of web content that no tab, frame or worker uses. A named profile is recycled, its tabs parked, when more than `rendererSlack` (default `6`) of them stay open, or after `maxOrphansBeforeRecycle` (default `4`) closed ones. The surfaces a browser opens for itself (new tab page, side panels, built-in extensions) are in neither count; their number differs by system and browser. The ledger entry `recycle_context` names what was left in `unownedKinds`.
+
+Limits: the desktop shell's own tabs and a server's default browser count towards the total but cannot be closed on their own. Firefox and Camoufox count towards `appMb`, without a figure per profile, and are not parked for memory.
 
 ## Memory improvements introduced before 0.9
 
@@ -57,7 +91,8 @@ were dropped (listed at the end).
    Playwright. Electron's main process already embeds Node, so the runtime now runs there (`src/app/inprocess.ts`) and
    connects to the browser over a loopback DevTools endpoint on a random port, as Playwright's Electron launcher did.
    The test harness still uses the external driver (`startWaymark()`), and `WAYMARK_LEGACY_DRIVER=1` brings the old
-   layout back.
+   layout back. There the window cannot mirror a page of Chrome or Edge, so `auto` engines mean the window's own tabs; a
+   profile, rule or `browser.engine` that names another browser still gets it, without a tab in the window.
 2. **Smaller young generation for the runtime.** V8 sizes the young generation for servers (tens of MB). The runtime
    allocates small request and response objects, so 2 MB semi-spaces only mean more scavenges of well under a
    millisecond each. Web pages run in renderers and keep V8's defaults. `WAYMARK_SEMI_SPACE_MB` overrides it.

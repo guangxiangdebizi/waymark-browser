@@ -22,7 +22,7 @@ writeFileSync(report, '<!doctype html><title>Preview</title><article style="heig
 writeFileSync(config, JSON.stringify({
   settingsFile: join(root, 'settings.json'), taskDirectory: join(root, 'tasks'), server: { host: '127.0.0.1', port },
   browser: { userDataDir: join(root, 'profile'), ambientMouse: { enabled: false } }, audit: { directory: join(root, 'audit') },
-  challenge: { ocrPrewarm: 'off' }
+  network: { checkEgress: false }, challenge: { ocrPrewarm: 'off' }
 }));
 const app = await _electron.launch({ executablePath: electron as unknown as string, args: [resolve('dist/app/electron-main.js')],
   env: { ...desktopEnv(), WAYMARK_HOME: root, WAYMARK_CONFIG: config, WAYMARK_PORT: String(port), WAYMARK_INPROCESS: '1' } as Record<string, string> });

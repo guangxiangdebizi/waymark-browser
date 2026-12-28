@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -9,8 +9,9 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { PluginIdle } from '../src/capabilities/plugins.js';
 import type { IdleScene } from '../src/browser/IdleController.js';
+import { removeDir } from './fixtures/removeDir.js';
 
-// Idle behaviour against real Chrome: a visit while the agent thinks comes back with the agent's refs working, an agent
+// Idle behaviour against real Chrome: a visit while the agent thinks comes back with the agent's refs working (or stale, when the browser had to rebuild the page), an agent
 // call during a visit waits for the page to be restored, and a page with unsaved input is never left.
 const pages: Record<string, string> = {
   '/list': `<title>List</title><h1>Articles</h1>
@@ -55,7 +56,7 @@ const visits = (url: string) => runtime.audit.list(500, e => e.action === 'idle.
 
 try {
   await runtime.launch();
-  // 1. A visit while the agent thinks comes back, and refs from before the visit still work.
+  // 1. A visit while the agent thinks comes back, and refs from before the visit still work on the same document.
   const base = `http://127.0.0.1:${address.port}`;
   const list = await runtime.tabs('new', undefined, `${base}/list`) as { id: number };
   const snapshot = await runtime.snapshot(list.id);
@@ -65,9 +66,10 @@ try {
   const detail = visit.detail as { visited: string; restored: string };
   assert.match(detail.visited, /\/detail$/);
   assert.ok(['intact', 'rebuilt'].includes(detail.restored), `restored: ${detail.restored}`);
-  const clicked = await runtime.act({ page: list.id, kind: 'click', ref: more.ref }) as { after: { url: string }; changes: { added: string[] } };
-  assert.equal(clicked.after.url, `${base}/list`);
-  console.log(`visit restored ${detail.restored}; old ref still clicked after returning`);
+  const click = runtime.act({ page: list.id, kind: 'click', ref: more.ref }) as Promise<{ after: { url: string } }>;
+  if (detail.restored === 'intact') assert.equal((await click).after.url, `${base}/list`);
+  else await assert.rejects(click, (error: { code?: string }) => error.code === 'STALE_REF');
+  console.log(`visit restored ${detail.restored}; old ref ${detail.restored === 'intact' ? 'still clicked after returning' : 'is stale'}`);
 
   // 2. A page with unsaved input is never left (another origin: a rebuilt return stops further visits from the first).
   const other = `http://localhost:${address.port}`;
@@ -78,9 +80,9 @@ try {
   await runtime.act({ page: form.id, kind: 'type', ref: name.ref, value: 'Ada' });
   // Blur the field so the remaining guard is the unsaved input, not the focused field.
   await (await runtime.getPage(form.id)).evaluate('document.activeElement.blur()');
-  const seen = scenes.length;
+  const seen = scenes.length, before = visits('/form').length; // a visit may fit in between the snapshot and the typing
   await until('idle scenes on the form', () => scenes.length > seen + 5);
-  assert.equal(visits('/form').length, 0);
+  assert.equal(visits('/form').length, before);
   assert.equal(scenes.at(-1)!.allow.visit, false);
   assert.equal(scenes.at(-1)!.allow.reason, 'unsaved input');
   assert.equal(await (await runtime.getPage(form.id)).inputValue('input[name="name"]'), 'Ada');
@@ -98,5 +100,5 @@ try {
 } finally {
   await runtime.close();
   await new Promise<void>(r => fixture.close(() => r()));
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

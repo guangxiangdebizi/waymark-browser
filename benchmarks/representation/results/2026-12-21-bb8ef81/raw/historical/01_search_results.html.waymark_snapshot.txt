@@ -1,0 +1,140 @@
+Page: 学术检索结果：browser agent - 文献检索平台
+URL: https://catalog.example.edu/search?q=browser+agent&page=1
+Snapshot: 00000000-0000-4000-8000-000000000001
+
+h2: 筛选条件
+h1: 检索结果：共找到 1,284 篇“browser agent”相关文献
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #1
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #2
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #3
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #4
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #5
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #6
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #7
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #8
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #9
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #10
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #11
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #12
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #13
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #14
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #15
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #16
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #17
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #18
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #19
+h3: 基于受限语义快照的浏览器代理低开销执行框架 #20
+
+[ref=e1] a "ScholarIndex"
+[ref=e2] text "检索关键词" filled value="browser agent"
+[ref=e3] select "排序方式" selected="相关度优先" options=["相关度优先", "最新发表", "引用次数最多"]
+[ref=e4] button "检索"
+[ref=e5] a "高级检索"
+[ref=e6] a "我的收藏"
+[ref=e7] a "引用追踪"
+[ref=e8] a "帮助中心"
+[ref=e9] checkbox "浏览器自动化" checked
+[ref=e10] checkbox "大模型推理优化" checked
+[ref=e11] checkbox "无障碍树压缩" unchecked
+[ref=e12] checkbox "人机行为检测" unchecked
+[ref=e13] checkbox "验证码识别" unchecked
+[ref=e14] checkbox "Web 安全与审计" unchecked
+[ref=e15] checkbox "跨站脚本隔离" unchecked
+[ref=e16] checkbox "DOM 差分增量" unchecked
+[ref=e17] number "起始年份" filled value="2023"
+[ref=e18] number "结束年份" filled value="2027"
+[ref=e19] button "应用筛选"
+[ref=e20] a "基于受限语义快照的浏览器代理低开销执行框架 #1"
+[ref=e21] button "收藏文献 1"
+[ref=e22] a "PDF 全文"
+[ref=e23] button "引用 BibTeX #1"
+[ref=e24] a "基于受限语义快照的浏览器代理低开销执行框架 #2"
+[ref=e25] button "收藏文献 2"
+[ref=e26] a "PDF 全文"
+[ref=e27] button "引用 BibTeX #2"
+[ref=e28] a "基于受限语义快照的浏览器代理低开销执行框架 #3"
+[ref=e29] button "收藏文献 3"
+[ref=e30] a "PDF 全文"
+[ref=e31] button "引用 BibTeX #3"
+[ref=e32] a "基于受限语义快照的浏览器代理低开销执行框架 #4"
+[ref=e33] button "收藏文献 4"
+[ref=e34] a "PDF 全文"
+[ref=e35] button "引用 BibTeX #4"
+[ref=e36] a "基于受限语义快照的浏览器代理低开销执行框架 #5"
+[ref=e37] button "收藏文献 5"
+[ref=e38] a "PDF 全文"
+[ref=e39] button "引用 BibTeX #5"
+[ref=e40] a "基于受限语义快照的浏览器代理低开销执行框架 #6"
+[ref=e41] button "收藏文献 6"
+[ref=e42] a "PDF 全文"
+[ref=e43] button "引用 BibTeX #6"
+[ref=e44] a "基于受限语义快照的浏览器代理低开销执行框架 #7"
+[ref=e45] button "收藏文献 7"
+[ref=e46] a "PDF 全文"
+[ref=e47] button "引用 BibTeX #7"
+[ref=e48] a "基于受限语义快照的浏览器代理低开销执行框架 #8"
+[ref=e49] button "收藏文献 8"
+[ref=e50] a "PDF 全文"
+[ref=e51] button "引用 BibTeX #8"
+[ref=e52] a "基于受限语义快照的浏览器代理低开销执行框架 #9"
+[ref=e53] button "收藏文献 9"
+[ref=e54] a "PDF 全文"
+[ref=e55] button "引用 BibTeX #9"
+[ref=e56] a "基于受限语义快照的浏览器代理低开销执行框架 #10"
+[ref=e57] button "收藏文献 10"
+[ref=e58] a "PDF 全文"
+[ref=e59] button "引用 BibTeX #10"
+[ref=e60] a "基于受限语义快照的浏览器代理低开销执行框架 #11"
+[ref=e61] button "收藏文献 11"
+[ref=e62] a "PDF 全文"
+[ref=e63] button "引用 BibTeX #11"
+[ref=e64] a "基于受限语义快照的浏览器代理低开销执行框架 #12"
+[ref=e65] button "收藏文献 12"
+[ref=e66] a "PDF 全文"
+[ref=e67] button "引用 BibTeX #12"
+[ref=e68] a "基于受限语义快照的浏览器代理低开销执行框架 #13"
+[ref=e69] button "收藏文献 13"
+[ref=e70] a "PDF 全文"
+[ref=e71] button "引用 BibTeX #13"
+[ref=e72] a "基于受限语义快照的浏览器代理低开销执行框架 #14"
+[ref=e73] button "收藏文献 14"
+[ref=e74] a "PDF 全文"
+[ref=e75] button "引用 BibTeX #14"
+[ref=e76] a "基于受限语义快照的浏览器代理低开销执行框架 #15"
+[ref=e77] button "收藏文献 15"
+[ref=e78] a "PDF 全文"
+[ref=e79] button "引用 BibTeX #15"
+[ref=e80] a "基于受限语义快照的浏览器代理低开销执行框架 #16"
+[ref=e81] button "收藏文献 16"
+[ref=e82] a "PDF 全文"
+[ref=e83] button "引用 BibTeX #16"
+[ref=e84] a "基于受限语义快照的浏览器代理低开销执行框架 #17"
+[ref=e85] button "收藏文献 17"
+[ref=e86] a "PDF 全文"
+[ref=e87] button "引用 BibTeX #17"
+[ref=e88] a "基于受限语义快照的浏览器代理低开销执行框架 #18"
+[ref=e89] button "收藏文献 18"
+[ref=e90] a "PDF 全文"
+[ref=e91] button "引用 BibTeX #18"
+[ref=e92] a "基于受限语义快照的浏览器代理低开销执行框架 #19"
+[ref=e93] button "收藏文献 19"
+[ref=e94] a "PDF 全文"
+[ref=e95] button "引用 BibTeX #19"
+[ref=e96] a "基于受限语义快照的浏览器代理低开销执行框架 #20"
+[ref=e97] button "收藏文献 20"
+[ref=e98] a "PDF 全文"
+[ref=e99] button "引用 BibTeX #20"
+[ref=e100] a "1"
+[ref=e101] a "2"
+[ref=e102] a "3"
+[ref=e103] a "4"
+[ref=e104] a "5"
+[ref=e105] a "6"
+[ref=e106] a "7"
+[ref=e107] a "8"
+[ref=e108] a "9"
+[ref=e109] a "10"
+[ref=e110] a "下一页"
+[ref=e111] a "关于我们"
+[ref=e112] a "开放 API"
+[ref=e113] a "隐私声明"

@@ -1,5 +1,5 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
-import { uiSession } from './uiSession.js';
+import { uiSession } from './personaApplier.js';
 import { clearActivePill, getActiveToastState, renderHandoffPillHtml, setActivePill, triggerToastAction, type HandoffPillOptions } from './handoffPill.js';
 
 export { getActiveToastState, triggerToastAction, type HandoffPillOptions };
@@ -24,7 +24,8 @@ function ensureToastIpc(): void {
     ['waymark-toast:cancel', 'cancel'],
     ['waymark-toast:close', 'close']
   ] as const) {
-    ipcMain.on(channel, () => {
+    ipcMain.on(channel, event => {
+      if (!activeCard || activeCard.isDestroyed() || event.sender !== activeCard.webContents) return;
       closeCardWindow();
       triggerToastAction(action);
     });

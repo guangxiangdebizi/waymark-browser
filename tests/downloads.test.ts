@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DownloadStore, fileNameFor, isExecutableName, sanitizeFileName } from '../src/browser/Downloads.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Downloads without a browser: names, limits, cookies, redirects, addresses, the scanner and quarantine.
 
@@ -71,14 +72,14 @@ test('a file is saved in its own folder with size, hash and type; cookies go onl
     assert.ok(seen.every(s => s.ua === 'Mozilla/5.0 Test'));
     const origin = `http://127.0.0.1:${site.port}`;
     assert.deepEqual(seen.map(s => s.referer), [origin + '/page', origin + '/']);
-    assert.deepEqual(store.list().map(r => r.id), [record.id]);
+    assert.deepEqual((await store.list()).map(r => r.id), [record.id]);
     const parts = [await store.read(record.id, 0, 10), await store.read(record.id, 10, 100)];
     assert.deepEqual(Buffer.concat(parts.map(p => Buffer.from(p.base64, 'base64'))), body);
     assert.equal(parts[1].done, true);
     assert.throws(() => store.get('../../etc'), /Unknown download/);
-    store.remove(record.id);
+    await store.remove(record.id);
     assert.equal(existsSync(join(dir, record.id)), false);
-  } finally { await site.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await site.close(); removeDir(dir); }
 });
 
 test('size limit, time limit and server errors leave nothing behind', async () => {
@@ -105,7 +106,7 @@ test('size limit, time limit and server errors leave nothing behind', async () =
     await assert.rejects(() => store.fetch({ url: url('/missing'), cookies: jar({}) }), /answered 404/);
     await assert.rejects(() => store.fetch({ url: url('/loop'), cookies: jar({}) }), /Too many redirects/);
     assert.deepEqual(readdirSync(dir), [], 'no partial files or folders');
-  } finally { await site.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await site.close(); removeDir(dir); }
 });
 
 test('only plain http(s) addresses, never with credentials or to Waymark itself', async () => {
@@ -121,7 +122,7 @@ test('only plain http(s) addresses, never with credentials or to Waymark itself'
     const site = await serve((_req, res) => { res.writeHead(302, { location: 'file:///etc/passwd' }); res.end(); });
     await assert.rejects(() => store.fetch({ url: `http://127.0.0.1:${site.port}/go`, cookies: jar({}) }), /Only http and https/);
     await site.close();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeDir(dir); }
 });
 
 test('the owner\'s scanner: clean files are handed out; flagged or unscannable files are quarantined and never read out', async () => {
@@ -150,7 +151,7 @@ test('the owner\'s scanner: clean files are handed out; flagged or unscannable f
     assert.equal(unscanned.scan, 'scan-failed');
     assert.equal(unscanned.status, 'quarantined');
     await assert.rejects(() => broken.read(unscanned.id), /quarantined/);
-  } finally { await site.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await site.close(); removeDir(dir); }
 });
 
 test('a server-chosen name never overwrites Waymark\'s record, saved or quarantined', async () => {
@@ -177,6 +178,6 @@ test('a server-chosen name never overwrites Waymark\'s record, saved or quaranti
     // A file named like the quarantine folder is just a file.
     const odd = await store.fetch({ url: `http://127.0.0.1:${site.port}/other`, cookies: jar({}) });
     assert.equal(Buffer.from((await store.read(odd.id)).base64, 'base64').toString(), 'quarantine dir name');
-    assert.deepEqual(store.list().map(r => r.id).sort(), [saved.id, flagged.id, odd.id].sort());
-  } finally { await site.close(); rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual((await store.list()).map(r => r.id).sort(), [saved.id, flagged.id, odd.id].sort());
+  } finally { await site.close(); removeDir(dir); }
 });

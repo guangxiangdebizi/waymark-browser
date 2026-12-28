@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 from waymark_browser import app
 
@@ -99,7 +99,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn(f"Retrying with {app.ELECTRON_MIRROR}", output.getvalue())
 
     def test_npm_registry_retry_does_not_repeat_electron_or_build(self):
-        with patch.object(app, "node_version", return_value=(22, 0, 0)), \
+        with patch.object(app, "node_version", return_value=(22, 13, 0)), \
                 patch.object(app, "tool", return_value="npm"), \
                 patch.object(app, "run_install", side_effect=(SystemExit("timeout"), None)) as runner, \
                 patch.object(app, "ensure_electron") as electron, patch.object(app, "run") as build, \
@@ -140,22 +140,24 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(marker["version"], app.__version__)
         self.assertEqual(len(marker["sha256"]), 64)
 
-    def test_explicit_ref_bypasses_bundled_source_and_must_exist(self):
-        with patch.object(app, "APP_ARCHIVE") as bundled, \
-                patch.object(app, "download", side_effect=app.RefNotFound("missing tag")) as download:
+    def test_explicit_release_bypasses_bundled_source_and_must_exist(self):
+        with patch.object(app, "APP_ARCHIVE") as bundled, patch.object(app, "download") as download, \
+                patch.object(app, "release_source", side_effect=app.VerificationError("missing tag")) as release:
             ref = f"v{app.__version__}"
             with self.assertRaisesRegex(SystemExit, "missing tag"):
                 app.setup(None, ref, skip_install=True)
         bundled.read_bytes.assert_not_called()
-        download.assert_called_once_with(ref)
+        release.assert_called_once_with(ref)
+        download.assert_not_called()
 
-    def test_absent_bundle_falls_back_to_default_tag_then_main(self):
-        with patch.object(app, "APP_ARCHIVE", self.home / "missing.tar.gz"), \
-                patch.object(app, "download", side_effect=(app.RefNotFound("missing tag"), release_archive())) as download:
-            target = app.setup(None, None, skip_install=True)
-        self.assertEqual(download.call_args_list, [call(f"v{app.__version__}"), call("main")])
-        marker = json.loads((target / app.SOURCE_MARKER).read_text(encoding="utf-8"))
-        self.assertEqual(marker["ref"], "main")
+    def test_absent_bundle_uses_the_published_release_and_nothing_else(self):
+        missing = urllib.error.HTTPError("https://example.invalid", 404, "Not Found", {}, None)
+        with patch.object(app, "APP_ARCHIVE", self.home / "missing.tar.gz"), patch("urllib.request.urlopen", side_effect=missing) as urlopen:
+            with self.assertRaisesRegex(SystemExit, "cannot be verified"):
+                app.setup(None, None, skip_install=True)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertIn(f"/releases/download/v{app.__version__}/", urlopen.call_args.args[0])
+        self.assertFalse((self.home / "app").exists())
 
     def test_unrelated_directory_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -184,21 +186,32 @@ class SetupTests(unittest.TestCase):
             member = tarfile.TarInfo("release/package.json")
             member.size = len(data)
             tar.addfile(member, io.BytesIO(data))
+            defaults = b'{"new":true}'
+            member = tarfile.TarInfo("release/config/default.json")
+            member.size = len(defaults)
+            tar.addfile(member, io.BytesIO(defaults))
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "app"
             with patch.object(app, "download", return_value=archive.getvalue()):
-                app.setup(str(target), "v0.2.0", skip_install=True)
+                app.setup(str(target), "main", skip_install=True, allow_unverified=True)
                 (target / "data").mkdir()
                 sentinel = target / "data" / "profile.txt"
                 sentinel.write_text("keep profile", encoding="utf-8")
-                app.setup(str(target), "v0.2.0", skip_install=True)
+                local = target / "config" / "local.json"
+                overrides = b'{"browser":{"allowPageScripts":false}}\n'
+                local.write_bytes(overrides)
+                shipped = target / "config" / "default.json"
+                shipped.write_bytes(b'{"old":true}')
+                app.setup(str(target), "main", skip_install=True, allow_unverified=True)
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep profile")
+            self.assertEqual(local.read_bytes(), overrides)
+            self.assertEqual(shipped.read_bytes(), defaults)
 
     def test_macos_python_without_certificates_is_told_how_to_fix_it(self):
         failure = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed: unable to get local issuer certificate"))
         for platform, hinted in (("darwin", True), ("linux", False), ("win32", False)):
             with self.subTest(platform=platform), patch.object(app.sys, "platform", platform), \
-                    patch.object(app.urllib.request, "urlopen", side_effect=failure):
+                    patch("urllib.request.urlopen", side_effect=failure):
                 with self.assertRaises(SystemExit) as raised:
                     app.download("v0.2.0")
                 self.assertIn("certificate verify failed", str(raised.exception))
@@ -207,7 +220,7 @@ class SetupTests(unittest.TestCase):
     def test_unreachable_github_is_not_mistaken_for_a_missing_tag(self):
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(app, "APP_ARCHIVE", self.home / "missing.tar.gz"), \
-                patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.URLError("network is unreachable")) as urlopen:
+                patch("urllib.request.urlopen", side_effect=urllib.error.URLError("network is unreachable")) as urlopen:
             with self.assertRaisesRegex(SystemExit, "network is unreachable"):
                 app.setup(str(Path(temp) / "app"), None, skip_install=True)
             urlopen.assert_called_once()  # no second attempt on main
@@ -227,7 +240,7 @@ class AppDirTests(unittest.TestCase):
             target = Path(temp) / "custom" / "app"
             self.assertIsNone(app.find_app_dir())
             with patch.object(app, "download", return_value=release_archive()), contextlib.redirect_stdout(io.StringIO()):
-                app.setup(str(target), "v0.2.0", skip_install=True)
+                app.setup(str(target), "main", skip_install=True, allow_unverified=True)
             recorded = json.loads(app.install_file().read_text(encoding="utf-8"))
             self.assertEqual(Path(recorded["app_dir"]), target.resolve())
             self.assertTrue(str(app.install_file()).startswith(str(self.home)))
@@ -300,7 +313,7 @@ class AppDirTests(unittest.TestCase):
     def test_doctor_shows_the_permission_problem(self):
         error = app.AppDirUnreadable("No permission to read X/package.json.")
         out = io.StringIO()
-        with patch.object(app, "find_app_dir", side_effect=error), patch.object(app, "node_version", return_value=(22, 0, 0)), \
+        with patch.object(app, "find_app_dir", side_effect=error), patch.object(app, "node_version", return_value=(22, 13, 0)), \
                 patch.object(app, "tool", return_value="npm"), patch.object(app, "has_ddddocr", return_value=False), \
                 patch.object(app.Client, "health", return_value=False), contextlib.redirect_stdout(out):
             self.assertEqual(app.doctor(None, None), 1)

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { rm } from 'node:fs/promises';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +17,7 @@ import { WaymarkError } from '../src/errors.js';
 import { startServer } from '../src/server.js';
 import { ProfileShardRouter } from '../src/browser/shard/ProfileShardRouter.js';
 import type { AppConfig } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #10: one process per userData directory, and engine shards behind one endpoint.
 
@@ -69,7 +70,7 @@ test('userData lock: a second holder is refused naming the directory and PID; st
       const recycled = acquireUserDataLock(dir);
       recycled.release();
     }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeDir(dir); }
 });
 
 test('userData lock across processes: a live holder in another process is refused until it exits', async () => {
@@ -86,7 +87,7 @@ test('userData lock across processes: a live holder in another process is refuse
     await new Promise(done => child.once('exit', done));
     const mine = acquireUserDataLock(dir);
     mine.release();
-  } finally { child.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); }
+  } finally { child.kill('SIGKILL'); removeDir(dir); }
 });
 
 test('a second BrowserRuntime on a locked userData directory fails at launch; close() frees the lock', async () => {
@@ -108,7 +109,7 @@ test('a second BrowserRuntime on a locked userData directory fails at launch; cl
   } finally {
     await first.close().catch(() => undefined);
     await second.close().catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
+    removeDir(root);
   }
 });
 

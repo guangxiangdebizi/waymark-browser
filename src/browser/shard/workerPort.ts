@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE } from '../../profiles.js';
+import { parkIdleTab } from '../hygiene/MemoryGovernor.js';
 import { adoptLazyTabs, type LazyTabRecord } from '../hygiene/ProfileParking.js';
 import type { RuntimeState } from '../session/RuntimeState.js';
 import { refreshTabTitles } from '../session/TabTitles.js';
@@ -12,6 +13,8 @@ export interface ShardWorkerPort {
   restoreLazyTabs(records: LazyTabRecord[]): Promise<number[]>;
   /** The blank start tab of a fresh engine is an internal helper, not a tab of anyone's. */
   hideStartupTabs(): void;
+  /** Park one tab the control plane found idle; false when somebody here still needs it. */
+  parkIdleTab(id: number, minIdleMs: number): Promise<boolean>;
   /** Tabs this shard opens on its own (popups) get ids from here, far from the control plane's sequence. */
   setIdBase(base: number): void;
   /** Run one RPC with the page id the control plane reserved for a tab it opens; nothing outside the call can take it. */
@@ -31,7 +34,7 @@ export function createWorkerPort(s: RuntimeState): ShardWorkerPort {
         table.push({
           id, url: lazy?.url ?? page.url(), title, profile: s.pageProfiles.get(id) ?? DEFAULT_PROFILE,
           ...(opener ? { opener: { agent: opener.agent, session: opener.session, window: opener.window, taskId: opener.taskId } } : {}),
-          ...(lazy ? { lazy: true } : {})
+          ...(lazy ? { lazy: true } : { idleMs: s.held(id) ? 0 : Math.round(s.observedAt.idleMs(id)) })
         });
       }
       return table;
@@ -44,6 +47,7 @@ export function createWorkerPort(s: RuntimeState): ShardWorkerPort {
         s.ops.unregister(id, null);
       }
     },
+    parkIdleTab: (id, minIdleMs) => parkIdleTab(s, id, minIdleMs, true),
     setIdBase(base) { s.nextPageId = Math.max(s.nextPageId, base); },
     withReservedId: (id, fn) => s.withReservedPageId(id, fn)
   };

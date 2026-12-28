@@ -1,0 +1,231 @@
+{
+  "kind": "site-pack",
+  "id": "site.tiktok.com",
+  "version": "0.1.0",
+  "name": "tiktok.com",
+  "description": "Accounts, tags and single videos of TikTok, as a visitor without an account sees them.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "TikTok",
+      "zh-TW": "TikTok",
+      "en": "TikTok"
+    },
+    "origins": [
+      "https://www.tiktok.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "tiktok.com"
+    ],
+    "short": [
+      "vm.tiktok.com",
+      "vt.tiktok.com"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:www\\.|m\\.)?tiktok\\.com/(@[\\w.-]+)/(?:video|photo)/(\\d+)",
+        "purpose": "work",
+        "inputs": {
+          "user": "$1",
+          "id": "$2"
+        },
+        "label": "$1"
+      },
+      {
+        "match": "^(?:www\\.|m\\.)?tiktok\\.com/(@[\\w.-]+)",
+        "purpose": "creator.works",
+        "inputs": {
+          "user": "$1"
+        }
+      },
+      {
+        "match": "^(?:www\\.|m\\.)?tiktok\\.com/tag/([^/?#]+)",
+        "purpose": "topic.works",
+        "inputs": {
+          "tag": "$1"
+        },
+        "label": "#$1"
+      }
+    ],
+    "access": {
+      "avoid": [
+        "HK"
+      ],
+      "language": "en-US"
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "user": "string"
+        },
+        "routes": [
+          {
+            "id": "profile",
+            "surface": "profile",
+            "open": "https://www.tiktok.com/{user}",
+            "rows": {
+              "each": "[data-e2e=\"user-post-item\"]"
+            },
+            "about": {
+              "rows": {
+                "script": "#__UNIVERSAL_DATA_FOR_REHYDRATION__"
+              },
+              "fields": {
+                "name": "\"__DEFAULT_SCOPE__\".\"webapp.user-detail\".userInfo.user.nickname",
+                "followers": [
+                  "\"__DEFAULT_SCOPE__\".\"webapp.user-detail\".userInfo.statsV2.followerCount (count)",
+                  "\"__DEFAULT_SCOPE__\".\"webapp.user-detail\".userInfo.stats.followerCount (count)"
+                ],
+                "likesTotal": "\"__DEFAULT_SCOPE__\".\"webapp.user-detail\".userInfo.statsV2.heartCount (count)",
+                "works": "\"__DEFAULT_SCOPE__\".\"webapp.user-detail\".userInfo.statsV2.videoCount (count)"
+              }
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": {
+            "select": "a@href",
+            "match": "(?:video|photo)/(\\d+)"
+          },
+          "title": "img@alt",
+          "url": {
+            "select": "a@href",
+            "match": "^([^?]+)"
+          },
+          "author": {
+            "select": "a@href",
+            "match": "@([^/]+)"
+          },
+          "published": {
+            "select": "a@href",
+            "match": "(?:video|photo)/(\\d+)",
+            "unit": "tiktok id"
+          },
+          "views": "[data-e2e=\"video-views\"] (count)"
+        },
+        "expect": {
+          "counters": [
+            "views"
+          ]
+        }
+      },
+      "topic.works": {
+        "inputs": {
+          "tag": "string"
+        },
+        "routes": [
+          {
+            "id": "tag",
+            "surface": "tag",
+            "open": "https://www.tiktok.com/tag/{tag}",
+            "rows": {
+              "each": "[data-e2e=\"challenge-item\"]"
+            },
+            "about": {
+              "rows": {
+                "script": "#__UNIVERSAL_DATA_FOR_REHYDRATION__"
+              },
+              "fields": {
+                "name": {
+                  "path": "\"__DEFAULT_SCOPE__\".\"webapp.challenge-detail\".challengeInfo.challenge.title",
+                  "match": "^(.+)$"
+                },
+                "followers": null,
+                "views": "\"__DEFAULT_SCOPE__\".\"webapp.challenge-detail\".challengeInfo.statsV2.viewCount (count)"
+              }
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in CA, US"
+          }
+        ],
+        "fields": {
+          "id": {
+            "select": "a@href",
+            "match": "(?:video|photo)/(\\d+)"
+          },
+          "title": "img@alt",
+          "url": {
+            "select": "a@href",
+            "match": "^([^?]+)"
+          },
+          "author": {
+            "select": "a@href",
+            "match": "@([^/]+)"
+          },
+          "published": {
+            "select": "a@href",
+            "match": "(?:video|photo)/(\\d+)",
+            "unit": "tiktok id"
+          },
+          "views": "[data-e2e=\"video-views\"] (count)"
+        }
+      },
+      "work": {
+        "inputs": {
+          "user": "string",
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "video",
+            "surface": "video",
+            "open": "https://www.tiktok.com/{user}/video/{id}",
+            "rows": {
+              "script": "#__UNIVERSAL_DATA_FOR_REHYDRATION__",
+              "path": "\"__DEFAULT_SCOPE__\".\"webapp.video-detail\".itemInfo.itemStruct"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          }
+        ],
+        "fields": {
+          "id": "id",
+          "title": "desc",
+          "url": {
+            "template": "https://www.tiktok.com/@{author.uniqueId}/video/{id}"
+          },
+          "author": "author.uniqueId",
+          "published": [
+            "createTime (unix s)",
+            "id (tiktok id)"
+          ],
+          "views": [
+            "statsV2.playCount (count)",
+            "stats.playCount (count)"
+          ],
+          "likes": [
+            "statsV2.diggCount (count)",
+            "stats.diggCount (count)"
+          ],
+          "comments": [
+            "statsV2.commentCount (count)",
+            "stats.commentCount (count)"
+          ],
+          "shares": [
+            "statsV2.shareCount (count)",
+            "stats.shareCount (count)"
+          ],
+          "favourites": [
+            "statsV2.collectCount (count)",
+            "stats.collectCount (count)"
+          ]
+        }
+      }
+    }
+  }
+}

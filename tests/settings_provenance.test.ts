@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import { updateProfile } from '../src/browser/session/ProfileUpdate.js';
 import type { RuntimeState } from '../src/browser/session/RuntimeState.js';
 import { loadConfig } from '../src/config.js';
 import { settingsProvenance } from '../src/core/settingsProvenance.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #55: which settings files were read, in which order, which profile names a later file shadows, and the one
 // file `profiles --configure` writes. Paths and names only, never values.
@@ -17,7 +18,7 @@ const SECRET = 'label-value-never-reported';
 function workspace(t: test.TestContext, settingsFile: string) {
   const root = mkdtempSync(join(tmpdir(), 'wm-settings-provenance-'));
   process.chdir(root);
-  t.after(() => { process.chdir(REPO); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { process.chdir(REPO); removeDir(root); });
   mkdirSync(join(root, 'data'));
   writeFileSync(join(root, 'form.json'), JSON.stringify({ settingsFile }));
   const write = (file: string, profiles: Record<string, unknown>) => { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), JSON.stringify({ profiles })); };

@@ -1,13 +1,16 @@
+// The profiles run where a person without a setting has them (#90): an installed Chrome. With the argument `electron`
+// they run in the window itself.
 // Profiles and proxy routing in the desktop app as `waymark start` runs it (issues #23, #24): Electron started
 // directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
 // its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
 // proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
+import { ENGINE_COOKIES, SESSION_COOKIES } from '../src/core/secrets/artifacts.js';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
@@ -38,10 +41,12 @@ const siteUrl = `http://127.0.0.1:${site.port}`;
 
 // Two HTTP proxies that answer every request themselves and log the address asked for; the second wants a user name.
 const seen: string[] = [];
+const signed = new Map<string, string>();
 const proxy = await listen((req, res) => { seen.push(`open ${req.url}`); html(res, `<p>via proxy ${new URL(req.url!).host}</p>`); });
 const locked = await listen((req, res) => {
   if (req.headers['proxy-authorization'] !== `Basic ${Buffer.from('agent:pa:ss').toString('base64')}`) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="wm"' }); res.end(); return; }
   seen.push(`locked ${req.url}`);
+  if (req.headers.cookie) signed.set(req.url!, req.headers.cookie);
   if (new URL(req.url!).pathname === '/file.txt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('file through the locked proxy'); return; }
   html(res, `<p>authorized ${new URL(req.url!).host}</p>`);
 });
@@ -53,7 +58,10 @@ Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
 config.browser.ambientMouse.enabled = false;
+const engine = process.argv[2];
+if (engine) config.browser.engine = engine as typeof config.browser.engine;
 config.audit.directory = join(directory, 'audit');
+config.network = { ...config.network, checkEgress: false };
 config.profiles = {
   a: { label: 'Account A' },
   b: { label: 'Account B', color: '#2f9e44' },
@@ -66,9 +74,10 @@ const base = `http://127.0.0.1:${port}`;
 
 let child: ChildProcess | undefined;
 let log = '';
+// The copy of the session cookies is sealed. A key file in this folder does that in every session; Windows and a keyring do not (#143).
 async function start(): Promise<void> {
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  child = spawn(electronPath as unknown as string, [...extra, '--host-resolver-rules=MAP x.wm-dead.test 127.0.0.1', resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(electronPath as unknown as string, [...extra, '--host-resolver-rules=MAP x.wm-dead.test 127.0.0.1', resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1', WAYMARK_KEY_BACKEND: 'file' }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', chunk => { log += chunk; });
   child.stderr!.on('data', chunk => { log += chunk; });
   const started = Date.now();
@@ -154,6 +163,7 @@ try {
   const auth = await call('auth_status', { profile: 'locked', sites: ['http://who.wm-locked.test/me'] });
   assert.equal(auth.profile, 'locked');
   assert.ok(seen.includes('locked http://who.wm-locked.test/me'), `the probe went through the profile's proxy: ${seen.join(', ')}`);
+  assert.equal(signed.get('http://who.wm-locked.test/me'), 'sid=x', 'and it carried the cookie of that profile');
   assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
 
   // A proxy that is down: the error names it, the setting that chose it and the profile.
@@ -169,18 +179,27 @@ try {
   });
   assert.equal(invalid.status, 400);
   const siblingBefore = await text(tabA);
-  const switched = await call('profiles', { action: 'configure', profile: 'dead', proxy: 'direct' });
+  const switched = await call('profiles', { action: 'configure', profile: 'dead', proxy: 'direct', geo: 'CN' });
   assert.equal(switched.recycled, true);
   assert.equal(settings().profiles.dead.proxy, 'direct');
   assert.equal(await text(tabA), siblingBefore);
   const direct = await call('tabs', { action: 'new', url: `http://x.wm-dead.test:${site.port}/me`, profile: 'dead' });
-  assert.match(await text(direct.id), /me=nobody/);
+  // Only the window knows this name (see start). An installed browser looks it up now instead of asking the dead proxy.
+  if (engine !== 'electron' && direct.closed) assert.match(JSON.stringify(direct), /ERR_NAME_NOT_RESOLVED/);
+  else assert.match(await text(direct.id), /me=nobody/);
   const changed = (await call('profiles', { profile: 'dead' })).profiles[0];
-  assert.equal(changed.proxy, 'direct');
-  console.log('PROFILE SWITCH PASS: dead proxy to direct, retained sibling');
+  assert.equal(changed.persona.timezone, 'Asia/Shanghai');
+  console.log('PROFILE SWITCH PASS: dead proxy to direct, retained sibling and updated timezone');
 
-  // Session cookies of every profile come back after a restart (each profile keeps its own copy).
-  await new Promise(r => setTimeout(r, 2500));
+  // The window comes back with its start page, and with the session cookies of every profile (each keeps its own copy).
+  // In a browser of its own as well, which would drop them when it closes (#304).
+  // Such a browser is asked for its cookies every ten seconds, and this way to end Waymark leaves no time for a last look:
+  // the copy of both accounts has to be there first.
+  const copied = (profile: string) => [SESSION_COOKIES, ENGINE_COOKIES].some(file => existsSync(join(config.browser.userDataDir, 'profiles', profile, file)));
+  for (const until = Date.now() + 20_000; !(copied('a') && copied('b'));) {
+    assert.ok(Date.now() < until, `Waymark kept no copy of the sign-ins of ${copied('a') ? 'b' : 'a'}:\n${log}`);
+    await new Promise(r => setTimeout(r, 200));
+  }
   await stop();
   await start();
   const againA = (await call('tabs', { action: 'new', url: `${siteUrl}/me`, profile: 'a' })).id;
@@ -189,7 +208,7 @@ try {
   assert.match(await text(againB), /me=bob/);
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   assert.ok(ledger.split('\n').some(line => line.includes('"profile":"b"') && line.includes('"action":"navigate"')), 'the ledger names the profile of a step');
-  console.log('PROFILES E2E PASS: separate sign-ins, popup inherits its profile, proxy rules and profile proxy (with sign-in), dead proxy named, session cookies restored per profile');
+  console.log(`PROFILES E2E PASS (engine ${engine ?? 'as installed'}): separate sign-ins, popup inherits its profile, proxy rules and profile proxy (with sign-in), dead proxy named, the start page after a restart and session cookies kept apart`);
 } finally {
   await stop();
   site.server.close();

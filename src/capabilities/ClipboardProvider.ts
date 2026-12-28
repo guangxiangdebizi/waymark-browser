@@ -1,5 +1,6 @@
 ﻿import type { Page } from 'playwright-core';
 import type { CapabilityManifest } from '../core/options.js';
+import { dispatchPaste, pasteOnce } from './pasteInsertion.js';
 
 export interface ClipboardPasteInput { page: Page; text: string }
 export interface ClipboardCapability {
@@ -11,20 +12,13 @@ export interface ClipboardCapability {
 }
 
 export class ClipboardProvider {
-  readonly manifest: CapabilityManifest = { id: 'action.clipboard.virtual', version: '0.2.0', kind: 'action', runtime: 'node', dataEgress: 'local-only', description: 'Session-local virtual clipboard. It never reads or writes the operating-system clipboard.' };
+  readonly manifest: CapabilityManifest = { id: 'action.clipboard.virtual', version: '0.3.0', kind: 'action', runtime: 'node', dataEgress: 'local-only', description: 'Session-local virtual clipboard. It never reads or writes the operating-system clipboard.' };
   private text = '';
+  constructor(private settleMs = 150) {}
 
   async invoke({ page, text }: ClipboardPasteInput): Promise<void> {
     this.text = text;
-    const useDefaultInsertion = await page.evaluate(`(() => {
-      const target = document.activeElement;
-      if (!target) return true;
-      const transfer = new DataTransfer();
-      transfer.setData('text/plain', ${JSON.stringify(text)});
-      const event = new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
-      return target.dispatchEvent(event);
-    })()`);
-    if (useDefaultInsertion) await page.keyboard.insertText(text);
+    await pasteOnce(page, text, this.settleMs, dispatchPaste(text));
   }
 
   read(): string { return this.text; }

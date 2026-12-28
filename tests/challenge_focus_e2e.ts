@@ -97,5 +97,7 @@ try {
 } finally {
   await Promise.allSettled(sessions.map(client => client.close()));
   await browser.close();
+  // Chrome keeps its connections after a tab has gone, and would hold this process.
+  fixture.closeAllConnections();
   await new Promise<void>(done => fixture.close(() => done()));
 }

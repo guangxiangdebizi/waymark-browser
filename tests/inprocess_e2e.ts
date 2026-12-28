@@ -1,4 +1,5 @@
-// Production layout: Electron started directly (as `waymark start` does), runtime inside its main process.
+// Production layout: Electron started directly (as `waymark start` does), runtime inside its main process. An agent's
+// tabs are where a person without a setting has them, in an installed Chrome (#90); with the argument `electron` in the window.
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
@@ -25,6 +26,8 @@ const config = loadConfig('desktop', { form: './config/electron.json', quiet: tr
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
+const engine = process.argv[2];
+if (engine) config.browser.engine = engine as typeof config.browser.engine;
 config.audit.directory = join(directory, 'audit');
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
 const base = `http://127.0.0.1:${port}`;
@@ -41,7 +44,7 @@ async function call(name: string, args: unknown = {}) {
   const reply = JSON.parse(text.split('\n').find(line => line.startsWith('data:'))!.slice(5));
   const body: string = reply.result.content[0].text;
   const value = JSON.parse(body.slice(body.indexOf('\n') + 1, body.lastIndexOf('\n[END_UNTRUSTED')));
-  if (reply.result.isError) throw new Error(value.error);
+  if (reply.result.isError) throw Object.assign(new Error(value.error), { code: value.code });
   return value;
 }
 try {
@@ -83,9 +86,14 @@ try {
   assert.equal(tabs.mine.find((t: any) => t.id === tab.id).openedBy.agent, 'waymark-cli');
   await call('navigate', { page: tab.id, action: 'url', url: site + 'webdriver' });
   assert.match((await call('read', { page: tab.id })).text, /webdriver=false/, 'pages driven over DevTools must not report navigator.webdriver');
-  const external = await call('tabs', { action: 'new', url: 'waymark-no-handler://cli-open' });
-  assert.ok(external.id, 'an unregistered external target does not fail the CLI open operation');
-  await call('navigate', { page: external.id, action: 'url', url: 'waymark-no-handler://cli-navigate' });
+  // An agent opens web pages and nothing else: an address that would start another program is refused, and changes nothing.
+  // What a person may start from the window is in external_protocol_e2e.ts.
+  const open = (await call('tabs')).mine.length;
+  await assert.rejects(call('tabs', { action: 'new', url: 'waymark-no-handler://cli-open' }), { code: 'ACTION_DENIED', message: /restricted or executable URL scheme/ });
+  await assert.rejects(call('navigate', { page: tab.id, action: 'url', url: 'waymark-no-handler://cli-navigate' }), { code: 'ACTION_DENIED' });
+  const listed = (await call('tabs')).mine;
+  assert.deepEqual([listed.length, listed.find((t: any) => t.id === tab.id).url], [open, site + 'webdriver']);
+  const spare = await call('tabs', { action: 'new', url: site });
   const memory = await (await fetch(base + '/api/memory')).json();
   assert.equal(memory.pid, child.pid, 'the runtime runs inside the Electron main process');
   const shellTabId = await shell.evaluate(async (pageId: number) => {
@@ -107,13 +115,13 @@ try {
   await shell.locator('#test-detach-btn').click();
   await shell.evaluate(async () => { await (window as any).__detachedDone; document.getElementById('test-detach-btn')?.remove(); });
   const cleaned = await shell.evaluate(async (taskId: string) => await (window as any).agentShell.apiPost(`/api/tasks/${taskId}/stop`, { closeTabs: true }), tab.taskId);
-  assert.ok(cleaned.closed.includes(external.id));
+  assert.ok(cleaned.closed.includes(spare.id));
   assert.ok(!cleaned.closed.includes(tab.id) && !cleaned.closed.includes(detached.id));
   const retained = (await call('tabs')).mine;
   assert.ok(retained.some((item: any) => item.id === tab.id) && retained.some((item: any) => item.id === detached.id && item.groupId === null));
   const taskDetail = await fetch(`${base}/api/tasks/${tab.taskId}`).then(r => r.json());
-  assert.ok(taskDetail.tabs.some((item: any) => item.id === external.id && item.closed === true));
-  console.log(`IN-PROCESS E2E PASS: runtime in Electron main (pid ${memory.pid}, heap ${memory.heapUsedMB} MB), whole flow ${Date.now() - started} ms`);
+  assert.ok(taskDetail.tabs.some((item: any) => item.id === spare.id && item.closed === true));
+  console.log(`IN-PROCESS E2E PASS (engine ${engine ?? 'as installed'}): runtime in Electron main (pid ${memory.pid}, heap ${memory.heapUsedMB} MB), whole flow ${Date.now() - started} ms`);
 } finally {
   await cdp?.close().catch(() => undefined);
   child.kill();

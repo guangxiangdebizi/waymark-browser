@@ -1,6 +1,13 @@
+import { pageInput } from './input/device.js';
+import { deliverScroll } from './input/scroll.js';
+import type { ScrollModel } from '../capabilities/providers/scrollPlan.js';
 import type { Page } from 'playwright-core';
 import type { AuditLog } from '../audit/AuditLog.js';
+import { liveConsole } from './idle/liveConsole.js';
+import { isProtectedSite } from '../core/idleSettings.js';
 import type { CapabilityManifest, IdleOptions, IdlePlanner, IdleScene, IdleStep, PointerActor, Rect } from '../core/options.js';
+import { DEEP_DOM_SOURCE } from './perception/deepDom.js';
+import { evalInRefWorld, LIVE_REFS_SOURCE, REGISTRY_SOURCE } from './perception/refWorld.js';
 export type { IdleOptions, IdlePlanner, IdleScene, IdleStep, Rect };
 
 /**
@@ -15,15 +22,20 @@ export interface IdleHost {
   busy(pageId: number): boolean;
   guard(pageId: number): void;
   actor(): PointerActor;
+  scroll?(): ScrollModel | undefined;
   planner(): IdlePlanner;
   sinceAgentMs(pageId: number): number;
   /** Refs the agent was shown as new in its last result. */
   fresh(pageId: number): string[];
   /** The page must not be left: it shows a form result, the agent is waiting on it, or an earlier return failed. */
   pinned(pageId: number): string | undefined;
+  /** The agent has changed something in the document on show, which a visit might not bring back. */
+  acted(pageId: number): boolean;
+  /** What the agent's last actions opened above the page is still there, or nobody has looked yet. */
+  open?(pageId: number, page: Page): Promise<boolean>;
   /** An idle visit could not bring the page back intact; never visit from this origin again in this session. */
   unrestorable(pageId: number, origin: string, reason: string): void;
-  /** Refs that must keep resolving after a visit, with the CSS path to re-stamp them by if the page was rebuilt. */
+  /** Refs of the main document, which must still resolve after a visit that returns to the same document. */
   refs(pageId: number): string[];
 }
 
@@ -44,7 +56,7 @@ const SENSITIVE = /checkout|payment|\/pay\b|billing|\/order|\/cart|basket|visa|c
  * the page itself pass. Exported (as page source) so a real-browser test checks the same rule.
  */
 export const SAFE_POINT = `((x, y) => {
-  const INTERACTIVE = 'a,button,input,textarea,select,option,label,summary,details,video,audio,iframe,canvas,embed,object,[onclick],[onmousedown],[onmouseup],[tabindex],[contenteditable="true"],[draggable="true"]';
+  const INTERACTIVE = 'a,button,input,textarea,select,option,label,summary,details,video,audio,iframe,canvas,embed,object,[onclick],[onmousedown],[onmouseup],[tabindex],[contenteditable]:not([contenteditable="false" i]),[draggable="true"]';
   const STRUCTURAL = ['main', 'region', 'document', 'presentation', 'none', 'contentinfo', 'complementary', 'generic', 'paragraph', 'heading', 'separator'];
   const NAVIGATES = ['href', 'data-href', 'data-url', 'data-link', 'data-route', 'data-jump', 'data-target', 'data-src'];
   const CARD_CLASS = /card|cover|thumb|note|feed|tile|item|goods|product|poster|banner|swiper|slide|avatar|video/i;
@@ -169,7 +181,8 @@ export class IdleController {
       const scene = await step(this.scene(id, page));
       if (!scene || signal.aborted) return;
       visibility = scene.visibility;
-      const steps = validate(await step(Promise.resolve(planner.plan(scene.scene))), scene.scene);
+      const plannedSteps = validate(await step(Promise.resolve(planner.plan(scene.scene))), scene.scene);
+      const steps = pageInput(page) === 'touch' ? plannedSteps.filter(s => s.type === 'scroll' || s.type === 'pause') : plannedSteps;
       planned = steps.length;
       for (const [index, next] of steps.entries()) {
         if (signal.aborted || page.isClosed() || taken()) break;
@@ -180,10 +193,9 @@ export class IdleController {
         else if (next.type === 'scroll') {
           if (!scene.scene.allow.scroll) continue;
           begin('scroll', index);
-          await step(page.mouse.wheel(0, next.dy));
-          scrolled += next.dy;
+          await step(deliverScroll(page, 0, next.dy, 'idle', this.host.scroll?.(), signal, dy => { scrolled += dy; }));
         } else if (next.type === 'click') {
-          if (!scene.scene.allow.click || !await step(this.safeToClick(page, next.x, next.y))) continue;
+          if (!scene.scene.allow.click || !await step(this.safeToClick(id, page, next.x, next.y))) continue;
           if (!scene.restore.token) await step(this.prepare(page, scene.restore));
           if (signal.aborted) break;
           begin('click', index);
@@ -197,7 +209,7 @@ export class IdleController {
           const link = scene.links[next.link];
           if (!link) continue;
           const point = { x: link.x + link.width * (0.3 + Math.random() * 0.4), y: link.y + link.height * (0.3 + Math.random() * 0.4) };
-          if (!await step(this.linkAt(page, point, link.href))) continue;
+          if (!await step(this.linkAt(id, page, point, link.href))) continue;
           this.lastVisit.set(id, Date.now());
           if (!scene.restore.token) await step(this.prepare(page, scene.restore));
           if (signal.aborted) break;
@@ -255,7 +267,21 @@ export class IdleController {
       this.audit.record({ pageId: id, action: 'idle.skip', status: 'debug', detail: { autonomous: true, reason: readyError ? 'ready state not read' : 'page still loading', pageReadyState: readyState, ...(readyError ? { error: readyError } : {}) } });
       return false;
     }
-    return true;
+    if (signal.aborted || !await this.offLiveConsole(page, id)) return false;
+    // A menu may close when the pointer moves off it, and then the agent's next call finds another page than it left.
+    if (!await within(this.host.open?.(id, page) ?? Promise.resolve(false), STEP_LIMIT_MS).catch(() => true)) return !signal.aborted;
+    this.audit.record({ pageId: id, action: 'idle.skip', status: 'debug', detail: { autonomous: true, reason: 'what the last action opened is on show', pageReadyState: readyState } });
+    return false;
+  }
+
+  /**
+   * Pages that drive a live system get no idle input at all (issue #162): not only a click but a wheel turn or a pointer
+   * move over a terminal can reach the machine behind it. The ledger says so once, when the tab is first recognised.
+   */
+  private async offLiveConsole(page: Page, id: number): Promise<boolean> {
+    const live = await liveConsole(page);
+    if (live && live !== 'unknown' && live.first) this.audit.record({ pageId: id, action: 'idle.skip', status: 'info', detail: { autonomous: true, reason: 'live console', signal: live.signal } });
+    return !live;
   }
 
   private async recordTickOutcome(id: number, page: Page, outcome: {
@@ -272,7 +298,7 @@ export class IdleController {
     try {
       // Returning restores the scroll position too; otherwise undo what an interrupted scroll left behind.
       if (visit) ({ restored, skipped } = await this.restore(id, page, visit, visited ?? visit.url));
-      else if (scrolled && !page.isClosed()) await within(page.mouse.wheel(0, -scrolled), STEP_LIMIT_MS);
+      else if (scrolled && !page.isClosed()) await within(deliverScroll(page, 0, -scrolled, 'restore', this.host.scroll?.()), STEP_LIMIT_MS);
     } catch (error) { restored = 'failed'; status = 'warning'; this.host.unrestorable(id, origin(before.url), String(error)); }
     if (restored && restored !== 'intact') {
       status = 'warning';
@@ -305,10 +331,9 @@ export class IdleController {
   /** Describe the page and decide what it allows, in one round trip. */
   private async scene(pageId: number, page: Page): Promise<{ scene: IdleScene; links: Array<Rect & { href: string }>; restore: RestorePoint; visibility: string } | undefined> {
     const pinned = this.host.pinned(pageId);
-    const protectedSites = (this.options.protectedSites ?? []).map(pattern => pattern.startsWith('/') && pattern.endsWith('/') ? new RegExp(pattern.slice(1, -1), 'i') : pattern.toLowerCase());
     const url = page.url();
-    const blocked = pinned ?? (SENSITIVE.test(url) ? 'part of a flow' : protectedSites.some(p => typeof p === 'string' ? url.toLowerCase().includes(p) : p.test(url)) ? 'protected site' : undefined);
-    const raw = await page.evaluate(`(() => {
+    const blocked = pinned ?? (SENSITIVE.test(url) ? 'part of a flow' : isProtectedSite(url, this.options) ? 'protected site' : undefined);
+    const raw = await page.evaluate(`(() => {${DEEP_DOM_SOURCE}
       const margin = ${this.options.marginPx};
       const width = window.innerWidth, height = window.innerHeight;
       if (width <= margin * 2 || height <= margin * 2) return null;
@@ -329,7 +354,6 @@ export class IdleController {
       }
       const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.max(0, r.left), y: Math.max(0, r.top), width: Math.min(r.right, width) - Math.max(0, r.left), height: Math.min(r.bottom, height) - Math.max(0, r.top) }; };
       const text = Array.from(document.querySelectorAll('p,li,h1,h2,h3,td,blockquote')).filter(el => shown(el) && (el.innerText || '').trim().length > 30).slice(0, 12).map(rect);
-      const fresh = ${JSON.stringify(this.host.fresh(pageId))}.map(ref => document.querySelector('[data-agent-ref="' + ref + '"]')).filter(el => el && shown(el)).slice(0, 6).map(rect);
       const links = Array.from(document.querySelectorAll('a[href]')).filter(a => {
         if (!shown(a) || a.target && a.target !== '_self' || a.hasAttribute('download') || a.closest('form,nav[aria-label*="breadcrumb" i]')) return false;
         let u; try { u = new URL(a.href, location.href); } catch { return false; }
@@ -338,14 +362,14 @@ export class IdleController {
       }).slice(0, 20).map(a => ({ ...rect(a), href: a.href }));
       const scroller = document.scrollingElement || document.documentElement;
       return {
-        width, height, spots, text, fresh, links, editing, popup, dirty, secret,
+        width, height, spots, text, links, editing, popup, dirty, secret,
         beforeunload: typeof window.onbeforeunload === 'function',
         scrollX: window.scrollX, scrollY: window.scrollY, maxY: Math.max(0, scroller.scrollHeight - height),
         visibility: document.visibilityState
       };
     })()`) as RawScene | null;
     if (!raw) return undefined;
-    const reason = blocked ?? (raw.editing ? 'editing a field' : raw.popup ? 'a popup is open' : raw.dirty ? 'unsaved input' : raw.secret ? 'sensitive fields' : raw.beforeunload ? 'page asks before leaving' : undefined);
+    const reason = blocked ?? (raw.editing ? 'editing a field' : raw.popup ? 'a popup is open' : raw.dirty ? 'unsaved input' : raw.secret ? 'sensitive fields' : raw.beforeunload ? 'page asks before leaving' : this.host.acted(pageId) ? 'the agent has acted on this page' : undefined);
     const visit = !reason && raw.links.length > 0 && /^https?:/.test(url);
     const scene: IdleScene = {
       viewport: { width: raw.width, height: raw.height },
@@ -353,14 +377,15 @@ export class IdleController {
       sinceAgentMs: this.host.sinceAgentMs(pageId),
       scroll: { y: raw.scrollY, maxY: raw.maxY },
       allow: { click: !blocked && !raw.editing && !raw.popup, scroll: !raw.popup && raw.maxY > 0, visit, reason: visit ? undefined : reason ?? (raw.links.length ? undefined : 'no links to visit') },
-      spots: raw.spots, text: raw.text, fresh: raw.fresh,
+      spots: raw.spots, text: raw.text, fresh: await freshRects(page, this.host.fresh(pageId)),
       links: visit ? raw.links.map(({ href: _href, ...rect }) => rect) : []
     };
     return { scene, links: visit ? raw.links : [], restore: { scrollX: raw.scrollX, scrollY: raw.scrollY, refs: this.host.refs(pageId) }, visibility: raw.visibility };
   }
 
   /** Checked again right before the click: the page may have changed since the scene was taken. */
-  private async safeToClick(page: Page, x: number, y: number): Promise<boolean> {
+  private async safeToClick(id: number, page: Page, x: number, y: number): Promise<boolean> {
+    if (!await this.offLiveConsole(page, id)) return false;
     return await page.evaluate(`(() => {
       const active = document.activeElement;
       if (active && active !== document.body && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return false;
@@ -368,13 +393,15 @@ export class IdleController {
     })()`).catch(() => false) as boolean;
   }
 
-  private async linkAt(page: Page, point: { x: number; y: number }, href: string): Promise<boolean> {
+  private async linkAt(id: number, page: Page, point: { x: number; y: number }, href: string): Promise<boolean> {
+    if (!await this.offLiveConsole(page, id)) return false;
     return await page.evaluate(`(() => { const a = document.elementFromPoint(${point.x}, ${point.y})?.closest('a[href]'); return !!a && a.href === ${JSON.stringify(href)}; })()`).catch(() => false) as boolean;
   }
 
   /**
    * Go back to the page the agent last saw. Back/forward cache returns the same document with every field and ref;
-   * otherwise the page is rebuilt, so refs are stamped again by their paths and the origin is not visited again.
+   * otherwise the page is rebuilt: its elements are new ones, so the refs handed out before are gone (never moved to an
+   * element in the same place, #74) and the origin is not visited again.
    * Never over someone else's navigation: if the page is no longer where idle behaviour left it (`visited`), or the
    * page is now held by an agent call or the user, the page is left as it is and the return is 'skipped'.
    */
@@ -401,43 +428,55 @@ export class IdleController {
         this.host.unrestorable(pageId, origin(visit.url), 'back did not return to the page');
       }
     }
-    const { token, paths = [], scrollX, scrollY } = visit.restore;
-    const state = await within(page.evaluate(`((token, refs, x, y) => {
-      const same = !!token && window.__waymarkIdle === token;
-      let restamped = 0, missing = 0;
-      for (const { ref, path, tag } of refs) {
-        if (document.querySelector('[data-agent-ref="' + ref + '"]')) continue;
-        const el = path ? document.querySelector(path) : null;
-        if (el && el.tagName === tag && !el.hasAttribute('data-agent-ref')) { el.setAttribute('data-agent-ref', ref); restamped++; } else missing++;
-      }
+    const { token, refs, scrollX, scrollY } = visit.restore;
+    const state = await within(evalInRefWorld(page, `((token, refs, x, y) => {${REGISTRY_SOURCE}
+      const same = !!token && registry.idle === token;
+      const held = new Set(${LIVE_REFS_SOURCE});
+      const missing = same ? refs.filter(ref => !held.has(ref)).length : 0;
       window.scrollTo(x, y);
-      return { same, restamped, missing };
-    })(${JSON.stringify(token ?? '')}, ${JSON.stringify(paths)}, ${scrollX}, ${scrollY})`), STEP_LIMIT_MS) as { same: boolean; restamped: number; missing: number };
-    if (state.same && !state.missing && !state.restamped) return { restored: 'intact' };
-    this.host.unrestorable(pageId, origin(visit.url), state.missing ? `${state.missing} refs lost after returning` : 'page was rebuilt on return');
-    return { restored: state.missing ? 'refs-lost' : 'rebuilt' };
+      return { same, missing };
+    })(${JSON.stringify(token ?? '')}, ${JSON.stringify(refs)}, ${scrollX}, ${scrollY})`), STEP_LIMIT_MS) as { same: boolean; missing: number };
+    if (state.same && !state.missing) return { restored: 'intact' };
+    this.host.unrestorable(pageId, origin(visit.url), state.same ? `${state.missing} refs lost after returning` : 'page was rebuilt on return');
+    return { restored: state.same ? 'refs-lost' : 'rebuilt' };
   }
 
-  /** Before anything that may leave the page: mark the document, so an intact return can be told from a rebuild, and record ref paths. */
+  /** Before anything that may leave the page: mark the document, so an intact return can be told from a rebuild, and note which refs it has. */
   private async prepare(page: Page, restore: RestorePoint): Promise<void> {
     const token = Math.random().toString(36).slice(2);
-    restore.paths = await page.evaluate(`((token, refs) => {
-      window.__waymarkIdle = token;
-      const path = (el) => { const parts = []; for (let e = el; e && e.nodeType === 1 && e !== document.documentElement; e = e.parentElement) { let i = 1; for (let s = e.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === e.tagName) i++; parts.unshift(e.tagName.toLowerCase() + ':nth-of-type(' + i + ')'); } return 'html > ' + parts.join(' > '); };
-      return refs.map(ref => { const el = document.querySelector('[data-agent-ref="' + ref + '"]'); return el ? { ref, path: path(el), tag: el.tagName } : { ref, path: '', tag: '' }; });
-    })(${JSON.stringify(token)}, ${JSON.stringify(restore.refs)})`) as RestorePoint['paths'];
+    restore.refs = await evalInRefWorld<string[]>(page, `((token, refs) => {${REGISTRY_SOURCE}
+      registry.idle = token;
+      const held = new Set(${LIVE_REFS_SOURCE});
+      return refs.filter(ref => held.has(ref));
+    })(${JSON.stringify(token)}, ${JSON.stringify(restore.refs)})`);
     restore.token = token;
   }
 }
 
 interface RawScene {
-  width: number; height: number; spots: Array<{ x: number; y: number }>; text: Rect[]; fresh: Rect[]; links: Array<Rect & { href: string }>;
+  width: number; height: number; spots: Array<{ x: number; y: number }>; text: Rect[]; links: Array<Rect & { href: string }>;
   editing: boolean; popup: boolean; dirty: boolean; secret: boolean; beforeunload: boolean; scrollX: number; scrollY: number; maxY: number; visibility: string;
 }
-interface RestorePoint { scrollX: number; scrollY: number; refs: string[]; token?: string; paths?: Array<{ ref: string; path: string; tag: string }> }
+interface RestorePoint { scrollX: number; scrollY: number; refs: string[]; token?: string }
 interface Visit { url: string; restore: RestorePoint }
 /** An idle visit that did not end with the page exactly as the agent left it. */
 export interface IdleNotice { restored: string; url?: string; agentUrl: string; reason?: string }
+
+/** Where the elements are that the agent was shown as new and that are in view. */
+async function freshRects(page: Page, refs: string[]): Promise<Rect[]> {
+  if (!refs.length) return [];
+  return await evalInRefWorld<Rect[]>(page, `(() => {${REGISTRY_SOURCE}
+    const boxes = [];
+    for (const ref of ${JSON.stringify(refs)}) {
+      const el = registry.at.get(ref)?.deref();
+      if (!el || !el.isConnected || getComputedStyle(el).visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect(), x = Math.max(0, r.left), y = Math.max(0, r.top);
+      const width = Math.min(r.right, innerWidth) - x, height = Math.min(r.bottom, innerHeight) - y;
+      if (r.width > 1 && r.height > 1 && width > 0 && height > 0 && boxes.length < 6) boxes.push({ x, y, width, height });
+    }
+    return boxes;
+  })()`, STEP_LIMIT_MS).catch(() => []);
+}
 
 /** Keep a planner's steps inside the page and inside sane bounds; drop anything malformed. */
 function validate(steps: unknown, scene: IdleScene): IdleStep[] {

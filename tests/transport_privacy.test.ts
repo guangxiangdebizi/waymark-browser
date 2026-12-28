@@ -10,12 +10,13 @@ test('proxied external browsers use the desktop WebRTC policy; direct profiles r
   const config = loadConfig('server', { quiet: true });
   config.browser.headless = true;
   replaceProfiles(config, {
-    local: { proxy: 'direct' }, fixed: { proxy: 'http://127.0.0.1:1' }
+    local: { proxy: 'direct' }, fixed: { proxy: 'http://127.0.0.1:1' }, managed: { proxy: 'pool:auto' }
   });
   const executable = resolveBrowserExecutable('auto');
-  const options = (profile: string) => chromeLaunchOptions(config, profile, executable);
+  const options = (profile: string) => chromeLaunchOptions(config, profile, executable, async () => 1);
   const policy = '--webrtc-ip-handling-policy=disable_non_proxied_udp';
   assert.ok(!(await options('local')).args.includes(policy));
+  assert.ok((await options('managed')).args.includes(policy));
   const fixed = await options('fixed');
   assert.ok(fixed.args.includes(policy));
   if (!executable) return t.skip('Chromium not installed');

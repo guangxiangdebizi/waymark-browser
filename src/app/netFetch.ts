@@ -13,7 +13,7 @@ import { Readable } from 'node:stream';
 export interface SessionFetchOptions {
   /** Answers a proxy's request for a user name (proxies from the settings, docs/proxy.md). */
   proxyLogin?: (authInfo: { isProxy: boolean; host: string; port: number }) => { username: string; password: string } | undefined;
-  /** The session's cookie jar stays empty (electron-main.ts anonymousSession): "include" then sends no cookie. */
+  /** The session's cookie jar stays empty (desktopMain.ts anonymousSession): "include" then sends no cookie. */
   cookieless?: boolean;
   /**
    * Behind a proxy that asks for a user name, a request with a Referer header set by hand fails with
@@ -63,7 +63,7 @@ export function sessionFetch(session: Session, options: SessionFetchOptions = {}
   const { proxyLogin, cookieless = false, dropReferer = false } = options;
   return ((input: string | URL | Request, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    // cookieless: a session whose cookie jar stays empty (electron-main.ts anonymousSession), so "include" sends no cookie
+    // cookieless: a session whose cookie jar stays empty (desktopMain.ts anonymousSession), so "include" sends no cookie
     // yet lets a proxy's sign-in request be answered.
     const browserCookies = init.credentials === 'include' || cookieless;
     const request = net.request({ url, method: init.method ?? 'GET', session, redirect: 'manual', useSessionCookies: browserCookies, credentials: browserCookies ? 'include' : 'omit' });

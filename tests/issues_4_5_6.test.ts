@@ -1,19 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { InputMutex } from '../src/browser/InputMutex.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
-import { resolveBrowserExecutable, settleAfterAct } from '../src/browser/runtimeHelpers.js';
+import { settleAfterAct } from '../src/browser/actions/settle.js';
+import { findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
+import { resolveBrowserExecutable } from '../src/browser/runtimeHelpers.js';
+import { evalInRefWorld, refLocator } from '../src/browser/perception/refWorld.js';
 import { captureScript } from '../src/browser/perception/captureScript.js';
 import { comboboxSelect } from '../src/browser/actions/comboboxSelect.js';
 import { ChallengeBroker, FACTS, challengePage, worthChecking, type PageFacts } from '../src/challenge/ChallengeBroker.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { loadConfig } from '../src/config.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 function startHtmlServer(routes: Record<string, string>) {
   const server = http.createServer((req, res) => {
@@ -67,7 +71,7 @@ test('Issue #4: language-agnostic structural OTP forms never trigger CAPTCHA / H
   }
 });
 
-test('Issue #5: InputMutex & concurrent two-tab BrowserRuntime fill never interleave keystrokes or set USER_TAB', async t => {
+test('Issue #5: InputMutex & concurrent two-tab BrowserRuntime fill never interleave keystrokes or set USER_TAB', { skip: findEngineExecutable('chromium') ? false : 'No Chromium on this machine' }, async t => {
   const mutex = new InputMutex();
   const order: string[] = [];
   const typeSim = (tab: string, text: string) => mutex.runExclusive(async () => {
@@ -77,7 +81,7 @@ test('Issue #5: InputMutex & concurrent two-tab BrowserRuntime fill never interl
   assert.deepEqual(order, ['A:h', 'A:e', 'A:l', 'A:l', 'A:o', 'B:w', 'B:o', 'B:r', 'B:l', 'B:d']);
 
   const root = mkdtempSync(join(tmpdir(), 'wm-mutex-live-'));
-  t.after(() => { try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} });
+  t.after(() => { try { removeDir(root); } catch {} });
   const srv = await startHtmlServer({
     '/a': '<html><body><input id="box" type="text"></body></html>',
     '/b': '<html><body><input id="box" type="text"></body></html>'
@@ -157,13 +161,13 @@ test('Issue #6: captures and selects 151-year ARIA combobox/listbox and settles 
   try {
     const page = await browser.newPage();
     await page.goto(`${srv.url}/combo`, { waitUntil: 'domcontentloaded' });
-    const snap = await page.evaluate(captureScript(0)) as { items: Array<{ ref: string; role: string; state: string }> };
+    const snap = await evalInRefWorld(page, captureScript(0)) as { items: Array<{ ref: string; role: string; state: string }> };
     const combo = snap.items.find(i => i.role === 'combobox');
     assert.ok(combo, 'combobox captured');
     assert.match(combo.state, /selected="2000"/);
     assert.match(combo.state, /options=\[.*1900/);
     assert.match(combo.state, /\+136 more/);
-    await comboboxSelect(page, page.locator(`[data-agent-ref="${combo.ref}"]`), '1998', {
+    await comboboxSelect(page, refLocator(page, combo.ref), '1998', {
       timeoutMs: 5000,
       pointerInvoke: async ({ page: p, x, y }) => { await p.mouse.click(x, y); },
       typeText: async (p, t) => { await p.keyboard.type(t); }
@@ -171,7 +175,7 @@ test('Issue #6: captures and selects 151-year ARIA combobox/listbox and settles 
     assert.equal(await page.textContent('#picked'), '1998');
     const t0 = Date.now();
     await page.fill('#fastInput', 'ok');
-    await settleAfterAct(page, 'fill', `${srv.url}/combo`, 150);
+    await settleAfterAct(page, 'fill', `${srv.url}/combo`, { settleMs: 150 });
     const elapsed = Date.now() - t0;
     assert.ok(elapsed < 1200, `heartbeat SPA settle took ${elapsed}ms (expected < 1200ms)`);
   } finally {

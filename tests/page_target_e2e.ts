@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -10,6 +10,8 @@ import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../src/browser/TabEvents.js';
 import type { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { startServer } from '../src/server.js';
+import type { TaskStore } from '../src/tasks/TaskStore.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Tracks A and B of the agent-precision work, against real Chrome through Waymark's MCP endpoint. Calls are stateless
 // HTTP identified by X-Waymark-* headers, the way the CLI sends them. A: a page-less call goes to the session's own tab,
@@ -46,7 +48,7 @@ const config: AppConfig = {
   challenge: { pythonCommand: './.missing/python.exe', pythonFallback: '__missing_python__', timeoutMs: 1000, maxImageBytes: 1000000, maxOcrAttempts: 1, maxAiAttempts: 2, autoSubmit: true }
 };
 
-// The desktop shell's side of close reasons (electron-main.ts): a shell tab id for every DevTools target.
+// The desktop shell's side of close reasons (desktopMain.ts): a shell tab id for every DevTools target.
 const shellIds = new Map<string, number>();
 setShellTargetResolver(target => { if (!shellIds.has(target)) shellIds.set(target, 1000 + shellIds.size); return shellIds.get(target); });
 
@@ -165,12 +167,14 @@ try {
   assert.equal(await formPage.inputValue('#mail'), '42');
   assert.equal((await ok(alice, 'tabs', { action: 'activate', page: F })).pageId, F);
 
-  // A7. mode/depth and markdown are no longer silently ignored.
-  assert.match((await ok(alice, 'snapshot', { mode: 'full', depth: 2 })).note, /not supported/);
-  assert.equal((await ok(alice, 'snapshot', { mode: 'interactive' })).note, undefined);
-  const markdown = await ok(alice, 'read', { format: 'markdown' });
-  assert.equal(markdown.format, 'text');
-  assert.match(markdown.note, /markdown is not implemented/);
+  // A7. markdown is what was asked for (#340), and "whole" says which of the two it cannot do.
+  const markdown = await ok(alice, 'read', { page: A, format: 'markdown' });
+  assert.equal(markdown.format, 'markdown');
+  assert.match(markdown.text, /^# Alpha$/m);
+  const whole = await ok(alice, 'read', { page: A, format: 'markdown', whole: true });
+  assert.equal(whole.format, 'text');
+  assert.match(whole.note, /plain text, without Markdown/);
+  await ok(alice, 'tabs', { action: 'activate', page: F });
 
   // A8. "opened" is the tab the last step opened; "url:" finds one of the session's tabs by address.
   const aSnap = await ok(alice, 'snapshot', { page: A });
@@ -218,11 +222,20 @@ try {
   assert.match(replaced.note, /closed by the user/);
   console.log(`B1-B2: user closes explained (notice once, PAGE_CLOSED with who/when/what and your tabs); navigate replaced the closed current tab`);
 
-  // B3. Closed by another agent; closed by this session itself (no error, it knows).
+  // B3. Another agent does not close a tab whose owner can come back to it (#280). A session that is only known by its
+  // name is expected for a day; after that its tab may go, and it is told so when it does come back.
+  const kept = await fails(bob, 'tabs', { action: 'close', page: F }, 'TAB_OWNED_BY_OTHER_TASK');
+  assert.equal(kept.page, F);
+  assert.match(kept.error, /It was not closed/);
+  assert.equal((await ok(alice, 'read', { page: F })).notices, undefined, 'nothing happened to the tab');
+  const tasks = runtime.tasks as TaskStore, owner = tasks.get((await ok(alice, 'tabs', { action: 'list', mine: true })).taskId)!;
+  tasks.finish(owner.id, 'idle', false);
+  owner.endedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
   await ok(bob, 'tabs', { action: 'close', page: F });
   const byBob = await ok(alice, 'read', { page: replaced.page });
   assert.deepEqual(byBob.notices?.map((notice: { page: number; by: string; agent: string }) => [notice.page, notice.by, notice.agent]), [[F, 'agent', 'waymark-cli']]);
   assert.deepEqual((await fails(alice, 'read', { page: F }, 'PAGE_CLOSED')).closedBy, { kind: 'agent', agent: 'waymark-cli', session: 'cli:bob' });
+  // Closed by this session itself: no error, it knows.
   await ok(alice, 'tabs', { action: 'close', page: replaced.page });
   const after = await alice('read');
   assert.notEqual(after.body.code, 'PAGE_CLOSED', 'closing your own tab is not reported back to you');
@@ -253,18 +266,18 @@ try {
   console.log(`B3-B5: closes by another agent and by oneself told apart; PAGE_UNKNOWN; STALE_REF reason navigated/removed (${Date.now() - started} ms)`);
 
   // B6. Paused by the user: PAUSED, before any tab is resolved or opened.
-  const tabsBefore = (await ok(alice, 'tabs')).length;
+  const tabsBefore = runtime.pageCount();
   runtime.setPaused(true);
   try {
     await fails(alice, 'read', {}, 'PAUSED');
     await fails(carol, 'navigate', { url: `${site}/b` }, 'PAUSED');
   } finally { runtime.setPaused(false); }
-  assert.equal((await ok(alice, 'tabs')).length, tabsBefore, 'nothing was opened while paused');
+  assert.equal(runtime.pageCount(), tabsBefore, 'nothing was opened while paused');
   console.log('PAGE TARGET E2E PASS: default tabs per session, lenient arguments, explained errors and notices');
 } finally {
   setShellTargetResolver(undefined);
   await server.close();
   await runtime.close();
   await new Promise<void>(r => fixture.close(() => r()));
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

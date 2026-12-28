@@ -1,0 +1,8 @@
+{
+  "cache": [
+    "Cache", "Code Cache", "Media Cache", "GPUCache", "GrShaderCache", "ShaderCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
+    "GraphiteDawnCache", "component_crx_cache", "extensions_crx_cache", "cache2", "startupCache", "waymark-old-caches"
+  ],
+  "site": ["Service Worker/CacheStorage", "Service Worker/ScriptCache"],
+  "lock": ["LOCK", "lockfile", "SingletonLock", "SingletonCookie", "SingletonSocket", "parent.lock", "waymark-userdata.lock"]
+}

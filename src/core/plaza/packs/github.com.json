@@ -1,0 +1,142 @@
+{
+  "kind": "site-pack",
+  "id": "site.github.com",
+  "version": "1.1.0",
+  "name": "GitHub",
+  "description": "GitHub: the repositories that are trending today, a single repository, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "GitHub",
+      "zh-TW": "GitHub",
+      "en": "GitHub"
+    },
+    "origins": [
+      "https://github.com",
+      "https://api.github.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, through free public nodes; sign-in probe: signed-in and signed-out profiles",
+    "hosts": [
+      "github.com"
+    ],
+    "addresses": [
+      {
+        "match": "^github\\.com/(?!trending|topics|search|settings|marketplace|features|orgs)([\\w.-]+)/([\\w.-]+)",
+        "purpose": "work",
+        "inputs": {
+          "owner": "$1",
+          "repo": "$2"
+        },
+        "label": "$1/$2"
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "signIn": {
+      "site": "github.com",
+      "probe": {
+        "url": "https://github.com/settings/profile",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": {
+          "redirectTo": "/login"
+        }
+      },
+      "sessionCookies": [
+        "user_session",
+        "__Host-user_session_same_site"
+      ],
+      "account": {
+        "meta": "user-login"
+      },
+      "verified": true,
+      "note": "logged_in=yes outlives the session; only user_session says the session is there."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "body": "<!doctype html><meta name=\"user-login\" content=\"octo\"><title>Profile</title>"
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 302,
+            "location": "https://github.com/login?return_to=%2Fsettings%2Fprofile"
+          }
+        ]
+      }
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "GitHub Trending",
+        "routes": [
+          {
+            "id": "trending",
+            "surface": "page",
+            "open": "https://github.com/trending",
+            "rows": {
+              "each": "article.Box-row"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          }
+        ],
+        "fields": {
+          "id": "h2 a@href",
+          "title": "h2 a",
+          "url": "h2 a@href",
+          "text": "p",
+          "likes": "a[href$=\"/stargazers\"] (count)",
+          "heat": ".float-sm-right (count)",
+          "language": "[itemprop=\"programmingLanguage\"]"
+        },
+        "expect": {
+          "minRows": 5
+        }
+      },
+      "work": {
+        "inputs": {
+          "owner": "string",
+          "repo": "string"
+        },
+        "routes": [
+          {
+            "id": "repo",
+            "surface": "api",
+            "open": "https://api.github.com/repos/{owner}/{repo}",
+            "rows": {
+              "response": "/repos/"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US; 2 of 3 visits were let in"
+          }
+        ],
+        "fields": {
+          "id": "full_name",
+          "title": "full_name",
+          "url": "html_url",
+          "author": "owner.login",
+          "published": "created_at (time)",
+          "likes": "stargazers_count (count)",
+          "shares": "forks_count (count)",
+          "comments": "open_issues_count (count)",
+          "text": "description",
+          "language": "language"
+        }
+      }
+    }
+  }
+}

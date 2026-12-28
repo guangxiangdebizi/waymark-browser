@@ -1,22 +1,78 @@
-# Local protected sign-in (preview)
+# Saved sign-ins
 
-Use the source-launched in-process desktop with a native Electron tab or a Waymark-managed Chrome, Edge or Chromium tab. Open a supported login page with both fields empty, then **More → Passwords and sign-in settings**. Check the site, engine, profile, page path and POST destination in the separate native window. Enter credentials there, never through chat, CLI or an agent tool. Saving the first account authorizes agents using that profile to sign in on this form. Clear the save checkbox for one-time use.
+[简体中文](protected-login.zh-CN.md)
 
-Save multiple accounts with non-sensitive labels. With multiple accounts, set a default explicitly. Pause, remove and select accounts from the same login page. Selecting a different default does not sign out. Use different profiles for concurrent identities. A changed password requires confirmation within two minutes; cancellation keeps the old value.
+Sign in to a website once, on its own page. Waymark keeps the account and password, encrypted, and signs in again when a task needs it. Nobody is asked, unless you want to be.
 
-`waymark passwords` shows the two switches. Set `--enabled on|off` and/or `--auto-save on|off`. Both default on. Turning off protected sign-in preserves accounts and live sessions. A settings change invalidates pending offers; it cannot recall requests already sent.
+## What you do
 
-## What crosses the boundary
+1. Sign in on the page as usual, in a Waymark window or from your phone. There is nothing to press afterwards.
+2. Later an AI meets the sign-in page of that site in the same profile, and signs in.
+3. **Console → Accounts → Sign-ins** (**Settings → Saved sign-ins** has the switches; also **More → Saved sign-ins** in the desktop window) lists each site, the masked account, when it was last used and by which task. Pause or delete one there. With several accounts for a site, the one you signed in with last is used; **Use this one** picks another.
 
-- No forced login. The agent sees a readiness marker next to a submit button in a snapshot. The ordinary click by reference uses a one-shot grant scoped to the actor and document, valid for 60 seconds. No direct login by coordinates, script, Enter or arbitrary target queries. No account strings in the grant or CLI. This is submit-time filling, not pre-populating an agent-readable DOM.
-- The desktop uses a separate Electron child with private IPC, no debugging endpoint and no general-purpose tooling. Waymark does not capture ordinary website input. The vault inside the desktop user-data folder uses [Electron asynchronous safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage). No plaintext fallback. This is not a boundary against programs running as the same Windows user.
-- The authorized top-level HTTPS page and form must use stable paths without query strings or fragments. One visible empty username field, one current password field and a single submitter are required. The desktop rechecks the engine, storage partition, document, form and auxiliary fields. Anonymous pools, detached mirrors and frames are excluded. [Field semantics](https://web.dev/articles/sign-in-form-best-practices) are signals, not proof of purpose. Review the destination before enrolling.
-- External Chromium-family tabs use their own Page, storage directory and [Playwright request context](https://playwright.dev/docs/api/class-apirequestcontext). Browser cookies are shared within that context, not between engines. The separate request client cannot assume Chromium's proxy flags. External sign-in therefore requires a direct route both at launch and at use. System proxy, fixed, and PAC routes, Firefox, and standalone headless server mode do not receive grants. No attachment to a personal browser or import of its credentials is involved.
-- The broker submits a same-origin URL-encoded POST with the actual tab session, not a JavaScript callback. The site receives the credentials. A secure HttpOnly host cookie issued during the request, a same-origin 302/303 redirect to GET, and a 200 landing page without password or one-time-code controls are success signals, not identity verification. An error page can match. Do not infer authorization for subsequent actions. Recheck the account independently. No automatic retries or account rotation.
-- This does not hide information displayed by a site after login, restrict access to the resulting session or defend against a local process with shell, desktop or direct debugging access. There is no mobile enrollment, third-party password import or generic secret substitution. See the [USENIX Security 2020 password manager evaluation](https://www.usenix.org/conference/usenixsecurity20/presentation/oesch) and [1Password agent security model](https://support.1password.com/1password-for-agents-security/) for related security considerations.
+| Setting | Default | Meaning |
+|---|---|---|
+| Save sign-ins automatically | on | Keeps a sign-in that worked |
+| Let AI use saved sign-ins | on | Off: nothing is saved or used, and what is saved stays |
+| Before each use | sign in without asking | **Ask me first**: the task stops until you say yes on the console, your phone or the desktop. No answer means that it does not sign in; the rest of the task goes on |
 
-## Reproduce
+The same from a terminal of your own. An agent's shell is refused when it tries to change them:
 
-Use `npm run test:login` for the isolated Chrome UI, form and vault suites. Use `npm run test:login:desktop` on a Windows desktop with Chrome, Python, the CLI dependencies, OpenSSL (or Git for Windows) and OS encryption available. This creates a disposable local TLS fixture and Electron profile. It exercises the real child window, OS encryption, restart, two accounts, CLI changes and MCP snapshot/click. No real account is required.
+```text
+waymark passwords
+waymark passwords --approval ask
+waymark passwords --auto-save off
+waymark passwords --list
+waymark passwords --remove ID
+```
 
-After building, run `node tests/login_desktop_e2e.mjs chrome --cross`, `node tests/login_desktop_e2e.mjs edge` and `node tests/login_desktop_e2e.mjs chromium`. For the latter, point `WAYMARK_CHROME` to a distinct Chromium build and verify the reported executable. The cross test checks that a same-name profile in Edge has no access to the Chrome enrollment. With a compatible Playwright Firefox installed, `node --import tsx tests/login_gecko_e2e.ts` checks guest interaction, form recognition and refusal of protected grants.
+## What is kept
+
+- A sign-in that worked: the form is gone, and the site has set a new session cookie or stored a new session. It does not matter who typed it. A wrong password, a sign-up, a form that sets a new password and a one-time code are never kept.
+- If the site then asks for a code, the sign-in is kept once you have entered the code.
+- A changed password replaces the old one when it has worked.
+- One entry belongs to one profile and one exact origin. `https://example.com` and `https://login.example.com` are two. The Chrome, Edge and Electron engines of a profile share it.
+- Anonymous profiles keep nothing. Deleting a profile for good deletes its sign-ins; as long as it is in the trash they stay.
+
+## How an AI signs in
+
+A snapshot marks the button: `[saved sign-in: click to sign in]`. The agent clicks it by `ref`, as any other button. Waymark types the account and password into the page's own fields, at the pace of the profile's person, and presses the button; the page sends its own form. So forms that run on scripts, addresses with a query, proxies, two-step forms and servers without a window work like any page. The reply says how it ended:
+
+| `signIn.outcome` | Meaning |
+|---|---|
+| `signed_in` | Signed in |
+| `needs_code` | The site wants a code or a captcha. That stays with the person |
+| `refused` | The site did not take it. It is not used again until you sign in with it yourself, or press **Use again** |
+| `unknown` | The page does not show whether it worked. This tab leaves it alone for ten minutes |
+
+There is one attempt, never an automatic second one, and never a second account in its place. A page with a guest view stays as it is: a sign-in field alone starts nothing. A sign-in gives no right to post or pay; those steps are judged as before.
+
+## What an AI cannot see
+
+- Accounts and passwords are in no snapshot, reply, error or ledger entry. The ledger has one line for each use, `signin.use`: profile, site, masked account, outcome.
+- An agent's script may not run in a page where a saved sign-in was typed, nor in another tab of that site from the same time, until that page has been reloaded (`ACTION_DENIED`). In the same way, a page in which an agent's script has run gets no saved sign-in before a reload: the script could have left a listener behind.
+- After a refusal the fields are emptied.
+- If the site shows the password, or sends it back as text, the reply to the agent has `[password hidden]` in its place.
+- Fields are filled only if they are visible, in the top frame, on HTTPS and on the exact origin. All of it is checked again right before typing.
+- Waymark listens for a typed sign-in from an isolated world of the page, which the page's own scripts cannot see.
+
+Not covered:
+
+- The website receives the sign-in, as always, and can show an account name after it. An agent sees what the page shows then.
+- An agent may use the session after signing in. That is what the sign-in is for. Set **Ask me first**, or pause an account, where that is too much.
+- A program that runs as the same user of this computer, with a debugger or a shell of its own, is not kept out ([secret store](secret-store.md#limits)).
+
+## Limits
+
+- Firefox and Camoufox use saved sign-ins and do not save new ones.
+- Sign-in forms inside a frame, QR codes and passkeys are left to the person. "Sign in with …" works on the other site's own page, as a sign-in of that site.
+- A site that keeps its session only in the page's memory shows no success signal, so its sign-in is not kept.
+- There is no import from another browser's password manager, and [sync](sync.md) does not carry sign-ins to another computer.
+
+## Where it is stored
+
+`waymark-login.bin`, sealed by the [secret store](secret-store.md), and the settings in `waymark-login-policy.json`, both in the default profile's folder, for all profiles. Without a key store nothing is kept, and the list says so. Accounts saved by earlier releases are taken over at the first start; keep the backup of the upgrade if you may go back, because earlier releases cannot read the new format.
+
+## Tests
+
+`npm run test:login` runs the store, the settings and real Chrome and Edge windows on a local TLS site: classic, script-driven and two-step forms, wrong and changed passwords, codes, sign-ups, several accounts, a proxy, asking first, and an agent that tries to read the values. `npm run test:login:desktop` (after `npm run build`) does it in the desktop app and in the console, on a phone and a desktop. No real account is needed.

@@ -1,6 +1,11 @@
 import type { Page, Request, Response } from 'playwright-core';
 import { redactUrl } from '../../audit/AuditLog.js';
 import type { ReadyWhenSpec, SlowResource } from '../../core/options.js';
+import { deadlineError, deadlinePassed, limitMs } from '../../core/deadline.js';
+import type { DownloadRecord } from '../Downloads.js';
+import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
+import { noteSending, noteSent } from './dispatchLog.js';
+import { watchForDownload, type DownloadNavResult } from './downloadNavigation.js';
 
 const SLOW_RESOURCE_LIMIT = 5;
 
@@ -19,8 +24,20 @@ export interface CommitNavResult {
   slowResources: SlowResource[];
 }
 
+export type NavResult = CommitNavResult | DownloadNavResult;
+
+/** What a caller is told when the address was a file: the saved download, or why it was not saved. */
+export interface DownloadOutcome {
+  outcome: 'download';
+  downloadId?: string;
+  filename?: string;
+  bytes?: number;
+  download: DownloadRecord | { status: 'not_saved'; url?: string; error: string };
+  hint: string;
+}
+
 /** What a caller is told of how far the page got. */
-export interface NavOutcome { outcome?: 'complete' | 'partial'; readyState?: string; matchedReadyWhen?: boolean; slowResources?: SlowResource[] }
+export interface NavOutcome extends Partial<Omit<DownloadOutcome, 'outcome'>> { outcome?: 'complete' | 'partial' | 'download'; readyState?: string; matchedReadyWhen?: boolean; slowResources?: SlowResource[] }
 
 export function navOutcome(result: CommitNavResult): NavOutcome {
   return {
@@ -91,6 +108,11 @@ function trackSubresources(page: Page) {
 /** Visible text that makes a parsed document worth reading before its subresources finish. */
 export const READABLE_TEXT_CHARS = 80;
 
+/** The text a person sees, that in open shadow roots included (#164). */
+const READABLE_STATE_JS = `(() => {${DEEP_DOM_SOURCE}${DEEP_TEXT_SOURCE}
+    return { readyState: document.readyState, textLength: document.body ? deepText(document.body).trim().length : 0 };
+  })()`;
+
 /**
  * `readyWhen: { readable: true }` (issue #64): the main document's HTML has been parsed to the end
  * (readyState is no longer "loading", so a streamed server-rendered page has sent its whole body) and it shows
@@ -104,7 +126,7 @@ export function isReadable(state: { readyState: string; textLength: number }): b
 
 async function waitForReadyWhen(page: Page, spec: ReadyWhenSpec, budgetMs: number): Promise<boolean> {
   const normalized = typeof spec === 'string' ? { selector: spec } : spec;
-  const timeout = Math.max(50, normalized.timeoutMs ?? budgetMs);
+  const timeout = limitMs(Math.max(50, normalized.timeoutMs ?? budgetMs));
   if (normalized.selector) {
     return await page.locator(normalized.selector).first().waitFor({ state: 'attached', timeout }).then(() => true, () => false);
   }
@@ -115,7 +137,7 @@ async function waitForReadyWhen(page: Page, spec: ReadyWhenSpec, budgetMs: numbe
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       const ok = await withFastTimeout(
-        page.evaluate(() => ({ readyState: document.readyState, textLength: document.body?.innerText?.trim().length ?? 0 })).then(isReadable),
+        (page.evaluate(READABLE_STATE_JS) as Promise<{ readyState: string; textLength: number }>).then(isReadable),
         400,
         false
       );
@@ -134,8 +156,9 @@ async function waitForReadyWhen(page: Page, spec: ReadyWhenSpec, budgetMs: numbe
  * - Post-commit sub-resource stalls (e.g., third-party sync `<script src>` hanging for 60 s after HTML body already
  *   arrived) return a typed `outcome: 'partial'` result with `readyState` and `slowResources` instead of discarding a
  *   readable page with `NAVIGATION_FAILED`.
+ * - A response that is a download returns `outcome: 'download'`: nothing committed, nothing failed (#84).
  */
-export function gotoCommitWithReadiness(page: Page, url: string, options: CommitNavOptions = {}): Promise<CommitNavResult> {
+export function gotoCommitWithReadiness(page: Page, url: string, options: CommitNavOptions = {}): Promise<NavResult> {
   return commitWithReadiness(page, wait => page.goto(url, wait), options);
 }
 
@@ -144,24 +167,35 @@ export async function commitWithReadiness(
   page: Page,
   start: (wait: { waitUntil: 'commit' | 'domcontentloaded'; timeout?: number }) => Promise<Response | null>,
   options: CommitNavOptions = {}
-): Promise<CommitNavResult> {
+): Promise<NavResult> {
   // Synthetic test doubles without waitForLoadState fall back to standard domcontentloaded goto.
   if (typeof (page as { waitForLoadState?: unknown }).waitForLoadState !== 'function') {
     const response = await start({ waitUntil: 'domcontentloaded' });
     return { response, committed: true, outcome: 'complete', readyState: 'interactive', slowResources: [] };
   }
-  const tracker = trackSubresources(page);
+  const tracker = trackSubresources(page), downloads = watchForDownload(page);
   const commitTimeout = Math.max(500, options.commitTimeoutMs ?? 30000);
   const readinessBudget = Math.max(100, options.readinessBudgetMs ?? 8000);
+  await noteSending();
   try {
-    const response = await start({ waitUntil: 'commit', timeout: commitTimeout });
+    let response: Response | null;
+    try { response = await start({ waitUntil: 'commit', timeout: limitMs(commitTimeout) }); }
+    catch (error) {
+      const download = await downloads.from(error);
+      if (download) return download;
+      if (!deadlinePassed()) throw error;
+      // The caller's time is up, which says nothing about the site or the network. What has not arrived stays out of the tab.
+      void page.evaluate('window.stop()').catch(() => undefined);
+      throw deadlineError({ dispatched: 'part', committed: false });
+    }
+    noteSent();
     let ready = false;
     let matchedReadyWhen: boolean | undefined;
     if (options.readyWhen !== undefined) {
       matchedReadyWhen = await waitForReadyWhen(page, options.readyWhen, readinessBudget);
       ready = matchedReadyWhen;
     } else {
-      ready = await page.waitForLoadState('domcontentloaded', { timeout: readinessBudget }).then(() => true, () => false);
+      ready = await page.waitForLoadState('domcontentloaded', { timeout: limitMs(readinessBudget) }).then(() => true, () => false);
     }
     const readyState = await withFastTimeout(
       page.evaluate(() => document.readyState),
@@ -179,6 +213,7 @@ export async function commitWithReadiness(
     };
   } finally {
     tracker.stop();
+    downloads.stop();
   }
 }
 

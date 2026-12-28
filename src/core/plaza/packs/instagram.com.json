@@ -1,0 +1,247 @@
+{
+  "kind": "site-pack",
+  "id": "site.instagram.com",
+  "version": "0.1.0",
+  "name": "instagram.com",
+  "description": "Accounts and single posts of Instagram, as far as they are shown without an account.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "Instagram",
+      "zh-TW": "Instagram",
+      "en": "Instagram"
+    },
+    "origins": [
+      "https://www.instagram.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "instagram.com"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:www\\.)?instagram\\.com/(?:[\\w.]+/)?(?:p|reel|reels)/([\\w-]+)",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      },
+      {
+        "match": "^(?:www\\.)?instagram\\.com/(?!explore|accounts|stories|direct)([\\w.]+)",
+        "purpose": "creator.works",
+        "inputs": {
+          "user": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "user": "string"
+        },
+        "routes": [
+          {
+            "id": "profile",
+            "surface": "profile",
+            "open": "https://www.instagram.com/{user}/",
+            "rows": {
+              "each": "a[href*=\"/p/\"], a[href*=\"/reel/\"]"
+            },
+            "fields": {
+              "id": {
+                "select": "@href",
+                "match": "/(?:p|reel)/([\\w-]+)"
+              },
+              "title": "img@alt",
+              "url": {
+                "template": "https://www.instagram.com/p/{id}/"
+              },
+              "author": {
+                "select": "@href",
+                "match": "instagram\\.com/([\\w.]+)/(?:p|reel)/"
+              },
+              "published": {
+                "select": "img@alt",
+                "match": " on (\\w+ \\d+, \\d{4})",
+                "unit": "time"
+              }
+            },
+            "about": {
+              "rows": {
+                "each": "html"
+              },
+              "fields": {
+                "name": {
+                  "page": "title",
+                  "match": "^(.+?) [(•|]"
+                },
+                "followers": {
+                  "select": "meta[property=\"og:description\"]@content",
+                  "match": "([\\d.,]+\\s?[KMB]?) Followers",
+                  "unit": "count"
+                },
+                "works": {
+                  "select": "meta[property=\"og:description\"]@content",
+                  "match": "([\\d.,]+\\s?[KMB]?) Posts",
+                  "unit": "count"
+                }
+              }
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in CA; 7 of 9 visits were let in"
+          }
+        ],
+        "fields": {
+          "id": [
+            "code",
+            "shortcode"
+          ],
+          "title": [
+            "caption.text",
+            "edge_media_to_caption.edges.0.node.text",
+            "accessibility_caption"
+          ],
+          "url": {
+            "template": "https://www.instagram.com/p/{id}/"
+          },
+          "author": [
+            "user.username",
+            "owner.username"
+          ],
+          "published": [
+            "taken_at (unix s)",
+            "taken_at_timestamp (unix s)"
+          ],
+          "likes": [
+            "like_count (count)",
+            "edge_media_preview_like.count (count)",
+            "edge_liked_by.count (count)"
+          ],
+          "comments": [
+            "comment_count (count)",
+            "edge_media_to_comment.count (count)"
+          ],
+          "views": [
+            "play_count (count)",
+            "ig_play_count (count)",
+            "video_view_count (count)"
+          ]
+        }
+      },
+      "work": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "post",
+            "surface": "post",
+            "open": "https://www.instagram.com/p/{id}/",
+            "rows": {
+              "script": "script[type=\"application/json\"]",
+              "find": [
+                "code,like_count",
+                "shortcode"
+              ]
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          },
+          {
+            "id": "meta",
+            "surface": "post",
+            "open": "https://www.instagram.com/p/{id}/",
+            "rows": {
+              "each": "html"
+            },
+            "fields": {
+              "id": {
+                "select": "meta[property=\"og:url\"]@content",
+                "match": "/(?:p|reel)/([\\w-]+)"
+              },
+              "title": {
+                "select": "meta[property=\"og:description\"]@content",
+                "match": ": [\"“]?(.*)$"
+              },
+              "url": "meta[property=\"og:url\"]@content",
+              "author": {
+                "select": "meta[property=\"og:description\"]@content",
+                "match": "- (\\S+) on "
+              },
+              "published": {
+                "select": "meta[property=\"og:description\"]@content",
+                "match": " on ([^:]+):",
+                "unit": "time"
+              },
+              "likes": {
+                "select": "meta[property=\"og:description\"]@content",
+                "match": "^([\\d.,]+\\s?[KMB]?) likes?",
+                "unit": "count"
+              },
+              "comments": {
+                "select": "meta[property=\"og:description\"]@content",
+                "match": "([\\d.,]+\\s?[KMB]?) comments?",
+                "unit": "count"
+              }
+            },
+            "enabled": "visitors",
+            "note": "The same page, for when it holds no data for scripts.",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            }
+          }
+        ],
+        "fields": {
+          "id": [
+            "code",
+            "shortcode"
+          ],
+          "title": [
+            "caption.text",
+            "edge_media_to_caption.edges.0.node.text",
+            "accessibility_caption"
+          ],
+          "url": {
+            "template": "https://www.instagram.com/p/{id}/"
+          },
+          "author": [
+            "user.username",
+            "owner.username"
+          ],
+          "published": [
+            "taken_at (unix s)",
+            "taken_at_timestamp (unix s)"
+          ],
+          "likes": [
+            "like_count (count)",
+            "edge_media_preview_like.count (count)",
+            "edge_liked_by.count (count)"
+          ],
+          "comments": [
+            "comment_count (count)",
+            "edge_media_to_comment.count (count)"
+          ],
+          "views": [
+            "play_count (count)",
+            "ig_play_count (count)",
+            "video_view_count (count)"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -46,6 +46,8 @@ export interface IdentityVerdict {
   finalKey?: string;
   canonicalKey?: string;
   reason?: string;
+  /** The page that came instead keeps the address that was asked for, to go on to it afterwards: a sign-in, a consent, a choice of region (#372). */
+  gate?: true;
 }
 
 function parse(url: string | null | undefined): URL | undefined {
@@ -125,6 +127,34 @@ function sameFallbackItem(a: URL, b: URL, ignore: readonly string[]): boolean {
   return true;
 }
 
+/** What the last part of a path names, where that is a number or an id: 77 in /post/77-the-title, LF3G8EBD051492LM in /article/LF3G8EBD051492LM.html. */
+function itemWord(url: URL): string | undefined {
+  const last = normalizedPath(url).split('/').at(-1)!.replace(/\.[a-z]{2,5}$/i, '');
+  return /^\d+(?=$|[-_])/.exec(last)?.[0] ?? (/^(?=.*\d)[A-Za-z0-9_]{8,}$/.test(last) ? last : undefined);
+}
+
+/**
+ * Whether a canonical link, on a page that is at the address that was asked for, names another item (#372). A site may
+ * have one address for several views of a thing: the channel for each of its tabs, the first page for a whole list, the
+ * front page for everything. That is its word for the whole. Another item is one of the same kind: the same path with
+ * another last part, or another number or id at its end.
+ */
+function canonicalDiffers(requested: URL, other: URL): boolean {
+  const asked = itemWord(requested), named = itemWord(other);
+  if (asked !== undefined && named !== undefined) return asked !== named;
+  const parts = (url: URL) => normalizedPath(url).split('/').slice(1), a = parts(requested), b = parts(other);
+  return a.length === b.length && a.length > 0 && b[0] !== '' && a.slice(0, -1).join('/') === b.slice(0, -1).join('/') && (a.length > 1 || named !== undefined);
+}
+
+/** Whether an address carries the one that was asked for, to go back to it: /signin?next=%2Fhot. */
+function keepsForLater(final: URL, requested: URL): boolean {
+  if (final.pathname === requested.pathname) return false;
+  return [...final.searchParams.values()].some(value => {
+    if (!/^(?:https?:\/\/|\/)/.test(value)) return false;
+    try { const back = new URL(value, final); return siteOf(back.hostname) === siteOf(requested.hostname) && normalizedPath(back) === normalizedPath(requested) && normalizedPath(requested) !== '/'; } catch { return false; }
+  });
+}
+
 function differs(requested: URL, requestedKey: ItemKey, other: URL, rules: readonly IdentityRule[]): { differs: boolean; key?: ItemKey; reason?: string } {
   if (siteOf(other.hostname) !== siteOf(requested.hostname)) return { differs: false };
   const rule = ruleFor(requested, rules);
@@ -134,7 +164,8 @@ function differs(requested: URL, requestedKey: ItemKey, other: URL, rules: reado
   if (requestedKey.via !== 'url' && key.via === requestedKey.via) return key.rule === requestedKey.rule && key.value === requestedKey.value ? { differs: false, key } : { differs: true, key, reason: `a different item (${key.value}) was served` };
   if (requestedKey.via !== 'url' && key.via !== 'url') return { differs: false, key };
   if (requestedKey.via !== 'url' && key.via === 'url') return { differs: true, key, reason: 'the page lost the item identity the request named' };
-  return sameFallbackItem(requested, other, rule?.ignoreParams ?? []) ? { differs: false, key } : { differs: true, key, reason: 'the site redirected to a different path' };
+  const asked = itemWord(requested), same = sameFallbackItem(requested, other, rule?.ignoreParams ?? []) || asked !== undefined && asked.length >= 8 && asked === itemWord(other);
+  return same ? { differs: false, key } : { differs: true, key, reason: 'the site redirected to a different path' };
 }
 
 /**
@@ -150,8 +181,13 @@ export function evaluateIdentity(requestedUrl: string, finalUrl: string, canonic
   for (const [what, url] of [['final', final], ['canonical', canonical]] as const) {
     if (!url) continue;
     const verdict = differs(requested, requestedKey, url, rules);
+    // The browser is where it was sent, and no rule names an item here: then the link is weighed as what it is.
+    if (what === 'canonical' && verdict.differs && requestedKey.via === 'url' && (verdict.key?.via ?? 'url') === 'url') {
+      if (!canonicalDiffers(requested, url)) continue;
+      verdict.reason = 'the page names another item as its address';
+    }
     const keyField = what === 'final' ? 'finalKey' : 'canonicalKey';
-    if (verdict.differs) return { match: false, ...base, ...(verdict.key ? { [keyField]: verdict.key.value } : {}), reason: `${what} URL: ${verdict.reason}` };
+    if (verdict.differs) return { match: false, ...base, ...(verdict.key ? { [keyField]: verdict.key.value } : {}), reason: `${what} URL: ${verdict.reason}`, ...(what === 'final' && keepsForLater(url, requested) ? { gate: true as const } : {}) };
   }
   return { match: true, ...base, ...(final ? { finalKey: identityKey(final.href, customRules)?.value } : {}) };
 }

@@ -1,0 +1,40 @@
+{
+  "kind": "site-pack",
+  "id": "site.studio.example",
+  "version": "1.0.0",
+  "name": "Studio (offline fake back office)",
+  "description": "The creator back office of the #94 tests: where things are on its pages, and what its pages do.",
+  "author": "Waymark tests",
+  "sitePack": {
+    "origins": ["https://studio.example"],
+    "lastVerified": "2026-12-23",
+    "verifiedAs": "the offline fake back office of tests/fixtures/recipes",
+    "targets": {
+      "upload input": [{ "selector": "input[type=file]" }, { "role": "button", "name": "上传视频" }],
+      "upload done": [{ "text": "上传完成" }],
+      "title field": [{ "role": "textbox", "name": "标题" }],
+      "intro field": [{ "role": "textbox", "name": "简介" }],
+      "topic input": [{ "role": "combobox", "name": "话题" }],
+      "tag list": [{ "selector": ".tags" }],
+      "collection": [{ "role": "combobox", "name": "合集" }],
+      "landscape cover": [{ "role": "button", "name": "上传横封面" }],
+      "portrait cover": [{ "role": "button", "name": "上传竖封面" }],
+      "cover count": [{ "selector": ".covers" }],
+      "declaration button": [{ "role": "button", "name": "添加声明" }],
+      "declaration dialog": [{ "role": "dialog", "name": "作者声明" }, { "selector": ".decl-modal" }],
+      "AI-generated option": [{ "role": "radio", "name": "内容由 AI 生成" }, { "text": "内容由 AI 生成" }],
+      "declaration confirm": [{ "role": "button", "name": "确定" }],
+      "declaration status": [{ "selector": ".decl-status" }],
+      "playhead": [{ "role": "spinbutton", "name": "播放位置" }],
+      "add chapter": [{ "role": "button", "name": "添加章节" }],
+      "chapter list": [{ "selector": ".chapters" }],
+      "publish button": [{ "role": "button", "name": "发布" }]
+    },
+    "pageNotes": [
+      "The declaration dialog has no role=dialog: find it by its class.",
+      "The radio's text is covered by its own label: act on the radio by role and name, not on its text.",
+      "'添加章节' is disabled while the playhead sits on an existing chapter: move the playhead first.",
+      "The platform writes its own chapter titles: read them back before publishing."
+    ]
+  }
+}

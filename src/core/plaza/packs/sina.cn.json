@@ -1,0 +1,56 @@
+{
+  "kind": "site-pack",
+  "id": "site.sina.cn",
+  "version": "0.1.0",
+  "name": "sina.cn",
+  "description": "What is hot on Sina News now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "新浪新闻",
+      "zh-TW": "新浪新聞",
+      "en": "Sina News"
+    },
+    "origins": [
+      "https://newsapp.sina.cn"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "sina.cn"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "新浪热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://newsapp.sina.cn/api/hotlist?newsId=HB-1-snhs%2Ftop_news_list-all",
+            "rows": {
+              "response": "/api/hotlist",
+              "path": "data.hotList"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "info.title",
+          "title": "info.title",
+          "url": "base.base.url",
+          "heat": "info.hotValue (count)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

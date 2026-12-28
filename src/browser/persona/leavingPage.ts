@@ -1,0 +1,63 @@
+import { layer } from '../../core/experiment.js';
+import type { DevicePersona } from './PersonaCatalog.js';
+import { ownsGeo } from './PersonaInjector.js';
+
+/**
+ * The last moment of a document that goes to another site (#144). Chrome moves its DevTools sessions to the next document
+ * before the old one hears `pagehide`, `visibilitychange` and `unload`, and the time zone, the locale and the core count
+ * go with them. Sites send their last report just then, and every such report named the computer (measured on 149 and
+ * 159: 20 of 20). Nothing below JavaScript can be set for a document without a session, so this script answers for those
+ * few milliseconds. Until then it has only a listener, and the page finds every function as Chrome made it; a page that
+ * comes back out of the cache has them again. It does not ask first whether the values still hold: they can go a moment later.
+ */
+export function leavingPageScript(persona: DevicePersona): string {
+  const geo = ownsGeo(persona), P = {
+    ...(geo && layer('persona.timezone') ? { zone: persona.geo.timezone } : {}),
+    ...(geo && layer('persona.locale') ? { locale: persona.geo.locale } : {}),
+    ...(layer('persona.cores') ? { cores: persona.hardwareConcurrency } : {})
+  };
+  return Object.keys(P).length ? `(${HOLD})(${JSON.stringify(P)});` : '';
+}
+
+const HOLD = `P => {
+  if (typeof window === 'undefined') return;
+  const call = Reflect.apply, make = Reflect.construct, D = Date.prototype, F = Intl.DateTimeFormat, N = Navigator.prototype, UTC = Date.UTC;
+  const now = Object.getOwnPropertyDescriptors(D), parts = F.prototype.formatToParts;
+  const changed = [];
+  const put = (on, key, apply, construct) => {
+    const own = Object.getOwnPropertyDescriptor(on, key), slot = own && (own.get ? 'get' : 'value');
+    if (!own || !own.configurable) return;
+    changed.push([on, key, own]);
+    Object.defineProperty(on, key, { ...own, [slot]: new Proxy(own[slot], { apply, ...(construct ? { construct } : {}) }) });
+  };
+  const own = (locales, given) => [locales ?? P.locale, P.zone && given?.timeZone === undefined ? { ...given, timeZone: P.zone } : given];
+  const clock = P.zone && new F('en-US', { timeZone: P.zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  // The same moment with the zone's own wall clock as its UTC fields.
+  const wall = time => {
+    const at = {};
+    for (const { type, value } of call(parts, clock, [time])) at[type] = Number(value);
+    return UTC(at.year, at.month - 1, at.day, at.hour, at.minute, at.second) + ((time % 1000) + 1000) % 1000;
+  };
+  const pad = value => String(value).padStart(2, '0');
+  const dates = () => {
+    const local = answer => (native, self, args) => { const time = call(now.getTime.value, self, []); return time === time ? answer(time, native, self, args) : call(native, self, args); };
+    put(D, 'getTimezoneOffset', local(time => Math.round((time - wall(time)) / 60000)));
+    for (const field of ['FullYear', 'Month', 'Date', 'Day', 'Hours', 'Minutes', 'Seconds']) put(D, 'get' + field, local(time => call(now['getUTC' + field].value, new Date(wall(time)), [])));
+    const day = time => { const [week, date, month, year] = call(now.toUTCString.value, new Date(wall(time)), []).split(/,? /); return week + ' ' + month + ' ' + date + ' ' + year; };
+    const hour = time => {
+      const shift = Math.round((wall(time) - time) / 60000), size = Math.abs(shift);
+      const name = call(parts, new F(P.locale, { timeZone: P.zone, timeZoneName: 'long' }), [time]).find(({ type }) => type === 'timeZoneName').value;
+      return call(now.toISOString.value, new Date(wall(time)), []).slice(11, 19) + ' GMT' + (shift < 0 ? '-' : '+') + pad(Math.floor(size / 60)) + pad(size % 60) + ' (' + name + ')';
+    };
+    put(D, 'toDateString', local(day));
+    put(D, 'toTimeString', local(hour));
+    put(D, 'toString', local(time => day(time) + ' ' + hour(time)));
+    for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) put(D, name, (native, self, args) => call(native, self, own(args[0], args[1])));
+  };
+  addEventListener('pagehide', () => {
+    if (P.zone || P.locale) put(Intl, 'DateTimeFormat', (native, self, args) => call(native, self, own(args[0], args[1])), (native, args, target) => make(native, own(args[0], args[1]), target));
+    if (P.zone) dates();
+    if (P.cores) put(N, 'hardwareConcurrency', (native, self, args) => { call(native, self, args); return P.cores; });
+  }, true);
+  addEventListener('pageshow', () => { for (const [on, key, native] of changed.splice(0)) Object.defineProperty(on, key, native); }, true);
+}`;

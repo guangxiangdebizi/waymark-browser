@@ -1,0 +1,141 @@
+// Home (#234): is something waiting for me, what runs, what comes next. Its length follows the window and not the amount
+// of work: there is a budget of rows, and whatever waits for the person spends from it first.
+(function () {
+  'use strict';
+
+  const { t, th } = window.WaymarkI18n;
+  const L = window.AgentLabels, C = window.WaymarkClients;
+  const { esc } = L;
+  const { patch, ago, clock } = window.WaymarkList;
+  const KIND = { login: ['key', () => t('需要登录')], captcha: ['shield', () => t('人机验证')], approval: ['check', () => t('需要你确认')], other: ['hand', () => t('需要你帮忙')] };
+  const STATE = { done: ['done', () => t('完成')], idle: ['', () => t('闲置结束')], stopped: ['', () => t('已停止')], failed: ['failed', () => t('失败')] };
+  /** What a phone may be scrolled for the whole page. */
+  const LONG = 1.6;
+  /** A height in the tokens of the page (src/web/tokensCss.ts): it differs with the density and for a finger. */
+  const token = name => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--' + name));
+  /** What the head, the three headings and the end of the page take of a window. */
+  const frame = narrow => 117 + token('page') + (narrow ? 84 : token('page-end')) + 1.8 * (token('sec') + token('under'));
+  /** On a phone, where the first line starts and how high one with a reason in two lines is: what waits stays on the first screen. */
+  const PHONE_TOP = 215, PHONE_ROW = 69;
+  /** The sources that change seldom are asked for again after this, however many events come. */
+  const SLOW_MS = 15_000;
+  const hosts = sites => (sites || []).map(C.host).filter(Boolean);
+  const waiting = help => help.status === 'pending' || help.status === 'claimed';
+  /** Schedules whose last run went wrong and that nobody has looked at since. A paused one was dealt with. */
+  const broken = plans => (plans || []).filter(plan => plan.enabled && !plan.seen && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED');
+
+  window.WaymarkHome = ({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding, extras }) => {
+    let read = 0, plans = [], installs = [];
+    const opened = new Set();
+    const text = task => L.taskName(task.name);
+
+    async function slow(force) {
+      if (!force && Date.now() - read < SLOW_MS) return;
+      read = Date.now();
+      await Promise.all([
+        api.get('/api/schedules').then(({ items }) => { plans = items || []; }).catch(() => { plans = []; }),
+        api.get('/api/plaza').then(({ requests }) => { installs = requests || []; }).catch(() => { installs = []; })
+      ]);
+    }
+    /** How much waits for the person: the number at Home in the navigation. */
+    const count = () => S.helps.filter(waiting).length + broken(plans).length + installs.length;
+
+    const icon = (name, tone = '') => `<span class="hm-ic ${tone}">${ic(name)}</span>`;
+    const stamp = when => when.since ? `<time data-elapsed="${esc(when.since)}"></time>` : `<time>${esc(ago(when))}</time>`;
+    /** `when` is an instant (how long ago) or `{since}` (a running clock); a phone reads it in the second line. */
+    const line = (key, lead, title, sub, when, right, href = '') => ({ key, html: `<div class="hm-row"${href ? ` data-href="${esc(href)}"` : ''}>${lead}<div class="hm-t">${href ? `<a href="${esc(href)}" data-f="open"><b>${esc(title)}</b></a>` : `<b title="${esc(title)}">${esc(title)}</b>`}<span title="${esc(sub)}">${when ? `<i>${stamp(when)}${sub ? ' · ' : ''}</i>` : ''}${esc(sub)}</span></div>${when ? stamp(when) : ''}${right}</div>` });
+    const button = (act, label, data, cls = '') => `<button class="btn sm ${cls}" data-f="${act}" data-act="${act}" ${data}>${esc(label)}</button>`;
+
+    function helpLine(help) {
+      const [name, kind] = KIND[help.kind] || KIND.other, data = `data-help="${esc(help.id)}" data-task="${esc(help.taskId)}"`;
+      return line('help:' + help.id, icon(name), help.reason || kind(), [L.taskName(help.taskName), help.origin && C.host(help.origin), C.label(help.client)].filter(Boolean).join(' · '),
+        help.createdAt, `${button('help-go', t('我来处理'), data, 'soft')}<span class="hm-wide">${button('help-done', t('完成'), data)}</span><button class="icon-btn" data-f="help-more" data-act="help-more" ${data} aria-label="${th('更多操作')}">${ic('more')}</button>`);
+    }
+    const planLine = plan => line('plan:' + plan.id, icon('alert', 'bad'), t('定时任务没跑成：{0}', [plan.name]), window.WaymarkSchedules.why(plan.last), plan.last.latestAt || plan.last.at, button('plans-why', t('看原因'), `data-plan="${esc(plan.id)}"`));
+    function needs(most) {
+      const asked = [...installs.map(item => line('install:' + item.id, icon('download'), t('AI 请你安装：{0}', [item.packageId]), item.requestedBy || '', '', `<a class="btn sm soft" data-f="install" href="#/settings?section=acting">${th('去看看')}</a>`)), ...S.helps.filter(waiting).map(helpLine)];
+      const failed = broken(plans), all = [...asked, ...failed.map(planLine)];
+      if (all.length <= most || opened.has('needs')) return { all: all.length, rows: all };
+      // Many requests must not hide that schedules fail: those keep a line, together if they are several.
+      const together = failed.length > 1 ? [line('plans', icon('alert', 'bad'), t('{0} 个定时任务没跑成', [failed.length]), failed.map(plan => plan.name).join(', '), failed[0].last.latestAt || failed[0].last.at, button('plans-why', t('看原因'), ''))] : failed.map(planLine);
+      return { all: all.length, rows: [...asked.slice(0, Math.max(1, most - together.length)), ...together] };
+    }
+    function runningLine(task) {
+      const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(task.currentStep) || t('正在准备…');
+      const shot = latestShot(task), site = task.sites?.[0] || task.name;
+      return line('task:' + task.id, `<span class="hm-shot">${shot ? `<img src="${esc(shotUrl(shot))}" alt="" loading="lazy" data-site="${esc(site)}">` : `<span class="ph">${C.siteAvatar(site, 22)}</span>`}</span>`, text(task), [C.label(task.client), step, ...hosts(task.sites).slice(0, 1)].join(' · '),
+        { since: task.startedAt }, `${button('watch', t('查看'), `data-task="${esc(task.id)}"`)}<button class="icon-btn" data-f="stop" data-act="stop" data-task="${esc(task.id)}" title="${th('停止')}" aria-label="${th('停止')}">${ic('stop')}</button>`, '#/history/' + encodeURIComponent(task.id));
+    }
+    const nextLine = plan => line('next:' + plan.id, `<b class="hm-at">${esc(clock(plan.nextAt).split(/,? /).at(-1))}</b>`, plan.name, plan.module || C.host(plan.items?.[0]?.url || plan.url) || '', plan.nextAt, '', '#/schedules?open=' + encodeURIComponent(plan.id));
+    const doneLine = task => line('done:' + task.id, C.siteAvatar(task.sites?.[0] || task.name, 24), text(task), [C.label(task.client), ago(task.endedAt || task.startedAt)].join(' · '), '', `<span class="wl-st ${STATE[task.status]?.[0] || ''}">${esc(STATE[task.status]?.[1]() || task.status)}</span>`, '#/history/' + encodeURIComponent(task.id));
+    const holdLine = hold => line('hold:' + hold.id, icon('hand'), hold.object, [C.host(hold.site), hold.task ? t('{0} 正在用', [L.taskName(hold.task.name)]) : t('你拿着，AI 不会动'), hold.kind === 'form' && t('有没保存的内容')].filter(Boolean).join(' · '), '',
+      `<button class="btn sm" data-f="hold" data-act="hold" data-verb="${hold.task ? 'take' : 'free'}" data-id="${esc(hold.id)}">${hold.task ? th('我来接手') : th('放开')}</button>`);
+
+    /** The parts of the page and their rows, spent from the budget. */
+    function parts(summary) {
+      // Not innerHeight: on a phone that one changes while the address bar slides away, and lines would come and go.
+      const { clientWidth, clientHeight } = document.documentElement, narrow = clientWidth <= 860, live = summary.happeningNow || [], done = (summary.recent || []).filter(task => STATE[task.status]);
+      const room = Math.max(9, Math.floor((clientHeight * (narrow ? LONG : 1) - frame(narrow)) / (narrow ? token('row-2') + 2 : token('row') + 7))), below = narrow ? 6 : 3;
+      const need = needs(Math.max(3, Math.min(room - below - Math.min(live.length, 2), narrow ? Math.floor((clientHeight - PHONE_TOP) / PHONE_ROW) : Infinity)));
+      const used = opened.has('needs') ? Math.min(need.rows.length, room - below) : need.rows.length;
+      const running = opened.has('live') ? live.length : Math.min(live.length, Math.max(2, room - below - used));
+      const rest = Math.max(3, Math.min(5, Math.floor((room - used - running) / (narrow ? 2 : 1))));
+      const next = plans.filter(plan => plan.enabled && plan.nextAt).sort((a, b) => a.nextAt.localeCompare(b.nextAt));
+      const quiet = !need.rows.length && !live.length;
+      const pair = next.length > 0 && done.length > 0;
+      return [
+        need.rows.length && { key: 'needs', cls: 'need', title: t('需要你处理'), total: need.all, more: need.all > need.rows.length || opened.has('needs'), rows: need.rows },
+        live.length && { key: 'live', title: t('正在进行'), total: live.length, more: live.length > running || opened.has('live'), rows: live.slice(0, running).map(runningLine) },
+        quiet && { key: 'quiet', bare: `<p class="hm-quiet">${ic('sparkle')}${th('现在没有 AI 在工作，也没有事等你。')}</p>` },
+        S.holds?.length && { key: 'holds', title: t('AI 占用着的内容'), total: S.holds.length, rows: S.holds.slice(0, 3).map(holdLine) },
+        next.length && { key: 'next', half: pair, title: t('接下来'), link: ['#/schedules', t('全部定时任务')], rows: next.slice(0, rest).map(nextLine) },
+        done.length && { key: 'done', half: pair, title: t('刚完成'), link: ['#/history', t('全部任务')], rows: done.slice(0, rest).map(doneLine) }
+      ].filter(Boolean);
+    }
+
+    function draw() {
+      const view = document.querySelector('.hm'), summary = S.summary;
+      if (!view || !summary) return;
+      // What is wrong, or waits elsewhere, is said before the first agent is connected as well.
+      patch(view.querySelector('.hm-top'), extras.top(summary).filter(Boolean));
+      const live = summary.happeningNow || [];
+      if (!live.length && !(summary.recent || []).length && !plans.length && !S.helps.length) { patch(view.querySelector('.hm-parts'), [{ key: 'first', html: `<div class="card">${onboarding()}</div>` }]); return; }
+      const all = parts(summary);
+      patch(view.querySelector('.hm-parts'), all.map(({ key, cls = '', half, title, link, bare }) => ({ key, html: bare || `<section class="hm-part ${cls}${half ? ' half' : ''}"><h2><span>${esc(title)}</span><small></small>${link ? `<a href="${link[0]}">${esc(link[1])}</a>` : `<button data-f="all" data-act="home-all" data-part="${key}" hidden></button>`}</h2><div class="hm-rows"></div></section>` })));
+      for (const { key, total, more, rows } of all) {
+        const part = view.querySelector(`.hm-parts>[data-key="${key}"]`), toggle = part.querySelector('[data-act=home-all]');
+        if (!rows) continue;
+        part.querySelector('h2 small').textContent = total ?? '';
+        if (toggle) { toggle.hidden = !more; toggle.textContent = opened.has(key) ? t('收起') : t('全部 {0} 个', [total]); }
+        patch(part.querySelector('.hm-rows'), rows);
+      }
+      for (const node of view.querySelectorAll('[data-elapsed]')) node.textContent = elapsed(node.dataset.elapsed);
+      patch(view.querySelector('.hm-end'), extras.end(summary).filter(Boolean));
+      const lede = view.querySelector('.hm-lede'), said = live.length === 1 ? t('你的 AI 正在做 1 件事。') : live.length ? t('你的 AI 正在做 {0} 件事。', [live.length]) : t('现在没有 AI 在工作。');
+      if (lede.textContent !== said) lede.textContent = said;
+    }
+
+    let resized;
+    addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(draw, 150); });
+
+    return {
+      count,
+      broken: () => broken(plans),
+      html: () => {
+        const quick = (boot.quickLinks || []).map(link => `<a href="${esc(link.url)}" translate="no">${C.siteAvatar(link.url, 20)}${esc(link.name)}</a>`).join('');
+        return `<section class="hm"><header class="wl-top"><h1 class="page">${esc(greeting())}</h1><span class="hm-lede"></span>
+          <div class="hm-ask"><form class="search" id="go" role="search">${ic('search')}<input class="input" id="go-q" placeholder="${th('搜索或输入网址')}" autocomplete="off" spellcheck="false" aria-label="${th('搜索或输入网址')}"></form><button type="button" class="icon-btn hm-find" data-act="find" aria-label="${th('搜索一切')}" title="${th('搜索一切')}">${ic('list-search')}</button></div></header>
+          ${quick ? `<div class="quick">${quick}</div>` : ''}<div class="hm-top"></div><div class="hm-parts"><div class="skeleton" data-key="wait"></div></div><div class="hm-end"></div></section>`;
+      },
+      draw, slow,
+      toggle(part) { if (!opened.delete(part)) opened.add(part); draw(); },
+      /** The person goes to see why: that counts as seen, here and on every other device. */
+      async why(id) {
+        const failed = broken(plans).filter(plan => !id || plan.id === id);
+        location.hash = failed.length === 1 ? `#/schedules?show=failed&open=${encodeURIComponent(failed[0].id)}` : '#/schedules?show=failed';
+        await Promise.all(failed.map(plan => api.post(`/api/schedules/${encodeURIComponent(plan.id)}/seen`, {}).then(() => { plan.seen = true; })));
+      },
+      saw(id) { const plan = plans.find(item => item.id === id); if (plan) plan.seen = true; }
+    };
+  };
+})();

@@ -1,0 +1,57 @@
+{
+  "kind": "site-pack",
+  "id": "site.163.com",
+  "version": "0.1.0",
+  "name": "163.com",
+  "description": "What is hot on NetEase News now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "网易新闻",
+      "zh-TW": "網易新聞",
+      "en": "NetEase News"
+    },
+    "origins": [
+      "https://m.163.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "163.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "网易新闻热点",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://m.163.com/fe/api/hot/news/flow",
+            "rows": {
+              "response": "/fe/api/hot/news/flow",
+              "path": "data.list"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "docid",
+          "title": "title",
+          "url": "url",
+          "author": "source",
+          "published": "ptime (time +8)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@ import { atomicWriteFileSync } from './atomicWrite.js';
 /**
  * Declarative Multi-User Adaptive UI Registry.
  *
- * One Waymark application serves three distinct workflows without per-page special-casing:
+ * One Waymark application serves three distinct personas without per-page special-casing:
  * - `simple`: Minimalist consumer/delegation surface — clean collapsed toolbar icon, hidden technical telemetry,
  *   side drawer auto-hidden unless human help is needed, destructive actions kept out of accidental click paths.
  * - `standard`: Default balanced AI-human collaboration cockpit — ergonomic defaults, capability-based hover tooltips,
@@ -36,6 +36,7 @@ export const UI_MODULE_KEYS = [
   'insights',
   'skills',
   'agents',
+  'networkCard',
   'ambientToggle',
   'fleetHud',
   'behaviorAdvisor',
@@ -73,6 +74,13 @@ export const UI_MODULE_REGISTRY: readonly UiModuleDefinition[] = [
     descriptionZh: '一键配置 Claude Code、Codex、Cursor 等 MCP 客户端。',
     descriptionEn: 'One-click MCP setup for Claude Code, Codex, Cursor and custom agents.',
     defaultsByPreset: { simple: true, standard: true, pro: true },
+  },
+  {
+    id: 'networkCard', surface: 'shell-panel',
+    titleZh: '侧栏出口与代理卡片', titleEn: 'Side-Panel Egress Card',
+    descriptionZh: '在侧边栏实时显示当前 Profile 的代理路由、国内外出口与 TUN 提示。',
+    descriptionEn: 'Show current profile proxy route, domestic/international egress and TUN status.',
+    defaultsByPreset: { simple: false, standard: true, pro: true },
   },
   {
     id: 'ambientToggle', surface: 'shell-panel',
@@ -330,6 +338,8 @@ export class UiConfigStore {
         autoCollapseThreshold: { min: 0, max: 500, description: 'Auto-collapse background agent task groups in tab strip when total tabs reach threshold (0 disables).' },
       },
       modules: UI_MODULE_REGISTRY,
+      /** What each preset sets: the console marks what somebody has changed since. */
+      defaults: Object.fromEntries(UI_PRESETS.map(preset => [preset, presetUiConfig(preset)])) as Record<UiPreset, UiConfig>,
       current: this.get(),
     };
   }

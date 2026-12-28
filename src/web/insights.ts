@@ -54,6 +54,8 @@ h2{font-size:17px;font-weight:650;margin:34px 0 4px;letter-spacing:-.2px}
 <a class="pill" href="/agents" id="to-agents" data-i="openManager"></a>
 </header>
 <main id="main"><div class="empty" data-i="loading"></div></main>
+<script src="/assets/i18n/${lang}.js"></script>
+<script src="/assets/i18n.cjs"></script>
 <script src="/assets/charts.js"></script>
 <script src="/assets/insights.js"></script></body></html>`;
 }

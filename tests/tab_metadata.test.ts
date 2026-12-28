@@ -5,12 +5,14 @@ import type { Page } from 'playwright-core';
 import { createWorkerPort } from '../src/browser/shard/workerPort.js';
 import type { RuntimeState } from '../src/browser/session/RuntimeState.js';
 import { NavigationService } from '../src/browser/session/NavigationService.js';
+import { ActivityClock } from '../src/browser/hygiene/ActivityClock.js';
 
 function fixture() {
   const pages = new Map<number, Page>();
   const s = {
     pages, titles: new Map(), pageProfiles: new Map(), openers: new Map(), lazyTabs: new Map(),
-    parked: new Map(), externalEngines: { engineOf: () => undefined }, profileOf: async () => 'default'
+    parked: new Map(), externalEngines: { engineOf: () => undefined }, profileOf: async () => 'default',
+    held: () => false, observedAt: new ActivityClock()
   } as unknown as RuntimeState;
   function add(id: number, title: () => Promise<string>) {
     const page = { isClosed: () => false, url: () => 'https://example.test/' + id, title } as Page;

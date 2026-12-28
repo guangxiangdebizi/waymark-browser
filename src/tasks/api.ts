@@ -1,7 +1,6 @@
 import type { Express, Response } from 'express';
-import { unlinkSync } from 'node:fs';
-import { lstat, readdir } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { unlink } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from '../types.js';
@@ -11,11 +10,15 @@ import { activeTask, type Task, type TaskStore } from './TaskStore.js';
 import { openHelp, type HelpRequest, type HumanHelp } from './HumanHelp.js';
 import { attachHostLogin } from './hostLogin.js';
 import { clients, connectClient } from './clients.js';
+import { withToolProfile } from './clientAddress.js';
 import { describeTab, type TaskTab } from './tabs.js';
+import { installSkills, skillLength } from './skillInstall.js';
 import { skillFields, type SkillStore } from './skills.js';
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
 import { listLedgerSegments } from '../audit/AuditWriter.js';
-import { computeInsights } from '../insights/Insights.js';
+import { eachInTurn, inventory } from '../core/files.js';
+import { LastCount } from '../core/lastCount.js';
+import { savedTokensInWindow } from '../insights/Insights.js';
 import { buildTaskSteps } from './stepFormat.js';
 import { createSseHub, type SseHub } from './sseHub.js';
 import { WaymarkError } from '../errors.js';
@@ -23,18 +26,6 @@ import { WaymarkError } from '../errors.js';
 const helpFields = z.object({ kind: z.enum(['login', 'captcha', 'approval', 'other']), reason: z.string().trim().min(1).max(1000) });
 const helpInput = helpFields.extend({ taskId: z.string(), page: z.number().int().positive().optional() });
 const error = (res: Response, status: number, message: string) => res.status(status).json({ error: message });
-
-/** Files below a path, read off the main thread: an audit folder holds tens of thousands. */
-async function inventory(path: string): Promise<Array<{ path: string; bytes: number; modifiedAt: number }>> {
-  try {
-    const stats = await lstat(path);
-    if (stats.isFile()) return [{ path, bytes: stats.size, modifiedAt: stats.mtimeMs }];
-    if (!stats.isDirectory()) return [];
-    const found = [], names = await readdir(path);
-    for (let i = 0; i < names.length; i += 64) found.push(...(await Promise.all(names.slice(i, i + 64).map(name => inventory(join(path, name))))).flat());
-    return found;
-  } catch { return []; }
-}
 
 function attachSkillApi(app: Express, tasks: TaskStore, skills: SkillStore, audit: AuditLog) {
   app.get('/api/skills', (_req, res) => res.json(skills.list()));
@@ -81,7 +72,7 @@ function decorateTaskSnapshot(task: Task, runtime: BrowserRuntime, timeline?: Au
   const secondsSaved = taskSecondsSaved(task);
   const stats = secondsSaved !== task.stats.secondsSaved ? { ...task.stats, secondsSaved } : task.stats;
   const tabs = tabCounts ? (tabCounts.get(task.id) ?? 0) : [...runtime.tabOwnership.values()].filter(tab => tab.taskId === task.id).length;
-  return { ...task, stats, thumbnails, tabs };
+  return { ...task, stats, thumbnails, tabs, tabStates: runtime.tabStates?.(task.id) };
 }
 
 /** The running token-saving estimate: seeded from 30 days of ledger, then grown by what was recorded since. */
@@ -91,14 +82,12 @@ const SAVED_TOKENS_TTL_MS = 30_000;
 const SAVED_TOKENS_RESEED_MS = 24 * 3600_000;
 /** A first summary does not wait longer than this for the ledger; the estimate appears on a later poll. */
 const SAVED_TOKENS_WAIT_MS = 400;
-const SAVED_TOKEN_IDS = ['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedTruncation', 'tokensSavedVsScreenshots', 'tokensSavedBatch'];
 
 async function refreshSavedTokens(config: AppConfig, runtime: BrowserRuntime, saved: SavedTokens): Promise<number> {
   const now = Date.now(), upTo = new Date(now).toISOString();
   const seed = now - saved.seededAt > SAVED_TOKENS_RESEED_MS;
-  const events = await runtime.audit.read(seed ? new Date(now - 30 * 86400_000).toISOString() : saved.upTo, event => event.timestamp < upTo);
-  const report = computeInsights(events, { days: 30, assumptions: config.insights });
-  const found = SAVED_TOKEN_IDS.reduce((sum, id) => sum + report.metric(id), 0);
+  const since = seed ? new Date(now - 30 * 86400_000).toISOString() : saved.upTo;
+  const found = await savedTokensInWindow(runtime.audit, since, upTo, config.insights);
   saved.value = seed ? found : saved.value + found;
   if (seed) saved.seededAt = now;
   saved.upTo = upTo;
@@ -199,35 +188,39 @@ function attachHelpAndStorageRoutes(
       res.json(decorateHelp(item));
     });
   }
-  app.post('/api/notifications/test', (_req, res) => res.json({ ok: hooks.notification?.('Waymark', 'Test notification', hooks.focusWindow) ?? false }));
   const storage = async () => {
     const total = async (...paths: string[]) => (await Promise.all(paths.map(inventory))).flat().reduce((sum, item) => sum + item.bytes, 0);
     const root = runtime.audit.root;
-    const [screenshots, recordings, audit] = await Promise.all([
-      total(join(root, 'screens')), total(join(root, 'recordings')), total(...listLedgerSegments(root), join(root, 'snapshots'), taskRoot)
-    ]);
-    return { screenshots, screenshotsBytes: screenshots, recordings, recordingsBytes: recordings, audit, auditBytes: audit,
-      total: screenshots + recordings + audit, totalBytes: screenshots + recordings + audit, historyDays: runtime.taskSettings.historyDays };
+    const taskFiles = await inventory(taskRoot), isResult = ({ path }: { path: string }) => /^schedules-[^\\/]*-files[\\/]/.test(relative(taskRoot, path));
+    const bytesOf = (files: Array<{ bytes: number }>) => files.reduce((sum, item) => sum + item.bytes, 0);
+    const results = bytesOf(taskFiles.filter(isResult)), tasksBytes = bytesOf(taskFiles) - results;
+    const [screenshots, recordings, ledger, answers] = await Promise.all([
+      total(join(root, 'screens')), total(join(root, 'recordings')), total(...listLedgerSegments(root), join(root, 'snapshots')), total(join(dirname(root), 'collected', 'raw'))
+    ]), audit = ledger + tasksBytes, all = screenshots + recordings + audit + results + answers;
+    return { screenshots, screenshotsBytes: screenshots, recordings, recordingsBytes: recordings, audit, auditBytes: audit, resultsBytes: results, answersBytes: answers,
+      total: all, totalBytes: all, historyDays: runtime.taskSettings.historyDays };
   };
-  app.get('/api/storage', async (_req, res) => { res.json(await storage()); });
+  const space = new LastCount(storage);
+  app.get('/api/storage', (_req, res) => { const { found, ...count } = space.ask(); res.json({ ...found, ...count }); });
   app.post('/api/storage/cleanup', async (req, res) => {
     const days = req.body?.olderThanDays ?? req.body?.days ?? runtime.taskSettings.historyDays;
     if (!Number.isInteger(days) || days < 0 || days > 3650) return error(res, 400, 'days must be an integer from 0 to 3650');
     const dryRun = req.body?.dryRun === true;
     if (!days) return res.json({ ok: true, dryRun, audit: null, recordingsRemoved: 0, freedBytes: 0 });
     const before = dryRun ? 0 : (await storage()).totalBytes;
-    const audit = runtime.audit.prune(days, dryRun);
+    const audit = await runtime.audit.prune(days, dryRun);
     const expired = (await inventory(join(runtime.audit.root, 'recordings'))).filter(file => file.modifiedAt < Date.parse(audit.cutoff));
-    if (!dryRun) for (const file of expired) unlinkSync(file.path);
+    if (!dryRun) await eachInTurn(expired, file => unlink(file.path).catch(() => undefined));
     const withTabs = new Set([...runtime.tabOwnership.values()].flatMap(tab => tab.taskId ? [tab.taskId] : []));
-    const tasksRemoved = dryRun ? 0 : tasks.prune(audit.cutoff, withTabs);
-    res.json({ ok: true, dryRun, audit, recordingsRemoved: expired.length, tasksRemoved, freedBytes: dryRun ? 0 : Math.max(0, before - (await storage()).totalBytes) });
+    const tasksRemoved = dryRun ? 0 : await tasks.prune(audit.cutoff, withTabs);
+    res.json({ ok: true, dryRun, audit, recordingsRemoved: expired.length, tasksRemoved, freedBytes: dryRun ? 0 : Math.max(0, before - (await space.now()).totalBytes) });
   });
 }
 
 function attachTaskRoutes(
   app: Express,
   services: {
+    config: AppConfig;
     tasks: TaskStore;
     runtime: BrowserRuntime;
     hooks: ServerHooks;
@@ -235,14 +228,14 @@ function attachTaskRoutes(
     decorateTask(task: Task, timeline?: AuditEvent[], tabCounts?: Map<string, number>): unknown;
   }
 ) {
-  const { tasks, runtime, hooks, cleanup, decorateTask } = services;
+  const { config, tasks, runtime, hooks, cleanup, decorateTask } = services;
   app.get('/api/tasks', (req, res) => {
-    const { status, client, q, before, limit, needsLook } = req.query;
+    const { status, client, q, before, limit, needsLook, profile } = req.query;
     const query = typeof q === 'string' ? q.toLowerCase() : '';
     const count = Math.max(1, Math.min(500, Math.trunc(Number(limit) || 50)));
     const allowed = typeof status === 'string' ? new Set(status.split(',').map(item => item.trim())) : undefined;
     const [beforeAt, beforeId] = typeof before === 'string' ? before.split('|') : [];
-    const matches = tasks.ordered().filter(task => (!allowed || allowed.has(task.status)) && (!client || task.client.kind === client) &&
+    const matches = tasks.ordered().filter(task => (!allowed || allowed.has(task.status)) && (!client || task.client.kind === client) && (!profile || task.profile === profile) &&
       (needsLook !== 'true' || !!task.needsLook) && (!beforeAt || task.startedAt < beforeAt || task.startedAt === beforeAt && !!beforeId && task.id < beforeId) &&
       (!query || [task.name, task.client.label, ...task.sites].some(field => field.toLowerCase().includes(query))));
     const last = matches[count - 1];
@@ -274,7 +267,7 @@ function attachTaskRoutes(
     res.json({
       task: decorateTask(task, timeline), timeline,
       steps: buildTaskSteps(timeline),
-      tabs: [...pinned.mine.map(tab => ({ ...tab, pageId: tab.id, open: true })),
+      tabs: [...pinned.mine.map(tab => ({ ...tab, pageId: tab.id, open: true, state: runtime.tabState?.(tab.id) })),
         ...[...historical.values()].map(tab => ({ ...tab, pageId: tab.id, open: false }))]
     });
   });
@@ -287,9 +280,11 @@ function attachTaskRoutes(
   });
   app.post('/api/tasks/:id/watch', async (req, res) => {
     if (!tasks.get(req.params.id)) return error(res, 404, 'Unknown task');
+    // A person elsewhere, on a phone, only asks which page it is: nothing moves on this computer's screen (#230).
+    if (req.body?.show === false) { res.json({ ok: true, page: await runtime.watchTask(req.params.id, undefined, false) ?? null, window: false }); return; }
     const page = await runtime.watchTask(req.params.id);
     hooks.focusWindow?.();
-    res.json({ ok: true, page: page ?? null });
+    res.json({ ok: true, page: page ?? null, window: Boolean(hooks.focusWindow) || !config.browser.headless });
   });
   app.post('/api/tasks/:id/takeover', (req, res) => {
     if (typeof req.body?.held !== 'boolean') return error(res, 400, 'held must be boolean');
@@ -300,7 +295,8 @@ function attachTaskRoutes(
 
 export function attachTaskApi(app: Express, services: { config: AppConfig; tasks: TaskStore; help: HumanHelp; runtime: BrowserRuntime; hooks: ServerHooks; skills: SkillStore; cleanup(id: string): Promise<number[]> | undefined }): SseHub {
   const { config, tasks, help, runtime, hooks, skills, cleanup } = services;
-  const mcp = `http://${config.server.host}:${config.server.port}/mcp`;
+  // What the console shows, copies and writes for a new client. Clients registered with the bare address keep every tool.
+  const mcp = withToolProfile(`http://${config.server.host}:${config.server.port}/mcp`);
   const saved: SavedTokens = { value: 0, seededAt: 0, checkedAt: 0, upTo: '' };
   const decorateTask = (task: Task, timeline?: AuditEvent[], tabCounts?: Map<string, number>) => decorateTaskSnapshot(task, runtime, timeline, tabCounts);
   const decorateHelp = (item: HelpRequest) => {
@@ -312,10 +308,10 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     };
   };
   const sse = createSseHub(hooks);
-  tasks.on('task', task => { sse.emit('task', decorateTask(task)); sse.emitSummary(); });
+  tasks.on('task', task => { sse.emitLazy('task', () => decorateTask(task)); sse.emitSummary(); });
   tasks.on('removed', id => { sse.emit('task-removed', { id }); sse.emitSummary(); });
   const statusData = () => ({ paused: runtime.isPaused(), degraded: runtime.isDegraded(), busy: runtime.busyCount() });
-  runtime.onStatus = () => sse.emit('status', statusData());
+  runtime.onStatus = () => sse.emitLazy('status', statusData);
   const onTab = runtime.onTaskTabChange;
   runtime.onTaskTabChange = (tabId, action, targetId) => {
     onTab?.(tabId, action, targetId);
@@ -335,21 +331,35 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
     if (runtime.taskSettings.notifyWhenStuck) hooks.notification?.(item.taskName, request.reason, focus, request.page, request.id);
   });
 
-  attachTaskRoutes(app, { tasks, runtime, hooks, cleanup, decorateTask });
+  attachTaskRoutes(app, { config, tasks, runtime, hooks, cleanup, decorateTask });
   app.get('/api/summary', async (_req, res) => {
     const summary = await buildSummaryPayload(config, tasks, help, runtime, mcp, saved);
     res.json({ ...summary, needsLook: help.list().filter(openHelp).map(decorateHelp) });
   });
-  app.get('/api/clients', (_req, res) => res.json({ mcp, clients: clients(tasks, mcp) }));
+  const needsToken = () => config.access?.mode === 'token';
+  app.get('/api/clients', (_req, res) => res.json({ mcp, clients: clients(tasks, mcp, undefined, needsToken()) }));
   app.post('/api/clients/:kind/connect', (req, res) => {
     try {
-      const result = connectClient(req.params.kind, mcp);
-      const message = result.changed ? `Configured Waymark in ${result.path}.` + (result.backup ? ` Backup: ${result.backup}` : '') : `Waymark is already configured in ${result.path}.`;
+      const result = connectClient(req.params.kind, mcp, undefined, needsToken(), req.body?.move === true);
+      const message = result.changed ? `Configured Waymark in ${result.path}.` + (result.backup ? ` Backup: ${result.backup}` : '')
+        : result.elsewhere ? `${result.path} registers the Waymark at ${result.elsewhere}. Nothing was changed; send {"move": true} to register this one instead.` : `Waymark is already configured in ${result.path}.`;
       res.json({ ...result, message });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       res.status(400).json({ ok: false, message, error: message });
     }
+  });
+  app.get('/api/clients/install-skills', (_req, res) => {
+    try { res.json(skillLength()); } catch { error(res, 500, 'The bundled skill is missing from this installation.'); }
+  });
+  app.post('/api/clients/install-skills', (req, res) => {
+    const words: unknown = req.body?.words;
+    if (words !== undefined && words !== 'all' && !(Number.isSafeInteger(words) && (words as number) >= 0)) { error(res, 400, 'words is a number of words, or "all" for no limit.'); return; }
+    try {
+      const placed = installSkills(undefined, undefined, words as number | 'all' | undefined);
+      runtime.audit.record({ action: 'skills.install', status: 'info', detail: { clients: placed.map(({ client, status }) => `${client}:${status}`) } });
+      res.json({ ok: placed.every(({ status }) => status !== 'failed'), clients: placed });
+    } catch { error(res, 500, 'The bundled skill is missing from this installation. Nothing was changed.'); }
   });
   attachSkillApi(app, tasks, skills, runtime.audit);
   attachHelpAndStorageRoutes(app, config, tasks, help, runtime, hooks, decorateHelp);

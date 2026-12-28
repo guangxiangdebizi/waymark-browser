@@ -34,7 +34,8 @@ test('a step without a basis shows no hash row and invents none', () => {
 test('fillMore puts the basis under the snapshot heading and the page computes no hash itself', () => {
   assert.doesNotThrow(() => new Function(source));
   assert.match(source, /<b>\$\{D\.snapshot\}<\/b>\$\{basisBlock\(e, esc, D\)\}/);
-  assert.match(source, /snapshotId: '快照 ID'/);
-  assert.match(source, /snapshotId: 'Snapshot ID'/);
+  // The page's words come from the language catalogs (#122): the key is the Chinese text, English is in en.json.
+  assert.match(source, /snapshotId: t\('快照 ID'\)/);
+  assert.equal(JSON.parse(readFileSync('src/app/shell/i18n/en.json', 'utf8'))['快照 ID'], 'Snapshot ID');
   assert.doesNotMatch(source, /crypto\.subtle|\.digest\(|sha256\(/i);
 });

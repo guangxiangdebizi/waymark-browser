@@ -22,12 +22,22 @@ try {
   assert.equal(JSON.stringify(initial).includes('agent-shell=1'), false, 'Electron shell leaked into agent tabs');
   const homeTab = initial.find(tab => tab.url.includes('/home'));
   assert.ok(homeTab, 'Startup home tab missing');
-  const homeText = unwrap(await client.callTool({ name: 'read', arguments: { page: homeTab.id } })).text;
-  assert.ok(homeText.includes('Waymark') && homeText.includes('/mcp'), homeText.slice(0, 1200));
-  assert.equal(homeText.includes('???'), false);
-  const audited = unwrap(await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/audit` } }));
-  assert.equal(audited.challenge, null, 'local cockpit pages must not be detected as CAPTCHA challenges');
-  await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/home` } });
+  // Until something runs, Home has the card of the first start with the address for agents. This read is a task itself, so
+  // the page may have drawn the agent at work already; that it does so at all is asked below (#380).
+  const readHome = async () => unwrap(await client.callTool({ name: 'read', arguments: { page: homeTab.id } }));
+  // Its parts arrive one after the other, slower at the first start of a build, when every file of it is new to the computer.
+  let home = await readHome();
+  assert.ok(home.text.includes('Waymark'), home.text.slice(0, 1200));
+  for (const end = Date.now() + 15_000; !home.text.includes('electron-acceptance') && Date.now() < end; home = await readHome()) await new Promise(r => setTimeout(r, 1000));
+  assert.ok(home.text.includes('electron-acceptance'), `Home does not show the agent at work: ${home.text.slice(0, 1200)}`);
+  assert.equal(home.text.includes('???'), false);
+  assert.equal(home.challenge ?? null, null, 'local cockpit pages must not be detected as CAPTCHA challenges');
+  // The cockpit belongs to the person: an agent may read it but never navigate there, so this call answers with a
+  // refusal and not with a navigation result (whose `challenge` would be null).
+  const denied = await client.callTool({ name: 'navigate', arguments: { action: 'url', page: homeTab.id, url: `${BASE}/audit` } }) as any;
+  assert.equal(denied.isError, true, 'an agent must not open the cockpit');
+  assert.equal(unwrap(denied).code, 'ACTION_DENIED');
+  assert.ok(rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } }))).find(tab => tab.id === homeTab.id)?.url.includes('/home'), 'the refused navigation leaves the tab where it was');
   const redirect = await fetch(`${BASE}/audit`, { redirect: 'manual' });
   assert.equal(redirect.headers.get('location'), '/home#/history');
   const refused = await fetch(`${BASE}/api/control`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.test' }, body: JSON.stringify({ paused: true }) });
@@ -83,26 +93,29 @@ try {
   const withPopup = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
   assert.ok(withPopup.find((tab: any) => tab.id === popup.opened[0].id)?.openedBy, 'tab opened by an action carries its opener');
   await client.callTool({ name: 'tabs', arguments: { action: 'close', page: popup.opened[0].id } });
-  await client.callTool({ name: 'tabs', arguments: { action: 'close', page: created.id } });
-  const remaining = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
-  assert.equal(remaining.find(tab => tab.active)?.id, homeTab.id);
-  const closedAt = Date.now();
+  // Idle movement belongs to the tab the agent works in, while it thinks. The start page is Waymark's own: it may move
+  // there, where the page has room for it, but never clicks or leaves it.
+  const quietSince = Date.now(), isIdle = (event: any) => event.action === 'mouse.ambient' || event.action.startsWith('idle.');
   let ambient: any;
   let events: any[] = [];
   // A tick is written to the ledger when it ends, and a tick may run to its 20 s watchdog plus one step in flight (8 s)
   // and its undo before it ends, after a pause of up to 3.5 s: up to ~40 s for the first entry, so wait up to 45 s.
   // The loop ends as soon as one arrives (normally within a few seconds).
-  while (Date.now() - closedAt < 45000) {
+  while (Date.now() - quietSince < 45000) {
     events = unwrap(await client.callTool({ name: 'audit', arguments: { action: 'list', limit: 200 } }));
-    // The start page is a Waymark page: idle behaviour may move and scroll there, but never clicks or leaves it.
-    ambient = events.find(event => (event.action === 'mouse.ambient' || event.action.startsWith('idle.')) && event.pageId === homeTab.id && Date.parse(event.timestamp) >= closedAt);
+    ambient = events.find(event => isIdle(event) && event.pageId === created.id && Date.parse(event.timestamp) >= quietSince);
     if (ambient) break;
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  const idleSeen = events.filter(event => event.action === 'mouse.ambient' || event.action.startsWith('idle.')).slice(0, 5).map(event => ({ action: event.action, pageId: event.pageId, status: event.status, timestamp: event.timestamp, detail: event.detail }));
-  assert.ok(ambient, `No autonomous ambient mouse event was generated on tab ${homeTab.id} within 45 s. Ambient state: ${JSON.stringify(await (await fetch(`${BASE}/api/status`)).json().then((status: any) => status.ambientMouse))}; latest idle entries: ${JSON.stringify(idleSeen)}`);
-  console.log(`ambient: ${ambient.action} on the home tab ${Date.parse(ambient.timestamp) - closedAt} ms after the tabs closed (status ${ambient.status}${ambient.detail?.cutOff ? `, ${ambient.detail.cutOff} cut off: ${ambient.detail.error}` : ''})`);
-  assert.equal(ambient.detail.clicked, false);
+  const idleSeen = events.filter(isIdle).slice(0, 5).map(event => ({ action: event.action, pageId: event.pageId, status: event.status, timestamp: event.timestamp, detail: event.detail }));
+  assert.ok(ambient, `No autonomous ambient mouse event was generated on tab ${created.id} within 45 s. Ambient state: ${JSON.stringify(await (await fetch(`${BASE}/api/status`)).json().then((status: any) => status.ambientMouse))}; latest idle entries: ${JSON.stringify(idleSeen)}`);
+  console.log(`ambient: ${ambient.action} on tab ${created.id} ${Date.parse(ambient.timestamp) - quietSince} ms after the agent's last step (status ${ambient.status}${ambient.detail?.cutOff ? `, ${ambient.detail.cutOff} cut off: ${ambient.detail.error}` : ''})`);
+  await client.callTool({ name: 'tabs', arguments: { action: 'close', page: created.id } });
+  const remaining = rows(unwrap(await client.callTool({ name: 'tabs', arguments: { action: 'list' } })));
+  assert.equal(remaining.find(tab => tab.active)?.id, homeTab.id);
+  for (const event of unwrap(await client.callTool({ name: 'audit', arguments: { action: 'list', limit: 200 } })) as any[]) {
+    if (isIdle(event) && event.pageId === homeTab.id) assert.deepEqual([event.detail.clicked ?? false, event.detail.navigated ?? false], [false, false], JSON.stringify(event));
+  }
   console.log('ELECTRON E2E PASS: home tab + cockpit guards + pause lease + native app tab + MCP + virtual clipboard + click + snapshot trace + tab opened by an action + autonomous ambient mouse');
 } finally {
   await client.close();

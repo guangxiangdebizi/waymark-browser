@@ -67,7 +67,7 @@ try {
   const clicked = await runtime.act({ page: created.id, kind: 'click', ref: button.ref }) as { traceId: string };
   const read = await runtime.read(created.id);
   assert.match(read.text, /hello world/);
-  const trace = runtime.audit.get(clicked.traceId);
+  const trace = await runtime.audit.get(clicked.traceId);
   assert.equal(trace?.event.status, 'success');
   assert.equal(trace?.snapshot?.id, snapshot.id);
   assert.ok(trace?.event.basisSnapshotHash);

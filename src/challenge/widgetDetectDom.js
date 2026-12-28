@@ -1,4 +1,4 @@
-(function detectWidgetsInDom(opts, visible, related) {
+(function detectWidgetsInDom(opts, visible, related, pictured) {
   function area(el) { var r = el.getBoundingClientRect(); return r.width * r.height; }
   function widget(el) {
     if (opts.inside) return true;
@@ -18,11 +18,7 @@
     var form = el.form;
     return /captcha|\u9a8c\u8bc1\u7801/i.test([el.getAttribute('name'), el.getAttribute('id'), el.getAttribute('placeholder'), form ? form.textContent || '' : ''].join(' '));
   });
-  var images = Array.from(document.images).filter(function (img) {
-    var r = img.getBoundingClientRect();
-    var shown = r.width >= 30 && r.height >= 14 && visible(img);
-    return shown && /captcha|seccode|kaptcha|checkcode|vcode|\u9a8c\u8bc1\u7801/i.test([img.src, img.alt, img.id, typeof img.className === 'string' ? img.className : ''].join(' '));
-  });
+  var images = Array.from(document.images).filter(function (img) { return pictured(img) && visible(img); });
   for (var input of inputs) {
     var image = images.find(function (img) { return related(input, img); });
     if (!image) continue;

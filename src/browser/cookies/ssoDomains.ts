@@ -10,7 +10,7 @@ import type { CookieRecord } from '../Cookies.js';
 /** Registrable-base → extra hosts that carry the login/SSO session for it. Bidirectional where two brands share auth. */
 const SSO_COMPANIONS: Record<string, string[]> = {
   'baidu.com': ['passport.baidu.com'],
-  'google.com': ['accounts.google.com', 'accounts.youtube.com'],
+  'google.com': ['accounts.google.com', 'accounts.youtube.com', 'docs.google.com'],
   'youtube.com': ['accounts.google.com', 'google.com'],
   'x.com': ['twitter.com', 'api.twitter.com', 'mobile.twitter.com'],
   'twitter.com': ['x.com', 'api.x.com', 'mobile.x.com'],
@@ -28,6 +28,28 @@ const SSO_COMPANIONS: Record<string, string[]> = {
   'bilibili.com': ['passport.bilibili.com'],
   'zhihu.com': ['www.zhihu.com'],
 };
+
+/**
+ * Brands whose sign-in also sets its session cookies on the country domains of the same name (#87): signing in to Google
+ * from Singapore writes SID, HSID, SSID, APISID and SAPISID on .google.com.sg as well, and Gmail sends the visitor through
+ * them. Importing google.com without them lands on the account chooser. Only the variants present in the source jar are
+ * taken, so nothing is invented for a country the person never used.
+ */
+const REGIONAL_SSO: Record<string, string> = { 'google.com': 'google' };
+const countryDomain = (label: string) => new RegExp(`^(?:.+\\.)?${label}\\.(?:[a-z]{2}|com?\\.[a-z]{2})$`);
+
+/** The country-domain hosts of the requested brands that appear in the source jar's cookie domains. */
+export function regionalVariants(requested: string[], jarDomains: Iterable<string>): string[] {
+  const labels = [...new Set(requested.map(domain => REGIONAL_SSO[baseDomain(domain)]).filter((label): label is string => Boolean(label)))];
+  if (!labels.length) return [];
+  const patterns = labels.map(countryDomain);
+  const out = new Set<string>();
+  for (const raw of jarDomains) {
+    const host = raw.replace(/^\.+/, '').toLowerCase();
+    if (patterns.some(pattern => pattern.test(host))) out.add(host);
+  }
+  return [...out];
+}
 
 /** Second-level public suffixes where the registrable domain is the last three labels (e.g. example.com.cn). */
 const THREE_LABEL = new Set(['com.cn', 'net.cn', 'org.cn', 'gov.cn', 'co.uk', 'org.uk', 'gov.uk', 'co.jp', 'com.hk', 'com.tw', 'com.au', 'co.kr', 'com.br']);

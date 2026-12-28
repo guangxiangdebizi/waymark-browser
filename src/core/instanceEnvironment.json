@@ -1,0 +1,37 @@
+{
+  "instance": {
+    "LANG": "the language of the interface, unless the settings name one",
+    "KEY_BACKEND": "where the key of stored secrets is kept",
+    "PYTHON": "the Python that reads captchas locally",
+    "CHROME": "the Chrome to use",
+    "EXECUTABLE": "the browser to use",
+    "ENGINE": "the engine of the default profile",
+    "HEADLESS": "whether the browser has a window",
+    "ACCESS_MODE": "whether callers need a token",
+    "SAFETY_MODE": "what is asked about before it is done",
+    "STRICT_CONFIG": "whether an unknown setting stops the start",
+    "ELECTRON_ARGS": "arguments of the desktop window",
+    "SEMI_SPACE_MB": "memory of the desktop window",
+    "SCHEDULE_MODEL": "the local model that reads schedule results",
+    "SCHEDULE_ENDPOINT": "where that model answers",
+    "HANDBACK_PUBLIC_KEY": "who may hand a sign-in back",
+    "OCR_LAZY_CV2": "how the captcha reader loads",
+    "HOME": "the folder of the command line and its tokens"
+  },
+  "start": {
+    "CONFIG": "names the file this list is written to",
+    "PORT": "stands in the file as server.port",
+    "INPROCESS": "chosen by whoever starts the desktop",
+    "LEGACY_DRIVER": "chosen by whoever starts the desktop",
+    "ROLLOUT_BACKGROUND": "one start that no person made, so no window comes with it",
+    "START_WINDOW": "how the window of this start comes: front, behind or none",
+    "START_WAIT_SECONDS": "how long this start waits for a Waymark on the same data that is closing",
+    "LOG_FILE": "where the output of this start goes",
+    "RUN_ID": "belongs to one `waymark run`",
+    "SHARD_ID": "set by Waymark for its own workers",
+    "SHARD_WORKER": "set by Waymark for its own workers",
+    "EXPERIMENT": "belongs to one experiment",
+    "CACHE_LOOK_MS": "for tests",
+    "MEMORY_BENCH": "for measurements"
+  }
+}

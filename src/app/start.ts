@@ -3,6 +3,8 @@ import { _electron as electron } from 'playwright-core';
 import electronPath from 'electron';
 import { resolve } from 'node:path';
 import { loadConfig, env } from '../config.js';
+import { keepAutoEngineInWindow } from '../core/engineState.js';
+import { openRefWorld } from '../browser/perception/refWorld.js';
 import { bootRuntime, type ShellBridge } from './boot.js';
 
 /**
@@ -12,7 +14,10 @@ import { bootRuntime, type ShellBridge } from './boot.js';
 export async function startWaymark() {
   process.env.WAYMARK_CONFIG ??= process.env.AGENT_BROWSER_CONFIG ?? './config/electron.json';
   const config = loadConfig('desktop');
+  // Mirror tabs need the runtime in the shell's process: here a page in Chrome or Edge would have no tab in the window.
+  keepAutoEngineInWindow();
   const electronApp = await electron.launch({ env: desktopEnv(), executablePath: electronPath as unknown as string, args: [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js')], cwd: process.cwd() });
+  await openRefWorld(electronApp.context());
   await electronApp.firstWindow();
   const shell = <T>(name: string, ...args: unknown[]) => electronApp.evaluate(async (_electron, value) => (globalThis as any).agentShell[value.name](...value.args), { name, args }) as Promise<T>;
   const bridge: ShellBridge = {
@@ -25,7 +30,7 @@ export async function startWaymark() {
     openerOf: id => shell('openerOf', id),
     setAgent: (id, label) => shell('setAgent', id, label),
     openWindow: (kind, query) => shell('openWindow', kind, query),
-    focusWindow: () => { void shell('focusWindow').catch(() => undefined); },
+    focusWindow: section => { void shell('focusWindow', section).catch(() => undefined); },
     publishHelp: request => { void shell('publishHelp', request).catch(() => undefined); },
     publishWork: (event, lock) => { void shell('publishWork', event, lock).catch(() => undefined); },
     publishGroup: (id, group) => { void shell('publishGroup', id, group).catch(() => undefined); },

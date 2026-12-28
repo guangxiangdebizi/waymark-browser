@@ -37,7 +37,8 @@ try {
   assert.equal(values.headers['user-agent'], values.ua);
   const major = values.ua.match(/\bChrome\/(\d+)/)![1];
   assert.equal(version.product.split('/')[1].split('.')[0], major, version.product);
-  assert(values.ua.includes(`Chrome/${version.product.split('/')[1]} `));
+  // As in Chrome itself, the string names the major version only; the full one is in the client hints (#144).
+  assert(values.ua.includes(`Chrome/${major}.0.0.0 `), values.ua);
   const brand = values.hints.brands.find((entry: { brand: string }) => entry.brand === 'Chromium');
   assert.equal(brand?.version, major, JSON.stringify(values));
   assert(values.headers['sec-ch-ua'].includes(`"Chromium";v="${major}"`));
@@ -50,5 +51,6 @@ try {
   console.log('USER AGENT E2E PASS: navigator, request UA, and native Chromium client hints agree');
 } finally {
   await browser.close();
+  http.closeAllConnections();
   await new Promise<void>(done => http.close(() => done()));
 }

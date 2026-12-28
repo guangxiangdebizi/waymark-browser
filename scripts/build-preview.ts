@@ -6,6 +6,7 @@
  * Usage: npx tsx scripts/build-preview.ts [outDir]
  */
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consoleHtml } from '../src/web/console.js';
@@ -15,7 +16,11 @@ const out = process.argv[2] ?? join(root, 'dist', 'preview');
 const shellDir = join(root, 'src', 'app', 'shell');
 const read = (path: string) => readFileSync(path, 'utf8');
 const inlineScript = (source: string) => `<script>${source.replace(/<\/script/gi, '<\\/script')}</script>`;
-const asset = (name: string) => inlineScript(read(join(shellDir, name)));
+const require = createRequire(import.meta.url);
+const i18n = require('../src/app/shell/i18n.cjs') as { codes: string[]; pageCatalog: (locale: string) => unknown };
+// A preview opens from disk and switches language with ?lang=, so every catalog is inlined (the app sends only one).
+const catalogs = inlineScript(`globalThis.WaymarkCatalogs=${JSON.stringify(Object.fromEntries(i18n.codes.map(code => [code, i18n.pageCatalog(code)]))).replace(/</g, '\\u003c')};`);
+const asset = (name: string) => name.startsWith('i18n/') ? catalogs : inlineScript(read(join(shellDir, name)));
 
 const mockDir = join(root, 'src', 'web', 'mock');
 const files: Record<string, string> = { summary: 'summary', tasks: 'tasks', details: 'task-details', help: 'human-help', clients: 'clients', skills: 'skills', storage: 'storage', settings: 'settings', status: 'status' };
@@ -34,7 +39,7 @@ let shell = read(join(shellDir, 'index.html')).replace('<html lang="en">', '<htm
 shell = shell.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 shell = shell.replace('<link rel="stylesheet" href="shell.css">', `<style>${read(join(shellDir, 'shell.css'))}</style>`);
 shell = shell.replace(/<script src="([^"]+)"><\/script>/g, (_match, name: string) => asset(name));
-shell = shell.replace('<head>', `<head>${mockScript}${asset('mock-bridge.js')}`);
+shell = shell.replace('<head>', `<head>${mockScript}${catalogs}${asset('mock-bridge.js')}`);
 writeFileSync(join(out, 'preview-shell.html'), shell);
 
 console.log('wrote', readdirSync(out).map(name => join(out, name)).join(', '));

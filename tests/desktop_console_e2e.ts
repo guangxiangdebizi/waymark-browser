@@ -1,7 +1,7 @@
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,6 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import electron from 'electron';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { removeDir } from './fixtures/removeDir.js';
 
 const data = mkdtempSync(join(tmpdir(), 'waymark-console-'));
 const output = process.argv[2] ? resolve(process.argv[2]) : undefined;
@@ -41,7 +42,7 @@ writeFileSync(config, JSON.stringify({
   uiLanguage: 'zh-CN', theme: 'light', tidyOnFinish: false, showWorking: true,
   settingsFile: join(data, 'settings.json'), taskDirectory: join(data, 'tasks'),
   server: { host: '127.0.0.1', port }, audit: { directory: join(data, 'audit') },
-  browser: { userDataDir: userData, ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
+  browser: { engine: 'electron', userDataDir: userData, ambientMouse: { enabled: false } }, challenge: { ocrPrewarm: 'off' }
 }));
 let log = '';
 const clients: Client[] = [];
@@ -187,17 +188,17 @@ try {
   const consolePage = context.pages().find(page => page.url().startsWith(base + '/home'));
   assert.ok(consolePage);
   consolePage.on('pageerror', error => errors.push(error.message));
-  await consolePage.locator('.home-head').waitFor(timeout);
+  await consolePage.locator('.hm .wl-top').waitFor(timeout);
   await consolePage.getByText(reason).first().waitFor(timeout);
   if (release) {
     assert.equal(await consolePage.locator('html').getAttribute('lang'), 'zh-CN');
-    const current = await consolePage.locator(`.now[data-task="${bId.taskId}"] .cur .ellipsis`).innerText();
+    const current = await consolePage.locator(`.hm-row[data-key="task:${bId.taskId}"] .hm-t>span`).innerText();
     console.log(`HOME CURRENT STEP: ${current}`);
     if (!/\u6253\u5f00.*Fixture B-20/u.test(current)) errors.push(`Untranslated home current step: ${current}`);
   }
   await shot(consolePage, '04-console-home.png');
   await shell.evaluate(() => (window as any).agentShell.openConsole('history'));
-  await consolePage.locator('.row[data-task]').first().waitFor(timeout);
+  await consolePage.locator('.wl.tk .wl-table [data-row]').first().waitFor(timeout);
   if (!release) await shot(consolePage, '05-console-history.png');
   await shell.evaluate((id: string) => (window as any).agentShell.openConsole('history/' + id), release ? bId.taskId : aId.taskId);
   await consolePage.locator('.step .what').first().waitFor(timeout);
@@ -211,7 +212,15 @@ try {
   }
   await shot(consolePage, '06-console-task-detail.png');
   await shell.evaluate(() => (window as any).agentShell.openConsole('settings'));
-  await consolePage.locator('#set-storage').waitFor(timeout);
+  await consolePage.locator('.set-nav [data-group=storage]').waitFor(timeout);
+  // #262: a count and a backup run in threads of their own, inside Electron's main process as well.
+  const stored = async () => await (await fetch(base + '/api/state')).json() as { counting: boolean; countedAt?: string; problem?: string; now?: { items: unknown[] } };
+  const first = await stored();
+  assert.ok(first.now?.items.length && first.countedAt, 'the numbers of the start are there at once');
+  const counted = await (async () => { for (const end = Date.now() + 15_000; Date.now() < end; await sleep(100)) { const now = await stored(); if (!now.counting && now.countedAt !== first.countedAt) return now; } return undefined; })();
+  assert.ok(counted?.now?.items.length && !counted.problem, `counted again: ${JSON.stringify(counted)?.slice(0, 200)}`);
+  const backup = await fetch(base + '/api/backup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: join(data, 'desktop.zip') }) });
+  assert.equal(backup.status, 200, await backup.text());
   assert.equal(await context.pages().filter(page => page.url().startsWith(base + '/home')).length, 1);
   if (!release) await shot(consolePage, '07-console-settings.png');
 
@@ -234,11 +243,12 @@ try {
 } finally {
   await Promise.allSettled(clients.map(client => client.close()));
   const child = app?.process();
+  // Asked to leave first: a window killed in the middle of its work can stay behind half ended and hold its folder.
+  await Promise.race([app?.close().catch(() => undefined), sleep(20_000, undefined, { ref: false })]);
   if (child?.pid && child.exitCode === null && process.platform === 'win32') {
     spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   }
-  await app?.close().catch(() => undefined);
   fixture.closeAllConnections();
   await new Promise<void>(done => fixture.close(() => done()));
-  rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeDir(data);
 }

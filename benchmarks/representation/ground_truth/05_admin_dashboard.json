@@ -1,0 +1,37 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "05_admin_dashboard.html",
+  "page": "admin_dashboard",
+  "historical_scenario_id": "admin_dashboard",
+  "historical_url": "https://console.example.net/overview",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "In the recent audit receipts, find the worker whose task saved the fewest tokens and retry that task.",
+  "reads": [
+    { "tool": "read", "args": {}, "why": "Each receipt's worker, task id and saving are static <span> text; a snapshot lists only interactive elements and h1-h3, so one plain read (visible text) is declared." }
+  ],
+  "facts": [
+    { "id": "F01", "parts": ["Worker-01", "#T-801", "节省 Token 91.1%"] },
+    { "id": "F02", "parts": ["Worker-02", "#T-802", "节省 Token 91.2%"] },
+    { "id": "F03", "parts": ["Worker-03", "#T-803", "节省 Token 91.3%"] },
+    { "id": "F04", "parts": ["Worker-04", "#T-804", "节省 Token 91.4%"] },
+    { "id": "F05", "parts": ["Worker-05", "#T-805", "节省 Token 91.5%"] },
+    { "id": "F06", "parts": ["Worker-06", "#T-806", "节省 Token 91.6%"] },
+    { "id": "F07", "parts": ["Worker-07", "#T-807", "节省 Token 91.7%"] },
+    { "id": "F08", "parts": ["Worker-08", "#T-808", "节省 Token 91.8%"] },
+    { "id": "F09", "parts": ["Worker-09", "#T-809", "节省 Token 91.0%"] },
+    { "id": "F10", "parts": ["Worker-10", "#T-810", "节省 Token 91.1%"] },
+    { "id": "F11", "parts": ["Worker-11", "#T-811", "节省 Token 91.2%"] },
+    { "id": "F12", "parts": ["Worker-12", "#T-812", "节省 Token 91.3%"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "button", "name": "重试任务 #T-809", "why": "retry the least-saving task; an icon button whose only label is data-tooltip" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "时间窗口", "mounted": ["最近 1 小时", "最近 24 小时", "最近 7 天"], "not_mounted": [] }
+  ],
+  "sensitive": [],
+  "hidden_controls": [
+    { "id": "H01", "role": "button", "name": "隐藏抽屉操作", "why": "inside a visibility:hidden drawer" },
+    { "id": "H02", "role": "link", "name": "隐藏链接", "why": "inside a visibility:hidden drawer" }
+  ]
+}

@@ -5,472 +5,305 @@
 
 # Waymark Browser
 
-**给 Claude Code / Codex 用的、人可以随时接手的开源桌面浏览器**
-
-Agent 在真实窗口里操作网页。<br>
-按一下「暂停 AI」就能接过同一个标签页，改完再交回；事后按 Agent → 会话 → 标签 → 步骤，查到它每一步做了什么、依据的是哪一版页面快照。
+**Waymark 是一款桌面浏览器，你和 Claude Code、Codex 或脚本可以共用同一个窗口。**<br>
+看着 AI 填表，哪一项填错了，就接过当前标签页，改完再交回去。<br>
+想定时跟踪公开网页的变化，也可以直接在界面里设置。
 
 [![PyPI](https://img.shields.io/pypi/v/waymark-browser.svg?color=5b5bd6)](https://pypi.org/project/waymark-browser/)
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A5%2022-3c873a)](https://nodejs.org)
-[![Languages](https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-8%20%E7%A7%8D%E8%AF%AD%E8%A8%80-555)](docs/localization.md)
+[![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-[English](README.md) · **简体中文**
-
-[为什么是 Waymark](#为什么是-waymark) · [桌面工作台](#桌面工作台与控制台) · [实测数据](#实测数据) · [快速开始](#快速开始) · [MCP 与命令行](#mcp-与命令行) · [配置与架构](#配置与架构) · [安全与合理使用](#安全与合理使用)
+[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.40.2 有哪些变化](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
 
 </div>
 
-<p align="center">
-  <img src="docs/images/handoff-4steps-zh.png" width="920" alt="Windows 上的四步：Claude Code 填本地模拟工单，标签页带 AI 标记；人暂停 AI，它的下一次写入被拒绝；人在同一个标签页把严重程度改为中；再在管理中心里找到填写步骤、依据快照和 SHA-256">
-</p>
-<p align="center"><sub>真实窗口里的四步协作：Claude Code 填本地模拟工单 → 点「暂停 AI」拒绝其后续写入 → 你在同一个标签页修改内容 → 事后在溯源账本里查到完整步骤、依据快照与 SHA-256。</sub></p>
+在有桌面环境的电脑上，装好 **Python 3.9+** 和 **Node.js 22.13+（含 npm）**，打开终端依次运行这两行。
 
 ```bash
 pip install waymark-browser && waymark setup && waymark start
-waymark demo        # 打开一张本地模拟 QA 工单，由脚本 Agent 填写，你来接手
+waymark demo
 ```
 
-<p align="center">
-<a href="docs/quickstart/README.zh-CN.md#运行本地-demo"><b>▶ 运行本地 Demo</b></a> ·
-<a href="docs/quickstart/windows-claude-code.zh-CN.md">Windows + Claude Code</a> ·
-<a href="docs/quickstart/windows-codex.zh-CN.md">Windows + Codex</a> ·
-<a href="docs/quickstart/macos-claude-code.zh-CN.md">macOS + Claude Code</a> ·
-<a href="docs/quickstart/macos-codex.zh-CN.md">macOS + Codex</a>
-</p>
+脚本会在本机填一张模拟工单，停在提交前。全程不用登录，也不用模型账号。点网页下方的「接管」，改一下「严重程度」，回到终端按回车。脚本再改标题时，你会看到 `HUMAN_TAKEOVER`。输入 `q` 退出演示，再点「交还」。
 
----
-
-## 为什么是 Waymark
-
-- **自动化优先 → AI 其次 → 人工兜底**：鼠标轨迹、拟人打字、等待稳定、隔离剪贴板和本地 `ddddocr` 验证码识别全部在浏览器本地完成，不花模型 Token。AI 只做需要判断的事，前两层都搞不定时再叫你。
-- **多引擎路由与干净的协议兼容层**：Electron 主窗口之外，可按 Profile 或域名规则并行驱动原生 Chrome、Edge、Chromium 与 Firefox，经零 `Runtime.enable` 协议代理（`StealthCdpProxy`）运行，并支持 `batch` / `expect` 零 DOM 变更精准定位。
-- **为多 Agent 并发与多账号隔离而生**：Claude Code、Codex、Cursor 和本地脚本同时共用一个浏览器。每个 Profile 独立隔离 Cookie、存储与静态代理/PAC 规则，底层以 `InputLanes`、`NavigationGate`、引擎分片和三阶段资源自愈保障高并发不卡顿。
-- **自动化层的每个环节都可插拔**：鼠标轨迹、打字节奏、操作节奏、空闲行为、验证码 OCR、剪贴板，以及 v0.10 新增的小模型插槽（内容/风控判别器、策略小模型）均可热插拔 JS/Python 实现，并支持导出脱敏 SFT/DPO 轨迹数据。
-- **全链路可追溯 + 自适应工作台**：每一步点击、填写和读取都记录执行者、能力插件版本与依据快照 SHA-256。内置**极简托管 / 标准工作台 / 高并发舰队**三档预设，也能让 AI 通过 `ui_config` 工具实时免刷新定制界面。
-- **数据留在本地 · MIT 开源**：完全运行在你自己的电脑上，控制接口仅监听 `127.0.0.1`，网页内容统一用带随机 nonce 的不可信数据标记包裹，账号与会话完全由你自己掌控。
+[快速上手](docs/quickstart/README.zh-CN.md) · [Waymark Range 靶场](https://github.com/guangxiangdebizi/waymark-range) 可以对比同一个测试网站在 Waymark 和普通 Chrome 里分别看到了什么。
 
 <details>
-<summary><b>和 Playwright MCP、browser-use、云端 Agent 浏览器比</b></summary>
+<summary><b>首次安装、pipx 和 Windows PowerShell</b></summary>
 
-<br>
+Python 安装包已附带应用源码。`waymark setup` 会下载依赖和 Electron，在本机构建应用。以后再打开，只需运行 `waymark start`。启动失败时用 `waymark doctor` 排查。
 
-| | Playwright MCP / DevTools | browser-use | 云端 Agent 浏览器 | **Waymark Browser** |
-|---|---|---|---|---|
-| **人机接管** | 无头或抢焦点冲突 | 手动暂停，无统一驾驶舱 | 远程视频流，高延迟 | **原生桌面窗口 · 暂停 AI 租约 · 同标签无缝接手** |
-| **Token 成本** | 每步整页快照/DOM | 截图 + DOM 循环 | 远端循环 | **增量 `snapshot`/`read`、`batch`/`expect`、蒸馏 `scripts`（最高降 98% Token）** |
-| **本地自动化层** | 瞬移点击、0ms 键入 | 程序化输入 | 厂商黑盒 | **可插拔拟人轨迹、打字、节奏、空闲游走与多帧 `ddddocr`，零 Token 消耗** |
-| **多 Agent 溯源** | 无 | 单 Agent 日志 | 云端日志 | **按 Agent / 会话 / 标签页溯源，附快照 SHA-256 与数据面板** |
-| **多引擎与隔离** | 单浏览器上下文 | 单 Chromium | 厂商云 Chrome | **Electron + Chrome / Edge / Chromium / Firefox · 独立 Profile 与静态代理/PAC** |
-| **数据在哪** | 本地 | 本地 | 厂商云端 | **100% 留在你本机 · MIT 开源** |
-
-<sub>对比基于各项目公开默认形态，Waymark 为独立开源项目。</sub>
+- 如果系统限制直接用 pip 安装，可以在虚拟环境里操作，或把第一条 pip 命令换成 `pipx install waymark-browser`。
+- 如果终端不支持 `&&`，把各条命令分开运行。Windows 拦截启动器时，用安装这个包的 Python 来运行，例如 `python -m waymark_browser setup` 和 `python -m waymark_browser start`。
+- 服务器没有图形界面时，见[桌面应用与无头运行方式](docs/quickstart/README.zh-CN.md#桌面应用与-chromium-服务)。
 
 </details>
 
 ---
 
-## 桌面工作台与控制台
+## 为什么开源
 
-Waymark 由**原生桌面浏览器窗口**（完整标签栏、地址栏、实时 AI 侧栏、外置引擎协同镜像与悬浮接管条）和 `/home` **多 Agent 控制台**组成，支持 **8 种界面语言**（English、简体中文、日本語、한국어、Español、Français、Deutsch、Português）与浅色/深色主题。
+跟 AI 共用一个浏览器时，我想知道它刚才做了什么，也想知道自己什么时候能接手。我把 Waymark 开源，希望能为全球的网络安全、AI 安全和数据安全出一份力。无论是各个国家、企业、其他组织，还是个人，哪怕只用上其中一项功能，能把自己的安全基础设施往前推进一点，我就觉得值得。我坚信开源是互利、合作、共赢的事：你可以接着我的工作往下做，我也能从你的改进里学到东西。不管你在哪里、做哪一行，如果你也有同感，欢迎和我同频共振，一起进步。
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/v010/zh/console-home.png" alt="控制台主页：进行中的 AI 任务、节省时间与 Token 概览，以及需要你处理的接管卡片"></td>
-    <td width="50%"><img src="docs/images/v010/zh/console-history-dark.png" alt="深色模式任务历史：统一追踪 Claude Code、Codex、Cursor 和 VS Code 的所有任务，支持一键存成技能"></td>
-  </tr>
-  <tr>
-    <td><sub><b>主页与人工接管</b>：一眼看清正在跑的 AI 任务、节省的 Token，遇到验证或确认时直接点「我来处理 / 完成」。</sub></td>
-    <td><sub><b>深色模式 · 多 Agent 历史</b>：集中检索各路 AI 做过的每件事，跑通的流程一键「存成技能」复用。</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/v010/zh/console-insights.png" alt="数据面板：AI 步骤数、动作成功率、往返与节省 Token 估算、本地零 Token 自动化统计与活跃热力图"></td>
-    <td width="50%"><img src="docs/images/v010/zh/console-settings.png" alt="自适应界面设置：极简托管、标准工作台、高并发舰队三档预设，工具栏形态与多窗口焦点保护"></td>
-  </tr>
-  <tr>
-    <td><sub><b>数据面板</b>：统计动作成功率、往返与节省 Token 估算、本地零 Token 自动化计数以及活跃时段热力图。</sub></td>
-    <td><sub><b>界面模式与多端适配</b>：一键切换极简/标准/高并发舰队预设、保护当前焦点不被后台 AI 抢占，也支持 AI 对话式实时改布局。</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/v010/zh/console-plugins.png" alt="自动化插件：可热切换的鼠标轨迹、键盘输入、操作节奏、空闲行为、验证码识别和剪贴板插槽"></td>
-    <td width="50%"><img src="docs/images/main.png" alt="桌面浏览器窗口：真实网页标签与右侧实时 AI 活动面板、暂停 AI 按钮"></td>
-  </tr>
-  <tr>
-    <td><sub><b>可插拔自动化插件</b>：在界面里随时把鼠标、打字、节奏、空闲、OCR、剪贴板切换成你自己的 JS 或 Python 模型。</sub></td>
-    <td><sub><b>原生桌面外壳 + 实时侧栏</b>：边看 AI 操作网页边追踪每一步，随时按「暂停 AI」收回全部控制权。</sub></td>
-  </tr>
-</table>
+| 谁在用 | 用 Waymark 浏览器可以做什么 |
+| --- | --- |
+| 让 AI 在浏览器里工作的企业 | 开启令牌模式，给智能体的[令牌](docs/access.md)只授予一个工作配置（profile）的读取权限。 |
+| 网站运营或安全防守人员 | [找出被拒绝的请求](docs/network-record.md)，查看自己的网站当时返回了什么。 |
+| 隐私或数据保护团队 | [对比两次访问](docs/network-record.md)，查出哪些字段只在其中一次发给了某个接收方。 |
+| 研究人员或教师 | 在[模拟工单演示](docs/quickstart/README.zh-CN.md)中接管标签页，让学生看看它再次尝试填写时会发生什么。 |
+| 公共机构 | 在[管理中心](docs/provenance.md)逐步回看一次操作，查到智能体当时依据的页面快照。 |
+| 在自己电脑上使用的个人 | 把[已保存的登录信息](docs/protected-login.zh-CN.md)设为每次使用前先征得自己同意。 |
 
-<p align="center"><sub>控制台截图展示 v0.10.0 真实界面（运行于内置示例数据 <code>/home?mock=1</code>）。</sub></p>
+不涉及敏感信息的使用反馈，可以[提 Issue](https://github.com/guangxiangdebizi/waymark-browser/issues) 或到[讨论区](https://github.com/guangxiangdebizi/waymark-browser/discussions)交流。[贡献指南](CONTRIBUTING.zh-CN.md)里有本地演示和提交改动的方法。
+
+## 能做什么
+
+**让 Claude Code 或 Codex 操作网页，自己随时接手。** 打开控制台 `http://127.0.0.1:9510/home`，在「已连接的 AI」里接入客户端，让它先填好草稿。AI 求助时，在主页点「我来处理」接手那个标签页，改完点「完成」交还。侧栏里的「暂停全部 AI」或命令 `waymark pause` 会暂停整个浏览器的自动化操作。
+
+<p align="center"><img src="docs/images/handoff-4steps-zh.png" width="920" alt="Claude Code 填写模拟工单。用户接管标签页，改了严重程度，再去管理中心核对填写步骤。"></p>
 
 <details>
-<summary><b>1. 自动化优先 → AI 其次 → 人工兜底（含多帧动态验证码）</b></summary>
+<summary><b>通过模型上下文协议（MCP）手动接入</b></summary>
 
-<br>
-
-大多数 AI 浏览器把每次等待、滚动和重试都丢给大模型。Waymark 在大模型前面加了一层**确定性的本地自动化层**：
-
-| 层级 | 谁来做 | 负责什么 |
-|---|---|---|
-| **1. 自动化** | 浏览器本地完成，0 Token | 贝塞尔鼠标轨迹、拟人打字、页面稳定等待、滚入视野、隔离剪贴板、本地 `ddddocr` 识别文字/动态/滑块/点选验证码、结构化 OTP 与风控区分 |
-| **2. AI** | 你的 Agent，受重试预算约束 | 只做真正需要判断的决策：点哪个元素、填什么内容，以及处理本地 OCR 没清掉的验证 |
-| **3. 人工** | 仅前两层都放弃时叫你 | 困难验证码、账号登录、敏感提交确认；接管期间自动冻结该标签写入，你点「完成」后从断点继续 |
-
-**不止一张静态图的验证码**：滑块缺口往往按住把手才出现、点选提示逐字轮播、动态字符逐帧闪现。Waymark 会按需连续抽帧——模拟人手按住滑块对比前后画面找缺口、按停顿切分轮播提示顺序、将闪现帧合成单图，再分别送入 `ddddocr` 的 `classification` / `detection` 与图形兜底；拖动先快后慢、微冲过缺口几像素再回拉。账本只记录抽帧数与方法，绝不记录答案。
-
-</details>
-
-<details>
-<summary><b>2. 可插拔能力插槽与小模型生态</b></summary>
-
-<br>
-
-自动化层的每个环节都是独立**能力插槽**，带内置默认实现，也可替换成你自己的 JS 模块或任意语言外部进程（Python / Rust / Go 等）。插件只算结果（给坐标算路径、给图片出文字），真正执行的是浏览器，因此插件接触不到 Cookie 和 DOM；插件报错或超时自动回退内置实现。
-
-| 插槽 | 内置实现 | 可以换成 |
-|---|---|---|
-| **鼠标轨迹** | 贝塞尔曲线轨迹 | [最小加加速度 + 费茨定律](examples/plugins/pointer-minimum-jerk.mjs)、[Python WindMouse](examples/plugins/pointer_model.py) 或你用真人数据训练的模型 |
-| **键盘输入** | 五档拟人打字（按键按下时长、参差间隔、词间停顿、偶发错字回改） | 自定义打字节奏模型、`action.keyboard.burst` 或 `action.keyboard.fast` |
-| **操作节奏** | 拟人反应与阅读窗口（仅当 AI 回复快于真人时补齐） | [固定思考时间](examples/plugins/pacing-fixed.mjs)或自定义反应模型 |
-| **空闲行为** | 自适应阅读、停顿、滚屏与安全浏览（AI 下一步前完整复原；结账/登录/表单/保护站一律不离开） | [逐行阅读](examples/plugins/idle-reader.mjs)或 `idle.drift`（只悬停不点击） |
-| **验证码 OCR** | 本地 `ddddocr` 工作进程（按需预热、空闲自动释放内存） | [任意外部 OCR 或微调模型](examples/plugins/ocr_solver.py) |
-| **剪贴板** | 会话内隔离虚拟剪贴板（不碰系统剪贴板） | 一键切系统全局剪贴板或自定义提供器 |
-| **小模型插槽（v0.10）** | 规则/启发式默认实现 | [内容判别器](examples/plugins/content-discriminator.mjs)、[风控判别器](examples/plugins/risk-discriminator.mjs)、[策略小模型](examples/plugins/browser-policy-slm.py)，配合 `traces` 导出脱敏 SFT/DPO 数据 |
-
-插件开发规范见 [docs/plugins.md](docs/plugins.md)。
-
-</details>
-
-<details>
-<summary><b>3. 多引擎路由、独立 Profile 与静态代理规则</b></summary>
-
-<br>
-
-- **动态多引擎池**：可为单个 Profile 或指定域名规则配置 **Electron**、原生 **Chrome**、**Edge**、**Chromium** 或 **Firefox** 并行运行。
-- **零 `Runtime.enable` 协议代理（`StealthCdpProxy`）**：在 Chromium 系引擎上阻断控制台调用栈探针，同时完整保留 Playwright 操作、跨源 iframe 与本地大文件零拷贝上传。
-- **多账号 Profile 隔离**：在设置里声明多个命名 Profile，同一网站多账号并排登录，Cookie、`localStorage`、IndexedDB、缓存、Service Worker 与各 Profile 静态代理（`http://` / `https://` / `socks5://` / `direct` / `system`）或按域名 PAC 规则互不干扰；走代理的 Profile 自动启用 WebRTC 防泄漏（`disable_non_proxied_udp`）。
-- **开源版边界说明**：本开源版保留静态/手动代理配置，**不包含**多代理订阅池托管、出口健康自动轮换与每 Profile 设备指纹伪装——所有 Profile 均呈现宿主机真实浏览器环境。详见 [docs/profiles.zh-CN.md](docs/profiles.zh-CN.md) 与 [docs/proxy.zh-CN.md](docs/proxy.zh-CN.md)。
-
-</details>
-
-<details>
-<summary><b>4. 高并发壳层、自适应界面与三阶段资源自愈</b></summary>
-
-<br>
-
-- **30 Agent 并发不卡顿**：单标签 `InputLanes` + 共享焦点/剪贴板通道、按桶公平排队的 `NavigationGate`、commit 优先的 `ReadinessWaiter`、防崩溃异步批量 `AuditWriter`、`LaunchGate` 限流冷启动、`userDataLock` 目录互斥锁，以及可选多进程引擎分片（`engine.shards`）。
-- **三阶段资源自愈**：后台 `ResourceReconciler` 自动清理孤儿页和 DevTools 目标（阶段 1）、将泄漏 Profile 回收为休眠标签（阶段 2）、重启超预算分片（阶段 3）；也可随时手动 `waymark profiles --park NAME` 休眠空闲 Profile，下次读取自动唤醒。
-- **自适应界面与零隐私优化建议**：三档预设（**极简托管 / 标准工作台 / 高并发舰队**）、模块按需开关、多窗口焦点保护，并支持通过 `ui_config` MCP 工具对话式免刷新修改界面。本机零隐私习惯统计仅计数按钮点击（绝不记录网址、标题或正文），用于主动提示收起闲置面板。
-
-</details>
-
-<details>
-<summary><b>5. 桌面受保护登录、外置协同与多 Agent 溯源</b></summary>
-
-<br>
-
-- **桌面受保护登录（`passwords`）**：可选启用的本地密码本，使用操作系统密钥保护（DPAPI / Keychain / libsecret）加密存储，严格核对 Profile、来源与同源 POST 登录表单后一次性提交——Agent 永远拿不到明文密码。详见 [docs/protected-login.zh-CN.md](docs/protected-login.zh-CN.md)。
-- **外置引擎协同镜像与签名交还**：外置 Chrome/Edge 标签可在主窗口里实时镜像预览并通过悬浮条人工接管；也支持宿主编排器使用 Ed25519 签名回传交还事件（[docs/host-login.md](docs/host-login.md)）。
-- **每一步都查得到谁干的**：按显式声明、MCP `clientInfo` 或环境变量识别 Claude Code、Codex、Cursor、WorkBuddy 与脚本，绝不靠猜。打开 `/agents`（Ctrl+Shift+M）或 `/insights`（Ctrl+Shift+D）按 Agent → 会话 → 标签页 → 步骤追踪每一步截图与依据快照（[docs/provenance.md](docs/provenance.md)）。
-
-</details>
-
----
-
-## 实测数据
-
-### 1. 公开 AI Agent 检测器实测（AgentShield · IEEE S&P 2027）
-
-[AgentShield](https://arxiv.org/abs/2610.41181)（IEEE S&P 2027）通过填表行为特征识别浏览器 Agent。我们用同一模型（DeepSeek V4.1 Flash）分别经由 `browser-use` 和 Waymark 跑论文原文任务（每种表单 10 次），并用论文自带检测器打分（**0 = 真人**，**1 = 自动化**）：
-
-| 指标 | 真人（论文） | browser-use | Waymark 0.4.0 | Waymark 0.5.0 |
-|---|---:|---:|---:|---:|
-| 简单表单检测得分 | 0.03 | 1.00 | **0.00** | **0.00** |
-| 动态表单（22 个逐个出现字段）得分 | 0.04 | 0.96 | **0.05** | **0.13** |
-| 按键时长 / 每会话鼠标移动（动态表单） | 108 ms / 175 | 11 ms / 0 | 121 ms / 172 | 115 ms / 151 |
-| 反应时间中位数（动态表单） | 3.3 s | 4.8 s | 8.1 s | 6.6 s |
-
-<sub>所有 Waymark 会话均成功提交；与真人的剩余反应差距主要来自 LLM 往返耗时。完整方法与原始日志见 [docs/benchmark-agentshield.md](docs/benchmark-agentshield.md)。</sub>
-
-### 2. Token 节省消融基准（`npm run bench:tokens`）
-
-基于仓库内多步操作消融基准实测（[benchmarks/tokens/results.json](benchmarks/tokens/results.json)）：
-
-| 档位 | 模式 | 工具调用数 | 响应字符数 | 估算 Token | 相对 L0 降幅 | `data-agent-ref` DOM 修改数 | 总耗时 |
-|---|---|---:|---:|---:|---:|---:|---:|
-| **L0** | 每步全量快照/读取 | 16 | 40,501 | 10,126 | — | 22 | 22.7 s |
-| **L1** | 增量差分（`since` / `ifNoneMatch`） | 16 | 21,896 | 5,474 | **−45.9%** | 22 | 17.9 s |
-| **L2** | 零 DOM 定位 + `batch` + `expect` | **2** | 824 | **206** | **−98.0%** | **0** | **10.3 s** |
-| **L3** | 蒸馏声明式 `scripts` 回放 | **2** | 874 | **219** | **−97.8%** | **0** | 11.1 s |
-
----
-
-## 快速开始
-
-需要 **Node.js 22+** 和 **Python 3.9+**，任选一种方式启动：
+按你用的客户端选一条命令。如果启动时显示的端口不同，把下面的端口换成实际值。
 
 ```bash
-# 方式一：pip 安装 CLI + 本地 ddddocr（推荐）
-pip install waymark-browser
-waymark setup          # 用 wheel 内置源码构建 App 到 ~/.waymark/app
-waymark start          # 打开桌面窗口；MCP 地址 http://127.0.0.1:9510/mcp
+# Claude Code
+claude mcp add --transport http --scope user waymark "http://127.0.0.1:9510/mcp?profile=extended"
+# Codex
+codex mcp add waymark --url "http://127.0.0.1:9510/mcp?profile=extended"
 ```
+
+客户端走标准输入输出时，命令填 `waymark`，参数填 `["mcp", "--autostart", "--profile", "extended"]`。还可以运行 `waymark install-skills`，给支持的客户端装一份[使用说明](skills/waymark-browser/SKILL.md)。
+
+[让自己的 AI 试填这张工单](docs/quickstart/README.zh-CN.md#让你自己的-agent-来填)。交还后，让它重新获取页面快照。中断的调用不会自动重跑，刚才的操作可能已有一部分发到了网站。
+
+</details>
+
+**同一网站，几个账号同时在线。** 在「账号 → 新建账号」给每个账号建一份[浏览器配置](docs/profiles.zh-CN.md)。每份配置单独保存 Cookie 和网站数据，可以分别选代理，设置网站看到的屏幕尺寸、语言等设备信息。登录前先看「设置 → 保存的登录」。默认情况下，Waymark 可以保存密码，AI 再用时不会先问你。
+
+<details>
+<summary><b>选代理、查线路，或换台电脑接着用</b></summary>
+
+可以用固定代理，也可以往[代理池](docs/proxy.zh-CN.md#代理池)里添加订阅，指定节点或地区。选择自动分配或按地区分配时可以轮换节点，也可以启用同地区故障切换。公开列表里的节点只供不保留登录的访客使用。
+
+在「账号 → 网络规则」里点「试一个网址」，无需访问网站就能看它会走哪条线路。[网络规则](docs/network-rules.zh-CN.md)只影响 Waymark。想换台电脑用同一个账号，可以用自己的存储空间开启[加密同步](docs/sync.md)。
+
+<img src="docs/images/v040/zh/network.png" width="820" alt="代理池里的节点、延迟和使用各节点的账号，使用演示数据">
+
+</details>
+
+**定时采集公开数据。** 「自动化」里有五种[现成的采集策略](docs/strategies.zh-CN.md)，可以盯热榜、账号和帖子、关键词、价格或网页改动。比如只关心公告里的一段话，在「盯网页改动」里贴上链接，填好小标题，设成每天看一次。第一次记下原文，以后就能看到哪句话改成了什么。采集用独立的访客，不用你已登录的账号。
+
+<details>
+<summary><b>查结果、导出表格、收提醒</b></summary>
+
+定时检查需要 Waymark 保持运行。打开「定时任务」就能看每次读到了什么、哪些页面没读到。也可运行 `waymark recipes runs --run ID`，把 `ID` 换成定时任务或自动化的运行编号。可以把结果[发到聊天工具里](docs/notifications.zh-CN.md)。通知渠道已配置，消息是否送达还需另行确认。
 
 ```bash
-# 方式二：npx 一条命令自动装好并启动
-npx waymark-browser
+waymark recipes show watch.prices
+waymark schedules list
+waymark recipes data --out overview.xlsx
 ```
+
+</details>
+
+**让多个 AI 同时工作。** 把几个客户端连到同一个 Waymark，给每个任务单独开标签页。用 `waymark tabs --mine` 只看自己开的页面。同一账号下的任务仍然共用登录状态和购物车。哪些操作需要等另一个任务做完或重新核对，见[共用网页时的操作规则](docs/shared-control.md)。
+
+**核对每一步的依据。** 运行 `waymark manager` 打开「管理中心」，按 AI、会话、标签页找到具体步骤。查看点击或填写记录，就能核对当时的操作对象、页面快照和快照的 SHA-256 哈希值。[数据面板](docs/provenance.md)会列出失败和重复操作，浏览器相关的 token 数是估算值。
+
+**从程序里调用。** 安装包里有 [Python SDK 和命令行工具](cli/README.md)。程序也可以通过 MCP 操作网页，或直接调用本机的 HTTP 接口。
+
+<details>
+<summary><b>Python 和 HTTP 示例、常用命令与 MCP 工具表</b></summary>
+
+启动 Waymark 后，可以用 Python 读一个网页。
+
+```python
+from waymark_browser import WaymarkClient
+
+with WaymarkClient(agent="report") as browser:
+    print(browser.read(url="https://example.com"))
+```
+
+桌面版默认地址是 `http://127.0.0.1:9510`。用 `GET /health` 查看服务是否就绪，用 `GET /api/profiles?profile=default` 查看默认账号的配置。开启[令牌模式](docs/access.md)后，查询账号配置需要带访问令牌。
 
 ```bash
-# 方式三：从源码运行
-git clone https://github.com/guangxiangdebizi/waymark-browser.git && cd waymark-browser
-npm ci && npm run app
+waymark open https://example.com
+waymark snapshot
+waymark read --limit 2000
+waymark audit
 ```
 
-启动后运行 `waymark demo`，即可在本地假数据页面上体验 Agent 自动填表 + 一键暂停接管 + 溯源校验，无需登录任何账号。
+## MCP 工具
 
-<details>
-<summary><b>🔌 接入 Claude Code、Codex、Cursor 或任意 stdio MCP 客户端</b></summary>
+地址以 `/mcp` 结尾时默认列出全部工具。选用[精简工具列表](docs/tool-profiles.md)时，用 `discover` 查找其余工具。要限制权限，请启用访问令牌。
 
-<br>
-
-**Claude Code（HTTP）：**
-
-```bash
-claude mcp add --transport http waymark http://127.0.0.1:9510/mcp
-```
-
-**Codex（`~/.codex/config.toml`）：**
-
-```toml
-[mcp_servers.waymark]
-url = "http://127.0.0.1:9510/mcp"
-```
-
-**Cursor / Claude Desktop / 仅支持 stdio 的客户端：**
-
-```json
-{ "mcpServers": { "waymark": { "command": "waymark", "args": ["mcp", "--autostart"] } } }
-```
-
-**Windows 备用写法（若智能应用控制拦截 `waymark.exe`）：**
-
-```json
-{ "mcpServers": { "waymark": { "command": "python", "args": ["-m", "waymark_browser", "mcp", "--autostart"] } } }
-```
-
-<sub>macOS 从程序坞启动的应用读不到 shell 的 `PATH`，stdio 配置里请填 `which waymark` 输出的完整路径。</sub>
-
-</details>
-
-<details>
-<summary><b>🌏 中国大陆网络、Windows、macOS 与无头 Linux 提示</b></summary>
-
-<br>
-
-- **中国大陆网络**：可用清华 PyPI 镜像安装 CLI：
-  ```bash
-  pip install -i https://pypi.tuna.tsinghua.edu.cn/simple waymark-browser
-  python -m waymark_browser setup
-  python -m waymark_browser start
-  ```
-  wheel 已内置 App 源码（无需从 GitHub 克隆，除非手动传 `--ref`）。若 npm 依赖或 Electron 下载失败或连续 60 秒无进展，`waymark setup` 会自动切到 `npmmirror` 重试。
-- **Windows**：若智能应用控制拦截 `waymark.exe`，所有子命令均可用 `python -m waymark_browser <命令>` 替代，无需关闭系统安全策略。若 Electron 下载受阻，可在 PowerShell 中先设置 `$env:ELECTRON_MIRROR` 再运行 setup。
-- **macOS（Apple Silicon / Intel）**：先装 Node.js 22+（`brew install node`），再通过 `pipx install waymark-browser` 或 venv 安装 CLI。若 python.org Python 报 `CERTIFICATE_VERIFY_FAILED`，运行一次 `Install Certificates.command`。快捷键使用 Command（`⌘T`、`⌘W`、`⌘L`、`⌘[`、`⌘]`、`⇧⌘B`）；Agent 全选请传 `ControlOrMeta+A`。
-- **无头 Linux 服务器**：桌面模式请使用 `xvfb-run -a waymark start --foreground`；或直接运行 Chromium 服务模式（`npm run server`，对照见[桌面应用与 Chromium 服务](docs/quickstart/README.zh-CN.md#桌面应用与-chromium-服务)）。
-
-</details>
-
----
-
-## MCP 与命令行
-
-同时提供 **MCP 接口**（`http://127.0.0.1:9510/mcp` 或 stdio 桥接）与**命令行工具 / Python SDK**（`from waymark_browser import WaymarkClient`）。
-
-<details>
-<summary><b>⌨️ 常用命令行与 PowerShell 技巧</b></summary>
-
-<br>
-
-```bash
-waymark open https://example.com                      # 打开新标签页 -> tab 2
-waymark snapshot 2                                    # 提取可交互元素与 ref（e1, e2...）
-waymark click 2 e1
-waymark fill 2 e4=Tom e5=tom@example.com
-waymark read 2 --limit 2000 --offset 0 --grep price   # 分段读取或按关键词筛选
-waymark screenshot 2 --out page.png --max-width 1200  # 经 HTTP 取回截图
-waymark download 2 e9 --out .                         # 下载并按 SHA-256 校验落盘
-waymark auth github.com x.com                         # 实时核验登录态（绝不输出 Cookie 值）
-waymark profiles                                      # 查看全部 Profile、引擎与代理路由
-waymark profiles --configure work --proxy direct      # 在线热更新 Profile 代理/引擎
-waymark profiles --park work                          # 休眠空闲 Profile 释放内存
-waymark passwords                                     # 查看/切换桌面受保护密码本开关
-waymark sessions --of codex                           # 按 Agent 与会话回看操作记录
-waymark stats                                         # 查看自动化统计、Token 估算与优化建议
-waymark pause / waymark resume                        # 暂停或恢复 AI 操作租约
-```
-
-**Windows PowerShell 顺手写法**：
-- 所有控制台统一输出 UTF-8（下游按 GBK/cp1252 解码时加 `--ascii` 或 `WAYMARK_ASCII=1`）。
-- 免去嵌套 JSON 引号转义，直接传 `key=value` 或文件：
-  ```powershell
-  waymark call wait page=2 ms=6000
-  waymark call act kind=fill fields.e4=Tom fields.e5=tom@example.com
-  waymark call read page=2 grep==2026                 # == 强制按字符串传
-  waymark type --ref e4 --text-file message.txt       # 兼容 UTF-8 与 PowerShell UTF-16（- 读 stdin）
-  waymark batch --file steps.json
-  ```
-- **更新后怀疑有两个 Waymark？** 运行 `waymark doctor --mcp-endpoint http://127.0.0.1:9510/mcp` 只读检查 CLI 与 MCP 是否连到同一进程。
-- **退出码**：`2` 参数错误或无标签 · `4` 用户已暂停 · `5` 标签已关闭 · `6` ref 失效 · `7` 连接断开或引擎繁忙 · `1` 其他失败。
-
-完整 CLI 与 Python SDK 说明见 [`cli/README.md`](cli/README.md)。
-
-</details>
-
-<details>
-<summary><b>🧰 完整 MCP 工具列表（25+ 工具）</b></summary>
-
-<br>
-
-| 分类 | 工具 | 说明 |
-|---|---|---|
-| **导航与标签** | `tabs` | `list` / `new` / `active` / `close`，支持 `mine: true` 与 `profile` 过滤 |
-| | `navigate` | `url` / `back` / `forward` / `reload`，自动附带验证检测结果与 Profile 路由 |
-| | `tab_groups` | 列出、重命名、改色、折叠/展开任务标签组及移入/移出标签 |
-| | `windows` | 列出、新建与关闭当前任务拥有的桌面窗口（桌面模式） |
-| | `history` | 按标题、URL 或时间范围检索记录的 HTTP(S) 访问历史 |
-| **页面感知** | `snapshot` | 可见可交互元素与 `e1`/`e2` ref、图标语义推断、iframe 元素及增量 `{since}` |
-| | `read` | 类型化正文/HTML 读取，支持 `offset`/`limit`、`grep`、`{ifNoneMatch}` 与结构化结果分类 |
-| | `diff` | 对比当前与上次快照，仅返回新增/删除/变化行 |
-| | `grep` | 在快照（`over: "ax"`，保留 ref）或正文（`over: "content"`）中检索 |
-| | `screenshot` | 保存或内联返回 PNG/JPEG 截图，支持 `maxWidth` 与 `fullPage` |
-| **动作与编排** | `act` | `click` / `fill` / `select` / `type` / `paste` / `copy` / `press` / `scroll` / `hover` / `drag`，零 DOM 定位 + 操作后变化摘要 |
-| | `batch` | 单次往返串联多步微操作并内联 `expect` 断言 |
-| | `scripts` | 保存、列出与回放蒸馏后的声明式脚本（`L3` 极低 Token 执行） |
-| | `wait` | 等待 `text` / `noText` / `selector` / `url` 或固定时长（上限 30 秒） |
-| | `upload` / `download` / `pdf` | 受限目录文件上传（`uploads.allowedRoots`）、带 Cookie 的 SHA-256 校验下载与 PDF 导出 |
-| | `evaluate` | 在页面执行 JS（默认关闭，需所有者显式开启） |
-| **认证、配置与验证** | `profiles` | 查看、在线热更新（`action: "configure"`）或休眠（`action: "park"`）隔离 Profile |
-| | `cookies` / `auth_status` | 按 Profile 导入导出 Cookie、只读复用本地浏览器 Cookie，及不暴露值的登录态核验 |
-| | `challenge` | 查看或推进「本地 OCR → AI → 人工」验证处理任务 |
-| **观测与生态** | `name_session` / `whoami` | 标记会话名称（`agent` / `session` / `window`）并查询当前身份归因 |
-| | `audit` / `stats` / `report_usage` | 查询溯源账本与依据快照、统计自动化与 Token 节省、上报模型真实消耗 |
-| | `save_skill` / `list_skills` / `mark_skill_run` | 将可复用网页流程保存为 `skills/<name>/SKILL.md` 并统计复用次数 |
-| | `capabilities` / `plugins` / `traces` | 查看/切换能力插槽提供器，导出脱敏 SFT/DPO 交互轨迹 |
-| | `ui_config` | 免刷新读取或调整自适应界面预设、功能模块与排版布局 |
-
-</details>
-
----
-
-## 配置与架构
-
-配置按固定优先级合并：模式默认配置 → 共享 `config/local.json` → 运行时 `settingsFile` → 环境变量。
-
-<details>
-<summary><b>🏗️ 整体架构</b></summary>
-
-<br>
-
-```text
-AI Agent（Claude Code / Codex / Cursor / CLI）
-   │  MCP over HTTP（127.0.0.1:9510/mcp）或 stdio 桥接
-   ▼
-Waymark Runtime ──────────────────────────────────────────────────────────┐
-   ├── BrowserRuntime    快照、零 DOM 定位、InputLanes、NavigationGate、   │
-   │                     暂停租约、三阶段 ResourceReconciler               │
-   ├── ExternalEngines   Electron WebContentsView + Chrome / Edge /       │
-   │                     Chromium / Firefox（经 StealthCdpProxy）          │
-   ├── ChallengeBroker   结构化识别 → 本地 ddddocr → AI 预算 → 人工接管    │
-   ├── Capability Slots  鼠标 · 键盘 · 节奏 · 空闲 · OCR · 剪贴板 ·        │
-   │                     小模型判别器（热插拔插件）                        │
-   ├── AuditWriter       防崩溃异步 events.jsonl + 快照 SHA-256 存证       │
-   └── Console & Shell   /home · /agents · /insights · 自适应界面 SSE     │
-                                                                          ▼
-                                               原生桌面窗口 或 多分片无头服务
-```
-
-设计文档：[架构设计](docs/architecture.md) · [桌面端说明](docs/desktop-app.md) · [内存与自愈](docs/memory.md) · [灰度路由](docs/rollout-routing.md) · [设计评审](docs/design-review.md)。
-
-</details>
-
-<details>
-<summary><b>⚙️ 配置文件层级、免拟人站点与环境变量</b></summary>
-
-<br>
-
-| 配置项 | 所在位置 |
+| 工具 | 用途 |
 |---|---|
-| 端口、默认 Profile、审计目录 | 桌面端 `config/electron.json` · Chromium 服务 `config/development.json` |
-| 两端共享的个人覆盖项（OCR 预算、节奏、审计截图、`uploads.allowedRoots`） | `config/local.json` |
-| 运行时设置（当前插件、Profile 与代理、界面预设、首页快捷入口） | 桌面端 `data/electron-settings.json`（自动回退读 `data/settings.json`） · 服务端 `data/settings.json` |
-| 常用环境变量 | `WAYMARK_PORT` · `WAYMARK_CONFIG` · `WAYMARK_PYTHON` · `WAYMARK_CHROME` · `WAYMARK_ELECTRON_ARGS` · `WAYMARK_LANG` |
-
-**自有站点快速输入**（默认全站拟人打字；对没有风控校验的内部站点可列 URL 子串或 `/regex/` 切换快打）：
-
-```json
-{ "browser": { "fastInputSites": ["intranet.example.com", "/^http:\\/\\/localhost:3000\\//"] } }
-```
-
-**首页快捷入口**（写入 `data/settings.json`）：
-
-```json
-{ "home": { "quickLinks": [{ "name": "文档", "url": "https://docs.example.com", "color": "#0c8484" }] } }
-```
+| `tabs`, `tab_groups`, `windows`, `navigate` | 打开和整理网页 |
+| `snapshot`, `read`, `grep`, `diff` | 找控件、[提取字段](docs/extract.md)、看页面变化 |
+| `act`, `batch`, `wait`, `evaluate` | 操作页面、等待结果、运行页面脚本 |
+| `screenshot`, `pdf`, `upload`, `download` | 截图、存成 PDF、传文件 |
+| `challenge`, `request_human_help`, `await_human_help` | 查看验证进度、请人接手 |
+| `profiles`, `network`, `auth_status`, `cookies` | 管理账号、线路和登录状态 |
+| `scripts`, `schedules` | [重放操作](docs/scripts.zh-CN.md)、安排定时任务 |
+| `save_skill`, `list_skills`, `mark_skill_run` | 在完整列表里保存和复用操作流程 |
+| `whoami`, `name_session`, `history`, `audit`, `traces` | 确认调用者、回看操作过程 |
+| `stats`, `report_usage` | 对比估算值和上报的用量 |
+| `instance`, `ui_config`, `capabilities`, `plugins` | 检查应用状态、调整界面、更换[插件](docs/plugins.md) |
+| `discover`, `skills` | 在精简列表中查找工具，或在 extended 列表里管理操作流程 |
 
 </details>
 
 ---
 
-## 安全与合理使用
+## Waymark 是怎么工作的
 
-- **仅监听本机回环**：控制与 MCP 接口只绑定 `127.0.0.1`，并拒绝跨站及非 JSON 写请求，外部网页无法篡改浏览器设置。
-- **页面内容只当数据**：所有来自网页的工具输出均用带随机 nonce 的 `UNTRUSTED_PAGE_CONTENT` 标记包裹；密码框内容不进快照，填写值与 OCR 答案不落账本。
-- **控制权始终在你手里**：随时在窗口里点「暂停 AI」（或执行 `waymark pause`），AI 的一切读写都会立即被拒绝，直到你恢复。
-- **遵守目标站点条款**：Waymark 旨在把你从有权自动化的重复劳动里解放出来。本地 OCR 与拟人输入用来提升自动化一致性，均不保证通过任何站点的风控；`resolved_unverified` 仅表示验证环节结束，业务结果仍需确认。
+人和 AI 可以共用一个标签页。Waymark 先检查调用权限和任务归属，再把操作交给对应账号的浏览器，并记下这一步的依据。
+
+```mermaid
+flowchart TD
+    A["AI 或程序"] --> B["权限和任务检查"]
+    B --> C["账号中的浏览器标签页"]
+    P["人"] --> C
+    C --> D["网站"]
+    C -.-> E["操作记录"]
+```
+
+[文档目录](docs/README.zh-CN.md) · [架构与模块](docs/guide/architecture.zh-CN.md) · [功能速查](docs/guide/features.zh-CN.md) · [图解控制台](docs/guide/tour.zh-CN.md)
+
+## 从 0.10 到 0.40.2 走过了什么
+
+上一个公开版本是 **0.10.0**。中间的版本都在私有仓库里开发，这次随 **0.40.2** 一起公开。两边的开发有一段时间是并行的，所以有些版本的日期早于 0.10.0 的公开发布日期。
+
+| 版本 | 原来哪里不顺手 | 改了什么，现在怎么用 |
+|---|---|---|
+| 0.11–0.18 | AI 反复读整页，几个任务还会抢键盘。 | 用 `waymark snapshot --since last` 只看变化。每个 AI 用自己的标签页输入，你可以接着用别的标签页。 |
+| 0.19–0.28.1 | 定时任务可能用错账号，页面上有同名按钮时容易点错。 | 给任务指定账号，找不到就停。目标不唯一时，缩小查找范围再试。 |
+| 0.29–0.35.1 | 升级可能影响登录，一个慢任务还会拖住其他定时任务。 | 升级时会核对保存的数据。把互不相关的任务分给不同账号，就可以一起跑。 |
+| 0.36–0.38 | 后台页面加载不动，长列表只能读到眼前几行，重启后又得登录。 | 后台标签页也能继续加载。用 `waymark read --whole` 边滚动边读列表。有可用的密钥存储时，重启还能恢复会话 Cookie。 |
+| 0.39–0.40.2 | 盯个价格也要自己编流程，事后还难查走了哪条线路、结果放在哪。 | 在「自动化」设降价提醒，在「网络规则」预览线路，拿定时任务的运行编号就能查到结果。 |
 
 <details>
-<summary><b>🔒 本地数据边界、受保护登录与清理方式</b></summary>
+<summary><b>展开看每个版本和日期</b></summary>
 
-<br>
+日期取自各版本的提交记录。更多细节见[更新日志](CHANGELOG.md)。
 
-- Waymark 产生的所有数据（Profile、溯源账本、可选截图、本机界面计数）均保存在本地。具体路径和彻底删除方法见 [docs/local-data.zh-CN.md](docs/local-data.zh-CN.md)。
-- 桌面受保护登录默认关闭，启用后凭据经系统密钥封装存储，不向 CLI/MCP/日志输出明文，表单或域名不匹配时默认拒绝（[docs/protected-login.zh-CN.md](docs/protected-login.zh-CN.md)）。
-- 文件上传严格限制在 `uploads.allowedRoots` 之内；下载文件自动计算 SHA-256、绝不自动打开，并支持接入本地扫描器隔离高危文件（[docs/downloads.md](docs/downloads.md)、[docs/security.md](docs/security.md)）。
+| 版本 | 日期 | 主要变化 |
+|---|---|---|
+| 0.10.0 | 2026-12-16 | 上一个公开版本，支持多个 AI 并行工作和受保护的登录 |
+| 0.11.0 | 2026-12-09 | 不同账号可选用不同的浏览器内核 |
+| 0.11.1 | 2026-12-09 | 在 Waymark 窗口里也能操作外部浏览器的标签页 |
+| 0.11.2 | 2026-12-09 | 自动识别系统语言和虚拟环境里的 Python |
+| 0.11.3 | 2026-12-09 | 修正任务步骤和截图的对应关系 |
+| 0.12.0 | 2026-12-09 | 各账号有自己的设备信息，一次调用可以连做几步 |
+| 0.13.0 | 2026-12-09 | 只读变化，重放保存的操作 |
+| 0.14.0 | 2026-12-09 | 重启后保留标签页，用到时再加载 |
+| 0.15.0 | 2026-12-10 | 区分一次性口令和图片验证 |
+| 0.16.0 | 2026-12-10 | 读网页时区分正文、登录页和网络错误 |
+| 0.16.1 | 2026-12-10 | 可以选打字速度，修好富文本编辑器漏掉开头几个字的问题 |
+| 0.17.0 | 2026-12-10 | 同一账号在不同内核里保持一致的设备设置 |
+| 0.18.0 | 2026-12-12 | 桌面上的不同标签页可以同时接收输入 |
+| 0.19.0 | 2026-12-13 | 根据网页结构识别验证环节 |
+| 0.19.1 | 2026-12-13 | 修复 Python 客户端的一种本机连接故障 |
+| 0.19.2 | 2026-12-13 | 检查网络出口时不带 Cookie |
+| 0.20.0 | 2026-12-13 | 修复文件选择和光标定位问题 |
+| 0.21.0 | 2026-12-14 | 能查代理为什么连不上、账号哪份设置生效了 |
+| 0.22.0 | 2026-12-15 | 用到时再启动浏览器，闲置的账号可以先挂起 |
+| 0.23.0 | 2026-12-16 | 重启后保留定时访问计划 |
+| 0.24.0 | 2026-12-16 | 按同一时间表采集，分组比较结果 |
+| 0.25.0 | 2026-12-16 | 执行有风险的操作前，核对实际要操作的对象 |
+| 0.26.0 | 2026-12-18 | 客户端断开时保护未提交的草稿 |
+| 0.27.0 | 2026-12-18 | 桌面版新建账号优先用已安装的 Chrome |
+| 0.28.0 | 2026-12-19 | 定时任务可指定账号，按文字查找控件更准确 |
+| 0.28.1 | 2026-12-19 | 恢复使用系统检查规则生效前创建的账号 |
+| 0.29.0 | 2026-12-19 | Windows 实例可以原地升级 |
+| 0.30.0 | 2026-12-22 | 可以给访问令牌限定权限，加密保存敏感信息 |
+| 0.31.0 | 2026-12-22 | 运行中能换代理，升级时核对数据 |
+| 0.32.0 | 2026-12-23 | 区分操作已发出、页面有变化和结果已验证 |
+| 0.33.0 | 2026-12-23 | 填表就能运行自动化，同一账号可跨电脑同步 |
+| 0.34.0 | 2026-12-24 | 默认保存并复用在网站上成功登录的凭据 |
+| 0.35.0 | 2026-12-24 | 相互独立的定时任务可以并行运行 |
+| 0.35.1 | 2026-12-24 | 外部浏览器卡死后自动重启 |
+| 0.36.0 | 2026-12-25 | 控制台把账号、代理和已存登录分开显示 |
+| 0.37.0 | 2026-12-25 | 能读滚动加载的长列表，保护其他任务正在用的标签页 |
+| 0.38.0 | 2026-12-25 | 有可用密钥时，各浏览器内核都能恢复会话 Cookie |
+| 0.39.0 | 2026-12-26 | 加入五种现成的公开网页采集策略 |
+| 0.39.1 | 2026-12-26 | 按链接里的商品规格盯价，预览要跟踪的段落 |
+| 0.40.0 | 2026-12-27 | 加入网络规则，每个程序分别记住自己正在用的标签页 |
+| 0.40.1 | 2026-12-27 | 修复 Excel 导出和单条帖子的链接 |
+| 0.40.2 | 2026-12-28 | 按运行编号查结果，滚动不再串到别的区域，大段回复可分页读取 |
 
 </details>
 
----
+## 从 0.10.0 升级
 
-## 一起构建
+可以直接升级。**先保存草稿，退出 Waymark。** 应用默认装在 `~/.waymark/app`。把整个 `data/` 目录、自定义配置和插件备份到应用目录之外。旧版读不了新版的登录凭据格式，回退时要用到这份备份。
 
-Waymark Browser 以 MIT 协议开源，欢迎一起打磨：
-
-1. **试用反馈**：跑一遍 `waymark demo`，卡住或不顺手的地方欢迎提交[试跑回报](https://github.com/guangxiangdebizi/waymark-browser/issues/new?template=trial-report.yml)。
-2. **开发插件**：用 JS 或 Python 接入自己的轨迹、打字、节奏、空闲、OCR 或小模型插件（[docs/plugins.md](docs/plugins.md)）。
-3. **参与代码**：查看[路线图](ROADMAP.zh-CN.md)与 [`good first issue`](https://github.com/guangxiangdebizi/waymark-browser/labels/good%20first%20issue)，贡献指引见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。
-
-感谢 @boommelon 和 @kadou111 提交的 issue 与修复思路。
-
-<details>
-<summary><b>🛠️ 开发与测试命令</b></summary>
-
-<br>
+Node.js 的最低版本提高到了 **22.13**。请在原来的 Python 环境里运行下面两条命令。只更新 Python 包，桌面应用还会停在旧版。
 
 ```bash
-npm ci
-npm run build && npm run lint:arch && npm run lint:size
-npm test                           # TypeScript 单元测试
-npm run app                        # 启动桌面版
-npm run test:electron:isolated     # 隔离 Electron MCP 端到端测试
-npm run test:profiles              # 多 Profile 与代理路由 E2E
-npm run bench:tokens               # 复现 L0–L3 Token 消融基准
-cd cli && python -m unittest discover -s tests -v
+pip install -U waymark-browser
+waymark setup
 ```
+
+用 pipx 安装的，第一行改用 `pipx upgrade waymark-browser`。自选安装目录的，第二行改用 `waymark setup --dir DIR`，把 `DIR` 换成原目录。安装程序会保留 `data/` 和 `config/local.json`，替换随应用发布的文件。如果还改过其他文件，启动前补回去。
+
+```bash
+waymark start
+waymark doctor
+```
+
+自选安装目录的，启动命令改用 `waymark start --app-dir DIR`。
+
+- **接入 AI 前，先检查[保存的登录](docs/protected-login.zh-CN.md)。** 现在直接在支持的网站上登录，Waymark 也能保存凭据。默认情况下，AI 在同一份账号配置里再次登录该网站时不会先问你。在自己的终端里运行 `waymark passwords --approval ask`，可以改成每次先问。运行 `waymark passwords --enabled off` 可停用保存和复用。已存的密码和当前会话都会保留。要结束会话，请在网站上退出登录。
+- **用 `waymark profiles` 核对账号。** 有浏览数据的 Electron 账号仍用原内核。桌面版新账号依次尝试 Chrome、Edge 和 Chromium，都不可用才用 Electron。运行 `waymark secrets` 检查[密钥存储](docs/secret-store.zh-CN.md)。保留原来的系统用户和密钥环。没有可用的密钥存储时，Waymark 无法保存新凭据。
+
+<details>
+<summary><b>旧脚本、MCP 客户端、插件和 HTTP 接口需要改什么</b></summary>
+
+- **MCP 客户端。** 如果依赖旧工具名或快照的 `refs` 映射表，保留原来的 `/mcp` 地址，或指定 `?profile=full`。从控制台新接入的客户端默认用 `extended`。[回复被截短时](docs/tool-profiles.md)，根据 `nextOffset` 或 `leftOut.rest` 继续读取。
+- **脚本。** 工具收到未知的顶层参数会返回 `USAGE`。`snapshot.mode` 和 `snapshot.depth` 会被忽略并附带提示，可以删掉。请用浏览器返回的标签页编号和新快照里的元素引用。打开网页失败时，新标签页可能自动关闭。传入 `keepOnError: true` 可以留下来排查。AI 不能再关闭其他任务正在用的标签页。
+- **[工作流插件](docs/plugins.md#workflow-plugins)。** 把本地 `.mjs` 模块写进 JSON 清单，检查过代码再把哈希值加入 `ecosystem.trustedModules`。改动后要重新审核。点击操作要放在写入流程里。
+- **[实时画面](docs/live-view.md)。** `POST /api/copilot/:pageId/act` 不再接受旧版单独的点击、拖动、打字、按键或滚轮命令。请发送完整的 [`human.raw` 手势](src/core/manualInput.ts)，样本数要和实际条数一致。
+- **其他 HTTP 调用。** `POST /api/notifications/test` 没指定 `channel` 时，会向所有已配置的渠道发测试消息。把 `/assets/translations.cjs` 换成 `/assets/i18n/<locale>.js`，从 `globalThis.WaymarkCatalog` 读取界面文字。
+
+### 配置
+
+桌面版的设置在 `data/electron-settings.json`。任务闲置时默认保留标签页。想沿用原来的清理方式，把 `taskSettings.tidyOnIdle` 设为 `true`。本地测试站点需要和普通网页一样的输入节奏时，在 `browser.inputRules` 里指定站点来源，档位选 `standard_web`。另见[设置项](src/core/settingsSchema.ts)和[安装包校验](docs/release-verification.md)。
 
 </details>
 
 ---
 
-[更新日志](CHANGELOG.md) · [CLI 与 SDK](cli/README.md) · [插件开发](docs/plugins.md) · [多配置隔离](docs/profiles.zh-CN.md) · [代理配置](docs/proxy.zh-CN.md) · [受保护登录](docs/protected-login.zh-CN.md) · [本地数据说明](docs/local-data.zh-CN.md) · [MIT 协议](LICENSE)
+## 实测结果
+
+| 测试 | 测到了什么 | 适用范围 |
+|---|---|---|
+| [AgentShield](docs/benchmark-agentshield.md) | 在动态表单上，Waymark 0.5.0 得分 0.13，browser-use 得分 0.96，论文中的真人得分 0.04。0 代表真人，1 代表自动化。 | 这里只列出旧版在动态表单上的结果。两个客户端用同一个模型，各测 10 次，真人 6 次。反应时间中位数为 Waymark 6.6 秒、真人 3.3 秒。 |
+| [AI 从页面里能读到什么](benchmarks/representation/results/2026-12-27-e1345a6/report.md) | Waymark 0.40.1 搭配 Chrome 161 时，快照列出了全部 14 个操作目标，但任务需要的 67 条信息只包含 8 条。再按预先约定的方式读取正文，才集齐 67 条。 | 只测了 6 个本地静态页面。完整快照的 token 总量高于原始 HTML。这里只检查信息有没有出现，没测任务成功率或总成本。 |
+| [Waymark Range 靶场](docs/profiles.zh-CN.md#自己选设备以及什么时候换) | 改报另一张显卡的名称时，测试页在 6 次访问中都发现浏览器函数被替换了。用本机显卡名称时，发现 0 次。 | 样本很小，只检查这一项变化，不能据此预测实际网站会怎么判断。 |
+
+## Waymark Range 靶场
+
+配套开源的 [Waymark Range](https://github.com/guangxiangdebizi/waymark-range) 包含测试网站和分析工具。让普通 Chrome 和 Waymark 做相同的任务，就能从网站一侧对比浏览器信息和输入过程。根据上面的显卡测试，Waymark 从 0.38.0 起让新账号默认沿用本机显卡名称。每次改完再跑同一组任务，就能检查老问题有没有重现。
+
+## 使用边界与注意事项
+
+- 只操作自己的账号或获准使用的账号，只采集允许使用的公开数据。遵守网站规则和访问频率限制。设置设备信息和代理也不能保证匿名。网站可能要求登录、改版或拒绝自动化访问。结果不完整时要查原因，重要操作要到网站上确认。
+- 控制接口默认监听 `127.0.0.1`。**本机程序默认有全部权限。** 可以[启用令牌](docs/access.md)限制访问。AI 客户端可能把页面文字和截图发给模型服务商。[本机操作记录](docs/local-data.zh-CN.md)也可能包含自动截图。把 `audit.captureScreenshots` 设为 `false` 可以关闭自动截图。
+- 把 `safety.mode` 设为 `review-writes`，Waymark 识别出提交操作时会[先请你确认](docs/shared-control.md)。有些网站点一个普通按钮就会保存或提交。付款、发布、删除时请亲自核对。
+
+<details>
+<summary><b>各平台测到了哪一步</b></summary>
+
+[CI 配置](.github/workflows/ci.yml)在 Linux、macOS 和 Windows 上都安排了应用单元测试和 Chrome 测试。Linux 还用虚拟显示器运行 Electron，重放接管演示。macOS 包含桌面应用的启停、下载和 AI 操作记录，另有少数单元测试在 macOS 上还没通过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22)。Windows 上的 Electron 测试覆盖启动和外部协议。
+
+[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.40.2/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
+
+启动 Waymark，等 AI 空闲后，运行 `waymark verify --offline --report-dir ./verify`，可以重放接管过程，检查本机访问限制。检查账号隔离需要两份配置。没能验证的项目列在 `not_verified` 里。
+
+</details>
+
+[参与贡献](CONTRIBUTING.zh-CN.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)

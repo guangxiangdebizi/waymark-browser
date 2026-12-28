@@ -1,0 +1,198 @@
+{
+  "kind": "automation",
+  "id": "creators.works-tracker",
+  "version": "1.1.0",
+  "name": "Creator works tracker",
+  "description": "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "creators"
+        ],
+        "order": [
+          "creators"
+        ],
+        "properties": {
+          "creators": {
+            "type": "array",
+            "title": "Creators",
+            "description": "One row per creator: the site, the creator's id there, the name it shows, and an optional group.",
+            "items": {
+              "type": "object",
+              "required": [
+                "site",
+                "creatorId"
+              ],
+              "properties": {
+                "site": {
+                  "type": "string",
+                  "title": "Site",
+                  "enum": [
+                    "bilibili.com",
+                    "douyin.com"
+                  ]
+                },
+                "creatorId": {
+                  "type": "string",
+                  "title": "Creator id",
+                  "maxLength": 80
+                },
+                "creatorName": {
+                  "type": "string",
+                  "title": "Name",
+                  "maxLength": 80
+                },
+                "group": {
+                  "type": "string",
+                  "title": "Group",
+                  "maxLength": 40
+                }
+              }
+            }
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Read each creator's newest works",
+          "effect": "read",
+          "budgetMs": 1800000,
+          "steps": [
+            {
+              "kind": "forEach",
+              "in": "inputs.creators",
+              "as": "creator",
+              "steps": [
+                {
+                  "kind": "readList",
+                  "purpose": "creator.works",
+                  "pack": "{{creator.site}}",
+                  "with": {
+                    "creatorId": "{{creator.creatorId}}",
+                    "creatorName": "{{creator.creatorName}}"
+                  },
+                  "into": "works",
+                  "max": 100,
+                  "label": "{{creator.creatorName}} ({{creator.site}} {{creator.creatorId}})",
+                  "expect": {
+                    "minRows": 1,
+                    "times": [
+                      "published"
+                    ],
+                    "counters": [
+                      "views",
+                      "likes",
+                      "comments",
+                      "favourites",
+                      "shares"
+                    ]
+                  },
+                  "onFail": "skip"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      },
+      "pacing": {
+        "perSite": true
+      }
+    }
+  },
+  "words": {
+    "zh-CN": {
+      "Creator works tracker": "追踪创作者新作品",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "按名单读取每位创作者最新的公开作品和播放、点赞等数字，不登录，只看公开页面。没读到的会写明是谁、试过哪条路，不会当成“没有作品”。",
+      "Creators": "创作者",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "一行一位：网站、在那个网站上的 id、显示的名字，分组可不填。",
+      "Site": "网站",
+      "Creator id": "创作者 id",
+      "Name": "名字",
+      "Group": "分组",
+      "Read each creator's newest works": "读取每位创作者的最新作品"
+    },
+    "zh-TW": {
+      "Creator works tracker": "追蹤創作者新作品",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "依名單讀取每位創作者最新的公開作品和播放、按讚等數字，不登入，只看公開頁面。沒讀到的會寫明是誰、試過哪條路，不會當成「沒有作品」。",
+      "Creators": "創作者",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "一列一位：網站、在該網站上的 id、顯示的名字，分組可不填。",
+      "Site": "網站",
+      "Creator id": "創作者 id",
+      "Name": "名字",
+      "Group": "分組",
+      "Read each creator's newest works": "讀取每位創作者的最新作品"
+    },
+    "ja": {
+      "Creator works tracker": "クリエイターの新作を追跡",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "リストのクリエイターごとに、最新の公開作品と再生数などを読み取ります。ログインせず公開ページだけを見ます。読めなかった人は名前と試した経路を示し、「作品なし」とは扱いません。",
+      "Creators": "クリエイター",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "1 行に 1 人：サイト、そのサイトでの ID、表示名、グループ（任意）。",
+      "Site": "サイト",
+      "Creator id": "クリエイター ID",
+      "Name": "名前",
+      "Group": "グループ",
+      "Read each creator's newest works": "各クリエイターの最新作品を読む"
+    },
+    "ko": {
+      "Creator works tracker": "크리에이터 새 작품 추적",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "목록에 있는 크리에이터마다 최신 공개 작품과 조회수 등을 읽습니다. 로그인하지 않고 공개 페이지만 봅니다. 읽지 못한 사람은 이름과 시도한 경로를 알려 주며 \"작품 없음\"으로 적지 않습니다.",
+      "Creators": "크리에이터",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "한 줄에 한 명: 사이트, 그 사이트의 ID, 표시 이름, 그룹(선택).",
+      "Site": "사이트",
+      "Creator id": "크리에이터 ID",
+      "Name": "이름",
+      "Group": "그룹",
+      "Read each creator's newest works": "각 크리에이터의 최신 작품 읽기"
+    },
+    "es": {
+      "Creator works tracker": "Seguimiento de obras de creadores",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "Lee las últimas obras públicas de cada creador de una lista y sus cifras, sin iniciar sesión y solo en páginas públicas. Si no puede leer a alguien, dice quién es y qué vía probó; nunca lo anota como «sin obras».",
+      "Creators": "Creadores",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "Una fila por creador: el sitio, su id allí, el nombre que muestra y, si quieres, un grupo.",
+      "Site": "Sitio",
+      "Creator id": "Id del creador",
+      "Name": "Nombre",
+      "Group": "Grupo",
+      "Read each creator's newest works": "Leer las últimas obras de cada creador"
+    },
+    "fr": {
+      "Creator works tracker": "Suivi des œuvres de créateurs",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "Lit les dernières œuvres publiques de chaque créateur d’une liste et leurs chiffres, sans connexion et seulement sur des pages publiques. Un créateur illisible est nommé avec la voie essayée, jamais noté « aucune œuvre ».",
+      "Creators": "Créateurs",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "Une ligne par créateur : le site, son identifiant là-bas, le nom affiché et, au besoin, un groupe.",
+      "Creator id": "Identifiant du créateur",
+      "Name": "Nom",
+      "Group": "Groupe",
+      "Read each creator's newest works": "Lire les dernières œuvres de chaque créateur"
+    },
+    "de": {
+      "Creator works tracker": "Neue Werke von Creators verfolgen",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "Liest für eine Liste von Creators die neuesten öffentlichen Werke und ihre Zahlen, ohne Anmeldung und nur auf öffentlichen Seiten. Wer nicht lesbar ist, wird mit dem versuchten Weg genannt und nie als „keine Werke“ geführt.",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "Eine Zeile je Creator: die Website, die ID dort, der angezeigte Name und auf Wunsch eine Gruppe.",
+      "Site": "Website",
+      "Creator id": "Creator-ID",
+      "Group": "Gruppe",
+      "Read each creator's newest works": "Neueste Werke jedes Creators lesen"
+    },
+    "pt": {
+      "Creator works tracker": "Acompanhar obras de criadores",
+      "Reads the newest public works and their counters for a list of creators, one list per creator, through each site's pack. It only reads public pages, signed out; a creator it cannot read is reported by name with the route it tried, never written as no works.": "Lê as obras públicas mais recentes de cada criador de uma lista e os seus números, sem iniciar sessão e só em páginas públicas. Quem não puder ser lido é indicado com o caminho tentado, nunca anotado como “sem obras”.",
+      "Creators": "Criadores",
+      "One row per creator: the site, the creator's id there, the name it shows, and an optional group.": "Uma linha por criador: o site, o id nesse site, o nome mostrado e, se quiser, um grupo.",
+      "Creator id": "Id do criador",
+      "Name": "Nome",
+      "Group": "Grupo",
+      "Read each creator's newest works": "Ler as obras mais recentes de cada criador"
+    }
+  }
+}

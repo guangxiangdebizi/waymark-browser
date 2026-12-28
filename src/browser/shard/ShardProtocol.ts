@@ -1,6 +1,8 @@
 import type { Actor } from '../../audit/Actor.js';
 import type { AuditEvent } from '../../audit/AuditLog.js';
+import type { ControlCause } from '../../core/abortRegistry.js';
 import type { AppConfig } from '../../core/options.js';
+import type { ConfirmDecision, ConfirmRequest, SafetyOptions } from '../../core/safetyTypes.js';
 import type { TabOwnership, Task } from '../../core/taskPorts.js';
 import { ERROR_CODES, WaymarkError, type ErrorCode } from '../../errors.js';
 import type { LagSummary } from '../hygiene/SelfHealthMonitor.js';
@@ -12,7 +14,7 @@ import type { LagSummary } from '../hygiene/SelfHealthMonitor.js';
  */
 export const SHARD_METHODS = [
   'openTab', 'navigateAction', 'tabs', 'read', 'snapshot', 'act', 'batch', 'upload', 'wait', 'screenshot', 'evaluate', 'diff',
-  'grepSource', 'pdf', 'cookies', 'authStatus', 'profiles', 'health', 'reconcile', 'restoreLazyTabs', 'shutdown'
+  'grepSource', 'pdf', 'cookies', 'authStatus', 'profiles', 'profilesHealth', 'parkProfile', 'parkTab', 'health', 'reconcile', 'restoreLazyTabs', 'shutdown'
 ] as const;
 export type ShardMethod = typeof SHARD_METHODS[number];
 /** Calls that may create a tab: the control plane reserves its next global page id for them. */
@@ -28,6 +30,8 @@ export interface ShardTab {
   opener?: Pick<Actor, 'agent' | 'session' | 'window' | 'taskId'>;
   ownership?: TabOwnership;
   lazy?: boolean;
+  /** How long nobody has used the live page, by the shard's monotonic clock (#100). */
+  idleMs?: number;
 }
 
 export interface ShardHealth {
@@ -39,6 +43,8 @@ export interface ShardHealth {
   cdpRttP90Ms: number;
   openP90Ms: number;
   inFlightOpens: number;
+  /** Its browser processes, which the control plane measures together with all others (#100). */
+  engines: Array<{ profile: string; pid: number }>;
   at: string;
 }
 
@@ -48,7 +54,14 @@ export interface SerializedError { name: string; message: string; code?: ErrorCo
 
 export type ShardRequest =
   | { type: 'boot'; boot: ShardBoot }
-  | { type: 'call'; id: number; method: ShardMethod; args: unknown[]; actor?: Actor; reserve?: number; task?: Task };
+  | { type: 'call'; id: number; method: ShardMethod; args: unknown[]; actor?: Actor; reserve?: number; task?: Task; localPreview?: boolean }
+  | { type: 'abort-call'; id: number }
+  | { type: 'cancel'; pageId?: number; taskId?: string; all?: boolean; reason: string; by?: ControlCause }
+  /** The person's safety settings as they are now, whether a confirmation surface is up, and loop counters to clear. */
+  | { type: 'safety'; safety?: SafetyOptions; confirmAvailable: boolean; resetLoop?: { pageId?: number } }
+  /** Idle behaviour (#162): the owner's current settings, and a task as it is now that it ended. */
+  | { type: 'idle'; ambientMouse: AppConfig['browser']['ambientMouse']; task?: Task }
+  | { type: 'confirm-result'; decision: ConfirmDecision };
 
 export type ShardResponse =
   | { type: 'result'; id: number; ok: true; value: unknown; tabs: ShardTab[] }
@@ -58,7 +71,10 @@ export type ShardEvent =
   | { type: 'ready'; pid: number }
   | { type: 'boot-failed'; error: SerializedError }
   | { type: 'audit'; event: AuditEvent }
-  | { type: 'health'; health: ShardHealth; tabs: ShardTab[] };
+  | { type: 'health'; health: ShardHealth; tabs: ShardTab[] }
+  /** A shard action needs the person's confirmation: the control plane shows its own surface and answers. */
+  | { type: 'confirm'; callId: number; request: ConfirmRequest }
+  | { type: 'confirm-cancel'; requestId: string };
 
 export type ShardMessage = ShardResponse | ShardEvent;
 

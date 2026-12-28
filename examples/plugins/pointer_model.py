@@ -1,3 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The path calculation follows Ben Land's WindMouse Python implementation (2021).
+# https://ben.land/post/2021/04/25/windmouse-human-mouse-movement/
+# Waymark contributors, 2026-12-27: attribution added for this adaptation.
+# Changes include standard-library math and randomness, a step limit, timed
+# points returned as a list and a JSON-lines interface in a separate process.
+# This example is distributed under GNU GPL version 3, without warranty.
+# See pointer_model.COPYING in this directory for the licence.
 """Example external-process pointer model for Waymark (WindMouse-style path).
 
 Any language works: read one JSON request per line on stdin, answer one JSON line on stdout.

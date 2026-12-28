@@ -77,12 +77,12 @@ export interface Summary {
   degraded?: boolean;
 }
 
-export interface ClientInfo { kind: ClientKind; label: string; installed: boolean; connected: boolean; lastSeen?: string; setupCommand?: string; configPath?: string }
+export interface ClientInfo { kind: ClientKind; label: string; installed: boolean; connected: boolean; lastSeen?: string; setupCommand?: string; configPath?: string; /** The address of another Waymark, when its file names that one. */ elsewhere?: string }
 /** GET /api/clients (frontend assumption: wrapped with the MCP address) */
 export interface Clients { mcp: string; clients: ClientInfo[] }
 
-/** GET /api/storage */
-export interface Storage { totalBytes: number; screenshotsBytes: number; recordingsBytes: number; auditBytes: number; historyDays: number; oldestAt?: string }
+/** GET /api/storage: the last count at once, true at `countedAt`; none yet right after a start. While `counting`, a newer one is on its way. */
+export interface Storage { counting: boolean; countedAt?: string; totalBytes?: number; screenshotsBytes?: number; recordingsBytes?: number; auditBytes?: number; /** Files that runs of schedules left. */ resultsBytes?: number; /** Answers of sites as the strategies got them (collecting.keepRawDays). */ answersBytes?: number; historyDays?: number }
 
 /** GET /api/skills (frontend assumption; DESIGN 1.6 stage two) */
 export interface Skill { name: string; description: string; sites: string[]; runs: number; lastRunAt?: string; createdAt: string; fromTask?: string; markdown?: string }
@@ -90,6 +90,8 @@ export interface Skill { name: string; description: string; sites: string[]; run
 /** GET/POST /api/settings: the 0.8 keys plus these. */
 export interface Settings09 {
   uiLanguage: string;
+  uiTimezone: string;
+  systemTimezone: string;
   notifyWhenStuck: boolean;
   tidyOnFinish: boolean;
   /** Frontend assumption: the "show when AI works on a page" switch; lockInputWhileWorking only applies when it is on. */
@@ -108,6 +110,8 @@ export interface Settings09 {
  *   task-removed  { id }
  *   help          HumanHelp (created or changed)
  *   status        { paused, degraded, busy }
+ *   safety.confirm_required  PendingConfirm (src/tasks/PendingConfirmStore.ts): an action waits for a person's yes
+ *   safety.confirm_resolved  { requestId, decision, decidedBy }: answered somewhere, or its time ran out
  *   summary       {} (something on the home page changed; refetch /api/summary)
  * An unnamed message { type, data } with one of these types is accepted as well.
  */

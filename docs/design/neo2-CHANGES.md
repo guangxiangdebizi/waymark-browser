@@ -1,31 +1,35 @@
-# neo2 后端接口
+# neo2 backend interfaces
 
-## 标签组与窗口
+[简体中文](neo2-CHANGES.zh-CN.md)
 
-- `tab_groups list` 返回 `groups[{id, taskId, mine, groupName, color, groupCollapsed, pages}]`。每个任务沿用原有的唯一 `groupId`。
-- `update` 接受 `name`、`color`（`#RRGGBB`）、`collapsed`。省略 `groupId` 时使用当前任务组。组属性记在任务的 `group` 对象中。
-- `move` 将 `page` 移入当前任务组，`remove` 将它移出。两者都保留 `taskId`，拒绝其他任务的标签。
-- Electron 将组成员、`groupName`、`color` 和 `groupCollapsed` 写入原生标签数据，并通过现有事件 `tabs:changed` 推送。移出组时清除组字段。任务更新事件也携带 `task.group`。
-- 外壳绘制组名称和颜色时，应优先读取推送值。合并折叠状态时，应只应用发生变化的 `groupCollapsed` 值，避免标签标题更新覆盖用户在界面执行的折叠操作。
-- `windows` 使用 `action: list|create|new|close`。新窗口复用一个任务标签及其 Profile，返回 `{window, page}`。列表包含主窗口和 MCP 新建的窗口。关闭要传 `windowId`，且只能关闭本任务创建的窗口。
+> **2026-12-27 · 0.40.2** — These are historical interfaces. The default total upload limit is now 2 GiB. The shell now reads group styles in `src/app/shell/tabstrip.js`. The `full` tool profile keeps the separate skill tools. `extended` uses `skills`.
 
-## 技能
+## Tab groups and windows
 
-- 技能位于任务目录同级的 `skills/<name>/SKILL.md`。Markdown 包含站点、目标、步骤和注意事项。审计动作按任务筛选；技能不复制表单值、上传路径或站内 URL 的查询参数。
-- `save_skill` 接受 `name`、`description`，以及可选的 `goal`、`steps[]` 和 `notes[]`。`mark_skill_run` 更新 `runs` 和 `lastRunAt`，不执行步骤。
-- `GET /api/skills` 返回 `[{name, description, sites, runs, lastRunAt?, createdAt, fromTask?}]`。`GET /api/skills/:name` 另带 `markdown`。旧的本地 Markdown 技能仍可读取。
-- `POST /api/tasks/:id/skill` 接受相同描述字段。使用空请求体时，从任务名和已有成功动作生成技能，命名为 `task-<id>`。重名返回 HTTP 409。
+- `tab_groups list` returns `groups[{id, taskId, mine, groupName, color, groupCollapsed, pages}]`. Each task keeps its existing unique `groupId`.
+- `update` accepts `name`, `color` (`#RRGGBB`) and `collapsed`. Omit `groupId` to use the current task's group. Group properties live in the task's `group` object.
+- `move` adds `page` to the current task's group. `remove` takes it out. Both keep `taskId` and reject tabs owned by another task.
+- Electron writes membership, `groupName`, `color` and `groupCollapsed` to the native tab data. It sends updates through the existing `tabs:changed` event. Removing a tab clears its group fields. Task update events also carry `task.group`.
+- The shell should prefer the supplied name and color. Apply `groupCollapsed` only when its value changes so title updates leave the user's local choice intact.
+- `windows` takes `action: list|create|new|close`. A new window reuses one task tab and its profile and returns `{window, page}`. The list includes the main window and windows created over MCP. Closing requires `windowId` and is limited to windows this task created.
 
-## 页面工具
+## Skills
 
-- `act` 捕获文件选择器时返回 `fileChooserOpen: true` 和 `multiple`；同一会话用不带 ref 的 `upload` 完成它。文件在 Waymark 主机上按[上传目录白名单](../security.md)解析。总大小上限通过 `config/local.json` 的 `uploads.maxBytes` 配置，默认 25 MiB。审计保存文件名和大小。
-- `diff` 对比同一标签的上一次快照。`snapshot`、`grep over=ax`、`diff` 和带回读的 `act` 都更新该基线；删除行上的 ref 属于旧快照。
-- `read` 保留已有 `offset/limit`，CLI 和 MCP 调用方式不变。它返回可分页文本的 `totalLength` 和下一段的 `nextOffset`，两者均以 UTF-16 代码单元计数。复用现有接口无需额外的结果缓存和输出 ID；过滤后，偏移和总长度都针对过滤文本。
-- `pdf` 在下载目录保存文件，返回服务器本地 `path` 和 `bytes`。`history` 默认仅查询本任务标签上的 HTTP(S) 导航，`since`、`until` 都含边界。只有允许跨任务访问时，`scope: "all"` 才能查询本实例的所有记录。
+- Skills live in `skills/<name>/SKILL.md` beside the tasks directory. Each Markdown file records sites, the goal, steps and notes. Filter ledger actions by task. Exclude form values, upload paths and query parameters from site URLs.
+- `save_skill` takes `name`, `description` and optional `goal`, `steps[]` and `notes[]`. `mark_skill_run` updates `runs` and `lastRunAt` without running the steps.
+- `GET /api/skills` returns `[{name, description, sites, runs, lastRunAt?, createdAt, fromTask?}]`. `GET /api/skills/:name` also includes `markdown`. Older local Markdown skills remain readable.
+- `POST /api/tasks/:id/skill` accepts the same descriptive fields. With an empty body, it creates `task-<id>` from the task name and previous successful actions. A duplicate name returns HTTP 409.
 
-## 局限
+## Page tools
 
-- 未修改外壳绘制代码；现有外壳不会读取组名、颜色和折叠状态的覆盖值，成员变化已接入现有分组显示。
-- 分段读取重新读取实时页面，页面中途变化时两段可能不再连续。
-- 浏览历史不导入本实例升级前或其他浏览器中的访问记录。
-- MCP 创建的副窗口包含一个网页，没有独立的地址栏和标签栏。
+- When `act` catches a file chooser, it returns `fileChooserOpen: true` and `multiple`. Call `upload` without a ref in the same session to finish. Resolve files on the Waymark host against the [upload directory allowlist](../security.md). Set `uploads.maxBytes` in `config/local.json` to change the default total limit of 25 MiB. The ledger records file names and sizes.
+- `diff` compares against the previous snapshot of the same tab. `snapshot`, `grep over=ax`, `diff` and `act` with a follow-up read all update this baseline. References on deleted lines belong to the old snapshot.
+- `read` keeps `offset/limit` and the existing CLI and MCP syntax. It returns `totalLength` for the text available to page through and `nextOffset` for the next part, both in UTF-16 code units. Reusing the interface avoids a separate result cache and output ID. After filtering, offsets and lengths refer to the filtered text.
+- `pdf` saves to the downloads directory and returns the server's local `path` and `bytes`. By default, `history` covers only HTTP(S) navigation in this task's tabs. Both `since` and `until` are inclusive. Only callers with cross-task access can use `scope: "all"` to query the whole instance.
+
+## Limits
+
+- This change left shell rendering alone. The existing shell ignores overrides for group names, colors and collapsed state. Its grouping display already reflects membership changes.
+- Each partial read reads the live page again. Consecutive parts can drift apart if the page changes.
+- History excludes visits from before this instance's upgrade and from other browsers.
+- A secondary window created through MCP holds one page and has no address bar or tab strip of its own.

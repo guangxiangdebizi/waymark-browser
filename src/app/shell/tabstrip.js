@@ -13,7 +13,7 @@
   const UNLOCK_DELAY = 320;
   const TIGHT = 132;      // below this tab width, group chips drop the task name
 
-  function create({ shell, t, th, esc, icon, clients: C, overlay, toast, store }) {
+  function create({ shell, t, th, esc, icon, clients: C, overlay, toast, store, openConsole }) {
     const $ = selector => document.querySelector(selector);
     const strip = $('#strip'), viewport = $('#tabs-viewport'), box = $('#tabs');
     const leftBtn = $('#tabs-left'), rightBtn = $('#tabs-right'), newBtn = $('#new-tab'), allBtn = $('#all-tabs');
@@ -415,7 +415,7 @@
       }).join('');
       pop.innerHTML = `<div class="pop-search">${icon('search')}<input placeholder="${th("搜索标签")}" aria-label="${th("搜索标签")}" spellcheck="false" value="${esc(popQuery)}"></div>
         <div class="pop-list" role="listbox">${rows || `<div class="pop-empty">${th("没有匹配的标签")}</div>`}</div>
-        <div class="pop-foot"><span class="muted">${esc(t("共 {0} 个标签", [S.tabs.length]))}</span>${errors.length ? `<button class="btn ghost danger" data-pop-close-errors>${icon('trash')}${th("关闭 {0} 个打开失败的标签", [errors.length])}</button>` : ''}</div>`;
+        <div class="pop-foot"><span class="muted">${esc(t("共 {0} 个标签", [S.tabs.length]))}</span>${errors.length ? `<button class="btn ghost danger" data-pop-close-errors>${icon('trash')}${th("关闭 {0} 个打开失败的标签", [errors.length])}</button>` : `<button class="btn ghost" data-pop-manage>${icon('console')}${th("状态与整理")}</button>`}</div>`;
       const input = pop.querySelector('input');
       if (document.activeElement !== input && S.popOpen) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
       pop.querySelector('.pi.sel')?.scrollIntoView({ block: 'nearest' });
@@ -434,6 +434,7 @@
       if (closeOne) { shell.close(Number(closeOne.dataset.popClose)); return; }
       const group = event.target.closest('[data-pop-close-group]');
       if (group) { closeMany(S.tabs.filter(tab => tab.groupId === group.dataset.popCloseGroup).map(tab => tab.id)); return; }
+      if (event.target.closest('[data-pop-manage]')) { closePop(); openConsole('tabs'); return; }
       if (event.target.closest('[data-pop-close-errors]')) { closeMany(errorTabs().map(tab => tab.id)); return; }
       const row = event.target.closest('[data-pop-tab]');
       if (row) { shell.activate(Number(row.dataset.popTab)); closePop(); }
@@ -444,6 +445,7 @@
       toast(t("已关闭 {0} 个标签", [ids.length]));
     }
 
+    render(); // empty: the window may change its size, and the pointer leave the strip, before the first tabs come
     return {
       setTabs(tabs) {
         const shown = list => list.find(tab => tab.active)?.id;

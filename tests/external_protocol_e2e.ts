@@ -1,12 +1,13 @@
 import { desktopEnv } from '../src/app/desktopEnv.js';
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import electronPath from 'electron';
 import { _electron } from 'playwright-core';
+import { removeDir } from './fixtures/removeDir.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'waymark-protocol-'));
 const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
@@ -67,5 +68,5 @@ try {
   console.log('External protocol Electron E2E passed');
 } finally {
   await app.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  removeDir(dir);
 }

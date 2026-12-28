@@ -1,0 +1,22 @@
+﻿scenario_id,scenario_name,representation,chars,lines,tokens_cl100k,tokens_o200k,reduction_vs_raw_cl100k_pct,reduction_vs_a11y_cl100k_pct,reduction_vs_raw_o200k_pct,reduction_vs_a11y_o200k_pct,interactive_refs,headings
+search_list,搜索结果列表页,raw_html,35084,431,13413,12159,0.0,-62.19,0.0,-72.86,,
+search_list,搜索结果列表页,cleaned_a11y_tree,20933,521,8270,7034,38.34,0.0,42.15,0.0,,
+search_list,搜索结果列表页,waymark_snapshot,4094,140,2872,2294,78.59,65.27,81.13,67.39,113,22
+data_table,企业后台数据表,raw_html,23663,407,8013,7722,0.0,-38.49,0.0,-39.82,,
+data_table,企业后台数据表,cleaned_a11y_tree,18966,608,5786,5523,27.79,0.0,28.48,0.0,,
+data_table,企业后台数据表,waymark_snapshot,5278,142,2339,2226,70.81,59.57,71.17,59.7,136,1
+portal_article,门户长文与评论,raw_html,8683,67,6443,4882,0.0,-0.34,0.0,-0.31,,
+portal_article,门户长文与评论,cleaned_a11y_tree,10259,217,6421,4867,0.34,0.0,0.31,0.0,,
+portal_article,门户长文与评论,waymark_snapshot,1236,43,920,703,85.72,85.67,85.6,85.56,31,7
+saas_form,多字段动态表单,raw_html,6776,55,2000,1999,0.0,-125.48,0.0,-125.88,,
+saas_form,多字段动态表单,cleaned_a11y_tree,3515,82,887,885,55.65,0.0,55.73,0.0,,
+saas_form,多字段动态表单,waymark_snapshot,1741,33,517,516,74.15,41.71,74.19,41.69,24,4
+admin_dashboard,复杂后台工作台,raw_html,9957,122,3434,3338,0.0,-99.77,0.0,-105.8,,
+admin_dashboard,复杂后台工作台,cleaned_a11y_tree,6119,211,1719,1622,49.94,0.0,51.41,0.0,,
+admin_dashboard,复杂后台工作台,waymark_snapshot,1827,58,962,861,71.99,44.04,74.21,46.92,46,7
+invoice_workspace,单据核对工作区,raw_html,8647,133,2513,2509,0.0,-16.94,0.0,-17.08,,
+invoice_workspace,单据核对工作区,cleaned_a11y_tree,8645,216,2149,2143,14.48,0.0,14.59,0.0,,
+invoice_workspace,单据核对工作区,waymark_snapshot,4756,87,1541,1536,38.68,28.29,38.78,28.32,77,5
+total_all,6 场景合计,raw_html,92810,1215,35816,32609,0.0,-41.95,0.0,-47.73,,
+total_all,6 场景合计,cleaned_a11y_tree,68437,1855,25232,22074,29.55,0.0,32.31,0.0,,
+total_all,6 场景合计,waymark_snapshot,18932,503,9151,8136,74.45,63.73,75.05,63.14,427,46

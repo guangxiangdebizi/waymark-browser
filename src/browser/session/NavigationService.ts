@@ -1,37 +1,63 @@
+import { layoutOf } from '../input/phone.js';
 import type { Page } from 'playwright-core';
 import { currentActor, LOCAL_UI_ACTOR, SYSTEM_ACTOR, runAs } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
-import { hygieneSettings, type PageSummary, type ReadyWhenSpec } from '../../core/options.js';
+import { hygieneSettings, type ChallengeSummary, type PageSummary, type ReadyWhenSpec } from '../../core/options.js';
+import { assertProfileAccess } from '../../core/auth/access.js';
+import { LOCAL_PREVIEW } from '../../core/safetyTypes.js';
+import { deadlineError, deadlinePassed, limitMs, timeLeft, untilDeadline, withDeadline, type DeadlineArgs } from '../../core/deadline.js';
 import type { WaitSpec } from '../../core/ports.js';
 import { activeTask, describeTab, matchesCloseFilter, partitionTabs, type CloseFilter } from '../../core/taskPorts.js';
 import { errorPayload, usage, WaymarkError } from '../../errors.js';
 import { checkProfile, DEFAULT_PROFILE } from '../../profiles.js';
-import type { PageFrom, PageRef } from '../PageRef.js';
+import { parsePageRef, type CloseCause, type PageFrom, type PageRef } from '../PageRef.js';
 import { allocateTab, waitForAdoption } from '../hygiene/ProfileParking.js';
 import { enforceProfileTabCap, findReusableTabForProfile } from '../hygiene/TabEvictor.js';
+import { assertMayClose, closedTabs, isAgent, othersTask, personsTab } from '../hygiene/tabOwners.js';
+import { settleDom } from '../actions/settle.js';
+import { prepareRefWorld } from '../perception/refWorld.js';
 import { grepMatcher, message, waitPageClosed } from '../runtimeHelpers.js';
-import { commitWithReadiness, gotoCommitWithReadiness, navOutcome, safePageTitle, type CommitNavOptions, type CommitNavResult, type NavOutcome } from './ReadinessWaiter.js';
+import { fastPace } from './pauses.js';
+import { DispatchLog, dispatchLogs } from './dispatchLog.js';
+import { bindingOf, closedOpenError, markFailedOpen, settleFailedOpen, type TabBinding } from './failedOpen.js';
+import { commitWithReadiness, gotoCommitWithReadiness, navOutcome, safePageTitle, type CommitNavOptions, type NavOutcome, type NavResult } from './ReadinessWaiter.js';
+import { assertPageAccess, pageVisible, visibleTabs } from './pageAccess.js';
+import { noticing } from './looking.js';
 import type { ResolvedPage, RuntimeState } from './RuntimeState.js';
+import { reuseHint } from './reuseHint.js';
+import { closeExternalTab } from './unresponsive.js';
+import { saveNavigationDownload } from './tabDownload.js';
 import { refreshTabTitles } from './TabTitles.js';
+import { isTabProtectedFromTidy } from './tabDirtyProbe.js';
 
 const COMMIT_TIMEOUT_MS = 30_000;
 /** What a navigation still gets to load after a long wait at the gate. */
 const MIN_COMMIT_TIMEOUT_MS = 5_000;
 /** The navigation never started: the caller retries, so the tab opened for it goes. */
-const REFUSED: ReadonlySet<string> = new Set(['ENGINE_BUSY', 'BROWSER_RESUMING', 'PAUSED', 'TASK_STOPPED']);
+const REFUSED: ReadonlySet<string> = new Set(['ENGINE_BUSY', 'BROWSER_RESUMING', 'EGRESS_DEGRADED', 'PAUSED', 'TASK_STOPPED']);
 
-export interface NavigateCallOptions {
+function prepareSnapshot(page: Page, nav: NavResult | undefined): void {
+  if (nav?.outcome === 'complete' && nav.response) void prepareRefWorld(page).catch(() => undefined);
+}
+
+export interface WaitReply { matched: boolean; page: number; pageFrom?: PageFrom; waitedMs: number; url: string; title: string; challenge?: ChallengeSummary }
+
+export interface NavigateCallOptions extends DeadlineArgs {
   newTab?: boolean;
   profile?: string;
   reuseTab?: boolean;
   readyWhen?: ReadyWhenSpec;
   readinessMs?: number;
+  /** How long the server may say nothing, where the caller has another way to it. Not in the tool: an agent has none. */
+  commitTimeoutMs?: number;
+  /** Keep a tab this call opened when its address does not load (a task's tab closes by default). */
+  keepOnError?: boolean;
 }
 
 export class NavigationService {
   constructor(private readonly s: RuntimeState, private readonly lifecycle: {
     noteClosing(pageId: number, reason: any): void;
-    closeReasonOf(actor: any): any;
+    closeReasonOf(actor: any, cause?: CloseCause): any;
     rememberOpened(id: number, actor: any): void;
   }) {}
 
@@ -52,7 +78,8 @@ export class NavigationService {
     for (const tab of this.s.parked.values()) {
       if (this.s.pages.has(tab.id)) continue;
       const engine = this.s.externalEngines.chooseExternal(tab.profile, tab.url, Boolean(this.s.driver));
-      result.push({ id: tab.id, url: tab.url, title: tab.title, active: false, profile: tab.profile, ...(engine ? { engine } : {}), ...(tab.openedBy ? { openedBy: tab.openedBy } : {}) });
+      result.push({ id: tab.id, url: tab.url, title: tab.title, active: false, profile: tab.profile, ...(engine ? { engine } : {}),
+        ...(tab.openedBy ? { openedBy: tab.openedBy } : {}), ...(tab.notRestored ? { notRestored: tab.notRestored } : {}) });
     }
     if (this.s.shards) return [...result, ...this.s.shards.summaries()].sort((a, b) => a.id - b.id);
     return result;
@@ -68,12 +95,12 @@ export class NavigationService {
     return /^https?:/i.test(url) && !url.startsWith(`http://${host}:${port}/`);
   }
 
-  async goto(page: Page, url: string, profile?: string, options: CommitNavOptions & { recheck?: () => void } = {}): Promise<CommitNavResult | undefined> {
+  async goto(page: Page, url: string, profile?: string, options: CommitNavOptions & { recheck?: () => void } = {}): Promise<NavResult | undefined> {
     if (profile && /^https?:/i.test(url)) await this.s.ops.maybeAutoReuse?.(profile, url);
     const id = this.s.ids.get(page);
     const resolvedProfile = profile ?? (id !== undefined ? await this.s.profileOf(id) : DEFAULT_PROFILE);
     const commitMs = options.commitTimeoutMs ?? this.s.config.browser.navCommitTimeoutMs ?? COMMIT_TIMEOUT_MS;
-    const load = (commitTimeoutMs: number) => this.s.navTracker.run(page, id, url, resolvedProfile, async () => {
+    const load = (commitTimeoutMs: number) => this.s.egress.run(page, id, url, resolvedProfile, async () => {
       if (await this.s.handleNavigation?.(page, url)) return undefined;
       return await gotoCommitWithReadiness(page, url, {
         commitTimeoutMs,
@@ -92,46 +119,62 @@ export class NavigationService {
     });
   }
 
-  async newPage(url: string, profile = DEFAULT_PROFILE, claim?: (id: number) => Promise<void>, navOptions: { readyWhen?: ReadyWhenSpec; readinessMs?: number } = {}): Promise<PageSummary & NavOutcome> {
+  /** A slow startup tab can outlive the final workspace save and even the closing of the ledger (#397). */
+  private assertOpening(): void {
+    if (this.s.closing) throw new WaymarkError('BROWSER_DEGRADED', 'Waymark is closing.');
+  }
+
+  async newPage(url: string, profile = DEFAULT_PROFILE, claim?: (id: number) => Promise<void>, navOptions: { readyWhen?: ReadyWhenSpec; readinessMs?: number; localPreview?: boolean } = {}): Promise<PageSummary & NavOutcome> {
+    assertProfileAccess(profile);
+    await this.s.privilegedHook({ kind: 'navigate', url, localPreview: navOptions.localPreview });
+    this.s.egress.assert(profile, url);
     const reserved = this.s.takeReservedPageId();
     // Cold engine spawns acquire their own LaunchGate slot in open(); only page navigation waits on navGate (#43).
-    const open = async () => {
-      const task = this.s.tasks?.get(currentActor()?.taskId ?? '');
+    const actor = currentActor();
+    const still = () => {
+      this.assertOpening();
+      const task = this.s.tasks?.get(actor?.taskId ?? '');
       if (task && !activeTask(task)) throw new WaymarkError('TASK_STOPPED', 'This task ended while the tab waited to open.');
-      return await this.createPage(url, profile, reserved, claim);
+      if (actor && actor.source !== 'local-ui') this.s.assertNotPaused();
     };
-    const tab = await open();
+    still();
+    const tab = await this.createPage(url, profile, reserved, claim, still);
+    this.assertOpening();
     const nav = await this.loadNewPage(tab.page, tab.id, url, profile, navOptions);
+    this.assertOpening();
     const { page, id } = tab;
     this.s.activePage = id;
     const cap = hygieneSettings(this.s.config).maxTabsPerProfile;
     if (cap > 0) void enforceProfileTabCap(this.s, profile, cap, id, 'open_tab').catch(() => undefined);
     const engine = this.s.externalEngines.engineOf(page);
     const title = await safePageTitle(page, this.s.titles.get(id) ?? '');
+    const outcome: NavOutcome = nav?.outcome === 'download' ? await saveNavigationDownload(this.s, id, page, nav, url) : nav?.outcome === 'partial' ? navOutcome(nav) : {};
+    this.assertOpening();
     this.s.titles.set(id, title);
     this.s.ops.persistWorkspace();
-    return { id, url: page.url(), title, active: this.s.activePage === id, ...(profile !== DEFAULT_PROFILE ? { profile } : {}), ...(engine ? { engine } : {}), ...(nav?.outcome === 'partial' ? navOutcome(nav) : {}) };
+    prepareSnapshot(page, nav);
+    return { id, url: page.url(), title, active: this.s.activePage === id, ...(profile !== DEFAULT_PROFILE ? { profile } : {}), ...(engine ? { engine } : {}), ...outcome };
   }
 
-  private async createPage(url: string, profile: string, reserved: number | undefined, claim?: (id: number) => Promise<void>): Promise<{ page: Page; id: number }> {
-    const { page, id } = await allocateTab(this.s, profile, url, reserved);
-    if (this.s.config.browser.automationViewport) await page.setViewportSize(this.s.config.browser.automationViewport);
+  private async createPage(url: string, profile: string, reserved: number | undefined, claim: ((id: number) => Promise<void>) | undefined, still: () => void): Promise<{ page: Page; id: number }> {
+    const { page, id } = await allocateTab(this.s, profile, url, reserved, still);
+    if (!layoutOf(page) && this.s.config.browser.automationViewport) await page.setViewportSize(this.s.config.browser.automationViewport);
     await claim?.(id);
     return { page, id };
   }
 
-  private async loadNewPage(page: Page, id: number, url: string, profile: string, navOptions: { readyWhen?: ReadyWhenSpec; readinessMs?: number }): Promise<CommitNavResult | undefined> {
+  private async loadNewPage(page: Page, id: number, url: string, profile: string, navOptions: { readyWhen?: ReadyWhenSpec; readinessMs?: number }): Promise<NavResult | undefined> {
     try { return await this.goto(page, url, profile, { readyWhen: navOptions.readyWhen, readinessBudgetMs: navOptions.readinessMs }); }
     catch (error) {
+      this.assertOpening();
       if (error instanceof WaymarkError && REFUSED.has(error.code)) {
         await runAs(SYSTEM_ACTOR, () => this.closeTab(id)).catch(() => undefined);
         throw error;
       }
       this.s.activePage = id;
-      const ownership = this.s.tabOwnership.get(id);
-      if (ownership) { ownership.error = 'NAVIGATION_FAILED'; this.s.onTaskTabChange?.(id, 'updated'); }
-      const failure = this.s.navTracker.typedError(error, id, this.s.openFailed(id, error)) as WaymarkError;
-      const proxy = await this.s.proxyDetails(id, url, error).catch(() => undefined);
+      markFailedOpen(this.s, id);
+      const failure = this.s.egress.typedError(error, id, this.s.openFailed(id, error)) as WaymarkError;
+      const proxy = await this.s.proxyDetails(id, url, { error }).catch(() => undefined);
       throw proxy ? new WaymarkError(failure.code, failure.message, { ...failure.data, ...proxy }) : failure;
     }
   }
@@ -140,15 +183,20 @@ export class NavigationService {
     const actor = currentActor();
     if (actor?.source === 'local-ui') return;
     const opener = this.s.openers.get(pageId);
-    const owns = !!opener && !!actor && opener.agent === actor.agent && actor.agent !== 'unknown' &&
-      (opener.taskId ? opener.taskId === actor.taskId : !!opener.session && opener.session === actor.session);
-    const closingOwnChallenge = owns && this.s.challengeOpen(pageId);
-    this.s.writeGuard(pageId, closingOwnChallenge);
-    if (closingOwnChallenge) this.s.assertNotPaused();
+    const help = this.s.humanHelp?.pending(pageId);
+    const awaiting = this.s.humanHelp?.awaitingAccount?.(pageId);
+    const owns = (!!opener && !!actor && opener.agent === actor.agent && actor.agent !== 'unknown'
+      && (opener.taskId ? opener.taskId === actor.taskId : !!opener.session && opener.session === actor.session))
+      || (!!actor?.taskId && this.s.tabOwnership.get(pageId)?.taskId === actor.taskId);
+    const ownsHelp = Boolean(actor?.taskId && ((help && help.taskId === actor.taskId) || (awaiting && awaiting.taskId === actor.taskId)));
+    const closingOwnHelp = (owns && Boolean(this.s.challengeOpen(pageId) || help || awaiting)) || ownsHelp;
+    this.s.writeGuard(pageId, closingOwnHelp);
+    assertMayClose(this.s, pageId);
+    if (closingOwnHelp) this.s.assertNotPaused();
     else this.s.assertAllowed(pageId);
   }
 
-  async closeTab(pageId: number, shouldClose?: () => boolean): Promise<{ closed: number }> {
+  async closeTab(pageId: number, shouldClose?: () => boolean, cause?: CloseCause): Promise<{ closed: number }> {
     if (this.s.parked.has(pageId)) await waitForAdoption(this.s, pageId);
     const parked = this.s.parked.get(pageId);
     if (parked && !this.s.pages.has(pageId)) {
@@ -162,10 +210,10 @@ export class NavigationService {
     const closing = this.s.page(pageId);
     const before = await this.s.ops.pageState(closing);
     if (shouldClose && !shouldClose()) return { closed: 0 };
-    this.lifecycle.noteClosing(pageId, this.lifecycle.closeReasonOf(currentActor()));
+    this.lifecycle.noteClosing(pageId, this.lifecycle.closeReasonOf(currentActor(), cause));
     try {
       if (this.s.pageCloser && !this.s.externalEngines.has(closing)) await this.s.pageCloser(closing);
-      else await closing.close();
+      else await closeExternalTab(this.s, pageId, closing);
       if (!await waitPageClosed(closing, this.s.tabCloseWaitMs)) {
         throw new WaymarkError('TIMEOUT', `Tab ${pageId} did not close within ${this.s.tabCloseWaitMs / 1000} s; it is still open and still listed in tabs.`, { page: pageId, hint: `Try tabs {"action": "close", "page": ${pageId}} again, or close it in the Waymark window.` });
       }
@@ -175,22 +223,23 @@ export class NavigationService {
     return { closed: pageId };
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number } = {}): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number; [LOCAL_PREVIEW]?: boolean } = {}): Promise<unknown> {
     await this.s.ops.launch();
     const source = currentActor()?.source;
     if (action !== 'list' && source !== 'local-ui' && !(source === 'system' && action === 'active')) this.s.assertNotPaused();
     if (action !== 'list') await this.s.ambient.yield();
     const profile = options.profile === undefined ? undefined : checkProfile(this.s.config, options.profile);
-    if (action === 'new') return await this.openTab(url, profile, options.keepOnError);
+    if (profile !== undefined) assertProfileAccess(profile);
+    if (action === 'new') return await this.openTab(url, profile, options.keepOnError, options[LOCAL_PREVIEW] === true);
     if (action === 'active') return await this.activateTab(pageRef);
     if (action === 'close') return await this.closeTabsAction(pageRef, profile, options);
-    const pages = (await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
+    const pages = visibleTabs(await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
     this.s.audit.record({ action: 'tabs.list', status: 'info', detail: { count: pages.length, ...(profile ? { profile } : {}) } });
     return pages;
   }
 
-  private async openTab(url: string | undefined, profile: string | undefined, keepOnError?: boolean) {
-    const actor = currentActor();
+  private async openTab(url: string | undefined, profile: string | undefined, keepOnError?: boolean, localPreview = false) {
+    const actor = currentActor(), before = bindingOf(this.s);
     let created: PageSummary & NavOutcome;
     try {
       created = await this.newPage(url ?? 'about:blank', profile, async id => {
@@ -200,21 +249,23 @@ export class NavigationService {
         const key = this.s.keyOf(actor);
         if (key) this.s.focus.set(key, id);
         try { await this.s.tabOpenedHook?.(id, actor, this.s.page(id)); } catch { /* badge only */ }
-      });
+      }, { localPreview });
     } catch (error) {
       const payload = errorPayload(error);
-      if (typeof payload.page !== 'number' || !actor?.taskId) throw error;
-      const id = payload.page;
-      if (keepOnError || !this.s.alive(id)) throw error;
-      await this.closeTab(id);
-      return { ok: false, closed: true, error: payload.error.replace(' The tab stays open on the browser\'s error page.', ''), code: payload.code, page: id };
+      if (typeof payload.page !== 'number' || !(error instanceof WaymarkError)) throw error;
+      const id = payload.page, opened = await this.s.profileOf(id);
+      this.assertOpening();
+      if (!await settleFailedOpen(this.s, id, before, keepOnError, (tab, ours) => this.closeTab(tab, ours))) throw error;
+      return { ok: false, ...errorPayload(closedOpenError(error, id, opened)) };
     }
+    this.assertOpening();
     const event = this.s.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
     if (created.url && !created.url.startsWith('about:blank')) void this.s.capturePage(this.s.page(created.id), event);
     const opened = { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
     if (actor?.taskId) {
-      const challenge = url && created.outcome !== 'partial' ? await this.s.settledHook(created.id) : undefined;
-      return { ...describeTab(opened, this.s.tabOwnership.get(created.id), this.s.tasks), challenge };
+      const challenge = url && created.outcome === undefined ? await this.s.settledHook(created.id) : undefined;
+      const note = reuseHint(this.s, created.id);
+      return { ...describeTab(opened, this.s.tabOwnership.get(created.id), this.s.tasks), challenge, ...(note ? { note } : {}) };
     }
     return opened;
   }
@@ -226,88 +277,140 @@ export class NavigationService {
     await this.s.ops.materializeLazyTab(pageId, 'read');
     const page = this.s.page(pageId);
     await page.bringToFront();
-    await (this.s.externalEngines.has(page) ? this.s.pageActivator?.(page).catch(() => undefined) : this.s.pageActivator?.(page));
+    let note: string | undefined;
+    try { await this.s.pageActivator?.(page); }
+    catch (error) {
+      // A page of another browser is in front there; a page of the window without a tab is going away.
+      if (!this.s.externalEngines.has(page)) throw error;
+      note = `The Waymark window has no tab for page ${pageId}: it is in front in its own browser (${this.s.externalEngines.engineOf(page)}), and the window keeps showing the tab it had.`;
+    }
     this.s.activePage = pageId;
     this.s.audit.record({ pageId, action: 'tabs.active', status: 'success' });
-    return { pageId };
+    return { pageId, ...(note ? { note } : {}) };
   }
 
-  private async closeTabsAction(pageRef: PageRef | undefined, profile: string | undefined, options: { filter?: CloseFilter; exceptPage?: number }) {
+  private async closeTabsAction(pageRef: PageRef | undefined, profile: string | undefined, options: { filter?: CloseFilter; exceptPage?: number; spared?: number[] }) {
     if (options.filter) {
       const { filter, exceptPage } = options;
       const closed: number[] = [], errors: Array<Record<string, unknown>> = [];
-      const caller = currentActor();
+      const caller = currentActor(), kept = { otherTasks: [] as number[], user: [] as number[] };
       for (const [id, page] of this.s.pages) {
         if (id === exceptPage || page.isClosed() || profile && (this.s.pageProfiles.get(id) ?? DEFAULT_PROFILE) !== profile) continue;
+        if (!await pageVisible(this.s, id)) continue;
         if (!matchesCloseFilter(this.s.tabOwnership.get(id) ?? { lastUsed: this.s.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
+        // "Idle for half an hour" is true of what others left open as well. That was not asked for (Z10).
+        if (options.spared?.includes(id) || othersTask(this.s, id)) { kept.otherTasks.push(id); continue; }
+        if (isAgent(caller) && personsTab(this.s, id)) { kept.user.push(id); continue; }
         try { this.closeGuard(id); await this.closeTab(id); closed.push(id); }
         catch (error) { errors.push({ page: id, ...errorPayload(error) }); }
       }
-      return { closed, errors };
+      return closedTabs({ closed, errors, kept });
     }
     if (pageRef === undefined || pageRef === 0) throw usage('page is required for tabs.close, e.g. {"action": "close", "page": 3}', { action: 'close', page: 3 });
+    const asleep = await this.ownAsleep(pageRef);
+    if (asleep !== undefined) return await this.closeTab(asleep);
     const pageId = (await this.s.ops.resolvePage(pageRef, 'write')).id;
     this.closeGuard(pageId);
     return await this.closeTab(pageId);
   }
 
-  async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: NavigateCallOptions = {}): Promise<unknown> {
-    if (action === 'url' && !url) throw usage('url is required: navigate {"url": "https://example.com"}', { url: 'https://example.com' });
-    this.s.health?.assertEngineReady('navigate');
-    const target = await this.resolveNavigationTarget(pageRef, action, url, options);
-    try { return await this.navigateTab(target, action, url, options); }
-    finally { this.s.reusing.delete(target.id); }
+  /** A tab that rests, named by whoever may close it: it goes without its browser being started for that. */
+  private async ownAsleep(pageRef: PageRef): Promise<number | undefined> {
+    const ref = parsePageRef(pageRef), tab = ref.kind === 'id' ? this.s.parked.get(ref.id) : undefined, actor = currentActor();
+    if (!tab || this.s.pages.has(tab.id)) return undefined;
+    await assertPageAccess(this.s, tab.id);
+    const own = actor?.source === 'local-ui' || Boolean(actor?.taskId && (tab.ownership?.taskId ?? tab.opener?.taskId) === actor.taskId);
+    return own ? tab.id : undefined;
   }
 
-  private async navigateTab(target: ResolvedPage, action: 'url' | 'back' | 'forward' | 'reload', url: string | undefined, options: NavigateCallOptions): Promise<unknown> {
+  /** One navigation inside the caller's deadline (#154). */
+  async navigateAction(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: NavigateCallOptions = {}): Promise<unknown> {
+    const log = new DispatchLog();
+    return await withDeadline(options, () => untilDeadline(() => dispatchLogs.run(log, () => this.navigate(pageRef, action, url, options)), () => log.report()));
+  }
+
+  private async navigate(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url: string | undefined, options: NavigateCallOptions): Promise<unknown> {
+    if (action === 'url' && !url) throw usage('url is required: navigate {"url": "https://example.com"}', { url: 'https://example.com' });
+    this.s.health?.assertEngineReady('navigate');
+    if (action === 'url') await this.s.privilegedHook({ kind: 'navigate', url: url! });
+    if (action === 'url' && (options.profile !== undefined || options.newTab)) this.s.egress.assert(options.profile === undefined ? DEFAULT_PROFILE : checkProfile(this.s.config, options.profile), url!);
+    const binding = bindingOf(this.s);
+    const target = await this.resolveNavigationTarget(pageRef, action, url, options);
+    try {
+      const result = await this.navigateTab(target, action, url, options, binding) as { outcome?: string; readyState?: string };
+      if (result.outcome === 'partial' && deadlinePassed()) throw deadlineError({ dispatched: 'all', page: target.id, committed: true, url: this.s.pages.get(target.id)?.url(), readyState: result.readyState });
+      return result;
+    } finally { this.s.reusing.delete(target.id); }
+  }
+
+  private async navigateTab(target: ResolvedPage, action: 'url' | 'back' | 'forward' | 'reload', url: string | undefined, options: NavigateCallOptions, binding: TabBinding): Promise<unknown> {
     const pageId = target.id;
+    if (action === 'url') await this.assertTargetEgress(target, url!);
     const targetProfile = await this.s.profileOf(pageId);
     this.s.agentPage = pageId;
     const page = this.s.page(pageId);
     const before = await this.s.ops.pageState(page);
     const start = Date.now(), epoch = this.s.disconnects;
-    let shownLines: number | undefined;
+    let shownLines: number | undefined, loaded = false;
     await this.s.claim(pageId, true);
     this.s.audit.record({ pageId, action: 'navigate', target: { action, url }, before, status: 'started' });
     try {
       const recheck = () => { this.s.writeGuard(pageId); this.s.assertAllowed(pageId); };
       const navResult = action === 'url'
-        ? await this.goto(page, url!, targetProfile, { readyWhen: options.readyWhen, readinessBudgetMs: options.readinessMs, recheck })
+        ? await this.goto(page, url!, targetProfile, { readyWhen: options.readyWhen, readinessBudgetMs: options.readinessMs, commitTimeoutMs: options.commitTimeoutMs, recheck })
         : await this.step(page, action, targetProfile, options, recheck);
+      loaded = true;
+      if (navResult?.outcome === 'download') {
+        const saved = await saveNavigationDownload(this.s, pageId, page, navResult, url);
+        const after = { url: page.url(), title: await safePageTitle(page, before.title) };
+        const event = this.s.audit.record({ pageId, action: 'navigate', target: { action, url }, before, after, durationMs: Date.now() - start, status: 'success', detail: { outcome: 'download', ...(saved.downloadId ? { downloadId: saved.downloadId } : {}) } });
+        return { pageId, ...this.s.echo(target), ...after, committed: false, ...saved, traceId: event.id, challenge: null };
+      }
       const partial = navResult?.outcome === 'partial';
-      if (!partial && !navResult?.matchedReadyWhen && this.s.config.browser.settleMs > 0) await page.waitForTimeout(this.s.config.browser.settleMs);
+      // Compile selectors beside the existing settling wait. Without one, give the reply priority.
+      const settling = !partial && !navResult?.matchedReadyWhen && this.s.config.browser.settleMs > 0;
+      if (settling) {
+        prepareSnapshot(page, navResult);
+        await (fastPace() ? settleDom(page, 80, this.s.config.browser.settleMs, true) : page.waitForTimeout(limitMs(this.s.config.browser.settleMs)));
+      }
       this.s.ops.markNavigated(pageId, page.url());
-      this.s.refs.delete(pageId); this.s.refFrames.delete(pageId); this.s.frameSeq.delete(pageId);
+      this.s.refs.delete(pageId); this.s.refFrames.delete(pageId);
       this.s.fresh.delete(pageId); this.s.pinnedPages.delete(pageId);
       shownLines = 2;
       const after = { url: page.url(), title: await safePageTitle(page, this.s.titles.get(pageId) ?? '') };
       this.s.titles.set(pageId, after.title);
       const outcome = navResult ? { committed: true as const, ...navOutcome(navResult) } : {};
-      const navDetail = action === 'url' ? this.s.navTracker.detailFor(pageId) : undefined;
-      const detail = navDetail || partial ? { ...navDetail, ...(partial ? outcome : {}) } : undefined;
+      const egressDetail = action === 'url' ? this.s.egress.detailFor(pageId) : undefined;
+      const detail = egressDetail || partial ? { ...egressDetail, ...(partial ? outcome : {}) } : undefined;
       const event = this.s.audit.record({ pageId, action: 'navigate', target: { action, url }, before, after, durationMs: Date.now() - start, status: 'success', detail });
       this.s.ops.persistWorkspace();
       await this.s.capturePage(page, event);
       // A page still loading is not judged yet: no solver starts on it, and the next read looks again.
-      return { pageId, ...this.s.echo(target), ...after, ...outcome, traceId: event.id, challenge: partial ? null : await this.s.settledHook(pageId) };
+      const status = Number(egressDetail?.httpStatus), refused = status >= 400 ? { httpStatus: status, ...await this.s.proxyDetails(pageId, url, { status }).catch(() => undefined) } : {};
+      const challenge = partial ? null : await this.s.settledHook(pageId);
+      if (!settling) prepareSnapshot(page, navResult);
+      return { pageId, ...this.s.echo(target), ...after, ...outcome, ...refused, traceId: event.id, challenge };
     } catch (raw) {
       if (raw instanceof WaymarkError && REFUSED.has(raw.code)) {
         if (target.from === 'new-tab') await runAs(SYSTEM_ACTOR, () => this.closeTab(pageId)).catch(() => undefined);
         throw raw;
       }
       const error = this.s.unlessDisconnected(raw, epoch, pageId);
-      const failed = this.s.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: action === 'url' ? this.s.navTracker.detailFor(pageId) : undefined });
+      const failed = this.s.audit.record({ pageId, action: 'navigate', target: { action, url }, before, durationMs: Date.now() - start, status: 'failure', error: message(error), detail: action === 'url' ? this.s.egress.detailFor(pageId) : undefined });
       if (raw === error) await this.s.capturePage(page, failed);
-      const opened = target.from === 'new-tab' && action === 'url' && raw === error ? this.s.openFailed(pageId, raw) : undefined;
-      const failure = raw === error ? this.s.navTracker.typedError(raw, pageId, opened) : error;
-      const proxy = raw === error ? await this.s.proxyDetails(pageId, url, raw).catch(() => undefined) : undefined;
-      if (proxy) throw new WaymarkError(failure instanceof WaymarkError ? failure.code : 'NAVIGATION_FAILED', message(failure), { ...(failure instanceof WaymarkError ? failure.data : { page: pageId }), ...proxy });
-      throw failure;
+      const created = target.from === 'new-tab' && action === 'url' && raw === error;
+      const failure = raw === error ? this.s.egress.typedError(raw, pageId, created ? this.s.openFailed(pageId, raw) : undefined) : error;
+      const proxy = raw === error ? await this.s.proxyDetails(pageId, url, { error: raw }).catch(() => undefined) : undefined;
+      const told = proxy ? new WaymarkError(failure instanceof WaymarkError ? failure.code : 'NAVIGATION_FAILED', message(failure), { ...(failure instanceof WaymarkError ? failure.data : { page: pageId }), ...proxy }) : failure;
+      // Only an address that never loaded: a page that did, or a tab that was there before, stays.
+      if (!created || loaded || !(told instanceof WaymarkError)) throw told;
+      markFailedOpen(this.s, pageId);
+      throw await settleFailedOpen(this.s, pageId, binding, options.keepOnError, (tab, ours) => this.closeTab(tab, ours)) ? closedOpenError(told, pageId, targetProfile) : told;
     } finally { this.s.release(pageId, shownLines); }
   }
 
   /** Back, forward and reload, under the same gate and readiness budget as an address. */
-  private step(page: Page, action: 'back' | 'forward' | 'reload', profile: string, options: NavigateCallOptions, recheck: () => void): Promise<CommitNavResult> {
+  private step(page: Page, action: 'back' | 'forward' | 'reload', profile: string, options: NavigateCallOptions, recheck: () => void): Promise<NavResult> {
     return this.s.navGate.run(this.gateBucket(profile), () => {
       recheck();
       return commitWithReadiness(page, wait => action === 'back' ? page.goBack(wait) : action === 'forward' ? page.goForward(wait) : page.reload(wait), {
@@ -316,12 +419,21 @@ export class NavigationService {
     });
   }
 
+  private async assertTargetEgress(target: ResolvedPage, url: string): Promise<void> {
+    try { this.s.egress.assert(await this.s.profileOf(target.id), url); }
+    catch (error) {
+      if (target.from === 'new-tab') await runAs(SYSTEM_ACTOR, () => this.closeTab(target.id)).catch(() => undefined);
+      throw error;
+    }
+  }
+
   private async resolveNavigationTarget(pageRef: PageRef | undefined, action: 'url' | 'back' | 'forward' | 'reload', url?: string, options: NavigateCallOptions = {}): Promise<ResolvedPage> {
     const profile = options.profile === undefined ? undefined : checkProfile(this.s.config, options.profile);
     if (options.reuseTab && !options.newTab && pageRef === undefined && action === 'url') {
       await this.s.ops.launch();
       this.s.assertNotPaused();
       const targetProfile = profile ?? DEFAULT_PROFILE;
+      assertProfileAccess(targetProfile);
       const reusedId = await findReusableTabForProfile(this.s, targetProfile);
       if (reusedId !== undefined) {
         try { return await this.s.ops.enter(reusedId, 'navigate', { url }); }
@@ -341,7 +453,7 @@ export class NavigationService {
         const has = await this.s.profileOf(given.id);
         if (has !== profile) throw usage(`Tab ${given.id} is in profile ${has}, not ${profile}; a tab keeps its profile. Open the address in a new tab of ${profile}: navigate {"url": ..., "profile": "${profile}", "newTab": true}.`, { url: url ?? 'https://example.com', profile, newTab: true });
       } else {
-        const key = this.s.keyOf(currentActor()), focus = key ? this.s.focus.get(key) : undefined;
+        const key = this.s.keyOf(currentActor()), focus = key ? this.s.focus.meant(key).page : undefined;
         if (focus !== undefined && this.s.parked.has(focus)) await this.s.ops.unpark?.(focus);
         if (focus === undefined || !this.s.alive(focus) || await this.s.profileOf(focus) !== profile) {
           if (action !== 'url') throw usage(`This session has no tab in profile ${profile} to go ${action} in; pass page, or navigate with a url to open one.`, { url: 'https://example.com', profile });
@@ -354,45 +466,55 @@ export class NavigationService {
     await this.s.ops.launch();
     this.s.assertNotPaused();
     const target = await this.s.ops.openForCaller('navigate', profile);
-    if (profileNote) target.note = profileNote;
+    const note = profileNote ?? reuseHint(this.s, target.id);
+    if (note) target.note = note;
     const key = this.s.keyOf(currentActor());
     if (key) this.s.focus.set(key, target.id);
     this.s.assertAllowed(target.id);
     return target;
   }
 
-  async wait(pageRef: PageRef | undefined, spec: WaitSpec): Promise<{ matched: boolean; page: number; pageFrom?: PageFrom; waitedMs: number; url: string; title: string }> {
-    const target = await this.s.ops.enter(pageRef, 'read');
-    const started = Date.now(), timeout = spec.timeout ?? 10000;
-    const matched = await this.waitOn(target.id, async page => {
-      if (spec.kind === 'time') { await page.waitForTimeout(Math.min(Number(spec.value), spec.timeout ?? 30000)); return true; }
-      if (spec.kind === 'selector') return await page.waitForSelector(String(spec.value), { timeout }).then(() => true, () => false);
-      if (spec.kind === 'url') {
-        const match = grepMatcher(String(spec.value));
-        return match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false);
-      }
-      return await page.getByText(String(spec.value)).first().waitFor({ timeout, state: spec.kind === 'noText' ? 'hidden' : 'visible' }).then(() => true, () => false);
-    });
-    const page = this.s.page(target.id);
-    const state = await this.s.ops.pageState(page).catch(() => ({ url: page.url(), title: '' }));
-    if (spec.kind !== 'time') this.s.audit.record({ pageId: target.id, action: 'wait', target: { for: spec.kind, value: spec.kind === 'url' ? redactUrl(String(spec.value)) : String(spec.value).slice(0, 200) }, status: matched ? 'success' : 'failure', detail: { matched } });
-    return { matched, ...this.s.echo(target), waitedMs: Date.now() - started, ...state };
+  async wait(pageRef: PageRef | undefined, spec: WaitSpec): Promise<WaitReply> {
+    return await withDeadline(spec, () => untilDeadline(() => this.waitFor(pageRef, spec), () => ({ dispatched: 'none' })));
+  }
+
+  private async waitFor(pageRef: PageRef | undefined, spec: WaitSpec): Promise<WaitReply> {
+    const target = await this.s.ops.enter(pageRef, 'read'), started = Date.now();
+    return await this.waitOn(target.id, page => noticing(this.s, target.id, async () => {
+      const matched = await this.waitFrom(page, spec, limitMs(spec.timeout ?? 10000));
+      if (!matched && deadlinePassed()) throw deadlineError({ dispatched: 'none', page: target.id });
+      const now = this.s.page(target.id), state = await this.s.ops.pageState(now).catch(() => ({ url: now.url(), title: '' }));
+      if (spec.kind !== 'time') this.s.audit.record({ pageId: target.id, action: 'wait', target: { for: spec.kind, value: spec.kind === 'url' ? redactUrl(String(spec.value)) : String(spec.value).slice(0, 200) }, status: matched ? 'success' : 'failure', detail: { matched } });
+      return { matched, ...this.s.echo(target), waitedMs: Date.now() - started, ...state };
+    }, { patient: true }));
+  }
+
+  private async waitFrom(page: Page, spec: WaitSpec, timeout: number): Promise<boolean> {
+    if (spec.kind === 'time') { const ms = Math.min(Number(spec.value), spec.timeout ?? Infinity), cut = timeLeft() < ms; await page.waitForTimeout(limitMs(ms)); return !cut; }
+    if (spec.kind === 'selector') return await page.waitForSelector(String(spec.value), { timeout }).then(() => true, () => false);
+    if (spec.kind === 'url') {
+      const match = grepMatcher(String(spec.value));
+      return match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false);
+    }
+    return await page.getByText(String(spec.value)).first().waitFor({ timeout, state: spec.kind === 'noText' ? 'hidden' : 'visible' }).then(() => true, () => false);
   }
 
   async waitOn<T>(pageId: number, work: (page: Page) => Promise<T>): Promise<T> {
     await this.s.ops.launch();
     await this.s.ambient.yield();
     this.s.waiting.add(pageId);
+    this.s.painting.use(pageId);
     try { return await work(this.s.page(pageId)); }
     finally { this.s.waiting.delete(pageId); this.s.observedAt.set(pageId, Date.now()); }
   }
 
   async taskTabs(taskId?: string, profile?: string, mine?: boolean, options: { cachedTitles?: boolean } = {}) {
+    if (profile !== undefined) assertProfileAccess(profile);
     await this.s.ops.launch().catch(error => { if (!this.s.connectionFailed) throw error; });
     const pages = this.s.connectionFailed
       ? [...this.s.pages].map(([id, page]) => ({ id, url: page.url(), title: this.s.titles.get(id) ?? '', active: id === this.s.activePage, profile: this.s.pageProfiles.get(id) }))
       : await this.listPages(Boolean(options.cachedTitles));
-    const sections = partitionTabs(pages.filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile)
+    const sections = partitionTabs(visibleTabs<Omit<PageSummary, 'engine'>>(pages).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile)
       .map(page => describeTab(page, this.s.tabOwnership.get(page.id) ?? this.s.parked.get(page.id)?.ownership, this.s.tasks)), taskId, Boolean(this.s.connectionFailed));
     return mine ? { ...sections, otherAgents: [], user: [] } : sections;
   }
@@ -415,18 +537,18 @@ export class NavigationService {
     return true;
   }
 
-  setTabTakeover(pageId: number, held: boolean): boolean {
+  setTabTakeover(pageId: number, held: boolean, owner?: symbol): boolean {
     const taskId = this.s.tabOwnership.get(pageId)?.taskId, task = taskId ? this.s.tasks?.get(taskId) : undefined;
-    if (!this.s.alive(pageId) || !task || !activeTask(task)) return false;
-    if (held) { this.s.tabTakeovers.add(pageId); for (const [k, ev] of this.s.work) if (ev.tabId === pageId) this.s.endWork(k); }
-    else this.s.tabTakeovers.delete(pageId);
+    if (!this.s.alive(pageId) || (!owner && (!task || !activeTask(task)))) return false;
+    if (held) { this.s.tabTakeovers.add(pageId, owner); for (const [k, ev] of this.s.work) if (ev.tabId === pageId) this.s.endWork(k); }
+    else if (!this.s.tabTakeovers.delete(pageId, owner) && owner) return false;
     this.s.onTakeover?.();
     return true;
   }
 
   clearTaskTakeovers(taskId: string): void {
     let changed = this.s.takeover.delete(taskId);
-    for (const [id, tab] of this.s.tabOwnership) if (tab.taskId === taskId) changed = this.s.tabTakeovers.delete(id) || changed;
+    for (const [id, tab] of this.s.tabOwnership) if (tab.taskId === taskId) changed = this.s.tabTakeovers.delete(id, true) || changed;
     if (changed) this.s.onTakeover?.();
   }
 
@@ -443,16 +565,19 @@ export class NavigationService {
     return id;
   }
 
-  async watchTask(taskId: string, page?: number): Promise<number | undefined> {
+  /** The page a task is at: the one it used last, among those still open. Brought to the front unless `show` is false. */
+  async watchTask(taskId: string, page?: number, show = true): Promise<number | undefined> {
     const latest = page ?? this.s.tasks?.page(taskId);
     const id = latest !== undefined && this.s.alive(latest) ? latest
       : [...this.s.tabOwnership].filter(([tid, entry]) => entry.taskId === taskId && this.s.alive(tid)).sort((a, b) => b[1].lastUsed - a[1].lastUsed)[0]?.[0];
-    if (id !== undefined) await runAs({ ...SYSTEM_ACTOR }, () => this.tabs('active', id));
+    if (show && id !== undefined) await runAs({ ...SYSTEM_ACTOR }, () => this.tabs('active', id));
     return id;
   }
 
-  async tidyTask(taskId: string): Promise<number[]> {
+  async tidyTask(taskId: string, cause?: CloseCause): Promise<number[]> {
     const closed: number[] = [], tabs = [...this.s.tabOwnership].filter(([, entry]) => entry.taskId === taskId), held = this.s.takeover.has(taskId);
+    const status = this.s.tasks?.get(taskId)?.status;
+    const resolvedCause: CloseCause = cause ?? (status === 'idle' ? 'tidy_on_idle' : status === 'stopped' ? 'stop_task' : 'tidy_on_finish');
     const protectedTabs = new Set(tabs.filter(([id]) => held || this.s.tabTakeovers.has(id) || this.s.humanHelp?.pending(id)).map(([id]) => id));
     for (const [id, parked] of [...this.s.parked]) {
       if (parked.ownership?.taskId !== taskId) continue;
@@ -466,8 +591,15 @@ export class NavigationService {
     for (const [id, entry] of tabs) {
       if (!this.s.alive(id)) continue;
       const shouldClose = () => this.s.tabOwnership.get(id) === entry && !!entry.groupId && !entry.touched && !protectedTabs.has(id) && !this.s.tabTakeovers.has(id) && !this.s.humanHelp?.pending(id) && !this.s.held(id);
-      try { if (shouldClose() && (await runAs(SYSTEM_ACTOR, () => this.closeTab(id, shouldClose))).closed) { closed.push(id); continue; } }
-      catch (error) { this.s.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
+      try {
+        if (shouldClose()) {
+          if (await isTabProtectedFromTidy(this.s, id)) {
+            this.s.audit.record({ pageId: id, action: 'task.tidy', status: 'info', detail: { taskId, cause: resolvedCause, retained: 'dirty_or_active' } });
+          } else if ((await runAs(SYSTEM_ACTOR, () => this.closeTab(id, shouldClose, resolvedCause))).closed) {
+            closed.push(id); continue;
+          }
+        }
+      } catch (error) { this.s.audit.record({ pageId: id, action: 'task.tidy', status: 'warning', error: message(error), detail: { taskId } }); }
       if (this.s.tabOwnership.get(id) === entry && entry.groupId) { delete entry.groupId; this.s.onTaskTabChange?.(id, 'updated'); }
     }
     return closed;

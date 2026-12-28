@@ -11,10 +11,11 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
+import { removeDir } from './fixtures/removeDir.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'waymark-electron-download-'));
 const payload = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 200000 }, (_, i) => i % 251)), Buffer.from('\n%%EOF\n')]);
@@ -50,6 +51,7 @@ const port = (probe.address() as { port: number }).port;
 await new Promise<void>(done => probe.close(() => done()));
 const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
 Object.assign(config.server, { port });
+config.network = { ...config.network, checkEgress: false };
 config.profiles = { proxied: { proxy: site.slice(0, -1) } };
 config.browser.allowPageScripts = true;
 config.settingsFile = join(directory, 'settings.json');
@@ -153,6 +155,6 @@ try {
   child.kill();
   await new Promise(r => setTimeout(r, 1500));
   fixture.close();
-  try { rmSync(directory, { recursive: true, force: true }); } catch { /* Windows may still hold the profile briefly */ }
+  try { removeDir(directory); } catch { /* Windows may still hold the profile briefly */ }
   if (existsSync(directory)) console.log(`(left ${directory} for inspection)`);
 }

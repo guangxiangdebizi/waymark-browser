@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Waymark Confirm</title>
+  <link rel="stylesheet" href="confirm-pill.css">
+</head>
+<body>
+  <section class="card" id="pill-card" role="alertdialog" aria-modal="true" aria-labelledby="pill-title">
+    <div class="head">
+      <div class="title-row"><span class="dot"></span><span id="pill-title">确认 AI 高危操作</span></div>
+      <span class="badge" id="pill-queue" hidden>1/1</span>
+    </div>
+    <div class="summary" id="pill-summary"></div>
+    <div class="reason" id="pill-reason"></div>
+    <dl class="draft" id="pill-draft" hidden></dl>
+    <div class="meta">
+      <span class="origin" id="pill-origin"></span>
+      <span class="timer" id="pill-timer"></span>
+    </div>
+    <div class="track" aria-hidden="true"><div class="bar" id="pill-bar"></div></div>
+    <div class="actions">
+      <button type="button" class="btn deny" id="btn-deny">拒绝 (Esc)</button>
+      <button type="button" class="btn takeover" id="btn-takeover">拒绝并接管</button>
+      <button type="button" class="btn allow" id="btn-allow">允许一次</button>
+    </div>
+  </section>
+  <script src="confirm-pill.js"></script>
+</body>
+</html>

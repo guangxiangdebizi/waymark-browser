@@ -1,0 +1,12 @@
+{
+  "cohort": "games-same-store-launch-week",
+  "timezone": "Asia/Shanghai",
+  "interval": { "unit": "hours", "every": 6, "anchor": "2026-12-16T00:00:00.000Z" },
+  "metric": "ratings",
+  "take": 1,
+  "members": [
+    { "name": "Game A", "url": "https://example.invalid/game/a" },
+    { "name": "Game B", "url": "https://example.invalid/game/b" },
+    { "name": "Game C", "url": "https://example.invalid/game/c" }
+  ]
+}

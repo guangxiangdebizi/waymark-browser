@@ -1,6 +1,7 @@
+import { refAt } from './fixtures/perception.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AppConfig, PageSummary, RefInfo, SnapshotResult } from '../src/types.js';
@@ -8,6 +9,7 @@ import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // What an agent is told after acting, against real Chrome and local fixtures (issue #6, items 1-3):
 // tabs an action opened, `type` with nothing editable focused, field values in snapshots and changes (never secrets),
@@ -41,9 +43,9 @@ const as = <T>(work: () => Promise<T>) => runAs(agent, work);
 
 type ActResult = { ok: boolean; changes?: { added?: string[]; changed?: string[]; snapshot?: string }; opened?: Array<{ id: number; url: string; title: string }>; note?: string };
 const act = (input: Parameters<BrowserRuntime['act']>[0]) => as(() => runtime.act(input)) as Promise<ActResult>;
-/** The ref Waymark stamped on the element a CSS selector finds (after a snapshot). */
+/** The ref of the element a CSS selector finds (after a snapshot). */
 async function ref(pageId: number, selector: string): Promise<string> {
-  const value = await (await runtime.getPage(pageId)).evaluate(s => document.querySelector(s)?.getAttribute('data-agent-ref') ?? '', selector);
+  const value = await refAt(await runtime.getPage(pageId), selector);
   assert.ok(value, `no ref on ${selector}`);
   return value;
 }
@@ -236,5 +238,5 @@ try {
 } finally {
   await runtime.close();
   await new Promise<void>(r => fixture.close(() => r()));
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

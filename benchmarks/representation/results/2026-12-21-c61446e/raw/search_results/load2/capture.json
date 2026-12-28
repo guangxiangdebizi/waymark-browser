@@ -1,0 +1,15 @@
+{
+  "url": "http://127.0.0.1:47156/fixtures/01_search_results.html",
+  "navigate": {
+    "isError": true
+  },
+  "served": [],
+  "requests": [],
+  "reads": [],
+  "errors": {
+    "navigate": "MCP error -32001: Request timed out"
+  },
+  "timingsMs": {
+    "navigate": 60004
+  }
+}

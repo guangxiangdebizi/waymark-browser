@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Waymark page dialog</title>
+  <link rel="stylesheet" href="confirm-pill.css">
+  <link rel="stylesheet" href="page-dialog.css">
+</head>
+<body>
+  <form class="card" id="dialog" role="alertdialog" aria-labelledby="title" aria-describedby="message">
+    <div class="title-row" id="title"></div>
+    <div class="message" id="message"></div>
+    <input class="field" id="field" type="text" autocomplete="off" aria-labelledby="message" hidden>
+    <label class="mute" id="mute-row" hidden><input type="checkbox" id="mute"><span id="mute-text"></span></label>
+    <div class="actions">
+      <button type="button" class="btn takeover" id="cancel"></button>
+      <button type="submit" class="btn accept" id="accept"></button>
+    </div>
+  </form>
+  <script src="page-dialog.js"></script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+{
+  "$comment": "What the installer says, by the languages of the interface. scripts/build_installer.mjs makes the NSIS tables from it.",
+  "BUSY": {
+    "en": "items would be interrupted. Retry after they finish, Ignore to interrupt and update now, or Abort to cancel the update.",
+    "zh-CN": "项工作将被中断。完成后点“重试”；点“忽略”会中断工作并立即升级；点“终止”取消升级。",
+    "zh-TW": "項工作將被中斷。完成後按「重試」；按「忽略」中斷工作並立即更新；按「中止」取消更新。",
+    "ja": "件の処理が中断されます。完了後に「再試行」、今すぐ中断して更新するには「無視」、更新を取り消すには「中止」を選んでください。",
+    "ko": "개 작업이 중단됩니다. 완료 후 다시 시도하거나 무시를 눌러 지금 중단하고 업데이트하거나 중단을 눌러 업데이트를 취소하세요.",
+    "de": "Vorgänge würden unterbrochen. Nach Abschluss wiederholen, mit Ignorieren sofort aktualisieren oder mit Abbrechen das Update beenden.",
+    "fr": "opérations seraient interrompues. Réessayer après leur fin, Ignorer pour interrompre et mettre à jour ou Abandonner pour annuler.",
+    "es": "tareas se interrumpirían. Reintentar cuando terminen, Omitir para interrumpir y actualizar ahora o Anular para cancelar.",
+    "pt": "tarefas seriam interrompidas. Repita após a conclusão, ignore para interromper e atualizar agora ou anule para cancelar."
+  },
+  "LEGACY": {
+    "en": "This version cannot report work in progress. Close it and update anyway?",
+    "zh-CN": "当前版本无法报告正在进行的工作。仍要关闭并升级吗？",
+    "zh-TW": "目前版本無法回報進行中的工作。仍要關閉並更新嗎？",
+    "ja": "実行中の作業を確認できません。終了して更新しますか？",
+    "ko": "진행 중인 작업을 확인할 수 없습니다. 종료하고 업데이트할까요?",
+    "de": "Laufende Arbeiten sind unbekannt. Trotzdem schließen und aktualisieren?",
+    "fr": "Impossible de vérifier les tâches en cours. Fermer et mettre à jour quand même ?",
+    "es": "No se puede comprobar el trabajo en curso. ¿Cerrar y actualizar de todas formas?",
+    "pt": "Não foi possível verificar as tarefas em andamento. Fechar e atualizar mesmo assim?"
+  },
+  "WORKING": {
+    "en": "Installing. This usually takes half a minute; Waymark then opens by itself.",
+    "zh-CN": "正在安装，一般半分钟左右，装好后会自动打开。",
+    "zh-TW": "正在安裝，一般半分鐘左右，裝好後會自動開啟。",
+    "ja": "インストールしています。通常は 30 秒ほどで終わり、Waymark が自動的に開きます。",
+    "ko": "설치하는 중입니다. 보통 30초쯤 걸리며, 끝나면 Waymark가 자동으로 열립니다.",
+    "de": "Waymark wird installiert. Das dauert meist eine halbe Minute, danach öffnet es sich von selbst.",
+    "fr": "Installation en cours. Elle prend en général une demi-minute, puis Waymark s'ouvre tout seul.",
+    "es": "Instalando. Suele tardar medio minuto; después Waymark se abre solo.",
+    "pt": "Instalando. Costuma levar meio minuto; depois o Waymark abre sozinho."
+  },
+  "NOTWRITTEN": {
+    "en": "The installation was not finished. A version that was there before is unchanged. Make sure the disk has 1 GB of free space, then run this again.",
+    "zh-CN": "安装没有完成，原来的版本没有改动。请确认磁盘还有 1 GB 空间，再运行一次。",
+    "zh-TW": "安裝沒有完成，原來的版本沒有變動。請確認磁碟還有 1 GB 空間，再執行一次。",
+    "ja": "インストールは完了していません。以前のバージョンはそのままです。ディスクに 1 GB の空きがあることを確認して、もう一度実行してください。",
+    "ko": "설치를 마치지 못했습니다. 이전 버전은 그대로입니다. 디스크에 1GB의 여유 공간이 있는지 확인하고 다시 실행하세요.",
+    "de": "Die Installation wurde nicht abgeschlossen. Eine frühere Version ist unverändert. Sorgen Sie für 1 GB freien Speicherplatz und starten Sie dies erneut.",
+    "fr": "L'installation n'est pas terminée. La version précédente n'a pas été modifiée. Vérifiez qu'il reste 1 Go d'espace libre, puis relancez l'installation.",
+    "es": "La instalación no ha terminado. La versión anterior sigue igual. Comprueba que el disco tenga 1 GB libre y ejecútala otra vez.",
+    "pt": "A instalação não foi concluída. A versão anterior continua igual. Verifique se o disco tem 1 GB livre e execute de novo."
+  },
+  "NOTPLACED": {
+    "en": "The installation was not finished because another program holds the new files. A version that was there before is unchanged. Restart the computer, then run this again.",
+    "zh-CN": "安装没有完成：有别的程序占着新文件。原来的版本没有改动。请重启电脑再运行一次。",
+    "zh-TW": "安裝沒有完成：有別的程式佔用新檔案。原來的版本沒有變動。請重新啟動電腦再執行一次。",
+    "ja": "別のプログラムが新しいファイルを使用しているため、インストールは完了していません。以前のバージョンはそのままです。パソコンを再起動して、もう一度実行してください。",
+    "ko": "다른 프로그램이 새 파일을 사용하고 있어 설치를 마치지 못했습니다. 이전 버전은 그대로입니다. 컴퓨터를 다시 시작한 뒤 다시 실행하세요.",
+    "de": "Die Installation wurde nicht abgeschlossen, weil ein anderes Programm die neuen Dateien verwendet. Eine frühere Version ist unverändert. Starten Sie den Computer neu und führen Sie dies erneut aus.",
+    "fr": "L'installation n'est pas terminée, car un autre programme utilise les nouveaux fichiers. La version précédente n'a pas été modifiée. Redémarrez l'ordinateur, puis relancez l'installation.",
+    "es": "La instalación no ha terminado porque otro programa usa los archivos nuevos. La versión anterior sigue igual. Reinicia el equipo y ejecútala otra vez.",
+    "pt": "A instalação não foi concluída porque outro programa está usando os arquivos novos. A versão anterior continua igual. Reinicie o computador e execute de novo."
+  },
+  "NEWER": {
+    "en": "A newer Waymark is already installed, so nothing was changed. Installed version:",
+    "zh-CN": "这台电脑上已经装了更新的 Waymark，没有做任何改动。已安装的版本：",
+    "zh-TW": "這台電腦上已經裝了較新的 Waymark，沒有做任何變更。已安裝的版本：",
+    "ja": "より新しい Waymark がすでに入っているため、何も変更していません。インストール済みのバージョン：",
+    "ko": "더 새로운 Waymark가 이미 설치되어 있어 아무것도 바꾸지 않았습니다. 설치된 버전:",
+    "de": "Es ist bereits ein neueres Waymark installiert, daher wurde nichts geändert. Installierte Version:",
+    "fr": "Une version plus récente de Waymark est déjà installée ; rien n'a été modifié. Version installée :",
+    "es": "Ya hay instalada una versión más reciente de Waymark, así que no se ha cambiado nada. Versión instalada:",
+    "pt": "Já existe uma versão mais nova do Waymark instalada, então nada foi alterado. Versão instalada:"
+  },
+  "X64": {
+    "en": "Waymark needs a 64-bit Windows.",
+    "zh-CN": "Waymark 需要 64 位的 Windows。",
+    "zh-TW": "Waymark 需要 64 位元的 Windows。",
+    "ja": "Waymark には 64 ビット版の Windows が必要です。",
+    "ko": "Waymark에는 64비트 Windows가 필요합니다.",
+    "de": "Waymark benötigt ein 64-Bit-Windows.",
+    "fr": "Waymark nécessite un Windows 64 bits.",
+    "es": "Waymark necesita un Windows de 64 bits.",
+    "pt": "O Waymark precisa de um Windows de 64 bits."
+  },
+  "REMOVE": {
+    "en": "This removes the program. Your sign-ins, settings and records stay, unless you tick them below.",
+    "zh-CN": "将卸载程序。登录、设置和记录会保留，除非你在下面勾选。",
+    "zh-TW": "將解除安裝程式。登入、設定和記錄會保留，除非你在下面勾選。",
+    "ja": "プログラムを削除します。ログイン情報、設定、記録は、下でチェックしない限り残ります。",
+    "ko": "프로그램을 제거합니다. 로그인, 설정, 기록은 아래에서 선택하지 않는 한 그대로 남습니다.",
+    "de": "Das Programm wird entfernt. Anmeldungen, Einstellungen und Aufzeichnungen bleiben erhalten, außer Sie wählen sie unten aus.",
+    "fr": "Le programme va être supprimé. Vos connexions, réglages et historiques restent, sauf si vous les cochez ci-dessous.",
+    "es": "Se quitará el programa. Tus inicios de sesión, ajustes y registros se conservan, salvo que los marques abajo.",
+    "pt": "O programa será removido. Seus logins, configurações e registros ficam, a menos que você os marque abaixo."
+  },
+  "PROGRAM": {
+    "en": "The program", "zh-CN": "程序", "zh-TW": "程式", "ja": "プログラム", "ko": "프로그램", "de": "Das Programm", "fr": "Le programme", "es": "El programa", "pt": "O programa"
+  },
+  "DATA": {
+    "en": "Sign-ins, settings and records", "zh-CN": "登录、设置和记录", "zh-TW": "登入、設定和記錄", "ja": "ログイン情報、設定、記録", "ko": "로그인, 설정, 기록",
+    "de": "Anmeldungen, Einstellungen, Aufzeichnungen", "fr": "Connexions, réglages et historiques", "es": "Inicios de sesión, ajustes y registros", "pt": "Logins, configurações e registros"
+  },
+  "INUSE": {
+    "en": "Waymark still runs from this folder. Close it, then try again.",
+    "zh-CN": "Waymark 还在这个文件夹里运行。请先关掉它，再重试。",
+    "zh-TW": "Waymark 還在這個資料夾裡執行。請先關閉它，再重試。",
+    "ja": "このフォルダーの Waymark がまだ動いています。閉じてから、もう一度試してください。",
+    "ko": "이 폴더의 Waymark가 아직 실행 중입니다. 닫은 다음 다시 시도하세요.",
+    "de": "Waymark läuft noch aus diesem Ordner. Schließen Sie es und versuchen Sie es erneut.",
+    "fr": "Waymark fonctionne encore depuis ce dossier. Fermez-le, puis réessayez.",
+    "es": "Waymark sigue en marcha desde esta carpeta. Ciérralo e inténtalo de nuevo.",
+    "pt": "O Waymark ainda está em execução nesta pasta. Feche-o e tente de novo."
+  }
+}

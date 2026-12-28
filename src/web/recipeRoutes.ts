@@ -1,0 +1,92 @@
+import type { Express, Request, Response } from 'express';
+import { readerZone } from '../core/readerClock.js';
+import { z } from 'zod';
+import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
+import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
+import type { Principal } from '../core/auth/policy.js';
+import { COLLECTED_KINDS } from '../ecosystem/collect/service.js';
+import { recipesOf, type RecipeActor } from '../ecosystem/recipes/service.js';
+import { WaymarkError } from '../errors.js';
+import { TABLE_FORMATS } from '../core/tableExport.js';
+import { sendStoredFile } from '../http/storedFile.js';
+import { sendTable } from '../http/tableDownload.js';
+import { ScheduleError } from '../schedules/plan.js';
+import type { Scheduler } from '../schedules/scheduler.js';
+import type { ScheduleService } from '../schedules/service.js';
+import { revision } from '../schedules/store.js';
+
+/**
+ * The recipes' HTTP API (#94), used by the console's automations page and by `waymark recipes`:
+ *   GET  /api/recipes?site=&effect=&q=&lang=  recipes on offer and installed, with their words in that language
+ *   GET  /api/recipes/:id                      one recipe: its form, phases, permissions, recent runs, the diff of an update
+ *   POST /api/recipes/:id/install              a person installs; a caller with a token proposes
+ *   POST /api/recipes/:id/run {inputs, profile, grant, again, limitMinutes}    starts a run and answers with its receipt so far
+ *   POST /api/recipes/:id/schedule {inputs, profile, time, days, timezone, interval, limitMinutes, grant}
+ *   GET  /api/recipes/runs?recipe=             receipts, newest first
+ *   GET  /api/recipes/runs/:run?format=        one receipt, or all it read as a file; …/screenshots/:file one of its pictures
+ *   GET  /api/recipes/collected?kind=&site=&text=&of=&since=&limit=&format=   what the strategies have read up to now, newest first; as a file all of it
+ *   POST /api/recipes/runs/:run/stop · /resume {inputs, grant, looked}
+ *   POST /api/recipes/schedules/:id/grant {effect: null}   takes a schedule's grant away (a person may also give one)
+ *   POST /api/recipes/from-script {script, id, name, inputs, values}   "save as recipe"
+ * A grant above draft comes from a person: a caller with an access token (an agent) is refused.
+ */
+export function mountRecipes(app: Express, deps: { runtime: BrowserRuntime; challenges: ChallengeBroker; principalOf: (req: Request) => Principal; scheduler?: Scheduler & { service?: ScheduleService } }): void {
+  const recipes = () => recipesOf(deps.runtime, deps.challenges);
+  recipes().useScheduler(deps.scheduler, deps.scheduler?.service);
+  const actor = (req: Request): RecipeActor => {
+    const principal = deps.principalOf(req), person = principal.kind !== 'token';
+    return { person, label: person ? (req.body?.via === 'cli' ? 'cli' : 'console') : `token:${principal.name ?? principal.tokenId ?? '?'}`, via: person ? (req.body?.via === 'cli' ? 'cli' : 'console') : 'agent' };
+  };
+  const handle = (work: (req: Request, res: Response) => unknown) => async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const answer = await runAs(LOCAL_UI_ACTOR, () => work(req, res));
+      if (answer !== undefined) res.json(answer);
+    } catch (error) {
+      const known = error instanceof WaymarkError;
+      const status = known && ['ACTION_DENIED', 'ACCESS_DENIED'].includes(error.code) ? 403 : known && error.code === 'CONFLICT' ? 409 : error instanceof ScheduleError ? 409 : 400;
+      res.status(status).json({ error: error instanceof z.ZodError ? error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ') : error instanceof Error ? error.message : String(error), ...(known ? { code: error.code, data: error.data } : {}) });
+    }
+  };
+  const body = (req: Request) => (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+  const runBody = (req: Request) => ({ inputs: body(req).inputs, profile: body(req).profile, grant: body(req).grant, again: body(req).again === true, looked: body(req).looked, limitMinutes: body(req).limitMinutes });
+
+  app.get('/api/recipes', handle(async req => ({ recipes: recipes().listFor(String(req.query.lang ?? ''), { site: req.query.site as string | undefined, effect: req.query.effect as string | undefined, q: req.query.q as string | undefined }), runs: await recipes().recent() })));
+  const zone = () => readerZone(deps.runtime.getConfig());
+  app.get('/api/recipes/runs', handle(async req => ({ timezone: zone(), runs: await recipes().runs({ recipe: req.query.recipe as string | undefined, limit: Math.min(200, Number(req.query.limit) || 50) }) })));
+  app.get('/api/recipes/runs/:run', handle((req, res) => {
+    if (req.query.format === undefined) return recipes().receipt(String(req.params.run));
+    sendTable(res, recipes().exported(String(req.params.run), z.enum(TABLE_FORMATS).parse(req.query.format)));
+    return undefined;
+  }));
+  app.get('/api/recipes/collected', handle((req, res) => {
+    const text = z.string().or(z.array(z.string())).optional(), { format, ...asked } = z.strictObject({ kind: z.enum(COLLECTED_KINDS).optional(), site: z.string().optional(), text, of: z.string().optional(), since: z.string().optional(), limit: z.coerce.number().int().min(1).optional(), format: z.enum(TABLE_FORMATS).optional() }).parse(req.query);
+    if (!format) return { timezone: zone(), rows: recipes().collecting.search(asked) };
+    sendTable(res, recipes().collecting.exported(asked, format));
+    return undefined;
+  }));
+  app.get('/api/recipes/runs/:run/screenshots/:file', handle((req, res) => { sendStoredFile(res, recipes().screenshot(String(req.params.run), String(req.params.file))); return undefined; }));
+  app.post('/api/recipes/runs/:run/stop', handle(req => recipes().stop(String(req.params.run))));
+  app.post('/api/recipes/runs/:run/resume', handle(async req => {
+    const record = recipes().journal.get(String(req.params.run));
+    return (await recipes().start(record.recipe.id, { ...runBody(req), profile: record.profile, resume: record.id }, actor(req))).run;
+  }));
+  app.post('/api/recipes/schedules/:id/grant', handle(async req => {
+    const service = deps.scheduler?.service;
+    if (!service) throw new WaymarkError('UNSUPPORTED', 'Schedule storage is not available in this Waymark.');
+    const id = String(req.params.id), plan = deps.scheduler!.store.get(id);
+    if (!plan.recipe) throw new WaymarkError('USAGE', `Schedule ${id} runs no recipe.`, { reason: 'NOT_A_RECIPE_SCHEDULE' });
+    const effect = body(req).effect, by = actor(req);
+    if (effect && !by.person) throw new WaymarkError('ACTION_DENIED', 'Only a person grants a schedule more than draft.', { reason: 'GRANT_BY_PERSON' });
+    const { grant: _grant, ...bare } = plan.recipe, recipe = effect ? { ...bare, grant: { effect, by: by.label, at: new Date().toISOString() } } : bare;
+    // Without its grant a schedule that goes beyond draft cannot stay on: taking the grant away turns it off.
+    const enabled = plan.enabled && (Boolean(effect) || ['read', 'draft'].includes(plan.recipe.effects));
+    return await service.save({ ...plan, enabled, recipe, revision: revision(plan) }, id);
+  }));
+  app.post('/api/recipes/from-script', handle(req => recipes().fromScript(String(body(req).script ?? ''), { id: body(req).id, name: body(req).name, inputs: body(req).inputs, values: body(req).values }, actor(req))));
+  app.get('/api/recipes/:id', handle(async req => ({ ...await recipes().show(String(req.params.id)), timezone: zone() })));
+  app.post('/api/recipes/:id/install', handle(req => recipes().install(String(req.params.id), actor(req))));
+  app.post('/api/recipes/:id/run', handle(async req => (await recipes().start(String(req.params.id), runBody(req), actor(req))).run));
+  app.post('/api/recipes/:id/schedule', handle(req => recipes().schedule(String(req.params.id), { ...body(req) }, actor(req))));
+}

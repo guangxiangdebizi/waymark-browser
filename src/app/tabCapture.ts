@@ -25,6 +25,13 @@ function cdpCapture(userDataDir: string, targetId: string, params: Record<string
   });
 }
 
+/** Through the DevTools client that holds the tab's identity (personaApplier.ts), so the tab keeps its screen (#178). Undefined: the tab has none. */
+export async function captureOwned(targetId: string, params: Record<string, unknown>): Promise<string | undefined> {
+  const contents = webContents.fromDevToolsTargetId(targetId);
+  if (!contents || contents.isDestroyed() || !contents.debugger.isAttached()) return undefined;
+  return ((await contents.debugger.sendCommand('Page.captureScreenshot', params)) as { data: string }).data;
+}
+
 /** Screenshot of an Electron shell tab, preferring stayHidden native capture when visible/cached and falling back to CDP. */
 export async function captureTab(userDataDir: string, targetId: string, params: Record<string, unknown>): Promise<string> {
   const contents = webContents.fromDevToolsTargetId(targetId);
@@ -45,7 +52,7 @@ export async function captureTab(userDataDir: string, targetId: string, params: 
       }
     } catch { /* fall through to DevTools capture */ }
   }
-  try { return await cdpCapture(userDataDir, targetId, params); }
+  try { return await captureOwned(targetId, params) ?? await cdpCapture(userDataDir, targetId, params); }
   catch (error) {
     if (contents.isDestroyed()) throw new Error('The tab closed during capture.');
     const window = BrowserWindow.fromWebContents(contents);

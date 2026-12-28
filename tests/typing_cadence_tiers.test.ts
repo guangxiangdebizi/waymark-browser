@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,6 +14,7 @@ import { planTypingSteps, resolveCadenceOptions, TYPING_TIER_PRESETS } from '../
 import { fitsSlot } from '../src/capabilities/slots.js';
 import { loadConfig } from '../src/config.js';
 import type { TypingSpeedTier } from '../src/core/options.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #14: selectable human typing speed tiers, pluggable cadence model, and rich-text composer stability.
 
@@ -141,7 +142,7 @@ test('precedence chain (action > siteRules > profile > global) and external JSON
       await registry.close();
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -270,6 +271,6 @@ test('4-post rich-text DraftJS-style composer thread: async mount, mid-stream bl
     await runtime.close();
     srv.closeAllConnections();
     await new Promise(r => srv.close(r));
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });

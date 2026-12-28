@@ -19,6 +19,7 @@ import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import Any, Callable, Mapping, Optional
 
 from .client import Client, NotRunningError, WaymarkError, base_url
@@ -29,8 +30,23 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 # Exit codes, as elsewhere in the CLI (client.EXIT_CODES): 1 not running, 3 an expectation not met, 4 paused.
 EXIT_NOT_RUNNING, EXIT_EXPECTATION, EXIT_PAUSED = 1, 3, 4
 
-# (field key, English words in the control's accessible name). The page labels every control "中文 English".
-FIELDS = [("title", "title"), ("steps", "steps to reproduce"), ("expected", "expected result"), ("severity", "severity")]
+FIELDS = ("title", "steps", "expected", "severity")
+
+# The words on the ticket page. The names of its controls are how the scripted agent finds them.
+PAGE = {
+    "zh": {
+        "lang": "zh-CN", "tab": "QA-1042 · Acme Shop（演示）", "banner": "本地假数据工单，不会提交", "heading": "新建 QA 工单",
+        "project": "项目", "shop": "Acme Shop（演示）", "ticket": "工单号",
+        "title": "标题", "steps": "复现步骤", "expected": "期望结果", "severity": "严重程度",
+        "choose": "请选择", "low": "低", "medium": "中", "high": "高", "submit": "提交", "note": "演示页面不会提交",
+    },
+    "en": {
+        "lang": "en", "tab": "QA-1042 · Acme Shop (demo)", "banner": "Local mock ticket. Nothing is submitted.", "heading": "New QA ticket",
+        "project": "Project", "shop": "Acme Shop (demo)", "ticket": "Ticket",
+        "title": "Title", "steps": "Steps to reproduce", "expected": "Expected result", "severity": "Severity",
+        "choose": "Choose", "low": "Low", "medium": "Medium", "high": "High", "submit": "Submit", "note": "The demo page does not submit.",
+    },
+}
 
 VALUES = {
     "zh": {
@@ -55,14 +71,14 @@ TEXT = {
         "filled": "✓ 已填写：标题、复现步骤、期望结果、严重程度",
         "turn": (
             "现在轮到你：\n"
-            "  1. 点窗口顶部的 AI 状态胶囊打开右侧 AI 面板，在「活动」页的控制卡里点「暂停 AI」，Agent 将无法继续读写这个标签页\n"
+            "  1. 点网页下方状态栏里的「接管」（或右侧面板里的「接管这个页面」）。脚本 Agent 还能读这个标签页，但不能再写\n"
             "  2. 把「严重程度」改成你认为对的值\n"
             "  3. 按 Ctrl+Shift+M（macOS 上是 Shift+Command+M）打开管理中心：waymark-demo → 本次会话 → 工单标签 → 「填写」步骤，可看到它依据的页面快照\n"
-            "按 Enter 让脚本 Agent 再试一次写入（暂停中会被拒绝）；输入 q 退出。"
+            "按 Enter 让脚本 Agent 再试一次写入（你接管期间会被拒绝）；输入 q 退出。退出后点「交还」，把标签页还给 AI。"
         ),
         "prompt": "> ",
         "answer": "浏览器的回答（原样）：",
-        "accepted": "写入成功：现在没有暂停，脚本 Agent 又写了一次标题。",
+        "accepted": "写入成功：现在没有人接管，脚本 Agent 又写了一次标题。",
         "bye": "Demo 结束。工单标签页保留在 Waymark 里，可以继续在管理中心里查看。",
         "not_running": "Waymark 没有在 {url} 运行。先运行 `waymark start`，再运行 `waymark demo`。",
         "paused": "Waymark 当前处于暂停状态（由人控制）。Demo 不会去改这个状态：先在 Waymark 里点「恢复 AI」（或运行 `waymark resume`），再运行 `waymark demo`。",
@@ -74,14 +90,14 @@ TEXT = {
         "filled": "✓ Filled: title, steps to reproduce, expected result, severity",
         "turn": (
             "Your turn:\n"
-            "  1. Click the AI status pill at the top of the window to open the AI panel on the right, then click \"Pause AI\" in the control card on the Activity tab. The agent can no longer read or write this tab\n"
+            "  1. Click \"Take over\" in the bar under the page (or \"Take over this page\" in the panel on the right). The agent can still read this tab but can no longer write to it\n"
             "  2. Change \"Severity\" to what you think is right\n"
             "  3. Press Ctrl+Shift+M (Shift+Command+M on macOS) to open the Agent manager: waymark-demo → this session → the ticket tab → the \"Fill\" step, with the page snapshot it was based on\n"
-            "Press Enter to let the agent try writing again (refused while paused); q to quit."
+            "Press Enter to let the agent try writing again (refused while you hold the tab); q to quit. Then click \"Hand back\" to return the tab."
         ),
         "prompt": "> ",
         "answer": "The browser answered (verbatim):",
-        "accepted": "Write accepted: automation is not paused, so the agent wrote the title again.",
+        "accepted": "Write accepted: nobody holds the tab, so the agent wrote the title again.",
         "bye": "Demo finished. The ticket tab stays open in Waymark; you can keep looking at it in the Agent manager.",
         "not_running": "Waymark is not running at {url}. Run `waymark start` first, then `waymark demo`.",
         "paused": "Waymark is paused (a person has control). The demo does not change that: click \"Resume AI\" in Waymark (or run `waymark resume`), then run `waymark demo` again.",
@@ -119,23 +135,33 @@ def detect_lang(env: Optional[Mapping[str, str]] = None, windows_ui_language: Op
 
 
 # ----------------------------------------------------------------------------- the local ticket page
-def ticket_html() -> bytes:
+def ticket_html(lang: str = "en") -> bytes:
     try:
         from importlib.resources import files
-        return files(__package__).joinpath("demo_assets", "ticket.html").read_bytes()
+        template = files(__package__).joinpath("demo_assets", "ticket.html").read_bytes()
     except (ImportError, AttributeError, TypeError):  # Python 3.9 zip imports and the like
         with open(os.path.join(os.path.dirname(__file__), "demo_assets", "ticket.html"), "rb") as handle:
-            return handle.read()
+            template = handle.read()
+    return re.sub(r"\{\{(\w+)\}\}", lambda match: PAGE[lang][match.group(1)], template.decode("utf-8")).encode("utf-8")
 
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 
+class _LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        """Without asking for the name of 127.0.0.1, which takes half a minute on some Macs."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class TicketServer:
     """Serves ticket.html on 127.0.0.1 and a random free port. Everything else is 404 (the favicon request is 204)."""
 
-    def __init__(self, page: Optional[bytes] = None):
-        body = page if page is not None else ticket_html()
+    def __init__(self, lang: str = "en"):
+        body = ticket_html(lang)
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args: Any) -> None:
@@ -168,8 +194,7 @@ class TicketServer:
             def do_HEAD(self) -> None:
                 self._route(True)
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = _LocalServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}/ticket.html"
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="waymark-demo-ticket", daemon=True)
@@ -184,20 +209,21 @@ class TicketServer:
 
 
 # ----------------------------------------------------------------------------- the scripted agent
-def find_refs(snapshot: dict) -> dict:
-    """Map each ticket field to its ref by the English words in the control's name ("标题 Title" -> title)."""
+def find_refs(snapshot: dict, lang: str = "en") -> dict:
+    """Map each ticket field to its ref by the control's name on the page."""
     entries = []
     refs = snapshot.get("refs")
     if isinstance(refs, dict) and refs:
         entries = [(str(info.get("ref") or ref), str(info.get("name") or "")) for ref, info in refs.items() if isinstance(info, dict)]
-    else:  # older apps: parse the text lines, [ref=e4] textbox "标题 Title" empty
+    else:  # older apps: parse the text lines, [ref=e4] textbox "Title" empty
         for match in re.finditer(r'^\[ref=(e\d+)\] \S+ ("(?:[^"\\]|\\.)*")', snapshot.get("text", ""), re.M):
             entries.append((match.group(1), json.loads(match.group(2))))
     found = {}
-    for key, words in FIELDS:
-        hits = [ref for ref, name in entries if words in name.lower()]
+    for key in FIELDS:
+        label = PAGE[lang][key]
+        hits = [ref for ref, name in entries if name.strip() == label]
         if len(hits) != 1:
-            raise DemoFailure(f"expected one control named like {words!r} on the ticket page, found {len(hits)} in the snapshot")
+            raise DemoFailure(f"expected one control named {label!r} on the ticket page, found {len(hits)} in the snapshot")
         found[key] = hits[0]
     return found
 
@@ -213,7 +239,7 @@ def shown(value: str) -> tuple:
     return ("".join(chars[:VALUE_LIMIT]) + "…", len(chars)) if len(chars) > VALUE_LIMIT else (value, None)
 
 
-def check_fields(snapshot: dict, refs: dict, values: dict) -> str:
+def check_fields(snapshot: dict, refs: dict, values: dict, lang: str = "en") -> str:
     """Each text field must show exactly the value the agent filled; the severity select must show High."""
     lines = {match.group(1): line for line in str(snapshot.get("text", "")).splitlines() for match in [re.match(r"^\[ref=(e\d+)\] ", line)] if match}
     for key in ("title", "steps", "expected"):
@@ -225,7 +251,8 @@ def check_fields(snapshot: dict, refs: dict, values: dict) -> str:
     line = lines.get(refs["severity"], "")
     selected = SELECTED.search(line)
     label = json.loads(selected.group(1)) if selected else ""
-    check(label.endswith("High"), f"severity ({refs['severity']}) shows {label!r}, expected High: {line or 'not in the snapshot'}")
+    wanted = PAGE[lang][values["severity"]]
+    check(label == wanted, f"severity ({refs['severity']}) shows {label!r}, expected {wanted!r}: {line or 'not in the snapshot'}")
     return f"title, steps, expected result filled as sent; severity {label!r}"
 
 
@@ -240,12 +267,13 @@ def check(condition: bool, message: str) -> None:
 
 
 class Demo:
-    def __init__(self, url: str, lang: str, out: Callable[[str], None] = print):
+    def __init__(self, url: str, lang: str, out: Callable[[str], None] = print, speed: Optional[str] = None):
         self.url = base_url(url)
         self.lang = lang
         self.text = TEXT[lang]
         self.values = VALUES[lang]
         self.out = out
+        self.speed = speed
         # No X-Waymark-* headers: the agent is identified by its MCP clientInfo alone, like any other MCP client.
         self.agent = Client(self.url, timeout=120, headers={}, stateless=False, client_name=CLIENT_NAME)
         # The cockpit API (status, pause, ledger) is what a person's window uses; it takes no identity.
@@ -269,9 +297,10 @@ class Demo:
         tab = self.agent.call("tabs", {"action": "new", "url": ticket_url})
         self.page = int(tab["id"])
         snapshot = self.agent.call("snapshot", {"page": self.page})
-        self.refs = find_refs(snapshot)
-        fields = [{"ref": self.refs[key], "value": self.values[key]} for key, _ in FIELDS]
-        result = self.agent.call("act", {"page": self.page, "kind": "fill", "fields": fields})
+        self.refs = find_refs(snapshot, self.lang)
+        fields = [{"ref": self.refs[key], "value": self.values[key]} for key in FIELDS]
+        # speed: a typing tier of act; `waymark verify` asks for "fast" on this local page to stay inside its minute.
+        result = self.agent.call("act", {"page": self.page, "kind": "fill", "fields": fields, **({"speed": self.speed} if self.speed else {})})
         self.fill_trace = result.get("traceId") if isinstance(result, dict) else None
         return {"tab": tab, "snapshot": snapshot, "result": result}
 
@@ -369,7 +398,7 @@ class Demo:
 
     def verify_page(self) -> str:
         """Snapshot the ticket again and check what the page holds: the three texts as filled, severity High."""
-        return check_fields(self.agent.call("snapshot", {"page": self.page}), self.refs, self.values)
+        return check_fields(self.agent.call("snapshot", {"page": self.page}), self.refs, self.values, self.lang)
 
     def verify_ledger(self) -> dict:
         """Read this run's fill step back and check its snapshot basis by recomputing the SHA-256 of the snapshot."""
@@ -401,15 +430,15 @@ class Demo:
 
 
 def run(url: Optional[str], port: Optional[int], auto: bool, lang: Optional[str],
-        out: Callable[[str], None] = print, read_line: Callable[[str], str] = input) -> int:
+        out: Callable[[str], None] = print, read_line: Callable[[str], str] = input, speed: Optional[str] = None) -> int:
     target = f"http://127.0.0.1:{port}" if port else base_url(url)
     language = lang or detect_lang()
-    demo = Demo(target, language, out)
+    demo = Demo(target, language, out, speed)
     try:
         refused = demo.preflight()
         if refused is not None:
             return refused
-        with TicketServer() as ticket:
+        with TicketServer(language) as ticket:
             try:
                 return demo.automatic(ticket) if auto else demo.interactive(ticket, read_line)
             finally:

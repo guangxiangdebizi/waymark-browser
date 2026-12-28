@@ -1,0 +1,76 @@
+{
+  "kind": "site-pack",
+  "id": "site.cls.cn",
+  "version": "0.1.0",
+  "name": "CLS Telegraph (newest first)",
+  "description": "Public CLS Telegraph (newest first) list, in the order shown on the page.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "en": "CLS Telegraph (newest first)",
+      "zh-CN": "财联社电报（按时间）",
+      "zh-TW": "財聯社電報（按時間）"
+    },
+    "origins": [
+      "https://www.cls.cn"
+    ],
+    "hosts": [
+      "cls.cn"
+    ],
+    "lastVerified": "2026-12-27",
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "财联社电报（按时间）",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "page",
+            "open": "https://www.cls.cn/telegraph",
+            "rows": {
+              "each": "div:has(> div.w-b-a):has(a[href^=\"/detail/\"])"
+            },
+            "about": {
+              "rows": {
+                "each": "body"
+              },
+              "fields": {
+                "date": {
+                  "select": ".",
+                  "match": "(\\d{4}\\.\\d{2}\\.\\d{2})"
+                }
+              },
+              "waitFor": "date"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-27"
+            },
+            "lastVerified": "2026-12-27",
+            "verifiedAs": "Signed out, Chinese page, direct line (country unknown), 2026-12-27."
+          }
+        ],
+        "fields": {
+          "title": [
+            {
+              "select": ".w-b-a span:nth-child(2)",
+              "match": "^【([^】]+)】"
+            },
+            ".w-b-a span:nth-child(2)"
+          ],
+          "url": "a[href^=\"/detail/\"]@href",
+          "text": ".w-b-a",
+          "when": ".w-b-a span:first-child",
+          "comments": "a[href^=\"/detail/\"] (count)"
+        },
+        "expect": {
+          "minRows": 2,
+          "permalinks": true,
+          "dated": true
+        }
+      }
+    }
+  }
+}

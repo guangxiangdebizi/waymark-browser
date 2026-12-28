@@ -1,12 +1,14 @@
+import { refAt } from './fixtures/perception.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #6, second section, against real Chrome and local pages: read in parts and filtered, screenshots at a
 // bounded width, fast input only on listed sites, page scripts only when allowed, and malformed refs failing at once.
@@ -23,7 +25,7 @@ const directory = mkdtempSync(join(tmpdir(), 'waymark-tools-'));
 const config: AppConfig = {
   settingsFile: join(directory, 'settings.json'),
   server: { host: '127.0.0.1', port: 0 },
-  browser: { executablePath: 'auto', userDataDir: join(directory, 'profile'), headless: true, settleMs: 20, readLimit: 1000, systemPasteSettleMs: 20,
+  browser: { executablePath: 'auto', userDataDir: join(directory, 'profile'), headless: true, settleMs: 20, inputRules: [{ origin: '*', tier: 'standard_web' }], readLimit: 1000, systemPasteSettleMs: 20,
     automationViewport: { width: 1280, height: 900 }, fastInputSites: ['/fast/'],
     ambientMouse: { enabled: false, minPauseMs: 1000, maxPauseMs: 2000, marginPx: 40 }, mouse: { minSteps: 1, maxSteps: 2, minDelayMs: 1, maxDelayMs: 2 } },
   capabilities: { pointer: 'action.pointer.bezier', keyboard: 'action.keyboard.human', pacing: 'action.pacing.off', challengeOcr: 'challenge.ocr.ddddocr', clipboard: 'action.clipboard.virtual' },
@@ -78,7 +80,7 @@ try {
   for (const where of ['fast', 'slow']) {
     const tab = await runtime.tabs('new', undefined, `${base}/${where}/form`) as { id: number };
     await runtime.snapshot(tab.id);
-    const ref = await (await runtime.getPage(tab.id)).getAttribute('#name', 'data-agent-ref');
+    const ref = await refAt(await runtime.getPage(tab.id), '#name');
     const started = Date.now();
     await runtime.act({ page: tab.id, kind: 'type', ref: ref!, value: text });
     const event = runtime.audit.list(5, e => e.action === 'type' && e.pageId === tab.id && e.status === 'success')[0];
@@ -100,12 +102,13 @@ try {
   const structured = await runtime.evaluate(form.id, '(async () => ({ links: document.links.length, inputs: [...document.querySelectorAll("input")].map(i => i.id) }))()') as { result: unknown };
   assert.deepEqual(structured.result, { links: 0, inputs: ['name'] });
   const largeScript = '({ text: "x".repeat(350000) })';
-  const big = await runtime.evaluate(form.id, largeScript) as { code: string; truncated: boolean; resultLength: number };
-  assert.equal(big.truncated, true);
-  assert.equal(big.code, 'RESULT_TOO_LARGE');
-  assert.equal(big.resultLength, 350011);
-  assert.equal('resultJson' in big, false);
-  const largeReply = await runtime.evaluate(form.id, largeScript, { maxChars: big.resultLength }) as { result: unknown };
+  let bigErr: { code?: string; data?: { truncated?: boolean; resultLength?: number; limit?: number } } | undefined;
+  await assert.rejects(() => runtime.evaluate(form.id, largeScript), (err: any) => { bigErr = err; return err?.code === 'RESULT_TOO_LARGE'; });
+  assert.equal(bigErr?.data?.truncated, true);
+  assert.equal(bigErr?.data?.resultLength, 350011);
+  assert.equal(bigErr?.data?.limit, 1000);
+  assert.equal('resultJson' in (bigErr?.data ?? {}), false);
+  const largeReply = await runtime.evaluate(form.id, largeScript, { maxChars: bigErr!.data!.resultLength }) as { result: unknown };
   assert.deepEqual(largeReply.result, { text: 'x'.repeat(350000) });
   await assert.rejects(() => runtime.evaluate(form.id, 'new Promise(() => {})', { timeoutMs: 300 }), /did not finish within 300 ms/);
   await assert.rejects(() => runtime.evaluate(form.id, 'throw new Error("boom")'), /boom/);
@@ -126,5 +129,5 @@ try {
 } finally {
   await runtime.close();
   fixture.close();
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

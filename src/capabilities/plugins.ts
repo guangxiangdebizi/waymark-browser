@@ -1,15 +1,20 @@
+import type { ScrollRequest, WheelStep } from './providers/scrollPlan.js';
+import { clickPointer, executePlan } from './execution/CdpExecutor.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright-core';
-import { clampDelay, type AppConfig, type BrowserPolicyModel, type CapabilityManifest, type CapabilityProvider, type ContentDiscriminator, type ContentScoreInput, type ContentScoreResult, type IdlePlanner, type IdleScene, type IdleStep, type PacingContext, type PacingModel, type PluginEntry, type PluginSlot, type PointerActor, type PointerInput, type PolicyPlanInput, type PolicyPlanResult, type RiskAssessInput, type RiskAssessResult, type RiskDiscriminator, type TrajectoryModel, type TrajectoryPoint, type TrajectoryRequest, type TypingCadenceOptions, type TypingModel, type TypingPlanRequest, type TypingStep } from '../core/options.js';
+import { WaymarkError } from '../errors.js';
+import { clampDelay, POINTER_BUTTONS, type AppConfig, type BrowserPolicyModel, type CapabilityManifest, type CapabilityProvider, type ContentDiscriminator, type ContentScoreInput, type ContentScoreResult, type IdlePlanner, type IdleScene, type IdleStep, type PacingContext, type PacingModel, type PluginEntry, type PluginSlot, type PointerActor, type PointerInput, type PolicyPlanInput, type PolicyPlanResult, type RiskAssessInput, type RiskAssessResult, type RiskDiscriminator, type TrajectoryModel, type TrajectoryPoint, type TrajectoryRequest, type TypingCadenceOptions, type TypingModel, type TypingPlanRequest, type TypingStep } from '../core/options.js';
 import { ContentDiscriminatorHeuristic, DeclarativePolicyBaseline, RiskDiscriminatorHeuristic } from './providers/discriminators.js';
 import { PluginKeyboard } from './providers/HumanKeyboard.js';
-import { clickPointer, movePointer } from './providers/InputActor.js';
+import type { Delivery } from '../core/notifications.js';
+import type { Notifier } from './notifier.js';
 import { AdaptiveSessionCadence, type CadencePlan, type CadencePlanInput, type SessionCadence } from './providers/SessionCadence.js';
 export type { PluginEntry, PluginSlot, TrajectoryModel, TrajectoryPoint, TrajectoryRequest };
 import { fromRoot } from '../core/paths.js';
 import type { CapabilityRegistry } from './CapabilityRegistry.js';
+import { asChannel, isChannel } from './channelManifest.js';
 
 /** One sample of a pointer path. `dt` is the pause in ms before moving to the next sample. */
 /**
@@ -54,6 +59,8 @@ const MAX_DT = 250;
 
 export class TrajectoryPointer implements PointerActor {
   readonly manifest: CapabilityManifest;
+  /** A model draws the path only; Waymark presses the button. */
+  readonly buttons = POINTER_BUTTONS;
   private positions = new WeakMap<Page, { x: number; y: number }>();
 
   constructor(private model: TrajectoryModel, private fallback: PointerActor) {
@@ -68,9 +75,9 @@ export class TrajectoryPointer implements PointerActor {
 
   async invoke(input: PointerInput): Promise<void> {
     await this.move(input, 'click');
-    if (input.signal?.aborted) return;
+    if (input.signal?.aborted) { if (input.signal.reason instanceof WaymarkError) throw input.signal.reason; return; }
     const hold = Math.max(0, Math.min(400, Number(this.model.pressMs?.() ?? 45)));
-    await clickPointer(input.page, input.x, input.y, Number.isFinite(hold) ? hold : 45);
+    await clickPointer(input.page, input.x, input.y, Number.isFinite(hold) ? hold : 45, input.button);
   }
 
   async move(input: PointerInput, purpose: TrajectoryRequest['purpose'] = 'hover'): Promise<void> {
@@ -78,7 +85,7 @@ export class TrajectoryPointer implements PointerActor {
     const from = this.positions.get(page) ?? { x: 0, y: 0 };
     let points: TrajectoryPoint[];
     try {
-      points = sanitize(await this.model.trajectory({ from, to: { x, y }, viewport: page.viewportSize() ?? undefined, purpose }));
+      points = sanitize(await this.model.trajectory({ from, to: { x, y }, viewport: page.viewportSize() ?? undefined, ...(input.target ? { target: input.target } : {}), purpose }));
     } catch (error) {
       // A broken model must not break the agent's action: fall back to the built-in path.
       console.warn(`[waymark] pointer model ${this.manifest.id} failed, using fallback: ${error instanceof Error ? error.message : error}`);
@@ -86,14 +93,10 @@ export class TrajectoryPointer implements PointerActor {
       this.positions.set(page, { x, y });
       return;
     }
-    for (const point of points) {
-      if (input.signal?.aborted) { this.positions.set(page, point); return; }
-      await movePointer(page, point.x, point.y);
-      if (point.dt) await page.waitForTimeout(point.dt);
-    }
     const last = points.at(-1);
-    if (!last || last.x !== x || last.y !== y) await movePointer(page, x, y);
-    this.positions.set(page, { x, y });
+    if (!last || last.x !== x || last.y !== y) points.push({ x, y, dt: 0 });
+    await executePlan(page, { kind: 'pointer', mode: 'plugin', points: points.map(p => ({ ...p, dt: p.dt ?? 0 })) },
+      { signal: input.signal }, point => this.positions.set(page, point));
   }
 
   async close(): Promise<void> { await this.model.close?.(); }
@@ -132,7 +135,7 @@ class JsonLineProcess {
   close(): void { this.child?.kill(); this.child = undefined; }
 
   private process(): ChildProcessWithoutNullStreams {
-    if (this.child && this.child.exitCode === null) return this.child;
+    if (this.child && this.child.exitCode === null && this.child.signalCode === null) return this.child;
     const [command, ...args] = this.entry.command;
     const child = spawn(command, args, { cwd: process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     createInterface({ input: child.stdout }).on('line', line => {
@@ -154,7 +157,7 @@ class JsonLineProcess {
   }
 }
 
-/** Pointer model in another process (e.g. Python): `{id, from, to, viewport, purpose}` -> `{id, points, pressMs?}`. */
+/** Pointer model in another process (e.g. Python): `{id, from, to, viewport, target?, purpose}` -> `{id, points, pressMs?}`. */
 export class ProcessTrajectoryModel implements TrajectoryModel {
   readonly manifest: TrajectoryModel['manifest'];
   private process: JsonLineProcess;
@@ -282,13 +285,23 @@ export function processKeyboard(entry: ProcessEntry, baseTyping?: Partial<Typing
   return new PluginKeyboard(model, baseTyping);
 }
 
+/** Notices sent by another process (#111): `{id, notice, channel}` -> a Delivery. There is nobody to fall back to. */
+export function processNotifier(entry: ProcessEntry): Notifier {
+  const proc = new JsonLineProcess(entry, 15_000);
+  const manifest: CapabilityManifest = { id: entry.id, version: entry.version ?? '0.0.0', kind: 'notification', runtime: 'external-process', dataEgress: 'remote', description: entry.description ?? `External notifier: ${entry.command.join(' ')}` };
+  const notify: Notifier['notify'] = async (notice, channel) => await proc.request<Delivery>({ notice, channel });
+  return { manifest, notify, invoke: ({ notice, channel }) => notify(notice, channel), close: async () => proc.close() };
+}
+
 function isTrajectoryModel(value: any): value is TrajectoryModel { return value && typeof value.trajectory === 'function' && value.manifest?.id; }
 function isTypingModel(value: any): value is TypingModel { return value && typeof value.planTyping === 'function' && value.manifest?.id; }
 function wrapSlotItem(item: any): any {
   if (!item || !item.manifest?.id || typeof item.invoke === 'function') return item;
+  if (typeof item.planScroll === 'function') return { ...item, invoke: (request: ScrollRequest) => item.planScroll(request) };
   if (typeof item.scoreContent === 'function') return { ...item, invoke: (i: any) => item.scoreContent(i) };
   if (typeof item.assessRisk === 'function') return { ...item, invoke: (i: any) => item.assessRisk(i) };
   if (typeof item.planSteps === 'function') return { ...item, invoke: (i: any) => item.planSteps(i) };
+  if (typeof item.notify === 'function') return { ...item, invoke: (i: any) => item.notify(i.notice, i.channel) };
   if (typeof item.planCadence === 'function') return { ...item, invoke: (i: any) => item.planCadence(i) };
   return item;
 }
@@ -302,6 +315,13 @@ function isIdlePlanner(value: any): boolean { return value && typeof value.plan 
  * a full CapabilityProvider, an array of them, or a factory `({ config }) => ...` returning any of those.
  */
 function buildProcessProvider(entry: ProcessEntry & { kind?: PluginSlot }, fallbackPointer: PointerActor, config?: AppConfig): CapabilityProvider<any, any> {
+  if (entry.kind === 'scroll') {
+    const proc = new JsonLineProcess(entry, entry.timeoutMs ?? 1000);
+    const planScroll = async (request: ScrollRequest) => (await proc.request<{steps: WheelStep[]}>({request})).steps;
+    const manifest = manifestOf({ ...entry, runtime: 'external-process' }, 'External scroll model');
+    const provider = {manifest, planScroll, invoke:planScroll, close:async () => proc.close()};
+    return provider;
+  }
   if (entry.kind === 'keyboard') return processKeyboard(entry, config?.browser.typing);
   if (entry.kind === 'ocr') return new ProcessOcrProvider(entry);
   if (entry.kind === 'pacing') return processPacing(entry);
@@ -310,7 +330,46 @@ function buildProcessProvider(entry: ProcessEntry & { kind?: PluginSlot }, fallb
   if (entry.kind === 'discriminator.risk') return processRiskDiscriminator(entry);
   if (entry.kind === 'policy.browser') return processPolicyModel(entry);
   if (entry.kind === 'session.cadence') return processSessionCadence(entry);
+  if (entry.kind === 'notifier') return processNotifier(entry);
   return new TrajectoryPointer(new ProcessTrajectoryModel(entry), fallbackPointer);
+}
+
+/** A loaded provider and the model under it (a pointer model, typing model, ...), which a try-out can call without a page. */
+export interface LoadedProvider { provider: CapabilityProvider<any, any>; model: any }
+
+/** What a plugin module exports: default or `providers`, one or a list, or a factory `({ config }) => ...`. */
+async function exportsOf(module: any, config: AppConfig): Promise<any[]> {
+  let exported = module.default ?? module.providers ?? module;
+  if (typeof exported === 'function' && !isTrajectoryModel(exported) && !isTypingModel(exported) && !isProvider(exported)) exported = await exported({ config });
+  return Array.isArray(exported) ? exported : [exported];
+}
+
+/** The providers a plugin module exports, each in the form its slot takes. */
+export async function providersFromModule(module: any, fallbackPointer: PointerActor, config: AppConfig, instrument?: (item: any) => any): Promise<LoadedProvider[]> {
+  return providersOf(await exportsOf(module, config), fallbackPointer, config, instrument);
+}
+
+function providersOf(exported: any[], fallbackPointer: PointerActor, config: AppConfig, instrument: (item: any) => any = item => item): LoadedProvider[] {
+  return exported.map(rawItem => {
+    if (isChannel(rawItem)) throw new Error(`${rawItem.manifest.id} is a channel and fills no slot; name its module in capabilities.plugins`);
+    const item = instrument(wrapSlotItem(rawItem));
+    if (isTrajectoryModel(item)) return { provider: new TrajectoryPointer(item, fallbackPointer), model: item };
+    if (isTypingModel(item)) return { provider: new PluginKeyboard(item, config.browser.typing), model: item };
+    if (isPacingModel(item)) return { provider: new PluginPacing(item), model: item };
+    if (isIdlePlanner(item)) return { provider: new PluginIdle(item), model: item };
+    if (isProvider(item)) return { provider: item, model: item };
+    throw new Error('export a TrajectoryModel ({ manifest, trajectory }), a TypingModel ({ manifest, planTyping }), a pacing model ({ manifest, delay }), an idle planner ({ manifest, plan }) or a CapabilityProvider ({ manifest, invoke })');
+  });
+}
+
+/** A provider in another process, for a slot. A pointer comes with its model, so it can be tried without a page. */
+export function providerFromCommand(entry: ProcessEntry & { kind?: PluginSlot }, fallbackPointer: PointerActor, config?: AppConfig, instrument: <T extends object>(item: T) => T = item => item): LoadedProvider {
+  if (!entry.kind || entry.kind === 'pointer') {
+    const model = instrument(new ProcessTrajectoryModel(entry));
+    return { provider: new TrajectoryPointer(model, fallbackPointer), model };
+  }
+  const provider = instrument(buildProcessProvider(entry, fallbackPointer, config));
+  return { provider, model: provider };
 }
 
 export async function loadPlugins(config: AppConfig, registry: CapabilityRegistry, fallbackPointer: PointerActor): Promise<string[]> {
@@ -323,17 +382,12 @@ export async function loadPlugins(config: AppConfig, registry: CapabilityRegistr
         continue;
       }
       const module = await import(pathToFileURL(fromRoot(entry.module)).href);
-      let exported = module.default ?? module.providers ?? module;
-      if (typeof exported === 'function' && !isTrajectoryModel(exported) && !isTypingModel(exported) && !isProvider(exported)) exported = await exported({ config });
-      for (const rawItem of Array.isArray(exported) ? exported : [exported]) {
-        const item = wrapSlotItem(rawItem);
-        if (isTrajectoryModel(item)) registry.register(new TrajectoryPointer(item, fallbackPointer));
-        else if (isTypingModel(item)) registry.register(new PluginKeyboard(item, config.browser.typing));
-        else if (isPacingModel(item)) registry.register(new PluginPacing(item));
-        else if (isIdlePlanner(item)) registry.register(new PluginIdle(item));
-        else if (isProvider(item)) registry.register(item);
-        else throw new Error('export a TrajectoryModel ({ manifest, trajectory }), a TypingModel ({ manifest, planTyping }), a pacing model ({ manifest, delay }), an idle planner ({ manifest, plan }) or a CapabilityProvider ({ manifest, invoke })');
-        loaded.push(item.manifest.id);
+      const exported = await exportsOf(module, config), channels = exported.filter(isChannel).map(asChannel);
+      registry.channels.push(...channels);
+      loaded.push(...channels.map(({ manifest }) => manifest.id));
+      for (const { provider } of providersOf(exported.filter(item => !isChannel(item)), fallbackPointer, config)) {
+        registry.register(provider);
+        loaded.push(provider.manifest.id);
       }
     } catch (error) {
       console.warn(`[waymark] plugin ${'module' in entry ? entry.module : entry.id} not loaded: ${error instanceof Error ? error.message : error}`);

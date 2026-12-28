@@ -1,0 +1,70 @@
+{
+  "kind": "site-pack",
+  "id": "site.36kr.com",
+  "version": "0.1.0",
+  "name": "36Kr Popularity",
+  "description": "Public 36Kr Popularity list, in the order shown on the page.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "en": "36Kr Popularity",
+      "zh-CN": "36氪人气榜",
+      "zh-TW": "36氪人氣榜"
+    },
+    "origins": [
+      "https://36kr.com"
+    ],
+    "hosts": [
+      "36kr.com"
+    ],
+    "lastVerified": "2026-12-27",
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "36氪人气榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "page",
+            "open": "https://36kr.com/hot-list/catalog",
+            "rows": {
+              "each": ".list-section-wrapper:has(.list-title a[href^=\"/hot-list/renqi/\"]) .article-list .article-wrapper"
+            },
+            "about": {
+              "rows": {
+                "each": ".list-title a[href^=\"/hot-list/renqi/\"]"
+              },
+              "fields": {
+                "date": {
+                  "select": "@href",
+                  "match": "/renqi/(\\d{4}-\\d{2}-\\d{2})/"
+                }
+              },
+              "waitFor": "date"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-27"
+            },
+            "lastVerified": "2026-12-27",
+            "verifiedAs": "Signed out, Chinese page, direct line (country unknown), 2026-12-27."
+          }
+        ],
+        "fields": {
+          "title": "a.article-item-title",
+          "url": "a.article-item-title@href",
+          "text": "a.article-item-description",
+          "author": ".kr-flow-bar-author",
+          "heat": ".kr-flow-bar-hot span"
+        },
+        "expect": {
+          "minRows": 2,
+          "permalinks": true,
+          "dated": true
+        }
+      }
+    }
+  }
+}

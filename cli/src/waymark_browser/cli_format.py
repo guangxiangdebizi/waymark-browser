@@ -4,6 +4,8 @@ from __future__ import annotations
 from .ext_commands import show_session as _show_session
 
 import argparse
+import json
+import os
 import re
 import sys
 from typing import Any
@@ -67,7 +69,28 @@ def save_download(client: Client, record: dict, output: str, force: bool) -> str
     return target
 
 
+def emit_saved(client: Client, reply: dict, args: argparse.Namespace, emit, as_json: bool) -> int:
+    """`read --out` and `eval --out`: the whole text went to a file of Waymark's; bring it here."""
+    record = reply.get("file")
+    if not record or not record.get("path"):
+        raise WaymarkError((record or {}).get("note") or f"Waymark saved no file ({reply.get('outcome') or 'no reason given'}); nothing was written")
+    saved = save_download(client, record, args.output, args.force)
+    text = f"Saved {record['bytes']} bytes of {reply.get('url')} (sha256 {record['sha256'][:16]}..., id {record['id']})" + (f"\n  written here: {saved}" if saved != "stdout" else "")
+    if saved == "stdout":
+        print(text, file=sys.stderr)
+    else:
+        emit({**reply, "savedTo": saved} if as_json else text, as_json)
+    return 0
+
+
+# Files a page saves are listed from their first byte on, so a record can be one that has no file yet, or never will.
+UNFINISHED = {"running": "Still arriving", "not_saved": "Not saved"}
+DOWNLOAD_WORDS = {"saved": "", "running": "ARRIVING ", "not_saved": "NOT SAVED "}
+
+
 def describe_download(record: dict, saved: str | None) -> str:
+    if record.get("status") in UNFINISHED:
+        return f"{UNFINISHED[record['status']]}: {record['name']} ({record['bytes']} bytes so far)  id {record['id']}" + (f"\n  {record['note']}" if record.get("note") else "")
     lines = [f"Downloaded {record['name']} ({record['bytes']} bytes, sha256 {record['sha256'][:16]}..., scan: {record['scan']})  id {record['id']}"]
     if record.get("status") != "saved":
         lines.append(f"QUARANTINED: {record.get('note')}")
@@ -85,7 +108,7 @@ def describe_download(record: dict, saved: str | None) -> str:
 def show_downloads(records: list) -> str:
     if not records:
         return "No downloads."
-    return "\n".join(f"{item['id']}  {item['bytes']:>10}  {item['scan']:<11} {'QUARANTINED ' if item.get('status') != 'saved' else ''}{'[program] ' if item.get('executable') else ''}{item['name']}" for item in records)
+    return "\n".join(f"{item['id']}  {item['bytes']:>10}  {item['scan']:<11} {DOWNLOAD_WORDS.get(item.get('status'), 'QUARANTINED ')}{'[program] ' if item.get('executable') else ''}{item['name']}" for item in records)
 
 
 def describe_shot(shot: dict) -> str:
@@ -94,16 +117,35 @@ def describe_shot(shot: dict) -> str:
     return f"Saved {where} ({size}{shot.get('bytes')} bytes)" + (f"\nnote: {shot['note']}" if shot.get("note") else "")
 
 
+def dialog_notes(page: dict) -> str:
+    """Alerts, questions and files the page came up with since the last result; a result names each of them once (issue #161)."""
+    notes = "".join(f"\n[dialog: {item.get('type')} {json.dumps(item.get('message', ''), ensure_ascii=False)} was {item.get('answer')}{' by the user' if item.get('by') == 'user' else ''}]" for item in page.get("dialogs") or [])
+    notes += "".join(f"\n[file: {item.get('name')} {str(item.get('status')).replace('_', ' ')}{', ' + str(item['path']) if item.get('path') else ''}{': ' + item['note'] if item.get('note') else ''}; id {item.get('id')}]" for item in page.get("downloads") or [])
+    if page.get("fileWindow"):
+        notes += f"\n[file window: {page['fileWindow'].get('answered')}; {page['fileWindow'].get('note')}]"
+    return notes + (f"\n[dialog: and {page['dialogsDropped']} earlier; see `waymark audit`]" if page.get("dialogsDropped") else "")
+
+
+def show_snapshot(snap: dict) -> str:
+    return ("unchanged" if snap.get("unchanged") else snap["text"]) + dialog_notes(snap)
+
+
 def show_read(page: dict, args: argparse.Namespace) -> str:
     if page.get("unchanged"):
-        return f"unchanged (hash={page.get('hash', '')})"
+        return f"unchanged (hash={page.get('hash', '')})" + dialog_notes(page)
     text = page["text"]
     if page.get("matches") is not None and not text:
-        return f"No lines match {args.grep!r}."
+        plain = not re.match(r"/.+/[a-z]*$", args.grep or "", re.S) and re.search(r"\||\.[*+]|\\[dwsb]|\[.+\]", args.grep or "")
+        hint = f" It was looked for as it is written; for a regular expression: --grep-re {args.grep!r}" if plain else ""
+        if os.environ.get("MSYSTEM") and (args.grep or "").startswith("/") and getattr(args, "grep_re", None) is None:
+            hint = " Git Bash changes what begins with a slash before a program sees it; --grep-re PATTERN, without the slashes, arrives as it is."
+        return f"No lines match {args.grep!r}.{hint}" + dialog_notes(page)
     if page.get("truncated"):
         hint = f"waymark read {str(args.page) + ' ' if args.page is not None else ''}--offset {page['nextOffset']}" + (f" --grep {args.grep!r}" if args.grep else "") + (" --html" if args.html else "")
         total = page.get("totalLength", page.get("sourceLength") if not args.grep else "the matching")
         text += f"\n[truncated: {page.get('nextOffset')} of {total} characters shown so far; continue with `{hint}`]"
+    if page.get("whole") is False:
+        text += f"\n[not all of it: {page.get('note') or 'stopped by ' + str(page.get('stopped'))}]"
     if page.get("idle"):
         text += f"\n[note: idle behaviour left this page at {page['idle'].get('url')} ({page['idle'].get('restored')})]"
     outcome = page.get("outcome")
@@ -111,7 +153,7 @@ def show_read(page: dict, args: argparse.Namespace) -> str:
         kind = f" ({page['challengeKind']})" if page.get("challengeKind") else ""
         reason = (page.get("evidence") or {}).get("reason")
         text += f"\n[outcome: {outcome}{kind}" + (f": {reason}" if reason else "") + "]"
-    return text
+    return text + dialog_notes(page)
 
 
 def opened_by(tab: dict) -> str:
@@ -310,6 +352,40 @@ def drag_arguments(args: argparse.Namespace) -> dict:
         if getattr(args, key) is not None:
             arguments[key] = number(getattr(args, key))
     return arguments
+
+
+def point_arguments(args: argparse.Namespace) -> dict:
+    """The exact point of `waymark click` and `waymark hover`: --offset in the target, or --at in the viewport."""
+    arguments: dict = {}
+    for key in ("offset", "at"):
+        text = getattr(args, key, None)
+        if text is None:
+            continue
+        point = POINT.match(text)
+        if not point:
+            raise SystemExit(f"{args.command}: --{key} {text!r} is not a point X,Y in CSS pixels, e.g. --{key} 40,12")
+        arguments[key] = {"x": number(float(point.group(1))), "y": number(float(point.group(2)))}
+    if "at" in arguments and (args.ref or args.selector or args.text or "offset" in arguments):
+        raise SystemExit(f"{args.command}: --at takes no target; for a point inside an element use --offset")
+    return arguments
+
+
+def scroll_arguments(args: argparse.Namespace) -> dict:
+    """act arguments for `waymark scroll`: exact --dx/--dy pixels, otherwise a direction and an amount."""
+    arguments: dict = {"kind": "scroll"}
+    if args.dx is None and args.dy is None:
+        arguments.update(direction=args.direction, amount=args.amount)
+    for key in ("dx", "dy"):
+        if getattr(args, key) is not None:
+            arguments[key] = number(getattr(args, key))
+    for key in ("ref", "selector"):
+        if getattr(args, key) is not None:
+            arguments[key] = getattr(args, key)
+    return arguments
+
+
+# src/core/tableExport.ts writes these.
+TABLE_FORMATS = ("xlsx", "csv", "json", "md")
 
 
 def examples(*lines: str) -> str:

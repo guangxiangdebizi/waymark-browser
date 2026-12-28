@@ -4,7 +4,7 @@ import { redactUrl } from '../audit/AuditLog.js';
 import { readDeclaredControls } from '../browser/declaredControls.js';
 import type { ChallengeJob } from '../types.js';
 import { bounded, type PageFacts } from './settle.js';
-import { frameVisibility, relatedField, visibleSurface } from './surface.js';
+import { besideField, checkPicture, frameVisibility, relatedField, visibleSurface } from './surface.js';
 import {
   challengeFrameUrl, challengePage, FACTS, INTERSTITIAL_SELECTOR, INTERSTITIAL_TITLE, KNOWN_FRAME,
   SIGNAL, STRONG_SIGNAL, tencentDragTemplate, titleNamesChallenge, titleNamesStrongChallenge, WIDGET, worthChecking
@@ -23,6 +23,8 @@ export interface Detection {
   tokens?: string[];
   frame?: Frame;
   local?: false;
+  /** A frame did not answer whether it has a widget: `interactive` is then a guess, to be checked on the next look. */
+  unread?: true;
 }
 
 export const MARKS = ['image', 'input', 'submit', 'handle', 'bg', 'piece', 'prompt', 'canvas', 'confirm'];
@@ -35,11 +37,11 @@ const DOM_DETECT_SOURCE = (() => {
 })();
 
 export const buildWidgetDetectJs = (inside: boolean): string =>
-  `(${DOM_DETECT_SOURCE})(${JSON.stringify({
+  `(besideField => (${DOM_DETECT_SOURCE})(${JSON.stringify({
     inside,
     marks: MARKS.map(m => 'data-agent-challenge-' + m),
     signal: SIGNAL
-  })}, ${visibleSurface.toString()}, ${relatedField.toString()})`;
+  })}, ${visibleSurface.toString()}, ${relatedField.toString()}, ${checkPicture.toString()}))(${besideField.toString()})`;
 
 export async function detectWidgetOnTarget(target: Page | Frame, inside = false): Promise<Detection | null> {
   return (await target.evaluate(buildWidgetDetectJs(inside))) as Detection | null;
@@ -72,9 +74,10 @@ export async function detectInFrames(page: Page, factsOf: (frame: Frame) => Prom
     candidates.add(hit.frame);
   }
   if (pageIsChallenge) for (const entry of seen) candidates.add(entry.frame);
+  let unread = false;
   for (const frame of candidates) {
     const inside = challengeFrameUrl(frame.url()) || directHits.some(h => h.frame === frame || isDescendantOf(frame, h.frame));
-    const widget = await bounded(detectWidgetOnTarget(frame, inside), 1500).catch(() => null);
+    const widget = await bounded(detectWidgetOnTarget(frame, inside), 1500).catch(() => { unread = true; return null; });
     if (widget) return { ...widget, frame, detail: `${widget.detail} inside a frame (${redactUrl(frame.url()).slice(0, 200)})` };
   }
   if (typeof page.context === 'function') {
@@ -87,7 +90,9 @@ export async function detectInFrames(page: Page, factsOf: (frame: Frame) => Prom
     }
   }
   // Provider URLs prioritize inspection. They are not, on their own, evidence of a prompt.
-  const primary = directHits.find(hit => hit.facts && (challengePage(hit.facts) || hit.facts.frameCheck));
+  // Nor are words alone, unless they ask for it plainly while the widget is still on its way (#170): the badge of a check
+  // that runs unseen names itself and has nothing in it to work.
+  const primary = directHits.find(hit => hit.facts && ((challengePage(hit.facts) && (hit.facts.controls !== false || hit.facts.strongSignal)) || hit.facts.frameCheck));
   if (!primary) return absent;
-  return { kind: 'interactive', hasImage: false, hasInput: !!primary.facts?.field, hasSubmit: false, detail: `Challenge inside a frame (${redactUrl(primary.frame.url()).slice(0, 200)})` };
+  return { kind: 'interactive', hasImage: false, hasInput: !!primary.facts?.field, hasSubmit: false, ...(unread ? { unread } : {}), detail: `Challenge inside a frame (${redactUrl(primary.frame.url()).slice(0, 200)})` };
 }

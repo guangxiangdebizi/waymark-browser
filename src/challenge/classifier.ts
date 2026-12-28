@@ -1,5 +1,5 @@
 import type { PageFacts } from './settle.js';
-import { relatedField, visibleSurface } from './surface.js';
+import { besideField, checkPicture, relatedField, visibleSurface } from './surface.js';
 
 /**
  * Pure structural, language-agnostic CAPTCHA vs credential/OTP form classifier (#4).
@@ -19,29 +19,46 @@ const TITLED_PAGE = 5000;
 const NEARLY_EMPTY = 200;
 
 export const FACTS = `(() => {
-  const signal = /${SIGNAL}/i, strong = /${STRONG_SIGNAL}/i;
+  const strong = /${STRONG_SIGNAL}/i;
   const text = document.body ? document.body.innerText || '' : '';
   const body = text.slice(0, 50000);
   const title = (document.title || '').slice(0, 200);
-  const visible = ${visibleSurface.toString()}, related = ${relatedField.toString()};
+  const visible = ${visibleSurface.toString()}, besideField = ${besideField.toString()},
+    related = ${relatedField.toString()}, pictured = ${checkPicture.toString()};
   const shown = el => { const box = el.getBoundingClientRect(); return box.width > 20 && box.height > 10 && visible(el); };
+  const elsewhere = link => /^https?:$/.test(link.protocol) && link.href.split('#')[0] !== location.href.split('#')[0];
+  const known = Array.from(document.querySelectorAll(${JSON.stringify(KNOWN_FRAME)}));
+  // Something to work. A component of its own may keep what it has in a closed root. Links lead elsewhere.
+  const worked = el => el.matches('input:not([type="hidden" i]),button,select,textarea,canvas,iframe,frame,[role="button" i],[role="checkbox" i],[role="slider" i],[tabindex],[onclick]')
+    || el.localName.includes('-') || (/^(?:pointer|grab|move)$/.test(getComputedStyle(el).cursor) && !el.closest('a[href]'));
+  const within = root => [root, ...Array.from(root.querySelectorAll('*')).slice(0, 500)];
+  const wide = el => { const box = el.getBoundingClientRect(); return box.width >= 50 && box.height >= 18; };
+  // A box named after a check is one when there is something in it to look at or to work. A line of words is not, nor is
+  // a field for a code that comes by message; and a known frame inside it answers for itself.
+  const asks = box => {
+    const parts = within(box).filter(part => !known.includes(part) && visible(part));
+    return parts.some(part => part.matches('iframe,frame,input[type="checkbox" i],[role="checkbox" i],[role="slider" i]') || part.localName.includes('-')
+      || (wide(part) && (part.matches('img,svg,canvas') || getComputedStyle(part).backgroundImage !== 'none')))
+      || (parts.some(worked) && !parts.some(part => part.matches('input:not([type="button" i]):not([type="submit" i]),textarea')));
+  };
   const widget = Array.from(document.querySelectorAll(${JSON.stringify(WIDGET)})).slice(0, 20)
-    .some(el => !el.matches('iframe,frame,input,textarea') && shown(el))
+    .some(el => !el.matches('iframe,frame,input,textarea') && shown(el) && asks(el))
     || Array.from(document.querySelectorAll('[class*="vcode" i],[id*="vcode" i]')).slice(0, 10)
       .some(el => shown(el) && (el.matches('img,canvas') || Array.from(el.querySelectorAll('img,canvas,[role="slider"]')).some(shown)));
-  const knownFrame = Array.from(document.querySelectorAll(${JSON.stringify(KNOWN_FRAME)})).some(shown);
+  const knownFrame = known.some(shown);
   const interstitial = Array.from(document.querySelectorAll(${JSON.stringify(INTERSTITIAL_SELECTOR)})).some(shown);
-  const imgHint = /captcha|seccode|kaptcha|checkcode|vcode|\u9a8c\u8bc1\u7801/i;
-  const images = Array.from(document.images).slice(0, 60).filter(img => {
-    const r = img.getBoundingClientRect();
-    return shown(img) && r.width >= 30 && r.height >= 14 && imgHint.test([img.src, img.alt, img.id, typeof img.className === 'string' ? img.className : ''].join(' '));
-  }).concat(Array.from(document.querySelectorAll('form canvas')).slice(0, 12).filter(c => shown(c) && c.getBoundingClientRect().width >= 50 && c.getBoundingClientRect().height >= 18));
-  const captchaImage = images.length > 0;
   const strongSignal = strong.test(body);
   const strongTitle = strong.test(title) || ${INTERSTITIAL_TITLE}.test(title);
   const visibleInputs = Array.from(document.querySelectorAll('input:not([type="hidden"])')).filter(el => {
     const t = (el.getAttribute('type') || el.type || 'text').toLowerCase();
     return !el.disabled && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file'].includes(t) && shown(el);
+  });
+  const images = Array.from(document.images).slice(0, 60).filter(img => pictured(img) && shown(img)
+    && visibleInputs.some(field => related(field, img)));
+  // A canvas has no name to go by. Drawn characters are about as high as the field; a chart or a signature pad is not.
+  const captchaImage = images.length > 0 || Array.from(document.querySelectorAll('form canvas')).slice(0, 12).some(canvas => {
+    const box = canvas.getBoundingClientRect();
+    return box.width >= 50 && box.height >= 18 && shown(canvas) && visibleInputs.some(field => related(field, canvas) && besideField(field, canvas) && box.height <= 3 * field.getBoundingClientRect().height);
   });
   const hasCaptchaNamedInput = visibleInputs.some(el =>
     el.matches('[name*="captcha" i],[id*="captcha" i],[placeholder*="captcha" i],[placeholder*="\u9a8c\u8bc1\u7801"]')
@@ -62,8 +79,14 @@ export const FACTS = `(() => {
   const otpForm = hasOtpField && !strongSignal && !strongTitle && !widget && !captchaImage && !interstitial && !/captcha/i.test(body);
   const frameCheck = window !== window.top && !visibleInputs.length
     && Array.from(document.querySelectorAll('input[type="checkbox" i]:enabled,[role="checkbox"]:not([aria-disabled="true"])')).some(visible);
+  // The words of a link are about the page it leads to.
+  const mentions = words => (words.match(/${SIGNAL}/gi) || []).length;
+  const told = mentions(body);
+  const linked = !told ? 0 : Array.from(document.links).filter(link => mentions(link.textContent || '') && elsewhere(link) && visible(link))
+    .reduce((sum, link) => sum + mentions(link.innerText || ''), 0);
+  const controls = document.body ? within(document.body).some(el => worked(el) && visible(el)) : false;
   return {
-    title, length: text.length, textSignal: signal.test(body),
+    title, length: text.length, textSignal: told > linked, controls,
     field: hasCaptchaNamedInput,
     widget, knownFrame, frameCheck, interstitial, captchaImage, strongSignal, otpForm, otpOnly: otpForm,
     frames: Array.from(document.querySelectorAll('iframe,frame')).filter(visible).length

@@ -1,11 +1,15 @@
-import type { Frame, Page } from 'playwright-core';
+import { buttonUp, buttonDown, press } from '../capabilities/execution/CdpExecutor.js';
+import { captureShown, SHOT_MS } from '../browser/media/screenshots.js';
+import type { Frame, Locator, Page } from 'playwright-core';
 import type { AppConfig, ChallengeJob } from '../core/options.js';
 import type { CapabilityRegistry } from '../capabilities/CapabilityRegistry.js';
 import type { PointerActor } from '../capabilities/providers/InputActor.js';
 import { dragTo, nudge, release } from '../browser/HumanDrag.js';
+import { clickControl } from '../browser/input/TouchExecutor.js';
 import { hasVision, type ChallengeVision, type Region } from '../capabilities/providers/DdddOcrWorker.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { Detection } from './widgetDetector.js';
+import { visibleSurface } from './surface.js';
 
 type Box = { x: number; y: number; width: number; height: number };
 const b64 = (buffer: Buffer) => buffer.toString('base64');
@@ -67,13 +71,13 @@ async function viewportBox(scope: Page | Frame, script: string): Promise<Box | n
 
 async function sampleIfAnimated(host: SolverHost, page: Page, image: ReturnType<Page['locator']>, first: Buffer): Promise<Buffer[]> {
   await page.waitForTimeout(150);
-  const second = await image.screenshot({ type: 'png' }).catch(() => first);
+  const second = await captureShown(image, undefined, SHOT_MS).catch(() => first);
   if (second.equals(first)) return [first];
   const frames = [first, second];
   const until = Date.now() + (host.config.challenge.sampleMs ?? 4000) / 2;
   while (Date.now() < until && frames.length < 40) {
     await page.waitForTimeout(host.config.challenge.frameIntervalMs ?? 100);
-    frames.push(await image.screenshot({ type: 'png' }));
+    frames.push(await captureShown(image, undefined, SHOT_MS));
   }
   return frames;
 }
@@ -87,7 +91,8 @@ export async function runOcrAttempt(host: SolverHost, job: ChallengeJob): Promis
     const image = scope.locator('[data-agent-challenge-image]').first();
     const input = scope.locator('[data-agent-challenge-input]').first();
     if (!await image.count() || !await input.count()) return host.requireAi(job, 'Challenge elements changed before OCR');
-    const bytes = await image.screenshot({ type: 'png' });
+    if (!await onShow(image)) return await gaveUp(host, job, page, 'The picture of the check is no longer on show');
+    const bytes = await captureShown(image, undefined, SHOT_MS);
     const frames = await sampleIfAnimated(host, page, image, bytes);
     const provider = visionOf(host);
     const result = frames.length > 1 && provider
@@ -96,12 +101,14 @@ export async function runOcrAttempt(host: SolverHost, job: ChallengeJob): Promis
     if (frames.length > 1) observed(host, job, { frames: frames.length, keyframes: (result as { keyframes?: number }).keyframes, method: provider ? 'merged-frames' : 'first-frame' });
     const answer = result.text.replace(/\s+/g, '').trim();
     if (!answer) return host.requireAi(job, 'OCR returned an empty answer');
-    await input.fill(answer);
+    // Reading took a while, and the page went on meanwhile.
+    if (!await onShow(input)) return await gaveUp(host, job, page, 'The field for the answer is no longer on show');
+    await input.fill(answer, { timeout: SHOT_MS });
     host.runtime.audit.record({ pageId: job.pageId, action: 'challenge.ocr_filled', status: 'info', detail: { jobId: job.id, answerLength: answer.length }, capabilities: [host.capabilities.get(host.config.capabilities.challengeOcr).manifest] });
     if (!host.config.challenge.autoSubmit) return host.requireAi(job, 'OCR answer filled; automatic submit disabled');
     const submit = scope.locator('[data-agent-challenge-submit]').first();
-    if (await submit.count()) await submit.click();
-    else await input.press('Enter');
+    if (await submit.count()) await clickControl(submit, { timeout: SHOT_MS });
+    else { await input.focus({ timeout: SHOT_MS }); await press(page, 'Enter'); }
     await page.waitForTimeout(host.config.browser.settleMs);
     const remaining = await host.detectSafely(page, { frames: scope !== page });
     if (!remaining) host.transition(job, 'resolved_unverified', 'Challenge disappeared after OCR; verify the business result');
@@ -110,6 +117,18 @@ export async function runOcrAttempt(host: SolverHost, job: ChallengeJob): Promis
   } catch (error) {
     return host.requireAi(job, `OCR unavailable or failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/** Asked at once, by the rule the check was found with: waiting for an element the page has put away holds up the act. */
+async function onShow(element: Locator): Promise<boolean> {
+  return await element.count() > 0 && await element.evaluate(visibleSurface, undefined, { timeout: SHOT_MS }).catch(() => false);
+}
+
+/** An attempt that lost its elements: only a check that is still on the page is work for somebody. */
+async function gaveUp(host: SolverHost, job: ChallengeJob, page: Page, why: string): Promise<ChallengeJob> {
+  if (await host.detectSafely(page, { frames: host.frames.has(job.id) }) === null) host.transition(job, 'resolved_unverified', `${why}, and nothing else on the page asks for one; verify the business result`);
+  else host.requireAi(job, why);
+  return job;
 }
 
 export async function runLocalAttempt(host: SolverHost, job: ChallengeJob, solve: () => Promise<string | null>): Promise<ChallengeJob> {
@@ -129,7 +148,7 @@ export async function runLocalAttempt(host: SolverHost, job: ChallengeJob, solve
     else host.requireAi(job, `Challenge remains after the local ${job.kind === 'slider' ? 'slider' : 'ordered-click'} attempt`);
     return job;
   } catch (error) {
-    await page.mouse.up().catch(() => undefined);
+    await buttonUp(page).catch(() => undefined);
     return host.requireAi(job, `Local ${job.kind} attempt failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -164,15 +183,15 @@ export async function solveSliderChallenge(host: SolverHost, job: ChallengeJob):
   const handle = await boxOf(scope, 'handle');
   if (!handle) return 'Slider handle disappeared';
   const idleBg = await boxOf(scope, 'bg');
-  const idleFrame = idleBg ? await page.screenshot({ type: 'png', clip: idleBg }) : null;
+  const idleFrame = idleBg ? await captureShown(page, idleBg) : null;
   const grip = { x: handle.x + handle.width * (0.35 + Math.random() * 0.3), y: handle.y + handle.height * (0.35 + Math.random() * 0.3) };
   await pointer.move({ page, x: grip.x, y: grip.y }, 'click');
   await sleep(page, 220, 420);
   await markSlider(scope);
   const bg = await boxOf(scope, 'bg');
   if (!bg) return 'No slider image appeared on hover';
-  const hoverFrame = await page.screenshot({ type: 'png', clip: bg });
-  await page.mouse.down();
+  const hoverFrame = await captureShown(page, bg);
+  await buttonDown(page);
   await sleep(page, 260, 420);
   const scale = bg.width / pngWidth(hoverFrame);
   const plausible = (r: Region) => r.h > bg.height / scale * 0.12 && r.h < bg.height / scale * 0.9 && r.w > bg.width / scale * 0.06 && r.w < bg.width / scale * 0.45;
@@ -180,7 +199,7 @@ export async function solveSliderChallenge(host: SolverHost, job: ChallengeJob):
   while (rounds < 3 && !regions.length) {
     if (rounds++) await page.waitForTimeout(250);
     held = [];
-    for (let i = 0; i < 3; i++) { held.push(await page.screenshot({ type: 'png', clip: bg })); await page.waitForTimeout(90); }
+    for (let i = 0; i < 3; i++) { held.push(await captureShown(page, bg)); await page.waitForTimeout(90); }
     found = (await vision.vision('reveal', { before: b64(hoverFrame), frames: held.map(b64) })).regions;
     regions = found.filter(plausible);
   }
@@ -202,8 +221,8 @@ export async function solveSliderChallenge(host: SolverHost, job: ChallengeJob):
     pieceX = pieceBox ? pieceBox.x - bg.x : Math.max(0, handle.x - bg.x);
   } else if (pieceBox) {
     revealedBy = 'none';
-    const piece = await scope.locator(mark('piece')).first().screenshot({ type: 'png' });
-    const background = await page.screenshot({ type: 'png', clip: bg });
+    const piece = await captureShown(scope.locator(mark('piece')).first());
+    const background = await captureShown(page, bg);
     const target = (await vision.vision('slide_match', { piece: b64(piece), background: b64(background) })).target;
     if (target?.length) { gapX = target[0] * scale; pieceX = pieceBox.x - bg.x; }
   }
@@ -233,7 +252,7 @@ export async function solveClicksChallenge(host: SolverHost, job: ChallengeJob, 
   const clip = { x: left, y: top, width: Math.max(...area.map(b => b.x + b.width)) - left, height: Math.max(...area.map(b => b.y + b.height)) - top };
   const frames: Buffer[] = [], times: number[] = [], start = Date.now(), interval = host.config.challenge.frameIntervalMs ?? 100;
   while (Date.now() - start < (host.config.challenge.sampleMs ?? 4000) && frames.length < 60) {
-    frames.push(await page.screenshot({ type: 'png', clip })); times.push(Date.now() - start);
+    frames.push(await captureShown(page, clip)); times.push(Date.now() - start);
     if (Date.now() - start > 1500 && frames.every(f => f.equals(frames[0]))) break;
     await page.waitForTimeout(interval);
   }

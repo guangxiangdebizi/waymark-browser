@@ -1,5 +1,8 @@
 import type { Page } from 'playwright-core';
+import { timeLeft } from '../core/deadline.js';
+import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './perception/deepDom.js';
 import { evalInIsolatedWorld } from './perception/isolatedTarget.js';
+import { bounded } from './runtimeHelpers.js';
 
 export interface ExpectSpec {
   url?: string;
@@ -22,6 +25,8 @@ export interface ExpectReport {
   waitedMs: number;
   checks: ExpectCheckResult[];
   context?: { url: string; title: string };
+  /** The screen it was checked on, for a step that does nothing else. */
+  view?: { width: number; height: number; pointer: 'fine' | 'coarse' };
 }
 
 function regexOrContains(actual: string, expected: string): boolean {
@@ -38,15 +43,20 @@ async function runChecksOnce(page: Page, spec: ExpectSpec, openedCount: number):
     page,
     undefined,
     `(() => {
+      ${DEEP_DOM_SOURCE}
+      ${DEEP_TEXT_SOURCE}
       const sel = ${JSON.stringify(spec.selector ?? null)};
-      const el = sel ? document.querySelector(sel) : null;
-      const st = el ? getComputedStyle(el) : null;
-      const r = el ? el.getBoundingClientRect() : null;
-      const selectorOk = Boolean(el && st && st.display !== 'none' && st.visibility !== 'hidden' && r && r.width > 0 && r.height > 0);
+      const shows = el => {
+        if (!el) return false;
+        const st = getComputedStyle(el), r = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      // As in a target query, a selector is matched within the document and within each open shadow root (#164).
+      const selectorOk = Boolean(sel) && openRoots(document).some(root => shows(root.querySelector(sel)));
       return {
         url: String(location.href || ''),
         title: String(document.title || ''),
-        text: String(document.body && document.body.innerText ? document.body.innerText : ''),
+        text: document.body ? deepText(document.body) : '',
         selectorOk
       };
     })()`
@@ -60,12 +70,18 @@ async function runChecksOnce(page: Page, spec: ExpectSpec, openedCount: number):
   return checks;
 }
 
+/** How long a check goes on when nobody says otherwise. */
+export const EXPECT_MS = 3000;
+/** What one look may take although the time is up: a check without any time is still made once. */
+const LAST_LOOK_MS = 500;
+
 export async function evaluateExpect(page: Page, spec: ExpectSpec, openedCount = 0): Promise<ExpectReport> {
   const started = Date.now();
-  const budget = Math.max(0, Math.min(30000, Number(spec.timeoutMs ?? 3000)));
+  const budget = Math.max(0, Math.min(Number(spec.timeoutMs ?? EXPECT_MS), timeLeft()));
   let lastChecks: ExpectCheckResult[] = [];
   for (;;) {
-    lastChecks = await runChecksOnce(page, spec, openedCount).catch(() => [{ kind: 'page', passed: false }]);
+    // A page that does not answer is a check that did not pass, and not a reason to go past the time (#284).
+    lastChecks = await bounded(runChecksOnce(page, spec, openedCount), Math.max(LAST_LOOK_MS, budget - (Date.now() - started))).catch(() => [{ kind: 'page', passed: false }]);
     if (lastChecks.every(c => c.passed)) {
       return { passed: true, waitedMs: Date.now() - started, checks: lastChecks };
     }
@@ -73,6 +89,13 @@ export async function evaluateExpect(page: Page, spec: ExpectSpec, openedCount =
     await new Promise(r => setTimeout(r, 100));
   }
   const url = page.url();
-  const title = await page.title().catch(() => '');
+  const title = await bounded(page.title(), LAST_LOOK_MS).catch(() => '');
   return { passed: false, waitedMs: Date.now() - started, checks: lastChecks, context: { url, title } };
+}
+
+/** What a step that does not act expects: an address that was opened, a wait, a look at the page. */
+export async function expectOn(page: Page, spec: ExpectSpec): Promise<ExpectReport> {
+  const report = await evaluateExpect(page, spec);
+  const view = await bounded(evalInIsolatedWorld<ExpectReport['view']>(page, undefined, `({ width: innerWidth, height: innerHeight, pointer: matchMedia('(pointer: coarse)').matches ? 'coarse' : 'fine' })`), LAST_LOOK_MS).catch(() => undefined);
+  return { ...report, ...(view?.result ? { view: view.result } : {}) };
 }

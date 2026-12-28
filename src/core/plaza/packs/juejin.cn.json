@@ -1,0 +1,62 @@
+{
+  "kind": "site-pack",
+  "id": "site.juejin.cn",
+  "version": "0.1.0",
+  "name": "juejin.cn",
+  "description": "What is hot on Juejin now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "掘金",
+      "zh-TW": "掘金",
+      "en": "Juejin"
+    },
+    "origins": [
+      "https://api.juejin.cn"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "juejin.cn"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "掘金热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://api.juejin.cn/content_api/v1/content/article_rank?category_id=1&type=hot",
+            "rows": {
+              "response": "/content_api/v1/content/article_rank",
+              "path": "data"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "content.content_id",
+          "title": "content.title",
+          "url": {
+            "template": "https://juejin.cn/post/{content.content_id}"
+          },
+          "heat": "content_counter.hot_rank (count)",
+          "views": "content_counter.view (count)",
+          "likes": "content_counter.like (count)",
+          "comments": "content_counter.comment_count (count)",
+          "author": "author.name"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

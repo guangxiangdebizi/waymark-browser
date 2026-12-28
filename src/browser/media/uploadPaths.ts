@@ -38,7 +38,7 @@ export async function uploadPaths(config: AppConfig) {
   const localFile = config.configProvenance?.local ?? resolve('config/local.json');
   const settingsFile = resolve(config.settingsFile);
   const blocked = [
-    ...['profile', 'profiles', 'audit', 'tasks', 'config', 'skills'].map(name => join(data, name)),
+    ...['profile', 'profiles', 'audit', 'tasks', 'config', 'skills', 'secrets', 'network', 'state-backups'].map(name => join(data, name)),
     audit, tasks, join(dirname(tasks), 'skills'), resolve('config'), localFile, settingsFile,
     resolve(config.browser.userDataDir), ...Object.values(config.profiles ?? {}).flatMap(profile => profile.userDataDir ? [resolve(profile.userDataDir)] : []),
     ...(config.configProvenance?.sources ?? []).map(path => resolve(path))

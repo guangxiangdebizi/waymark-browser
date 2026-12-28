@@ -3,6 +3,7 @@ import type { ServerHooks } from '../core/ports.js';
 
 export interface SseHub {
   emit(event: string, body: unknown): void;
+  emitLazy(event: string, body: () => unknown): void;
   /** Leading + trailing coalesced summary broadcast so 30-tab bursts do not flood SSE/IPC. */
   emitSummary(): void;
   attachRoute(app: Express, statusData: () => unknown, initialEvents?: () => Array<[string, unknown]>): void;
@@ -14,11 +15,18 @@ export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHu
   let pendingSummary: ReturnType<typeof setTimeout> | undefined;
 
   const emit = (event: string, body: unknown): void => {
-    const frame = `event: ${event}\ndata: ${JSON.stringify(body)}\n\n`;
-    for (const stream of streams) {
-      if (!stream.write(frame) && stream.writableLength > 256 * 1024) stream.end();
+    // Desktop hooks consume the object itself. Only network subscribers need a JSON frame.
+    if (streams.size) {
+      const frame = `event: ${event}\ndata: ${JSON.stringify(body)}\n\n`;
+      for (const stream of streams) {
+        if (!stream.write(frame) && stream.writableLength > 256 * 1024) stream.end();
+      }
     }
     hooks.event?.({ type: event, data: body });
+  };
+
+  const emitLazy = (event: string, body: () => unknown): void => {
+    if (streams.size || hooks.event) emit(event, body());
   };
 
   const emitSummary = (): void => {
@@ -53,5 +61,5 @@ export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHu
     });
   };
 
-  return { emit, emitSummary, attachRoute };
+  return { emit, emitLazy, emitSummary, attachRoute };
 }

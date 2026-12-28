@@ -7,6 +7,8 @@ export interface HandoffPillOptions {
   onOpen: () => void;
   onResolve?: () => void;
   onCancel?: () => void;
+  /** The shell's translator (#122); the card's own words go through it. */
+  t?: (key: string, values?: unknown[]) => string;
 }
 
 export interface HandoffPillState {
@@ -63,10 +65,11 @@ function escapeHtml(text: string): string {
 export function renderHandoffPillHtml(opts: HandoffPillOptions): string {
   const badge = opts.engine ? `<span class="badge">${escapeHtml(opts.engine)}</span>` : '';
   const prof = opts.profile && opts.profile !== 'default' ? `<span class="prof">${escapeHtml(opts.profile)}</span>` : '';
+  const t = (key: string) => escapeHtml(opts.t ? opts.t(key) : key);
   const actions = [
-    opts.onCancel ? `<button class="btn ghost" id="cancel">取消</button>` : '',
-    opts.onResolve ? `<button class="btn ok" id="done">完成</button>` : '',
-    `<button class="cta" id="go">我来处理 →</button>`
+    opts.onCancel ? `<button class="btn ghost" id="cancel">${t('取消')}</button>` : '',
+    opts.onResolve ? `<button class="btn ok" id="done">${t('完成')}</button>` : '',
+    `<button class="cta" id="go">${t('我来处理 →')}</button>`
   ].filter(Boolean).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     * { box-sizing: border-box; user-select: none; }
@@ -89,9 +92,9 @@ export function renderHandoffPillHtml(opts: HandoffPillOptions): string {
     .btn.ghost { background: rgba(255,255,255,.08); color: #d1d5db; }
     .btn.ghost:hover { background: rgba(255,255,255,.15); color: #fff; }
   </style></head><body>
-    <div class="top"><div class="tag">Waymark · ${escapeHtml(opts.title || '需要您协助')} ${badge}${prof}</div><button class="close" id="x">×</button></div>
-    <div class="body">${escapeHtml(opts.body || '请点击前往协同视图完成扫码或验证登录')}</div>
-    <div class="foot"><span class="hint">同源指纹保护已开启</span><div class="acts">${actions}</div></div>
+    <div class="top"><div class="tag">Waymark · ${opts.title ? escapeHtml(opts.title) : t('需要您协助')} ${badge}${prof}</div><button class="close" id="x">×</button></div>
+    <div class="body">${opts.body ? escapeHtml(opts.body) : t('请点击前往协同视图完成扫码或验证登录')}</div>
+    <div class="foot"><span class="hint">${t('同源指纹保护已开启')}</span><div class="acts">${actions}</div></div>
     <script>
       const { ipcRenderer } = require('electron');
       const send = (ch) => (e) => { e.stopPropagation(); ipcRenderer.send(ch); };

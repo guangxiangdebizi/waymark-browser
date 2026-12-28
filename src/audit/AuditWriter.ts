@@ -9,7 +9,11 @@ export interface AuditWriterOptions {
   flushIntervalMs: number;
   maxSnapshots: number;
   maxScreenshots: number;
+  maxScreenshotBytes: number;
 }
+
+/** Files of a media folder that a limit removed, and which one: the ledger tells what is no longer there (#89). */
+export interface Eviction { folder: 'snapshots' | 'screens'; removed: number; freedBytes: number; setting: string; limit: number; oldestKept?: string }
 
 export const DEFAULT_WRITER_OPTIONS: AuditWriterOptions = {
   maxSegmentBytes: 10 * 1024 * 1024,
@@ -20,6 +24,8 @@ export const DEFAULT_WRITER_OPTIONS: AuditWriterOptions = {
   maxSnapshots: 0,
   // 0 = no count cap: audit.screenshotRetentionDays (default 14) prunes; task thumbnails point at these files.
   maxScreenshots: 0,
+  // Pictures are evidence: at about 100 KB each this is some 20,000 of them, far more than two ordinary weeks. 0 = no limit.
+  maxScreenshotBytes: 2 * 1024 ** 3,
 };
 
 const FLUSH_BYTES = 64 * 1024;
@@ -70,7 +76,8 @@ export function listLedgerSegments(directory: string): string[] {
   return rotated;
 }
 
-function listRotatedSegments(directory: string): string[] {
+/** The closed ones alone: nobody appends to them any more. */
+export function listRotatedSegments(directory: string): string[] {
   const segments: Array<{ order: number; mtimeMs: number; path: string }> = [];
   if (existsSync(directory)) {
     for (const file of readdirSync(directory)) {
@@ -155,6 +162,9 @@ export class AuditWriter {
   private warned = false;
   private snapshotWrites = 0;
   private screenshotWrites = 0;
+  private screenshotBytes = 0;
+  /** Told of every removal by a limit. */
+  onEvicted?: (eviction: Eviction) => void;
   private readonly evicting = new Set<string>();
   private readonly inflightFiles = new Set<Promise<void>>();
 
@@ -240,13 +250,13 @@ export class AuditWriter {
     this.torn = false;
   }
 
-  /** The active file was rewritten with everything pending already in it (AuditLog.prune). */
-  settled(): void {
-    this.clearTimer();
-    this.queue = [];
-    this.queuedBytes = 0;
-    this.torn = false;
-    this.activeBytes = existsSync(this.eventsPath) ? statSync(this.eventsPath).size : 0;
+  /** What is on disk so far goes into a closed segment; the next entry starts a new file. */
+  async closeSegment(): Promise<void> {
+    await this.flush();
+    while (this.flushing) await this.flushing;
+    if (!this.activeBytes) return;
+    this.flushing = this.rotate().then(() => true).finally(() => { this.flushing = undefined; });
+    await this.flushing;
   }
 
   private nextSegmentPath(): string {
@@ -290,27 +300,43 @@ export class AuditWriter {
   writeScreenshotAsync(filePath: string, bytes: Buffer, onDone: () => void): void {
     const temporary = join(dirname(filePath), `.${basename(filePath)}.tmp`);
     this.track(writeFile(temporary, bytes).then(() => atomicRename(temporary, filePath)), onDone);
-    if (++this.screenshotWrites % 100 === 0) void this.evictExcessFiles('screens', this.options.maxScreenshots);
+    this.countScreenshot(bytes.length);
   }
 
-  /** Keep the newest `maxCount` files of a media folder (0 = all). Off the main thread: a folder can hold 10k files. */
-  async evictExcessFiles(folderName: 'snapshots' | 'screens', maxCount: number): Promise<number> {
-    if (maxCount <= 0 || this.evicting.has(folderName)) return 0;
+  /** Look at the limits after every hundred pictures, and after a twentieth of the room was used. */
+  countScreenshot(bytes: number): void {
+    this.screenshotBytes += bytes;
+    const { maxScreenshots, maxScreenshotBytes } = this.options;
+    if (++this.screenshotWrites % 100 !== 0 && !(maxScreenshotBytes > 0 && this.screenshotBytes >= maxScreenshotBytes / 20)) return;
+    this.screenshotBytes = 0;
+    void this.evictExcessFiles('screens', maxScreenshots, maxScreenshotBytes);
+  }
+
+  /** Keep the newest files of a media folder, at most `maxCount` and `maxBytes` (0 = all). Off the main thread: a folder can hold 10k files. */
+  async evictExcessFiles(folderName: 'snapshots' | 'screens', maxCount: number, maxBytes = 0): Promise<number> {
+    if ((maxCount <= 0 && maxBytes <= 0) || this.evicting.has(folderName)) return 0;
     this.evicting.add(folderName);
     let removed = 0;
     try {
       const folder = join(this.dirKey, folderName);
       const names = (await readdir(folder)).filter(name => !name.startsWith('.'));
-      if (names.length <= maxCount) return 0;
-      const entries: Array<{ path: string; mtimeMs: number }> = [];
+      if (maxBytes <= 0 && names.length <= maxCount) return 0;
+      const entries: Array<{ path: string; mtimeMs: number; size: number }> = [];
       for (let i = 0; i < names.length; i += 64) {
         entries.push(...await Promise.all(names.slice(i, i + 64).map(async name => {
           const path = join(folder, name);
-          return { path, mtimeMs: (await stat(path).catch(() => undefined))?.mtimeMs ?? 0 };
+          const info = await stat(path).catch(() => undefined);
+          return { path, mtimeMs: info?.mtimeMs ?? 0, size: info?.size ?? 0 };
         })));
       }
-      entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
-      for (const item of entries.slice(0, entries.length - maxCount)) await unlink(item.path).then(() => { removed++; }, () => undefined);
+      entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      let kept = 0, bytes = 0;
+      while (kept < entries.length && (maxCount <= 0 || kept < maxCount) && (maxBytes <= 0 || kept === 0 || bytes + entries[kept].size <= maxBytes)) bytes += entries[kept++].size;
+      const full = maxCount > 0 && kept === maxCount;
+      let freedBytes = 0;
+      for (const item of entries.slice(kept)) await unlink(item.path).then(() => { removed++; freedBytes += item.size; }, () => undefined);
+      if (removed) this.onEvicted?.({ folder: folderName, removed, freedBytes, ...(full ? { setting: folderName === 'screens' ? 'audit.maxScreenshots' : 'audit.maxSnapshots', limit: maxCount } : { setting: 'audit.maxScreenshotBytes', limit: maxBytes }),
+        ...(kept ? { oldestKept: new Date(entries[kept - 1].mtimeMs).toISOString() } : {}) });
     } catch { /* the folder is not there yet */ }
     finally { this.evicting.delete(folderName); }
     return removed;

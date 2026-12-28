@@ -1,0 +1,208 @@
+{
+  "kind": "site-pack",
+  "id": "site.any-page",
+  "version": "0.1.2",
+  "name": "any-page",
+  "description": "Any page of the web: its text, the price of a product where the shop says it for machines, and the entries of a feed.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "网页",
+      "zh-TW": "網頁",
+      "en": "Web page",
+      "ja": "ウェブページ",
+      "ko": "웹페이지",
+      "es": "Página web",
+      "fr": "Page web",
+      "de": "Webseite",
+      "pt": "Página da web"
+    },
+    "origins": [],
+    "lastVerified": "2026-12-26",
+    "hosts": [],
+    "purposes": {
+      "page.text": {
+        "inputs": {
+          "url": "string"
+        },
+        "routes": [
+          {
+            "id": "text",
+            "surface": "page",
+            "open": "{url}",
+            "rows": {
+              "text": true
+            },
+            "fields": {
+              "title": {
+                "page": "title"
+              },
+              "url": {
+                "page": "url"
+              }
+            },
+            "about": {
+              "fields": {
+                "title": {
+                  "page": "title"
+                },
+                "text": "text (text)"
+              }
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          }
+        ]
+      },
+      "product.offer": {
+        "inputs": {
+          "url": "string"
+        },
+        "routes": [
+          {
+            "id": "page",
+            "surface": "product",
+            "open": "{url}",
+            "rows": {
+              "script": "script[type=\"application/ld+json\"]",
+              "find": [
+                "name,hasVariant",
+                "name,offers"
+              ],
+              "schemaOffer": true
+            },
+            "or": [
+              {
+                "rows": {
+                  "each": "html"
+                },
+                "fields": {
+                  "id": {
+                    "page": "url"
+                  },
+                  "title": [
+                    "meta[property=\"og:title\"]@content",
+                    "h1"
+                  ],
+                  "url": {
+                    "page": "url"
+                  },
+                  "price": [
+                    "meta[property=\"product:price:amount\"]@content (price)",
+                    "meta[property=\"og:price:amount\"]@content (price)",
+                    "[itemprop=\"price\"]@content (price)",
+                    "[itemprop=\"price\"] (price)"
+                  ],
+                  "currency": [
+                    "meta[property=\"product:price:currency\"]@content",
+                    "meta[property=\"og:price:currency\"]@content",
+                    "[itemprop=\"priceCurrency\"]@content"
+                  ],
+                  "available": [
+                    "meta[property=\"product:availability\"]@content (stock)",
+                    "[itemprop=\"availability\"]@href (stock)"
+                  ]
+                }
+              }
+            ],
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, DE"
+          }
+        ],
+        "fields": {
+          "id": [
+            "sku",
+            "productID",
+            "@id",
+            "url",
+            "name"
+          ],
+          "title": "name",
+          "url": [
+            "offers.url",
+            "url"
+          ],
+          "price": [
+            "offers.price (price)",
+            "offers.lowPrice (price)"
+          ],
+          "currency": "offers.priceCurrency",
+          "from": "offers.from",
+          "inStock": "offers.inStock",
+          "offered": "offers.offered",
+          "seller": [
+            "offers.seller.name",
+            "brand.name",
+            "brand"
+          ],
+          "available": "offers.availability (stock)",
+          "rating": "aggregateRating.ratingValue (number)",
+          "reviews": [
+            "aggregateRating.reviewCount (count)",
+            "aggregateRating.ratingCount (count)"
+          ]
+        },
+        "one": true,
+        "expect": {
+          "minRows": 1,
+          "counters": [
+            "price"
+          ]
+        }
+      },
+      "creator.works": {
+        "inputs": {
+          "url": "string"
+        },
+        "routes": [
+          {
+            "id": "feed",
+            "surface": "feed",
+            "open": "{url}",
+            "rows": {
+              "feed": true,
+              "path": "items"
+            },
+            "about": {
+              "rows": {
+                "feed": true
+              },
+              "fields": {
+                "name": "title"
+              }
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, CA"
+          }
+        ],
+        "fields": {
+          "id": [
+            "guid",
+            "id",
+            "link"
+          ],
+          "title": [
+            "title (html)",
+            "description (html)"
+          ],
+          "url": "link",
+          "author": [
+            "creator",
+            "author"
+          ],
+          "published": [
+            "pubDate (time)",
+            "published (time)",
+            "updated (time)",
+            "date (time)"
+          ],
+          "text": [
+            "description (html)",
+            "summary (html)",
+            "content (html)"
+          ]
+        }
+      }
+    }
+  }
+}

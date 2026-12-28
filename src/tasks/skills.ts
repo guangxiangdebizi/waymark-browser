@@ -13,8 +13,8 @@ export const skillFields = z.object({
   name: skillName,
   description: z.string().trim().min(1).max(500),
   goal: z.string().trim().min(1).max(2000).optional(),
-  steps: z.array(z.string().trim().min(1).max(1000)).max(40).optional(),
-  notes: z.array(z.string().trim().min(1).max(1000)).max(20).optional()
+  steps: z.array(z.string().trim().min(1).max(1000)).optional(),
+  notes: z.array(z.string().trim().min(1).max(1000)).optional()
 });
 type SkillInput = z.infer<typeof skillFields>;
 const skillMeta = z.object({
@@ -85,11 +85,44 @@ function skillMarkdown(input: SkillInput, sites: string[], traceSteps: string[])
   ].join('\n');
 }
 
+const INDEXED = 60;
+const hostOf = (site: string) => { try { return new URL(site.includes('://') ? site : `https://${site}`).hostname.replace(/^www\./, ''); } catch { return site.toLowerCase(); } };
+/** One is the other, or below it: a skill for example.com helps on shop.example.com. */
+const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+
 export class SkillStore {
   constructor(readonly root: string, private readonly audit: AuditLog) {}
 
-  list() { return listSkills(this.root); }
-  get(name: string) { return readSkill(this.root, name); }
+  /** Texts already read, by the stamps of their files, so an edit on disk counts at the next call. */
+  private readonly known = new Map<string, { stamp: string; skill: Skill | undefined }>();
+
+  list(): Omit<Skill, 'markdown'>[] { return this.names().flatMap(name => { const skill = this.get(name); if (!skill) return []; const { markdown: _markdown, ...rest } = skill; return [rest]; }); }
+  get(name: string): Skill | undefined {
+    if (!safeName(name)) return undefined;
+    const stamp = ['SKILL.md', 'meta.json'].map(file => { try { const { mtimeMs, ctimeMs, size, ino } = lstatSync(join(this.root, name, file)); return [mtimeMs, ctimeMs, size, ino].join(); } catch { return '-'; } }).join();
+    const known = this.known.get(name);
+    if (known?.stamp === stamp) return known.skill && { ...known.skill };
+    const skill = readSkill(this.root, name);
+    this.known.set(name, { stamp, skill });
+    return skill && { ...skill };
+  }
+  private names(): string[] {
+    const names = skillNames(this.root), here = new Set(names);
+    for (const name of this.known.keys()) if (!here.has(name)) this.known.delete(name);
+    return names;
+  }
+
+  /** What an agent needs to choose one: a line each, the ones used most first. Nobody gets this without asking for it. */
+  indexPrompt(site?: string): { count: number; index: string; hint?: string } {
+    const all = this.list(), wanted = site === undefined ? undefined : hostOf(site);
+    const fitting = (wanted === undefined ? all : all.filter(({ sites }) => sites.some(origin => sameSite(hostOf(origin), wanted)))).sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
+    const lines = fitting.slice(0, INDEXED).map(({ name, description, sites }) => {
+      const hosts = [...new Set(sites.map(hostOf))], text = oneLine(description);
+      return `${name}: ${text.length > 140 ? `${text.slice(0, 139)}…` : text}${hosts.length ? ` [${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? `, +${hosts.length - 3}` : ''}]` : ''}`;
+    });
+    const hint = fitting.length > INDEXED ? `${fitting.length - INDEXED} more. Pass site to see those for one site.` : !fitting.length && all.length ? `None is for ${wanted}; there are ${all.length} for other sites.` : undefined;
+    return { count: fitting.length, index: lines.join('\n'), ...(hint ? { hint } : {}) };
+  }
 
   async save(task: Task, input: SkillInput): Promise<Skill> {
     const values = skillFields.parse(input);
@@ -126,17 +159,10 @@ export class SkillStore {
   }
 }
 
-export function listSkills(root: string): Omit<Skill, 'markdown'>[] {
-  let names: string[];
-  try { names = readdirSync(root); }
+function skillNames(root: string): string[] {
+  try { return readdirSync(root).sort(); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-  return names.sort().flatMap(name => {
-    const skill = readSkill(root, name);
-    if (!skill) return [];
-    const { markdown: _markdown, ...metadata } = skill;
-    return [metadata];
-  });
 }

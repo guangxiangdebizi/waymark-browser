@@ -1,0 +1,222 @@
+{
+  "label": "real measurement, Waymark 0.40.1 at commit e1345a6",
+  "commit": "e1345a695b6f26d283efaf326b213c715ee9b1e2",
+  "version": "0.40.1",
+  "dirty": false,
+  "engine": {
+    "executablePath": "/tmp/example/chrome",
+    "playwrightVersion": "161.0.8219.4",
+    "protocolVersion": "1.3",
+    "product": "Chrome/161.0.8219.4",
+    "revision": "@3dacba2955826493d51e29f0f3ef29a9812225af",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36",
+    "jsVersion": "16.1.169"
+  },
+  "os": {
+    "platform": "linux",
+    "release": "7.0.0-30-generic",
+    "version": "#30-Ubuntu SMP PREEMPT_DYNAMIC Fri Jul 31 18:22:54 UTC 2026",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Platinum 8255C CPU @ 2.50GHz",
+    "cpus": 2,
+    "totalMemGiB": 7.5
+  },
+  "node": "v22.23.4",
+  "dependencies": {
+    "playwright-core": "1.65.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "js-tiktoken": "1.0.21"
+  },
+  "configOverrides": {
+    "browser.headless": true,
+    "browser.userDataDir": "<fresh temporary directory per round>",
+    "browser.persona": "off (host identity: no generated persona, so viewport, fonts and user agent are the host browser's)",
+    "browser.ambientMouse.enabled": false,
+    "network.checkEgress": false,
+    "audit.directory": "<fresh temporary directory per round>",
+    "audit.captureScreenshots": false,
+    "challenge.ocrPrewarm": "off (no OCR worker is started; challenge detection itself stays on)",
+    "settingsFile": "<fresh temporary directory per round>/settings.json (absent)"
+  },
+  "configOtherwise": "release defaults from config/default.json + config/development.json; no config/local.json, no settings file",
+  "readiness": "per round, one warm-up tab (a 404 page) is opened and closed first; then per page: MCP navigate {url, newTab:true} (runtime default readiness and settleMs), load event + document.fonts.ready + two requestAnimationFrame; no scrolling; viewport and scroll position recorded per load",
+  "captureOrder": [
+    "env",
+    "dom_rendered (outerHTML)",
+    "Accessibility.getFullAXTree per frame",
+    "MCP snapshot {page}",
+    "MCP read per declared read {page, ...args}",
+    "outerHTML again (state check)",
+    "platform fonts used by the first h1, p, a, button, label"
+  ],
+  "retryPolicy": "an attempt whose page was never requested from the fixture server (navigate failed before loading started) is retried in a new tab of the same round, at most 3 attempts per load; failed attempts are kept in capture.json failedAttempts and counted in integrity.csv; failures after the page was served are recorded as missing and not retried",
+  "frameScope": "all frames from Page.getFrameTree (depth-first); a frame whose AX call fails makes ax_full_cleaned missing for that load",
+  "networkStubs": "none needed: the fixtures load no subresources; the fixture server answers only /fixtures/<name> (404 otherwise) and its log is kept per load",
+  "mcp": "createMcpServer(runtime, ChallengeBroker) from src/mcp/server.ts, connected to the MCP SDK Client over InMemoryTransport; the counted text is result.content[*].text exactly",
+  "fixtureServer": {
+    "origin": "http://127.0.0.1:47156",
+    "urlPattern": "http://127.0.0.1:47156/fixtures/<fixture>",
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store"
+    }
+  },
+  "viewportFontsScroll": "per load in integrity.csv and raw/<page>/load<n>/capture.json (env, platformFonts); fonts are the host defaults (no web fonts in the fixtures)",
+  "serialisation": {
+    "ax": "ax-clean/1",
+    "truth": "truth-rules/1"
+  },
+  "tokenizers": {
+    "implementation": "js-tiktoken",
+    "version": "1.0.21",
+    "specialTokens": "encoded as ordinary text",
+    "ranks": {
+      "cl100k_base": {
+        "file": "js-tiktoken/dist/ranks/cl100k_base.js",
+        "sha256": "0e301a9c7f82e2353bc484be0149b2fb8a6db85d516620a34d06e587efe090bd"
+      },
+      "o200k_base": {
+        "file": "js-tiktoken/dist/ranks/o200k_base.js",
+        "sha256": "a9e8a0c1f332c58f1a9cef2f8d7be59b31bb4b42531a3a0a64d9ad3b3d19033b"
+      }
+    }
+  },
+  "fixturesSha256": {
+    "01_search_results.html": "310071860a112c6edb8f167b5e7b09f48891f1dd5c368407a18ccb37f8c0ae89",
+    "02_data_table.html": "b8675ec757cc4a5346e6bb6f98a93e9fb984310a7cbcc7925df6d60779347290",
+    "03_portal_article.html": "94a6bdf17c74e60f214674e2e9565c03a25ba2c49a1facd329e4b64bd1b59207",
+    "04_saas_checkout_form.html": "5867579a96dec2ac14c5e9849ef0fff89bd3c3cc5cdb67ecd31f1a7d1c6288dd",
+    "05_admin_dashboard.html": "f017321f20fa24848ed2b01d4cb34c81e325e1136bc1e9b4e4a17349dfdc8ddc",
+    "06_invoice_workspace.html": "1bb8fabbd69845864a817fd5f34ca4e745b681c082a7ace9d8cba74eaf3114ef"
+  },
+  "historical": {
+    "ok": true,
+    "python": "historical/.venv/bin/python",
+    "pythonVersion": "3.12.16",
+    "beautifulsoup4": "4.13.4",
+    "lxml": "6.0.0.0",
+    "script": "run_token_bench.py",
+    "scriptSha256": "339bf17606e5fcc8185dd0e3591dd0f7445863ca686e6f00cc52a23f827f6cb1",
+    "scenarios": {
+      "01_search_results.html": {
+        "scenario_id": "search_list",
+        "url": "https://catalog.example.edu/search?q=browser+agent&page=1",
+        "interactive_refs": 113,
+        "headings": 22
+      },
+      "02_data_table.html": {
+        "scenario_id": "data_table",
+        "url": "https://erp.example.com/orders?status=pending&page=1",
+        "interactive_refs": 136,
+        "headings": 1
+      },
+      "03_portal_article.html": {
+        "scenario_id": "portal_article",
+        "url": "https://tech.example.org/articles/waymark-behavior-benchmark",
+        "interactive_refs": 31,
+        "headings": 7
+      },
+      "04_saas_checkout_form.html": {
+        "scenario_id": "saas_form",
+        "url": "https://app.example.io/onboarding/checkout?plan=pro",
+        "interactive_refs": 24,
+        "headings": 4
+      },
+      "05_admin_dashboard.html": {
+        "scenario_id": "admin_dashboard",
+        "url": "https://console.example.net/overview",
+        "interactive_refs": 46,
+        "headings": 7
+      },
+      "06_invoice_workspace.html": {
+        "scenario_id": "invoice_workspace",
+        "url": "https://box1.qa1.example/app",
+        "interactive_refs": 77,
+        "headings": 5
+      }
+    }
+  },
+  "loads": 3,
+  "pages": [
+    {
+      "page": "search_results",
+      "fixture": "01_search_results.html"
+    },
+    {
+      "page": "data_table",
+      "fixture": "02_data_table.html"
+    },
+    {
+      "page": "portal_article",
+      "fixture": "03_portal_article.html"
+    },
+    {
+      "page": "saas_checkout_form",
+      "fixture": "04_saas_checkout_form.html"
+    },
+    {
+      "page": "admin_dashboard",
+      "fixture": "05_admin_dashboard.html"
+    },
+    {
+      "page": "invoice_workspace",
+      "fixture": "06_invoice_workspace.html"
+    }
+  ],
+  "rounds": [
+    {
+      "load": 1,
+      "order": [
+        "search_results",
+        "data_table",
+        "portal_article",
+        "saas_checkout_form",
+        "admin_dashboard",
+        "invoice_workspace"
+      ],
+      "startedAt": "2026-12-27T14:48:37.650Z",
+      "product": "Chrome/161.0.8219.4",
+      "endedAt": "2026-12-27T14:48:53.698Z"
+    },
+    {
+      "load": 2,
+      "order": [
+        "data_table",
+        "portal_article",
+        "saas_checkout_form",
+        "admin_dashboard",
+        "invoice_workspace",
+        "search_results"
+      ],
+      "startedAt": "2026-12-27T14:48:54.020Z",
+      "product": "Chrome/161.0.8219.4",
+      "endedAt": "2026-12-27T14:49:07.422Z"
+    },
+    {
+      "load": 3,
+      "order": [
+        "portal_article",
+        "saas_checkout_form",
+        "admin_dashboard",
+        "invoice_workspace",
+        "search_results",
+        "data_table"
+      ],
+      "startedAt": "2026-12-27T14:49:07.721Z",
+      "product": "Chrome/161.0.8219.4",
+      "endedAt": "2026-12-27T14:49:25.387Z"
+    }
+  ],
+  "startedAt": "2026-12-27T14:48:36.289Z",
+  "endedAt": "2026-12-27T14:49:25.744Z",
+  "counts": {
+    "rows": 216,
+    "expected": 216
+  },
+  "analysedAt": "2026-12-27T14:50:27.038Z",
+  "analysedWith": {
+    "commit": "e1345a695b6f26d283efaf326b213c715ee9b1e2",
+    "dirtyFiles": 0
+  },
+  "analysedFrom": "results/2026-12-27-e1345a6"
+}

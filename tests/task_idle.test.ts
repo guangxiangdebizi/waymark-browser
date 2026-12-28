@@ -2,7 +2,7 @@ import { freeLoopbackPort } from './fixtures/freePort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -14,6 +14,7 @@ import { loadConfig } from '../src/config.js';
 import type { WaymarkError } from '../src/errors.js';
 import { startServer } from '../src/server.js';
 import { identifyTaskClient, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskStore.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // A reader that paces itself like a person rests longer than idleEndMinutes. With tidyOnIdle off, going idle must not
 // cost it its tabs; by default idle still releases the task (docs/memory.md).
@@ -21,7 +22,7 @@ import { identifyTaskClient, TASK_IDLE_MS, TaskStore } from '../src/tasks/TaskSt
 test('with tidyOnIdle off an idle task resumes for the session that ran it, with its group and last tab', t => {
   let now = Date.parse('2026-12-09T00:00:00Z');
   const directory = mkdtempSync(join(tmpdir(), 'waymark-idle-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(() => removeDir(directory));
   const store = new TaskStore(directory, () => now);
   const client = identifyTaskClient(undefined, 'cli/0.9.0');
   // Default: an idle task ends for good and the session's next call starts a new one.
@@ -113,7 +114,7 @@ test('with tidyOnIdle off going idle keeps the tabs; stopping the task still tid
     assert.deepEqual(calls.slice(1), [`tidy ${first}`, `release ${first}`]);
   } finally {
     await server.close();
-    rmSync(root, { recursive: true, force: true });
+    removeDir(root);
   }
 });
 
@@ -131,6 +132,7 @@ class FakePage extends EventEmitter {
 test('navigate to a tab of this session that someone else closed opens a replacement; other calls still get PAGE_CLOSED', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-reopen-'));
   const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+  config.browser.engine = 'electron';
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   const pages: FakePage[] = [new FakePage('https://start.test/')];
@@ -160,6 +162,6 @@ test('navigate to a tab of this session that someone else closed opens a replace
     assert.equal((await rejection(() => runAs(reader, () => runtime.resolvePage(replaced.id, 'navigate', { url: 'https://c.test/' })))).code, 'PAGE_CLOSED');
   } finally {
     await runtime.close();
-    rmSync(directory, { recursive: true, force: true });
+    removeDir(directory);
   }
 });

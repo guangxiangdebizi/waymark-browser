@@ -1,18 +1,19 @@
-<!-- 中文或英文都可以 / English or Chinese are both fine -->
+<!-- You can write in English or Chinese. -->
 
-## What and why / 改了什么、为什么
+## What changed and why
 
-Closes #
+<!-- Link the public issue if there is one. -->
 
-## How it was tested / 怎么测的
+## How you tested it
 
-<!-- Commands you ran and what they printed; screenshots for UI changes. 运行的命令和输出；界面改动附截图。 -->
+<!-- Include commands and output. Add screenshots for UI changes.
+     If you changed Persona, launch switches or input, include a sanitized Waymark Range comparison if available. -->
 
-## Checklist / 检查
+## Checklist
 
-- [ ] `npm run build && npm test` pass / 通过
-- [ ] `cd cli && python -m unittest discover -s tests` pass / 通过
-- [ ] The end-to-end test closest to this change, if any: / 相关的端到端测试：
-- [ ] A test covers the new behaviour or the fixed bug / 新行为或修复有测试覆盖
-- [ ] Docs / README updated if behaviour changed / 行为变化时已更新文档
-- [ ] No secrets, cookies, account names or personal paths in code, tests, logs or screenshots / 代码、测试、日志、截图里没有秘密、cookie、账号或个人路径
+- [ ] `npm run build && npm test` passed
+- [ ] `python -m unittest discover -s cli/tests` passed
+- [ ] I ran the closest end-to-end test, if applicable (name it above)
+- [ ] A test covers the new behavior or the bug fix
+- [ ] I updated the docs and README for any behavior changes
+- [ ] I checked code, tests, logs and screenshots for secrets, cookies, account names and personal paths

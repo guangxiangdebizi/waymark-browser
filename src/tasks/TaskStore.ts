@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { atomicWriteFile, atomicWriteFileSync } from '../core/atomicWrite.js';
+import { stillRuns } from '../core/callers.js';
+import { eachInTurn } from '../core/files.js';
 import { WaymarkError } from '../errors.js';
-import { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskStatus, type TaskStorePort } from '../core/taskPorts.js';
+import { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskReach, type TaskStatus, type TaskStorePort } from '../core/taskPorts.js';
 export { activeTask, TASK_DISCONNECT_MS, TASK_IDLE_MS, taskColor, type GroupStyle, type LookKind, type Task, type TaskClient, type TaskClientKind, type TaskStatus, type TaskStorePort };
 
 const styles: Record<TaskClientKind, [string, string]> = {
@@ -27,6 +30,9 @@ export function identifyTaskClient(info?: { name?: string; version?: string }, c
 const taskFile = /^[a-f0-9]{8}\.json$/;
 const strayTemporary = /^\.[a-f0-9]{8}\.json\.(\d+)\.[a-f0-9]{12}\.tmp$/;
 type Stored = { task: Task; named: boolean };
+
+/** Tasks that go on in the next process after a planned restart (#142). */
+export interface TaskMemory { active: string[]; bindings: Array<[string, string]>; stateless: string[]; recentPage: Array<[string, number]> }
 
 /**
  * Saves are asynchronous (atomicWriteFile: unique temp file, fsync, rename with retry), so the payload of every save
@@ -52,14 +58,19 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   private readonly named = new Set<string>();
   private readonly recentPage = new Map<string, number>();
   private readonly disconnected = new Map<string, number>();
+  private readonly statelessTasks = new Set<string>();
+  /** Tasks named after the program that runs them, a terminal or a script without a name of its own: its number (#319). */
+  private readonly programs = new Map<string, number>();
   private readonly inFlight = new Map<string, number>();
   private readonly writes = new Set<Promise<void>>();
   private readonly lastWrite = new Map<string, Promise<void>>();
+  /** Files on their way out: they are read as gone. */
+  private readonly removing = new Map<string, Promise<void>>();
   /** Whether an idle task keeps its tabs and resumes for its session (tidyOnIdle off); set by the server. */
   keepIdle = () => false;
 
   private readonly sleeps: Array<{ from: number; to: number }> = [];
-  constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing') {
+  constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing', resumed?: TaskMemory) {
     super();
     mkdirSync(directory, { recursive: true });
     if (!exitHook) { exitHook = true; process.once('exit', flushPendingOnExit); }
@@ -72,11 +83,26 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
         this.tasks.set(task.id, task);
         this.groups.set(task.groupId, task.id);
         if (named) this.named.add(task.id);
-        this.finish(task.id, 'done');
+        if (!resumed?.active.includes(task.id)) this.finish(task.id, 'done');
       } else if (stored) {
         this.archived.set(stored.task.id, stored);
       }
     }
+    if (resumed) this.recall(resumed);
+  }
+
+  /** What another process needs to go on with these tasks. `keeps`: the sessions a client can come back to. */
+  remember(keeps: (session: string) => boolean): TaskMemory {
+    return { active: [...this.tasks.keys()], bindings: [...this.bindings].filter(([session]) => keeps(session)), stateless: [...this.statelessTasks], recentPage: [...this.recentPage] };
+  }
+
+  private recall({ bindings, stateless, recentPage }: TaskMemory): void {
+    for (const [session, id] of bindings) if (this.get(id)) this.bindings.set(session, id);
+    for (const id of stateless) if (this.tasks.has(id)) this.statelessTasks.add(id);
+    for (const [id, page] of recentPage) this.recentPage.set(id, page);
+    // A client that cannot come back to its session leaves its task as if it had just disconnected.
+    const bound = new Set(this.bindings.values());
+    for (const id of this.tasks.keys()) if (!bound.has(id)) this.disconnected.set(id, this.now() + TASK_DISCONNECT_MS);
   }
 
   get(id: string): Task | undefined {
@@ -95,30 +121,51 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     return [...this.orderedCache];
   }
   page(id: string): number | undefined { return this.recentPage.get(id); }
+  /** Nobody but this program goes by the name of the task, so when it has ended the task has nobody to come back. */
+  ranBy(id: string, pid: number): void { this.programs.set(id, pid); }
+  callerEnded(id: string): boolean { const pid = this.programs.get(id); return pid !== undefined && !this.inFlight.has(id) && !stillRuns(pid); }
+  isStateless(id: string): boolean { return this.statelessTasks.has(id); }
+  /** How whoever began a task can still come back to it. Undefined when its session is over: a new one gets a new task. */
+  reach(id: string): TaskReach | undefined {
+    const sessions = [...this.bindings].filter(([, task]) => task === id).map(([session]) => session);
+    if (!sessions.length) return undefined;
+    if (sessions.some(session => session.startsWith('cdp:') || this.get(id)?.mcpSession === session)) return 'session';
+    return sessions.some(session => /^(?:job|cli):/.test(session)) ? 'name' : 'connection';
+  }
 
-  prune(cutoff: string, withTabs: ReadonlySet<string>): number {
-    const bound = new Set(this.bindings.values());
+  /** Forgets tasks that ended before `cutoff`, some at a time, so that thousands of files hold up nobody. */
+  async prune(cutoff: string, withTabs: ReadonlySet<string>): Promise<number> {
     let removed = 0;
-    for (const task of [...this.history()]) {
-      if (activeTask(task) || !task.endedAt || task.endedAt >= cutoff || bound.has(task.id) || withTabs.has(task.id)) continue;
-      this.removeFile(task.id);
+    await eachInTurn([...this.history()], async task => {
+      if (activeTask(task) || !task.endedAt || task.endedAt >= cutoff || withTabs.has(task.id) || [...this.bindings.values()].includes(task.id)) return;
+      const gone = this.removeFile(task.id);
       this.tasks.delete(task.id);
       this.archived.delete(task.id);
       this.orderedCache = undefined;
       this.groups.delete(task.groupId);
       this.named.delete(task.id);
       this.recentPage.delete(task.id);
+      this.statelessTasks.delete(task.id);
+      this.programs.delete(task.id);
       this.emit('removed', task.id);
       removed++;
-    }
+      await gone;
+    });
     return removed;
   }
 
-  connect(session: string, client: TaskClient, mcp = false, renew = false): Task {
+  connect(session: string, client: TaskClient, mcp = false, renew = false, stateless = !mcp): Task {
     const old = this.forSession(session);
     // A task that only went quiet and kept its tabs is picked up again by the session that ran it.
-    if (old?.status === 'idle' && this.keepIdle()) return this.resume(old);
-    if (old && old.status !== 'idle' && !(renew && old.status === 'done')) return old;
+    if (old?.status === 'idle' && this.keepIdle()) {
+      if (!stateless) this.statelessTasks.delete(old.id);
+      else this.statelessTasks.add(old.id);
+      return this.resume(old);
+    }
+    if (old && old.status !== 'idle' && !(renew && old.status === 'done')) {
+      if (!stateless) this.statelessTasks.delete(old.id);
+      return old;
+    }
     let id: string;
     do { id = randomUUID().slice(0, 8); } while (this.get(id));
     const now = this.iso();
@@ -132,6 +179,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     this.orderedCache = undefined;
     this.bindings.set(session, id);
     this.groups.set(task.groupId, id);
+    if (stateless) this.statelessTasks.add(id); else this.statelessTasks.delete(id);
     this.save(task);
     return task;
   }
@@ -149,6 +197,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     this.bindings.set(session, target.id);
     this.disconnected.delete(target.id);
     target.mcpSession = mcp ? session : undefined;
+    if (mcp) this.statelessTasks.delete(target.id); else this.statelessTasks.add(target.id);
     if (!activeTask(target)) {
       if (this.archived.get(target.id)?.named ?? this.read(`${target.id}.json`)?.named) this.named.add(target.id);
       target.status = 'working'; delete target.endedAt;
@@ -181,6 +230,9 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     task.name = name;
     this.touch(id);
   }
+
+  /** The name of a job, until somebody gives the task one of its own. */
+  nameJob(id: string, name: string): void { if (!this.named.has(id)) this.rename(id, name); }
 
   styleGroup(task: Task, style: GroupStyle): void {
     task.group = { ...task.group, ...style };
@@ -242,7 +294,9 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     const task = this.forSession(session);
     this.bindings.delete(session);
     if (!task || !activeTask(task) || [...this.bindings.values()].includes(task.id)) return;
-    if (grace <= 0 && !this.inFlight.has(task.id)) this.finish(task.id, 'done');
+    // Stateless HTTP/CLI sockets close after each request: never trigger tidyOnFinish tab destruction (#75).
+    const closeTabs = this.statelessTasks.has(task.id) ? false : undefined;
+    if (grace <= 0 && !this.inFlight.has(task.id)) this.finish(task.id, 'done', closeTabs);
     else this.disconnected.set(task.id, this.now() + grace);
   }
 
@@ -277,7 +331,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
       if (!activeTask(task) || this.inFlight.has(task.id)) continue;
       const until = this.disconnected.get(task.id);
       if (until !== undefined) {
-        if (now >= until) this.finish(task.id, 'done');
+        if (now >= until) this.finish(task.id, 'done', this.statelessTasks.has(task.id) ? false : undefined);
       } else if (idleMs > 0 && this.awakeSince(Date.parse(task.lastActivityAt), now) >= idleMs) this.finish(task.id, 'idle');
     }
   }
@@ -288,6 +342,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     task.status = status;
     task.endedAt = this.iso();
     this.disconnected.delete(id);
+    this.statelessTasks.delete(id);
     if (status !== 'idle' || !this.keepIdle()) this.recentPage.delete(id);
     delete task.needsLook;
     const isNamed = this.named.has(id) || Boolean(this.archived.get(id)?.named ?? this.read(`${id}.json`)?.named);
@@ -302,7 +357,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   }
 
   private read(file: string): Stored | undefined {
-    if (!taskFile.test(file)) return;
+    if (!taskFile.test(file) || this.removing.has(this.pathOf(file))) return;
     const pending = pendingPayloads.get(this.pathOf(file));
     if (pending) return structuredClone(pending);
     try {
@@ -321,12 +376,15 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
 
   private pathOf(file: string): string { return resolve(this.directory, file); }
 
-  private removeFile(id: string): void {
+  private removeFile(id: string): Promise<void> {
     const path = this.pathOf(`${id}.json`);
     pendingPayloads.delete(path);
-    rmSync(path, { force: true });
-    // A write still in flight would bring the file back when it lands; remove it again once it has.
-    void this.lastWrite.get(path)?.then(() => { if (!pendingPayloads.has(path) && !this.tasks.has(id)) rmSync(path, { force: true }); });
+    // A write still in flight would bring the file back when it lands, so the file goes after it.
+    const gone = (async () => { await this.lastWrite.get(path); if (!pendingPayloads.has(path) && !this.tasks.has(id)) await rm(path, { force: true }); })()
+      .catch((error: unknown) => { console.warn(`[waymark] could not remove task ${id}: ${error instanceof Error ? error.message : String(error)}`); })
+      .finally(() => { this.removing.delete(path); });
+    this.removing.set(path, gone);
+    return gone;
   }
 
   private *history(): Iterable<Task> {

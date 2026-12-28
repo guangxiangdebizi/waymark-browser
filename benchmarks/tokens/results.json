@@ -1,42 +1,78 @@
 {
-  "measuredAt": "2026-12-10T07:52:36.332Z",
+  "measuredAt": "2026-12-23T18:00:57.584Z",
   "charsPerToken": 4,
   "results": [
     {
       "tier": "L0_naive_full",
       "calls": 16,
-      "responseChars": 40501,
-      "durationMs": 22696,
-      "estTokens": 10126,
+      "responseChars": 45736,
+      "estTokens": 11434,
       "reductionVsL0Pct": 0,
-      "domMutations": 22
+      "domMutations": 44,
+      "durationMs": 32548
     },
     {
       "tier": "L1_incremental_delta",
       "calls": 16,
-      "responseChars": 21896,
-      "durationMs": 17938,
-      "estTokens": 5474,
-      "reductionVsL0Pct": 45.9,
-      "domMutations": 22
+      "responseChars": 42043,
+      "estTokens": 10511,
+      "reductionVsL0Pct": 8.1,
+      "domMutations": 44,
+      "durationMs": 28243
     },
     {
       "tier": "L2_zero_dom_batch_expect",
       "calls": 2,
-      "responseChars": 824,
-      "durationMs": 10318,
-      "estTokens": 206,
-      "reductionVsL0Pct": 98,
-      "domMutations": 0
+      "responseChars": 1254,
+      "estTokens": 314,
+      "reductionVsL0Pct": 97.3,
+      "domMutations": 0,
+      "durationMs": 19904
     },
     {
-      "tier": "L3_distilled_script_replay",
+      "tier": "L3_induced_script_replay",
       "calls": 2,
-      "responseChars": 874,
-      "durationMs": 11087,
-      "estTokens": 219,
-      "reductionVsL0Pct": 97.8,
-      "domMutations": 0
+      "responseChars": 384,
+      "estTokens": 96,
+      "reductionVsL0Pct": 99.2,
+      "domMutations": 0,
+      "durationMs": 23190
     }
-  ]
+  ],
+  "learning": {
+    "sessions": 3,
+    "steps": 5,
+    "inputs": [
+      "applicants",
+      "reviewer"
+    ],
+    "synthesizeChars": 1130,
+    "validationChars": 208
+  },
+  "toolSchemas": {
+    "measuredAt": "2026-12-23T18:00:57.584Z",
+    "profiles": [
+      {
+        "profile": "core",
+        "tools": 14,
+        "chars": 14954,
+        "estTokens": 3739,
+        "reductionVsFullPct": 71.8
+      },
+      {
+        "profile": "extended",
+        "tools": 26,
+        "chars": 23891,
+        "estTokens": 5973,
+        "reductionVsFullPct": 54.9
+      },
+      {
+        "profile": "full",
+        "tools": 39,
+        "chars": 52983,
+        "estTokens": 13246,
+        "reductionVsFullPct": 0
+      }
+    ]
+  }
 }

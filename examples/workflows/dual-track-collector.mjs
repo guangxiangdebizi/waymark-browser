@@ -1,11 +1,4 @@
-export const manifest = {
-  id: 'dual-track-collector',
-  version: '1.0.0',
-  description: 'Demonstrates dual-track profile routing (anonymous read track + gated persistent write track)',
-  tracks: { writeProfile: 'personal', anonPool: ['anon_pool_a', 'anon_pool_b'] },
-  guardrails: { maxWritesPerHour: 10, maxReadsPerRun: 20 }
-};
-
+// Described by dual-track-collector.json. Runs only after its hash is trusted (docs/plugins.md).
 export async function run(ctx) {
   return {
     ok: true,

@@ -9,12 +9,24 @@ export function countsAsStep(line: string, day: string, before?: string): boolea
   return /"status":"(success|failure)"/.test(line) && !/"action":"(mcp\.call|trace\.screenshot)"/.test(line);
 }
 
-/** Entries from `since` on, each once, with their screenshot links attached. Lines before `since` are not even parsed. */
-export class LedgerWindow {
-  readonly events: AuditEvent[] = [];
-  private readonly byId = new Map<string, AuditEvent>();
+/** Keep the last N payloads, or visit each one as it arrives without retaining it. */
+export type LedgerOutput = number | ((event: AuditEvent) => void);
 
-  constructor(private readonly since = '', private readonly filter?: (event: AuditEvent) => boolean) {}
+/** Entries from `since` on, each once. Later screenshot links attach only to the events still held here. */
+export class LedgerWindow {
+  private readonly rows: AuditEvent[] = [];
+  private readonly byId = new Map<string, AuditEvent | undefined>();
+  private oldest = 0;
+
+  constructor(
+    private readonly since = '',
+    private readonly filter?: (event: AuditEvent) => boolean,
+    private readonly output: LedgerOutput = Infinity,
+  ) {}
+
+  get events(): AuditEvent[] {
+    return this.oldest ? this.rows.slice(this.oldest).concat(this.rows.slice(0, this.oldest)) : this.rows;
+  }
 
   add(line: string): void {
     if (!line) return;
@@ -22,7 +34,13 @@ export class LedgerWindow {
       const at = line.indexOf('"timestamp":"');
       if (at >= 0 && line.slice(at + 13, at + 13 + this.since.length) < this.since) return;
     }
-    try { this.push(JSON.parse(line) as AuditEvent); } catch { /* torn line */ }
+    let event: AuditEvent;
+    try {
+      event = JSON.parse(line) as AuditEvent;
+      if (typeof this.output !== 'function') return this.push(event);
+    } catch { /* torn or malformed ledger row */ return; }
+    // Exceptions from a visitor must reach its caller.
+    if (event != null) this.push(event);
   }
 
   push(event: AuditEvent): void {
@@ -33,7 +51,20 @@ export class LedgerWindow {
       return;
     }
     if (event.id && this.byId.has(event.id) || this.filter && !this.filter(event)) return;
-    this.events.push(event);
+    if (typeof this.output === 'function') {
+      if (event.id) this.byId.set(event.id, undefined);
+      this.output(event);
+      return;
+    }
+    // The first matching row wins even when it has left the ring. Keep its id, never its payload.
+    if (!(this.output > 0)) return;
+    if (this.rows.length < this.output) this.rows.push(event);
+    else {
+      const previous = this.rows[this.oldest];
+      if (previous.id) this.byId.set(previous.id, undefined);
+      this.rows[this.oldest] = event;
+      this.oldest = (this.oldest + 1) % this.output;
+    }
     if (event.id) this.byId.set(event.id, event);
   }
 }

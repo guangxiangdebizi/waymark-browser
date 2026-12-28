@@ -2,7 +2,7 @@ import { loadConfig } from '../src/config.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
@@ -14,6 +14,7 @@ import { shellTabs } from '../src/app/shellTabs.js';
 import { setShellTargetResolver } from '../src/browser/TabEvents.js';
 import type { WaymarkError } from '../src/errors.js';
 import type { AppConfig, PageSummary } from '../src/types.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // Issues #14 and #15: tabs the runtime factory did not make, closes that did not happen, new tabs that fail to load,
 // and the Chrome the runtime launches.
@@ -38,6 +39,7 @@ const codex: Actor = { agent: 'codex', source: 'declared', session: 'c1', transp
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-tab-close-'));
   const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+  config.browser.engine = 'electron';
   config.browser.ambientMouse.enabled = false;
   config.audit.directory = directory;
   let targets = 0;
@@ -50,7 +52,7 @@ function setup() {
   const runtime = new BrowserRuntime(config, new AuditLog(directory), createLocalCapabilities(config), { context: context as unknown as BrowserContext, close: async () => undefined });
   runtime.tabCloseWaitMs = 200;
   const listed = async () => (await runtime.tabs('list') as PageSummary[]).map(tab => tab.id);
-  const done = async () => { await runtime.close(); rmSync(directory, { recursive: true, force: true }); };
+  const done = async () => { await runtime.close(); removeDir(directory); };
   return { runtime, pages, context, appear, listed, done };
 }
 
@@ -67,7 +69,7 @@ function fakeShell(pages: FakePage[]) {
     calls, lookups, idOf,
     bridge: {
       activate: async (id: number) => { calls.push(`activate ${id}`); },
-      // Like electron-main.ts close(): the tab goes a moment after the call returns.
+      // Like desktopMain.ts close(): the tab goes a moment after the call returns.
       close: async (id: number) => { calls.push(`close ${id}`); const page = byId(id); if (page) setTimeout(() => void page.close(), 20); },
       tabOf: async (target: string) => { lookups.push(target); return pages.some(page => page.target === target && !page.closed) ? idOf(target) : undefined; }
     }
@@ -168,6 +170,7 @@ test('a new tab whose page fails to load stays open, belongs to its caller, and 
 test('executablePath "auto" takes the Chrome named in WAYMARK_CHROME first (#15)', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'waymark-chrome-'));
   const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+  config.browser.engine = 'electron';
   config.browser.ambientMouse.enabled = false;
   config.browser.executablePath = 'auto';
   const runtime = new BrowserRuntime(config, new AuditLog(directory), createLocalCapabilities(config));
@@ -186,6 +189,6 @@ test('executablePath "auto" takes the Chrome named in WAYMARK_CHROME first (#15)
   } finally {
     if (before === undefined) delete process.env.WAYMARK_CHROME; else process.env.WAYMARK_CHROME = before;
     await runtime.close();
-    rmSync(directory, { recursive: true, force: true });
+    removeDir(directory);
   }
 });

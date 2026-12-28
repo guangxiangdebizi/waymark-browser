@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import shutil
 import subprocess
@@ -84,6 +85,34 @@ class ReleaseArchive(unittest.TestCase):
         out = release_archive.build("HEAD", self.temp / "release.tar.gz", prefix="waymark-browser")
         self.assertEqual(release_archive.check(out), [])
 
+    def test_the_offline_wheel_that_an_update_installs_brings_the_skills(self):
+        """An update installs this wheel and then renews the copies of coding agents from it (#383)."""
+        out = release_archive.build("HEAD", self.temp / "release.zip")
+        with zipfile.ZipFile(out) as archive:
+            [wheel] = [name for name in archive.namelist() if name.endswith(".whl")]
+            site = self.temp / "site"
+            with zipfile.ZipFile(io.BytesIO(archive.read(wheel))) as offline:
+                offline.extractall(site)
+                without = self.temp / "without.whl"
+                with zipfile.ZipFile(without, "w") as lame:
+                    for name in offline.namelist():
+                        if "/skills/" not in name:
+                            lame.writestr(name, offline.read(name))
+            text = archive.read("skills/waymark-browser/SKILL.md")
+            bad = self.temp / "bad.zip"
+            with zipfile.ZipFile(bad, "w") as copy:
+                for name in archive.namelist():
+                    copy.writestr(name, without.read_bytes() if name == wheel else archive.read(name))
+        home = self.temp / "home"
+        (home / ".claude").mkdir(parents=True)
+        # Neither this checkout nor an installed command line may help out.
+        done = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(site)!r}); from waymark_browser.cli import main; sys.exit(main(['install-skills', '--home', {str(home)!r}]))"],
+                              capture_output=True, text=True, cwd=self.temp)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((home / ".claude/skills/waymark-browser/SKILL.md").read_bytes(), text)
+        self.assertEqual(release_archive.check(out), [])
+        self.assertTrue(any("lacks skills/waymark-browser/SKILL.md" in problem for problem in release_archive.check(bad)), "an archive with a wheel that lacks them is not released")
+
     @unittest.skipUnless(HAVE_HATCHLING, "pip builds the CLI with hatchling")
     def test_pip_builds_the_release_cli_from_the_archive(self):
         out = release_archive.build("HEAD", self.temp / "release.zip")
@@ -104,6 +133,7 @@ class ReleaseArchive(unittest.TestCase):
             names = set(built.namelist())
             entry_points = built.read(f"waymark_browser-{version}.dist-info/entry_points.txt").decode()
         self.assertIn("waymark_browser/cli.py", names)
+        self.assertIn("waymark_browser/skills/waymark-browser/SKILL.md", names, "waymark install-skills works from it")
         self.assertIn("waymark = waymark_browser.cli:main", entry_points)
 
 

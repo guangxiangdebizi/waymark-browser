@@ -19,79 +19,77 @@
   };
 
   function dict() {
-    const zh = I.locale === 'zh-CN';
     return {
-      zh,
       title: t('数据面板'),
-      subtitle: zh ? 'AI 在 Waymark 里做了什么、本地自动化省下了多少 Token 与人工时间' : 'What agents did in Waymark, tokens saved locally, and bottlenecks to improve',
-      allAgents: zh ? '全部 Agent' : 'All agents',
-      steps: zh ? 'AI 步骤' : 'AI steps',
-      stepsNote: zh ? '{0} 个 Agent · {1} 个会话 · {2} 个标签页' : '{0} agents · {1} sessions · {2} tabs',
-      success: zh ? '动作成功率' : 'Action success',
-      successNote: zh ? '{0} 次动作，失败 {1}' : '{0} actions, {1} failed',
-      tokens: zh ? '浏览器往返 Token' : 'Browser I/O tokens',
-      tokensNote: zh ? 'Agent 上报真实用量：{0}' : 'Reported by agents: {0}',
-      saved: zh ? 'Waymark 帮省的 Token' : 'Tokens Waymark saved',
-      savedNote: zh ? '另省人工时间约 {0}' : 'Plus about {0} of human time',
-      estimate: zh ? '估算' : 'Estimate',
-      autoTitle: zh ? 'Waymark 替 AI 做了什么（本地零 Token）' : 'Handled locally without LLM tokens',
-      ocr: zh ? '本地 OCR 识别' : 'Local ddddocr',
-      ocrNote: zh ? '成功 {0} · 成功率 {1}%' : '{0} solved · {1}% success',
-      pointer: zh ? '拟人贝塞尔轨迹' : 'Human pointer paths',
-      pointerNote: zh ? '其中点击 {0} 次' : '{0} clicks',
-      keys: zh ? '拟人键入字符' : 'Human-typed chars',
-      keysNote: zh ? '按键按住与间隔对齐真人' : 'Human hold & flight timing',
-      idle: zh ? '思考间隙游走' : 'Idle behaviour',
-      idleNote: zh ? '滚动 {0} · 浏览 {1} · 共 {2} 次' : '{0} scrolls · {1} visits · {2} episodes',
-      pacing: zh ? '拟人反应补齐' : 'Reaction pacing added',
-      pacingNote: zh ? '本地自动节拍控制' : 'Human reaction window',
-      challenges: zh ? '风控 / 人机验证' : 'Challenges / walls',
-      challengesNote: zh ? '交给人 {0} · 拦截 {1}' : '{0} handed off · {1} blocked',
-      paste: zh ? '隔离剪贴板粘贴' : 'Isolated pastes',
-      pasteNote: zh ? '不碰系统剪贴板' : 'System clipboard untouched',
-      screens: zh ? '溯源与快照' : 'Snapshots & reads',
-      screensNote: zh ? '快照 {0} · 读取 {1}' : '{0} snapshots · {1} reads',
-      trendTitle: zh ? '每日 AI 步骤' : 'Daily AI steps',
-      heatTitle: zh ? '活跃时段热力图' : 'Hourly activity heatmap',
-      savingsTitle: zh ? 'Token 节省与消耗账单' : 'Token savings & spend breakdown',
-      timeTitle: zh ? '时间分布' : 'Time breakdown',
-      toolsTitle: zh ? '高频工具调用' : 'Top MCP tools',
-      failTitle: zh ? '失败原因归类' : 'Failures by cause',
-      noFail: zh ? '暂无失败记录。' : 'No failures.',
-      recsTitle: zh ? '自动诊断建议' : 'Automated recommendations',
-      noRecs: zh ? '当前链路健康，暂无需优化项。' : 'No optimization warnings right now.',
-      agentsTitle: zh ? 'Agent 横向效率对比' : 'Agents compared',
-      sitesTitle: zh ? '高频站点加载与风控统计' : 'Top sites (P50 / P90 & challenges)',
-      days: zh ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-      sec: zh ? '{0} 秒' : '{0} s', min: zh ? '{0} 分' : '{0} m', hour: zh ? '{0} 时' : '{0} h',
+      subtitle: t('AI 在 Waymark 里做了什么、本地自动化省下了多少 Token 与人工时间'),
+      allAgents: t('全部 Agent'),
+      steps: t('AI 步骤'),
+      stepsNote: t('{0} 个 Agent · {1} 个会话 · {2} 个标签页'),
+      success: t('动作成功率'),
+      successNote: t('{0} 次动作，失败 {1}'),
+      tokens: t('浏览器往返 Token'),
+      tokensNote: t('Agent 上报真实用量：{0}'),
+      saved: t('Waymark 帮省的 Token'),
+      savedNote: t('另省人工时间约 {0}'),
+      estimate: t('估算'),
+      autoTitle: t('Waymark 替 AI 做了什么（本地零 Token）'),
+      ocr: t('本地 OCR 识别'),
+      ocrNote: t('成功 {0} · 成功率 {1}%'),
+      pointer: t('拟人贝塞尔轨迹'),
+      pointerNote: t('其中点击 {0} 次'),
+      keys: t('拟人键入字符'),
+      keysNote: t('按键按住与间隔对齐真人'),
+      idle: t('思考间隙游走'),
+      idleNote: t('滚动 {0} · 浏览 {1} · 共 {2} 次'),
+      pacing: t('拟人反应补齐'),
+      pacingNote: t('本地自动节拍控制'),
+      challenges: t('风控 / 人机验证'),
+      challengesNote: t('交给人 {0} · 拦截 {1}'),
+      paste: t('隔离剪贴板粘贴'),
+      pasteNote: t('不碰系统剪贴板'),
+      screens: t('溯源与快照'),
+      screensNote: t('快照 {0} · 读取 {1}'),
+      trendTitle: t('每日 AI 步骤'),
+      heatTitle: t('活跃时段热力图'),
+      savingsTitle: t('Token 节省与消耗账单'),
+      timeTitle: t('时间分布'),
+      toolsTitle: t('高频工具调用'),
+      failTitle: t('失败原因归类'),
+      noFail: t('暂无失败记录。'),
+      recsTitle: t('自动诊断建议'),
+      noRecs: t('当前链路健康，暂无需优化项。'),
+      agentsTitle: t('Agent 横向效率对比'),
+      sitesTitle: t('高频站点加载与风控统计'),
+      days: [t('周日'), t('周一'), t('周二'), t('周三'), t('周四'), t('周五'), t('周六')],
+      sec: t('{0} 秒'), min: t('{0} 分'), hour: t('{0} 时'),
       saveLabels: {
-        tokensSavedCaptcha: zh ? '验证码本地 ddddocr 识别省下' : 'CAPTCHAs solved locally',
-        tokensSavedDiffs: zh ? '动作返回增量 diff 而非整页快照' : 'Action diffs vs full snapshots',
-        tokensSavedVsScreenshots: zh ? '结构化文本快照代替视觉截图' : 'Text snapshots vs screenshots',
-        tokensSavedBatch: zh ? '微动作批处理 (batch) 省去往返' : 'Micro-action batching saved turns',
-        tokensSavedTruncation: zh ? '长页面按 limit 截断未发送' : 'Long pages truncated at limit',
-        tokensWastedRedundantSnapshots: zh ? '重复无变化快照浪费' : 'Wasted on redundant snapshots',
-        tokensBrowserIo: zh ? '浏览器往返 I/O 总估算' : 'Browser I/O total (est.)',
-        tokensReported: zh ? 'Agent 主动上报真实用量' : 'Reported real LLM usage'
+        tokensSavedCaptcha: t('验证码本地 ddddocr 识别省下'),
+        tokensSavedDiffs: t('动作返回增量 diff 而非整页快照'),
+        tokensSavedVsScreenshots: t('结构化文本快照代替视觉截图'),
+        tokensSavedBatch: t('微动作批处理 (batch) 省去往返'),
+        tokensSavedTruncation: t('长页面按 limit 截断未发送'),
+        tokensWastedRedundantSnapshots: t('重复无变化快照浪费'),
+        tokensBrowserIo: t('浏览器往返 I/O 总估算'),
+        tokensReported: t('Agent 主动上报真实用量')
       },
       timeLabels: {
-        browserSeconds: zh ? '浏览器执行' : 'Browser execution',
-        thinkSeconds: zh ? 'Agent 思考间隔' : 'Agent thinking',
-        waitSeconds: zh ? '等待页面加载' : 'Page waits',
-        pacingSeconds: zh ? '拟人节奏等待' : 'Human pacing'
+        browserSeconds: t('浏览器执行'),
+        thinkSeconds: t('Agent 思考间隔'),
+        waitSeconds: t('等待页面加载'),
+        pacingSeconds: t('拟人节奏等待')
       },
       catLabels: {
-        stale_ref: zh ? '元素引用过期' : 'Stale ref', not_visible: zh ? '元素不可见' : 'Not visible',
-        paused: zh ? '人工暂停' : 'Paused', timeout: zh ? '超时' : 'Timeout',
-        network: zh ? '网络/导航失败' : 'Network error', closed_page: zh ? '标签页关闭' : 'Page closed',
-        bad_input: zh ? '参数错误' : 'Bad args', other: zh ? '其他' : 'Other'
+        stale_ref: t('元素引用过期'), not_visible: t('元素不可见'),
+        paused: t('人工暂停'), timeout: t('超时'),
+        network: t('网络/导航失败'), closed_page: t('标签页关闭'),
+        bad_input: t('参数错误'), other: t('其他')
       }
     };
   }
 
-  function render(container, r, state, onChange) {
+  function render(container, r, state, onChange, ctx) {
     const D = dict();
-    const nf = new Intl.NumberFormat(D.zh ? 'zh-CN' : 'en');
+    const nf = new Intl.NumberFormat(I.locale);
     const num = v => {
       const n = Number(v) || 0;
       if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M';
@@ -121,6 +119,7 @@
         <div class="ins-ctrls">
           <div class="seg" id="ins-range">${[1, 7, 30, 90].map(d => `<button data-days="${d}" class="${state.days === d ? 'on' : ''}">${d === 1 ? '24h' : d + 'd'}</button>`).join('')}</div>
           <select class="select" id="ins-agent" aria-label="${esc(D.allAgents)}">${agentOpts}</select>
+          <button class="btn sm" id="ins-export">${ctx.ic('download')}${th('导出')}</button>
           <a class="btn sm" href="/legacy/insights?classic=1" target="_blank" rel="noopener">${th('全屏视图')}</a>
         </div>
       </div>
@@ -151,11 +150,12 @@
         <div class="card ins-box"><h3>${esc(D.failTitle)}</h3><div id="ins-fails"></div></div>
       </section>
       <h2 class="sec">${esc(D.agentsTitle)}</h2>
-      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>Agent</th><th class="num">${D.zh ? '会话' : 'Sessions'}</th><th class="num">${D.zh ? '动作' : 'Actions'}</th><th class="num">${D.zh ? '成功率' : 'Success'}</th><th class="num">${D.zh ? 'Token/会话' : 'Tok/sess'}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span style="display:inline-flex;align-items:center;gap:8px"><i class="swatch" style="background:${colorOf(a.agent)}"></i>${esc(a.label)}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
+      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>Agent</th><th class="num">${t('会话')}</th><th class="num">${t('动作')}</th><th class="num">${t('成功率')}</th><th class="num">${t('Token/会话')}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span style="display:inline-flex;align-items:center;gap:8px"><i class="swatch" style="background:${colorOf(a.agent)}"></i>${esc(a.label)}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
       <h2 class="sec">${esc(D.sitesTitle)}</h2>
-      <div class="card ins-box" style="overflow:auto">${(r.sites || []).length ? `<table class="t"><thead><tr><th>${D.zh ? '站点' : 'Site'}</th><th class="num">${D.zh ? '打开' : 'Opens'}</th><th class="num">${D.zh ? '动作' : 'Actions'}</th><th class="num">${D.zh ? '失败' : 'Fail'}</th><th class="num">p50</th><th class="num">p90</th><th class="num">${D.zh ? '验证' : 'Chall'}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.challenges}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>`;
+      <div class="card ins-box" style="overflow:auto">${(r.sites || []).length ? `<table class="t"><thead><tr><th>${t('站点')}</th><th class="num">${t('打开')}</th><th class="num">${t('动作')}</th><th class="num">${t('失败')}</th><th class="num">p50</th><th class="num">p90</th><th class="num">${t('验证')}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.challenges}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>`;
 
     container.querySelectorAll('#ins-range button').forEach(btn => btn.addEventListener('click', () => onChange({ days: Number(btn.dataset.days) })));
+    container.querySelector('#ins-export')?.addEventListener('click', ev => root.WaymarkExport(ctx, ev.currentTarget, '/api/insights?' + new URLSearchParams({ days: String(state.days), ...(state.agent ? { agent: state.agent } : {}) })));
     container.querySelector('#ins-agent')?.addEventListener('change', ev => onChange({ agent: ev.target.value }));
 
     const daily = r.daily || [];

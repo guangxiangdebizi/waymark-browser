@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -8,6 +8,8 @@ import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { CONTROL_ROLES, readDeclaredControls, type ControlCounts, type DeclaredControls } from '../src/browser/declaredControls.js';
+import { removeDir } from './fixtures/removeDir.js';
+import { pageCatalog } from '../src/i18n.js';
 
 // What the takeover card shows (GET /api/challenges/:id/controls): the controls a page declares, as headless Chrome's
 // accessibility tree reports them, the same way for the document and for frames of its own and of another site.
@@ -122,6 +124,8 @@ try {
     await shellPage.addInitScript(`(() => {
       const job = ${JSON.stringify({ ...job, status })}, controls = ${JSON.stringify(controls)}, calls = [];
       const none = () => () => undefined;
+      // The app's preload hands the shell its catalog; this page has no preload.
+      window.WaymarkCatalog = ${JSON.stringify(pageCatalog(lang))};
       window.controlCalls = calls;
       window.agentShell = {
         info: async () => ({ mcp: 'http://127.0.0.1:1/mcp', api: '', home: '', platform: 'linux', version: '0' }),
@@ -165,5 +169,5 @@ try {
   await runtime.close();
   site.server.close();
   other.server.close();
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

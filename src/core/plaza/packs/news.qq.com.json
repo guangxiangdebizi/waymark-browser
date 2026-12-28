@@ -1,0 +1,66 @@
+{
+  "kind": "site-pack",
+  "id": "site.news.qq.com",
+  "version": "0.1.0",
+  "name": "news.qq.com",
+  "description": "What is hot on Tencent News now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "腾讯新闻",
+      "zh-TW": "騰訊新聞",
+      "en": "Tencent News"
+    },
+    "origins": [
+      "https://r.inews.qq.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "news.qq.com",
+      "inews.qq.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "腾讯新闻热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://r.inews.qq.com/gw/event/hot_ranking_list?page_size=50",
+            "rows": {
+              "response": "/gw/event/hot_ranking_list",
+              "path": "idlist.0.newslist"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "id",
+          "rank": "ranking (number)",
+          "title": "hotEvent.title",
+          "url": [
+            "url",
+            "shareUrl"
+          ],
+          "heat": "hotEvent.hotScore (number)",
+          "text": "abstract",
+          "author": "card.chlname",
+          "comments": "commentNum (count)",
+          "published": "timestamp (unix s)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

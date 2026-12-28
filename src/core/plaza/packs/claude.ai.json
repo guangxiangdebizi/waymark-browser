@@ -1,0 +1,61 @@
+{
+  "kind": "site-pack",
+  "id": "site.claude.ai",
+  "version": "1.0.0",
+  "name": "Claude",
+  "description": "Claude: how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "origins": [],
+    "lastVerified": "2026-12-01",
+    "verifiedAs": "signed-in and signed-out profiles",
+    "signIn": {
+      "site": "claude.ai",
+      "probe": {
+        "url": "https://claude.ai/api/organizations",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": {
+          "status": [
+            401,
+            403
+          ]
+        }
+      },
+      "sessionCookies": [
+        "sessionKey"
+      ],
+      "verified": true,
+      "note": "The organisations call answers 401 or 403 when signed out."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": [
+              {
+                "uuid": "org-1"
+              }
+            ]
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 401,
+            "json": {
+              "type": "error"
+            }
+          },
+          {
+            "status": 403,
+            "json": {
+              "type": "error"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

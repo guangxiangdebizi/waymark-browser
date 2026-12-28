@@ -1,0 +1,9 @@
+{
+  "$comment": "Where coding agents read skills of a person, relative to the home folder. `waymark install-skills` (cli/src/waymark_browser/skill_install.py) and the console (src/tasks/skillInstall.ts) both read this. `found`: a folder that shows the client is used here. `also`: other folders the client reads; a skill in one of them is not put in twice.",
+  "clients": [
+    { "id": "claude-code", "label": "Claude Code", "found": [".claude"], "skills": ".claude/skills" },
+    { "id": "codex", "label": "Codex", "found": [".codex", ".agents"], "skills": ".agents/skills", "also": [".codex/skills"], "entries": ["waymark-hot-lists-and-trending-topics"] },
+    { "id": "cursor", "label": "Cursor", "found": [".cursor"], "skills": ".cursor/skills", "also": [".agents/skills", ".claude/skills", ".codex/skills"] },
+    { "id": "antigravity", "label": "Antigravity", "found": [".gemini/antigravity", ".gemini/config", ".antigravity"], "skills": ".gemini/config/skills", "also": [".gemini/antigravity/skills"] }
+  ]
+}

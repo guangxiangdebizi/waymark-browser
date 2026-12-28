@@ -3,11 +3,11 @@
 
 Standard library only (sqlite3, ctypes, json, shutil, tempfile, base64, hashlib, subprocess). This helper never does
 the bulk AES itself -- Python's stdlib has no AES -- it only unwraps the OS key (Windows DPAPI, macOS Keychain, the
-Linux "peanuts" fallback) so Node can decrypt every cookie with node:crypto and zero pip packages.
+Linux keyring through secret-tool, or Chromium's fixed key) so Node can decrypt every cookie with node:crypto and zero pip packages.
 
 Protocol: a JSON request on stdin, a JSON reply on stdout.
-  request  {family, platform, cookieDb, localState?, keychainService?, keychainAccount?, maxRows?}
-  reply    {scheme, keyB64?, rows:[...], v20Skipped, warnings:[...]}  or  {error}
+  request  {family, platform, cookieDb, localState?, keychainService?, keychainAccount?, keyring?, secretTool?, maxRows?}
+  reply    {scheme, keyB64?, keysB64?: {v10: [...], v11: [...]}, rows:[...], v20Skipped, warnings:[...]}  or  {error}
 Values are returned still encrypted (valueB64); plaintext only for Firefox, which stores cookies unencrypted.
 """
 import base64
@@ -68,7 +68,9 @@ def copy_db(src, tmpdir):
 
 
 def read_rows(db_path, query, mapper, max_rows):
-    conn = sqlite3.connect("file:%s?mode=ro&immutable=1" % db_path, uri=True)
+    # The copy is ours, so it is opened to write: only then SQLite takes in what the browser has written to the -wal and
+    # not to the file yet. Opened as immutable it would read the file alone, without the newest cookies (#87).
+    conn = sqlite3.connect(db_path)
     try:
         conn.text_factory = bytes
         cur = conn.execute(query)
@@ -171,6 +173,37 @@ def macos_password(service, account):
     return result.stdout.strip().encode("utf-8")
 
 
+def linux_password(tool, application):
+    """The password Chromium keeps in the login keyring (libsecret), by the name of the application."""
+    import subprocess
+    try:
+        result = subprocess.run([*tool, "lookup", "application", application], capture_output=True, text=True, timeout=10)
+    except FileNotFoundError:
+        raise RuntimeError("secret-tool is not installed (package libsecret-tools or libsecret)")
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the login keyring did not answer; it may be locked")
+    password = result.stdout.rstrip("\n")
+    if result.returncode != 0 or not password:
+        raise RuntimeError("the login keyring has no key of this browser")
+    return password.encode("utf-8")
+
+
+def linux_keys(req, rows, warnings):
+    """Chromium says in front of each value which key sealed it: v10 its own fixed one, v11 the one in the login keyring.
+    Some versions sealed with an empty password when the keyring did not answer, so that one is tried last."""
+    def b64(password):
+        return base64.b64encode(pbkdf2_key(password, 1)).decode("ascii")
+
+    keys = {"v10": [b64(b"peanuts"), b64(b"")], "v11": [b64(b"")]}
+    sealed = sum(1 for row in rows if base64.b64decode(row["valueB64"])[:3] == b"v11")
+    if sealed:
+        try:
+            keys["v11"].insert(0, b64(linux_password(req.get("secretTool") or ["secret-tool"], req.get("keyring") or "chrome")))
+        except RuntimeError as error:
+            warnings.append("%d cookie(s) are sealed with the login keyring and cannot be read: %s." % (sealed, error))
+    return keys
+
+
 def handle(req):
     warnings = []
     tmpdir = tempfile.mkdtemp(prefix="wm-cookies-")
@@ -187,8 +220,7 @@ def handle(req):
         elif platform == "darwin":
             key, scheme = pbkdf2_key(macos_password(req["keychainService"], req.get("keychainAccount") or req["keychainService"].split(" ")[0]), 1003), "cbc"
         else:
-            warnings.append("Linux: used the GNOME-keyring 'peanuts' fallback key; cookies sealed by a real keyring will not decrypt.")
-            key, scheme = pbkdf2_key(b"peanuts", 1), "cbc"
+            return {"scheme": "cbc", "keysB64": linux_keys(req, rows, warnings), "rows": rows, "v20Skipped": v20, "warnings": warnings}
         return {"scheme": scheme, "keyB64": base64.b64encode(key).decode("ascii"), "rows": rows, "v20Skipped": v20, "warnings": warnings}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -1,0 +1,26 @@
+{
+  "schema": "wm-ablation-fixture-expected/2",
+  "release": "fixture-1",
+  "initial_state_sha256": { "0": "c631843acc1ee846b16c56c6787002b34290872a2e0cfd12703a647824f341c8" },
+  "task_versions": {
+    "form-onboarding": "69fce78cc792cf836c9f41ef213684660d0702cc09fdd5c31d7f22a4c5f0afa3",
+    "contact-edit": "f305cd8ce808457ac34e83dbeb4dfccdb9dd90f3e84c316860a3d4006d0ee7bd",
+    "order-lookup": "a519a0ab41b2f35f089039f6de887604230d87722462de7f1d3a7edb80f7bbcf"
+  },
+  "tasks": {
+    "form-onboarding": {
+      "kind": "submission",
+      "fields": { "full_name": "Ada Quist", "email": "ada.quist@example.test", "department": "Finance", "start_date": "2027-01-11", "confirm": true }
+    },
+    "contact-edit": {
+      "kind": "record-edit",
+      "target": { "id": "c-104", "name": "Lena Ortiz", "city": "Porto" },
+      "change": { "phone": "+351 912 000 431" }
+    },
+    "order-lookup": {
+      "kind": "answer",
+      "order_id": "SO-5523",
+      "answer": "TRK-7Q2M-5501"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { usage } from '../errors.js';
 import { cookieRestoreInfo, type CookieRestoreInfo } from './Cookies.js';
-import { hostMatches, isHost, loadRecipes, recipeCovers, recipeFor, type AuthMatcher, type AuthRecipe } from './authRecipes.js';
+import { hostMatches, isHost, loadRecipes, recipeCovers, recipeFor, sitePackRecipes, type AuthMatcher, type AuthRecipe } from './authRecipes.js';
 
 /**
  * auth_status (docs/auth-status.md): is this browser signed in to a site, judged the way the site judges it. A cookie's
@@ -54,7 +54,7 @@ export interface SiteStatus {
 export interface AuthStatusResult {
   checkedAt: string;
   /** Only on the first call after Waymark started: whether session cookies came back after the restart. */
-  cookieRestore?: { restoredAt: string; snapshotAge?: string; restored: number; snapshot?: CookieRestoreInfo['snapshot'] };
+  cookieRestore?: { restoredAt: string; snapshotAge?: string; restored: number; snapshot?: CookieRestoreInfo['snapshot']; rejectedCount?: number; rejected?: CookieRestoreInfo['rejected'] };
   sites: SiteStatus[];
   /** Recipes or configured sites that could not be used. */
   warnings?: string[];
@@ -127,18 +127,26 @@ interface Hop { url: string; status: number; location?: string }
 interface Run { hops: Hop[]; status: number; finalUrl: string; location?: string; body: string; blocked: boolean; error?: string }
 
 export class AuthProbe {
-  readonly recipes: AuthRecipe[];
-  private warnings: string[];
+  private loaded!: { recipes: AuthRecipe[]; errors: string[]; generation: number };
   private cache = new Map<string, { at: number; status: SiteStatus; account?: string; accountChecked: boolean }>();
   private restoreReported = false;
   private now: () => number;
   private agent?: Promise<string | undefined>;
 
   constructor(private options: AuthProbeOptions) {
-    const loaded = loadRecipes(options.recipes, options.builtin);
-    this.recipes = loaded.recipes;
-    this.warnings = loaded.errors;
+    this.reload();
     this.now = options.now ?? Date.now;
+  }
+
+  /** The recipes in force: re-read when a site pack from the plaza changed the built-in ones (#129). */
+  get recipes(): AuthRecipe[] { return this.reload().recipes; }
+  private get warnings(): string[] { return this.reload().errors; }
+  private reload(): { recipes: AuthRecipe[]; errors: string[] } {
+    const packs = sitePackRecipes();
+    if (this.loaded?.generation === packs.generation) return this.loaded;
+    if (this.loaded) this.cache.clear();
+    this.loaded = { ...loadRecipes(this.options.recipes, this.options.builtin ?? packs.recipes), generation: packs.generation };
+    return this.loaded;
   }
 
   async check(input: AuthCheckInput = {}): Promise<AuthStatusResult> {
@@ -146,7 +154,7 @@ export class AuthProbe {
     if (mode !== 'probe' && mode !== 'cookies') throw usage(`mode must be "probe" (ask each site) or "cookies" (look at cookies only, no requests), not ${JSON.stringify(mode)}`, { mode: 'probe' });
     const maxSites = this.options.maxSites ?? AUTH_MAX_SITES;
     if (input.sites !== undefined && !Array.isArray(input.sites)) throw usage('sites must be a list of sites or addresses, e.g. ["github.com", "https://intranet.example.com/me"]', { sites: ['github.com'] });
-    if ((input.sites?.length ?? 0) > maxSites) throw usage(`auth_status checks at most ${maxSites} sites per call; got ${input.sites!.length}`, { sites: input.sites!.slice(0, 3) });
+    if ((input.sites?.length ?? 0) > maxSites) throw usage(`auth_status checks at most ${maxSites} sites per call, as each has to answer; got ${input.sites!.length}. Pass the others in another call.`, { sites: input.sites!.slice(0, 3) });
     const warnings = [...this.warnings];
     const jar = this.options.jar();
     const all = await jar.cookies();
@@ -166,12 +174,14 @@ export class AuthProbe {
       catch (error) { return { site: target.site, state: 'unknown' as const, confidence: 'low' as const, error: plain(error) }; }
     });
     let result: AuthStatusResult = { checkedAt: new Date(this.now()).toISOString(), sites: statuses };
-    if (!this.restoreReported) {
+    const info = (this.options.restoreInfo ?? cookieRestoreInfo)();
+    // Once after a start; again on every call while the browser refused cookies of the snapshot (#87).
+    if (!this.restoreReported || info?.rejected?.length) {
       this.restoreReported = true;
-      const info = (this.options.restoreInfo ?? cookieRestoreInfo)();
       if (info) result.cookieRestore = {
         restoredAt: new Date(info.restoredAt).toISOString(), ...(info.savedAt ? { snapshotAge: span(info.restoredAt - info.savedAt) } : {}), restored: info.restored,
-        ...(info.snapshot !== 'restored' ? { snapshot: info.snapshot } : {})
+        ...(info.snapshot !== 'restored' ? { snapshot: info.snapshot } : {}),
+        ...(info.rejected?.length ? { rejectedCount: info.rejected.length, rejected: info.rejected.slice(0, 20) } : {})
       };
       if (result.cookieRestore) result = reorder(result);
     }

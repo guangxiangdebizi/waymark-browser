@@ -1,5 +1,5 @@
-import { BaseWindow, type BrowserWindow, type WebContentsView } from 'electron';
-import type { BrowserWindowInfo, WindowPort } from '../browser/WindowPort.js';
+import { BaseWindow, screen, type BrowserWindow, type WebContentsView } from 'electron';
+import type { BrowserWindowInfo, WindowPort, WindowRect } from '../browser/WindowPort.js';
 
 export class PageWindows implements WindowPort {
   private readonly auxiliary = new Map<number, { window: BaseWindow; view: WebContentsView; page: number }>();
@@ -8,6 +8,7 @@ export class PageWindows implements WindowPort {
     private readonly moved: (id: number) => void, private readonly userClose: (id: number) => void) {}
 
   has(id: number) { return this.auxiliary.has(id); }
+  windowOf(id: number): BaseWindow | undefined { return this.auxiliary.get(id)?.window; }
 
   focus(id: number) {
     const attached = this.auxiliary.get(id);
@@ -20,7 +21,7 @@ export class PageWindows implements WindowPort {
   list(): BrowserWindowInfo[] {
     const main = this.shell();
     return [
-      ...(!main.isDestroyed() ? [{ id: main.id, kind: 'main' as const, focused: main.isFocused() }] : []),
+      ...(!main.isDestroyed() ? [{ id: main.id, kind: 'main' as const, focused: main.isFocused(), ...(main.isVisible() ? {} : { hidden: true as const }) }] : []),
       ...[...this.auxiliary.values()].filter(item => !item.window.isDestroyed()).map(item => this.info(item))
     ];
   }
@@ -68,6 +69,34 @@ export class PageWindows implements WindowPort {
   }
 
   ids() { return [...this.auxiliary.keys()]; }
+
+  bridge() {
+    return { windowList:this.list.bind(this), windowAttach:this.attach.bind(this),
+      windowAreas:this.workAreas.bind(this), windowPlace:this.place.bind(this) };
+  }
+
+  workAreas() {
+    const primary = screen.getPrimaryDisplay().id;
+    return screen.getAllDisplays().sort((a,b) => Number(b.id === primary) - Number(a.id === primary)).map(d => d.workArea);
+  }
+
+  async place(id: number, bounds: WindowRect) {
+    const win = [this.shell(), ...[...this.auxiliary.values()].map(item => item.window)].find(w => !w.isDestroyed() && w.id === id);
+    if (!win) throw new Error('Window closed');
+    const suppress = win.isMinimized() && win.isFocusable();
+    if (suppress) win.setFocusable(false);
+    try {
+      if (win.isFullScreen()) win.setFullScreen(false);
+      if (win.isMinimized()) win.restore();
+      for (let i = 0; i < 60 && (win.isFullScreen() || win.isMinimized() || win.isMaximized()); i++) {
+        if (win.isMaximized() && !win.isFullScreen()) win.unmaximize();
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (win.isFullScreen() || win.isMinimized() || win.isMaximized()) throw new Error('Window did not restore');
+      win.setBounds(bounds, false);
+      return win.getBounds();
+    } finally { if (suppress && !win.isDestroyed()) win.setFocusable(true); }
+  }
 
   private info(item: { window: BaseWindow; page: number }): BrowserWindowInfo {
     return { id: item.window.id, kind: 'page', page: item.page, focused: item.window.isFocused() };

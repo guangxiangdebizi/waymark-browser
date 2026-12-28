@@ -1,0 +1,252 @@
+{
+  "kind": "site-pack",
+  "id": "site.reddit.com",
+  "version": "0.2.0",
+  "name": "Reddit",
+  "description": "Reddit: what is popular now, the newest posts of a subreddit, a single post, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "Reddit",
+      "zh-TW": "Reddit",
+      "en": "Reddit"
+    },
+    "origins": [
+      "https://www.reddit.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, through free public nodes; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "reddit.com"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:www\\.|old\\.)?reddit\\.com/r/(\\w+)/comments/(\\w+)",
+        "purpose": "work",
+        "inputs": {
+          "sub": "$1",
+          "id": "$2"
+        },
+        "label": "r/$1"
+      },
+      {
+        "match": "^(?:www\\.|old\\.)?reddit\\.com/r/(\\w+)",
+        "purpose": "topic.works",
+        "inputs": {
+          "sub": "$1"
+        },
+        "label": "r/$1"
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "signIn": {
+      "site": "reddit.com",
+      "probe": {
+        "url": "https://www.reddit.com/api/me.json",
+        "loggedIn": {
+          "status": 200,
+          "bodyMatches": "\"kind\"\\s*:\\s*\"t2\""
+        },
+        "loggedOut": {
+          "status": 200,
+          "bodyMatches": "^\\s*\\{\\s*\\}\\s*$"
+        }
+      },
+      "sessionCookies": [
+        "reddit_session",
+        "token_v2"
+      ],
+      "account": {
+        "regex": "\"name\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "verified": false,
+      "note": "The site's own \"who am I\": a signed-in visitor gets an account object (kind t2) with its name, a visitor {}."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "kind": "t2",
+              "data": {
+                "name": "someone"
+              }
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 200,
+            "json": {}
+          }
+        ]
+      }
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "Reddit Popular",
+        "routes": [
+          {
+            "id": "popular",
+            "surface": "feed",
+            "open": "https://www.reddit.com/r/popular/",
+            "rows": {
+              "each": "shreddit-post"
+            },
+            "scroll": 1,
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          }
+        ],
+        "fields": {
+          "id": "@id",
+          "title": "@post-title",
+          "path": "@permalink",
+          "url": {
+            "template": "https://www.reddit.com{path}"
+          },
+          "author": "@author",
+          "published": "@created-timestamp (time)",
+          "score": "@score (count)",
+          "comments": "@comment-count (count)",
+          "topic": "@subreddit-prefixed-name"
+        },
+        "expect": {
+          "minRows": 3
+        }
+      },
+      "topic.works": {
+        "inputs": {
+          "sub": "string"
+        },
+        "routes": [
+          {
+            "id": "new",
+            "surface": "feed",
+            "open": "https://www.reddit.com/r/{sub}/new/",
+            "rows": {
+              "each": "shreddit-post"
+            },
+            "about": {
+              "rows": {
+                "each": "shreddit-subreddit-header"
+              },
+              "fields": {
+                "name": "@prefixed-name",
+                "followers": "@subscribers (count)"
+              }
+            },
+            "scroll": 1,
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in CA, US, BE; 6 of 10 visits were let in"
+          }
+        ],
+        "fields": {
+          "id": "@id",
+          "title": "@post-title",
+          "path": "@permalink",
+          "url": {
+            "template": "https://www.reddit.com{path}"
+          },
+          "author": "@author",
+          "published": "@created-timestamp (time)",
+          "score": "@score (count)",
+          "comments": "@comment-count (count)",
+          "topic": "@subreddit-prefixed-name"
+        }
+      },
+      "work": {
+        "inputs": {
+          "sub": "string",
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "post",
+            "surface": "post",
+            "open": "https://www.reddit.com/r/{sub}/comments/{id}/",
+            "rows": {
+              "each": "shreddit-post"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in SG"
+          }
+        ],
+        "fields": {
+          "id": "@id",
+          "title": "@post-title",
+          "path": "@permalink",
+          "url": {
+            "template": "https://www.reddit.com{path}"
+          },
+          "author": "@author",
+          "published": "@created-timestamp (time)",
+          "score": "@score (count)",
+          "comments": "@comment-count (count)",
+          "topic": "@subreddit-prefixed-name"
+        }
+      },
+      "search.works": {
+        "inputs": {
+          "word": "string"
+        },
+        "routes": [
+          {
+            "id": "newest",
+            "surface": "search",
+            "open": "https://www.reddit.com/search/?q={word}&sort=new",
+            "rows": {
+              "each": "[data-testid=\"search-post-unit\"],search-telemetry-tracker[data-testid=\"search-post\"]"
+            },
+            "enabled": false,
+            "note": "Signed out: 403, blocked by network security, through 8 of 8 public exits on 2026-12-26.",
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            }
+          }
+        ],
+        "fields": {
+          "id": [
+            "a[data-testid=\"post-title\"]@href",
+            {
+              "select": "a[href*=\"/comments/\"]@href",
+              "match": "^([^?]+)"
+            }
+          ],
+          "title": [
+            "a[data-testid=\"post-title\"]",
+            "a[href*=\"/comments/\"]"
+          ],
+          "url": [
+            "a[data-testid=\"post-title\"]@href",
+            "a[href*=\"/comments/\"]@href"
+          ],
+          "published": [
+            "faceplate-timeago@ts (time)",
+            "time@datetime (time)"
+          ],
+          "score": [
+            "faceplate-number@number (count)"
+          ],
+          "topic": "a[href^=\"/r/\"]"
+        }
+      }
+    }
+  }
+}

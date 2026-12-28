@@ -113,7 +113,7 @@ test('Set-Cookie lines are stored the way a browser stores them', () => {
 });
 
 test('recipes: built-ins are checked and valid, the owner\'s replace them', () => {
-  assert.deepEqual(BUILTIN_RECIPES.map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai', 'bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com', 'taobao.com']);
+  assert.deepEqual(BUILTIN_RECIPES.map(r => r.site), ['github.com', 'google.com', 'x.com', 'youtube.com', 'reddit.com', 'weibo.com', 'claude.ai', 'bilibili.com', 'xiaohongshu.com', 'douyin.com', 'zhihu.com', 'taobao.com']);
   assert.ok(BUILTIN_RECIPES.every(r => validateRecipe(r).length === 0));
   assert.deepEqual(BUILTIN_RECIPES.filter(r => r.verified === true).map(r => r.site), ['github.com', 'google.com', 'x.com', 'claude.ai']);
   assert.ok(BUILTIN_RECIPES.every(r => r.verified === true || r.verified === false), 'every built-in says whether it was checked');

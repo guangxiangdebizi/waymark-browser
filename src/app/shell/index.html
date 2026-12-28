@@ -8,11 +8,14 @@
 </head>
 <body>
 <header class="strip" id="strip">
-  <div class="brand" id="brand"><button class="logo" id="logo" title="打开控制台 (Ctrl+Shift+H)">W</button></div>
+  <div class="brand" id="brand"><button class="logo" id="logo" title="打开控制台 (Ctrl+Shift+H)">W</button><button class="instance" id="instance" aria-haspopup="menu" hidden></button></div>
   <button class="scroll-btn" id="tabs-left" title="向左滚动标签" aria-label="向左滚动标签"><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
   <div class="tabs-viewport" id="tabs-viewport"><div class="tabs" id="tabs" role="tablist" aria-label="标签页"></div></div>
   <button class="scroll-btn" id="tabs-right" title="向右滚动标签" aria-label="向右滚动标签"><svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>
-  <button class="icon-btn new-tab" id="new-tab" title="新标签页 (Ctrl+T)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+  <div class="new-tab-group" id="new-tab-group">
+    <button class="icon-btn new-tab" id="new-tab" title="新标签页 (Ctrl+T)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button class="icon-btn new-tab-menu" id="new-tab-profiles" title="选择账号配置新建标签页" aria-label="选择账号配置新建标签页" aria-haspopup="menu"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+  </div>
   <div class="strip-fill"></div>
   <button class="all-tabs" id="all-tabs" title="所有标签 (Ctrl+Shift+A)" aria-haspopup="listbox"></button>
 </header>
@@ -57,6 +60,7 @@
     <section class="p-current">
       <div class="p-title"><b>当前标签</b><button class="link" id="panel-console">打开控制台</button></div>
       <div id="p-task"></div>
+      <div id="p-network" hidden></div>
       <div class="filters" id="panel-filters">
         <div class="chips" id="filter-chips">
           <button data-filter="all" class="on">全部</button>
@@ -74,10 +78,10 @@
 <div class="tab-pop" id="tab-pop" role="dialog" aria-label="所有标签" hidden></div>
 <div class="menu-pop" id="menu-pop" role="menu" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script src="translations.cjs"></script>
 <script src="i18n.cjs"></script>
 <script src="labels.js"></script>
 <script src="clients.js"></script>
+<script src="instance-rows.js"></script>
 <script src="pace.js"></script>
 <script src="tabstrip.js"></script>
 <script src="renderer.js"></script>

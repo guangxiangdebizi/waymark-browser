@@ -1,0 +1,50 @@
+name: 问题报告
+description: 某个功能没有按文档工作
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先确认是最新版本（`waymark --version`）。不要贴订阅链接、代理地址、账号、cookie、token、页面里的个人信息或个人路径。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么、期望什么、实际看到什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 能用 `waymark demo` 的本地工单或公开页面复现最好
+      placeholder: |
+        1. waymark start
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 输出或错误原文
+      description: 工具返回的 JSON（`code` 字段很有用）、CLI 输出，或 `~/.waymark/logs/app.log` 的相关几行
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Waymark 版本
+      placeholder: waymark-browser 0.40.2
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统
+      options: [Windows 11, Windows 10, macOS Apple silicon, macOS Intel, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: 怎么连的
+      options: [Claude Code (HTTP), Codex (HTTP), stdio (`waymark mcp`), CLI, 其他]

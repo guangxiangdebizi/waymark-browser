@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -31,7 +32,7 @@ test('incremental snapshot {since}, conditional read {ifNoneMatch}, and declarat
         window.__mutations = [];
         const obs = new MutationObserver(list => {
           for (const m of list) {
-            if (m.attributeName === 'data-agent-ref') window.__mutations.push(m.attributeName);
+            window.__mutations.push(m.attributeName);
           }
         });
         obs.observe(document.documentElement, { attributes: true, subtree: true });
@@ -111,6 +112,6 @@ test('incremental snapshot {since}, conditional read {ifNoneMatch}, and declarat
     await runtime.close();
     srv.close();
     // Chromium can release the Windows profile lock just after the CDP connection closes.
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   }
 });

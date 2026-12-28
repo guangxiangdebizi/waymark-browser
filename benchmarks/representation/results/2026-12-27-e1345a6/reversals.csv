@@ -1,0 +1,5 @@
+page,baseline,tokenizer,l0,l0PlusReads,base
+portal_article,html_initial,cl100k_base,4312.666666666667,10178.666666666666,6443
+portal_article,html_initial,o200k_base,3752,8081.333333333333,4882
+portal_article,ax_full_cleaned,cl100k_base,4312.666666666667,10178.666666666666,6369
+portal_article,ax_full_cleaned,o200k_base,3752,8081.333333333333,4825

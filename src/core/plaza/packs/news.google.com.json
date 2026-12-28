@@ -1,0 +1,91 @@
+{
+  "kind": "site-pack",
+  "id": "site.news.google.com",
+  "version": "0.1.0",
+  "name": "news.google.com",
+  "description": "What the press and blogs published about a word, from the news feed that Google offers.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "新闻",
+      "zh-TW": "新聞",
+      "en": "News",
+      "ja": "ニュース",
+      "ko": "뉴스",
+      "es": "Noticias",
+      "fr": "Actualités",
+      "de": "Nachrichten",
+      "pt": "Notícias"
+    },
+    "origins": [
+      "https://news.google.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "news.google.com"
+    ],
+    "purposes": {
+      "search.works": {
+        "inputs": {
+          "word": "string"
+        },
+        "routes": [
+          {
+            "id": "chinese",
+            "surface": "feed",
+            "open": "https://news.google.com/rss/search?q={word}%20when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
+            "rows": {
+              "feed": true,
+              "path": "items"
+            },
+            "when": {
+              "word": "\\p{Script=Han}"
+            },
+            "note": "The last seven days, at most a hundred.",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          },
+          {
+            "id": "english",
+            "surface": "feed",
+            "open": "https://news.google.com/rss/search?q={word}%20when:7d&hl=en-US&gl=US&ceid=US:en",
+            "rows": {
+              "feed": true,
+              "path": "items"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "guid",
+          "title": [
+            {
+              "path": "title",
+              "match": "^(.+) - [^-]+$"
+            },
+            "title"
+          ],
+          "url": "link",
+          "author": "source",
+          "published": "pubDate (time)"
+        },
+        "expect": {
+          "times": [
+            "published"
+          ]
+        }
+      }
+    }
+  }
+}

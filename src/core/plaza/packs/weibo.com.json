@@ -1,0 +1,128 @@
+{
+  "kind": "site-pack",
+  "id": "site.weibo.com",
+  "version": "0.2.0",
+  "name": "Weibo",
+  "description": "Weibo: what people search for now, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "微博",
+      "zh-TW": "微博",
+      "en": "Weibo"
+    },
+    "origins": [
+      "https://weibo.com",
+      "https://s.weibo.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, through free public nodes; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "weibo.com",
+      "weibo.cn"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "signIn": {
+      "site": "weibo.com",
+      "aliases": [
+        "weibo.cn"
+      ],
+      "probe": {
+        "url": "https://m.weibo.cn/api/config",
+        "loggedIn": {
+          "status": 200,
+          "bodyMatches": "\"login\"\\s*:\\s*true"
+        },
+        "loggedOut": {
+          "bodyMatches": "\"login\"\\s*:\\s*false"
+        }
+      },
+      "sessionCookies": [
+        "SUB"
+      ],
+      "verified": false,
+      "note": "The mobile site's configuration call says \"login\": true or false; SUB is the cookie the sign-in sets."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "ok": 1,
+              "data": {
+                "login": true,
+                "uid": "1"
+              }
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 200,
+            "json": {
+              "ok": 1,
+              "data": {
+                "login": false
+              }
+            }
+          }
+        ]
+      }
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "微博热搜",
+        "routes": [
+          {
+            "id": "summary",
+            "surface": "page",
+            "open": "https://s.weibo.com/top/summary?cate=realtimehot",
+            "rows": {
+              "each": "#pl_top_realtimehot tbody tr"
+            },
+            "fields": {
+              "id": "td.td-02 a",
+              "rank": "td.td-01 (number)",
+              "title": "td.td-02 a",
+              "url": "td.td-02 a@href",
+              "heat": "td.td-02 span (count)",
+              "label": "td.td-03"
+            },
+            "note": "A new visitor is led through the visitor page of the site first, which lets the browser on by itself.",
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          },
+          {
+            "id": "visitor",
+            "surface": "page",
+            "open": "https://weibo.com/newlogin?tabtype=search&gid=&openLoginLayer=0&url=https%3A%2F%2Fweibo.com%2F",
+            "rows": {
+              "each": "a[href*=\"s.weibo.com/weibo?q=\"]"
+            },
+            "enabled": false,
+            "note": "Kept for the day on which the list itself asks for a sign-in; ten topics without their heat.",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            }
+          }
+        ],
+        "fields": {
+          "id": ".",
+          "title": ".",
+          "url": "@href"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { usage } from '../errors.js';
+import type { DeadlineArgs } from '../core/deadline.js';
 import type { WaitKind, WaitSpec } from '../core/ports.js';
 export type { WaitKind, WaitSpec };
 
@@ -34,15 +35,21 @@ export function normalizeWait(args: Record<string, unknown> = {}): WaitSpec {
   if (given.length > 1) throw usage(`wait takes one condition, got ${given.map(([, , key]) => key).join(' and ')}. Wait for one, then call wait again if needed.`, WAIT_EXAMPLE);
   const [kind, raw] = given[0];
   const timeout = args.timeout === undefined || args.timeout === null ? undefined : Number(args.timeout);
-  if (timeout !== undefined && !(Number.isFinite(timeout) && timeout >= 0)) throw usage('timeout must be a number of milliseconds (at most 30000).', { text: 'Results', timeout: 10000 });
+  if (timeout !== undefined && !(Number.isFinite(timeout) && timeout >= 0)) throw usage('timeout must be a number of milliseconds.', { text: 'Results', timeout: 10000 });
+  const deadline = pickDeadline(args);
   if (kind === 'time') {
     const ms = Number(raw);
-    if (!Number.isFinite(ms) || ms < 0) throw usage(`ms must be a number of milliseconds (0 to 30000), got ${JSON.stringify(raw)}.`, WAIT_EXAMPLE);
-    return { kind, value: Math.min(ms, 30000), ...(timeout !== undefined ? { timeout } : {}) };
+    if (!Number.isFinite(ms) || ms < 0) throw usage(`ms must be a number of milliseconds (0 or more), got ${JSON.stringify(raw)}.`, WAIT_EXAMPLE);
+    return { kind, value: ms, ...(timeout !== undefined ? { timeout } : {}), ...deadline };
   }
   const text = String(raw);
   if (!text.trim()) throw usage(`wait ${kind} needs a non-empty value.`, WAIT_EXAMPLE);
-  return { kind, value: text, ...(timeout !== undefined ? { timeout } : {}) };
+  return { kind, value: text, ...(timeout !== undefined ? { timeout } : {}), ...deadline };
+}
+
+/** The caller's limit for the whole call, passed on as given: the runtime checks it. */
+export function pickDeadline(args: Record<string, unknown>): DeadlineArgs {
+  return { ...(args.deadlineMs === undefined ? {} : { deadlineMs: args.deadlineMs as number }), ...(args.deadlineAt === undefined ? {} : { deadlineAt: args.deadlineAt as number }) };
 }
 
 export type NavigateAction = 'url' | 'back' | 'forward' | 'reload';
@@ -62,15 +69,15 @@ export function normalizeNavigate(args: Record<string, unknown> = {}): { action:
   return { action: action as NavigateAction, ...(action === 'url' ? { url } : {}), newTab: Boolean(args.newTab) };
 }
 
-export type TabsAction = 'list' | 'new' | 'close' | 'active';
+export type TabsAction = 'list' | 'new' | 'close' | 'active' | 'claim' | 'release';
 
 /** tabs {} lists; {url} alone opens; "open" and "activate" are accepted for new and active. */
 export function normalizeTabsAction(action: unknown, url?: unknown): TabsAction {
   if (action === undefined || action === null || action === '') return typeof url === 'string' && url ? 'new' : 'list';
   const value = String(action).toLowerCase();
-  const known: Record<string, TabsAction> = { list: 'list', new: 'new', open: 'new', close: 'close', active: 'active', activate: 'active' };
+  const known: Record<string, TabsAction> = { list: 'list', new: 'new', open: 'new', close: 'close', active: 'active', activate: 'active', claim: 'claim', release: 'release' };
   const resolved = known[value];
-  if (!resolved) throw usage(`Unknown tabs action ${JSON.stringify(action)}: use list, new (open), active (activate) or close.`, { action: 'list' });
+  if (!resolved) throw usage(`Unknown tabs action ${JSON.stringify(action)}: use list, new (open), active (activate), close, claim or release.`, { action: 'list' });
   return resolved;
 }
 

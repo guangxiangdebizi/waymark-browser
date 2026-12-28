@@ -41,6 +41,7 @@ function baseServerConfig(root: string, profiles?: AppConfig['profiles'], hygien
     typing: { ...cfg.browser.typing, dwellMedianMs: 2, gapMedianMs: 2, typoChance: 0, thinkPauseChance: 0 },
     hygiene: { reconcileIntervalMs: 0, createGraceMs: 0, maxOrphansBeforeRecycle: 2, ...hygiene }
   };
+  cfg.network = { ...cfg.network, checkEgress: false };
   cfg.audit = { ...cfg.audit, directory: join(root, 'audit'), captureScreenshots: false };
   cfg.uploads = { maxBytes: 512 * 1024 * 1024, allowedRoots: [root] };
   return cfg;
@@ -171,19 +172,22 @@ test('#63 stalled DOM reads release the tab and ignore late replies', { timeout:
   } finally { await closeFixture(runtime, server, root); }
 });
 
-test('#42 server-mode chromium runs behind StealthCdpProxy and survives Stage 2 park/unpark', { timeout: 60000 }, async () => {
+test('#42 server-mode chromium + persona:auto applies Persona identity and survives Stage 2 park/unpark', { timeout: 60000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'wm-reg42-'));
   const { server, url } = await startFixture();
-  const config = baseServerConfig(root, { p1: { engine: 'chromium' } });
+  const config = baseServerConfig(root, { p1: { engine: 'chromium', persona: 'auto', geo: 'US' } });
   const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), await createLocalCapabilities(config));
   try {
     await runtime.launch();
     const tab = await runAs(agent, () => runtime.tabs('new', undefined, url, { profile: 'p1' })) as PageSummary;
     const profiles = await runtime.profiles('p1') as any[];
-    assert.equal(profiles[0].engine, 'chromium');
-    assert.equal(profiles[0].tabs, 1);
+    assert.equal(profiles[0].identity.applied, true);
+    assert.equal(profiles[0].identity.mode, 'persona');
+    assert.equal(profiles[0].personaValid, true);
     const page = await runtime.getPage(tab.id);
     assert.equal(await page.evaluate(() => navigator.webdriver), false);
+    const tz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    assert.match(tz, /^America\//);
     const s = (runtime as unknown as { s: any }).s;
     const ctx = await s.profileContexts.get('p1') as BrowserContext;
     const stray = await ctx.newPage();
@@ -211,7 +215,7 @@ test('#43 LaunchGate bounds 12 concurrent launches and concurrent cold profiles 
   const { server, url } = await startFixture();
   const count = totalmem() < 6 * 1024 ** 3 ? 3 : 12;
   const names = Array.from({ length: count }, (_, i) => `c${i + 1}`);
-  const config = baseServerConfig(root, Object.fromEntries(names.map(n => [n, { engine: 'chromium' }])), { maxConcurrentLaunches: count <= 3 ? 2 : 3, maxConcurrentNavigations: count <= 3 ? 2 : 4, navQueueTimeoutMs: 25000 });
+  const config = baseServerConfig(root, Object.fromEntries(names.map(n => [n, { engine: 'chromium', persona: 'off' }])), { maxConcurrentLaunches: count <= 3 ? 2 : 3, maxConcurrentNavigations: count <= 3 ? 2 : 4, navQueueTimeoutMs: 25000 });
   const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), await createLocalCapabilities(config));
   try {
     const opened = await Promise.all(names.map(profile => runAs(agent, () => runtime.tabs('new', undefined, url, { profile })) as Promise<PageSummary>));

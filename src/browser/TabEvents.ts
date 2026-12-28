@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 /**
- * In the desktop app the shell (electron-main.ts) and the agent runtime run in one process (inprocess.ts). The shell
+ * In the desktop app the shell (desktopMain.ts) and the agent runtime run in one process (inprocess.ts). The shell
  * knows why a tab went away: the user closed it, the page closed itself, or its renderer crashed. The runtime only sees
  * the DevTools target disappear. This module carries the reason across, keyed by the shell's tab id (the webContents
  * id), and lets the runtime map its own tabs to shell ids through their DevTools target ids. Nothing here imports

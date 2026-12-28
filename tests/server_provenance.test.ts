@@ -1,11 +1,12 @@
 import { freeLoopbackPort } from './fixtures/freePort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { startServer } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 /** A runtime stand-in: just enough for the MCP tools these tests call. */
 function fakeRuntime(audit: AuditLog) {
@@ -97,6 +98,10 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
       assert.equal(response.headers.get('location'), destination);
     }
     for (const asset of ['agents.js', 'insights.js', 'charts.js']) assert.equal((await fetch(base + '/assets/' + asset)).status, 200);
+    // The cockpit refuses to be framed, so a page the agent opens cannot embed the settings and drive them.
+    const home = await fetch(base + '/home');
+    assert.equal(home.headers.get('x-frame-options'), 'DENY');
+    assert.equal(home.headers.get('content-security-policy'), "frame-ancestors 'none'");
     assert.equal((await fetch(base + '/api/audit/screens/..%2Fevents.jsonl')).status, 404);
     // Audit list hides call bookkeeping by default and filters by agent.
     const list = await fetch(base + '/api/audit/events?limit=100&agent=codex').then(r => r.json());
@@ -111,7 +116,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     assert.equal(stale.status, 404);
   } finally {
     await server.close();
-    rmSync(root, { recursive: true, force: true });
+    removeDir(root);
   }
 });
 

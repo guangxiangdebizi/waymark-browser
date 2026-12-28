@@ -64,6 +64,8 @@ body{display:flex;flex-direction:column;overflow:hidden}
   <div class="col"><h3 data-i="sessions"></h3><div class="card" id="sessions"></div></div>
   <div class="col"><h3 data-i="trace"></h3><div class="card detail" id="detail"></div></div>
 </section>
+<script src="/assets/i18n/${lang}.js"></script>
+<script src="/assets/i18n.cjs"></script>
 <script src="/assets/charts.js"></script>
 <script src="/assets/agents.js"></script></body></html>`;
 }

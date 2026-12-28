@@ -32,7 +32,7 @@ writeFileSync(form, JSON.stringify({
   settingsFile: join(root, 'settings.json'),
   browser: { userDataDir: join(root, 'profile'), headless: true, allowPageScripts: true, restoreWorkspace: false,
     openHomeOnStartup: false, settleMs: 0, ambientMouse: { enabled: false } },
-  profiles: { fixture: { engine } }, proxy: { default: 'direct' },
+  profiles: { fixture: { engine } }, proxy: { default: 'direct' }, network: { checkEgress: false },
   audit: { directory: join(root, 'audit'), captureScreenshots: false }
 }));
 const config = loadConfig('server', { form, local: join(root, 'none.json'), quiet: true });
@@ -53,12 +53,14 @@ try {
     await runtime.navigateAction(id, 'url', 'http://127.0.0.1:' + port + path);
     const result = await timed('evaluate', () => runtime.evaluate(id, '1+1', { timeoutMs: 2000 })) as { result: number };
     assert.equal(result.result, 2);
-    assert.equal((await timed('read', () => runtime.read(id))).text.trim(), 'Item ' + path);
+    // The visible frame's text follows once it has loaded (#71).
+    assert.equal((await timed('read', () => runtime.read(id))).text.split('\n')[0], 'Item ' + path);
     await timed('reload', () => runtime.navigateAction(id, 'reload'));
     await page.frameLocator('iframe').getByText('Child /child' + path, { exact: true }).waitFor({ timeout: 5000 });
     const child = page.frames().find(f => f.url().endsWith('/child' + path))!;
     const text = await timed('frame', () => child.locator('main').evaluate(el => el.textContent, undefined, { timeout: 2000 }));
     assert.equal(text, 'Child /child' + path);
+    assert.ok((await timed('read', () => runtime.read(id))).text.endsWith('\nChild /child' + path));
   }
   console.log(engine, '20 rounds, max ms', Object.fromEntries(max));
   for (const [name, ms] of max) assert.ok(ms <= 2000, name + ' exceeded 2s');

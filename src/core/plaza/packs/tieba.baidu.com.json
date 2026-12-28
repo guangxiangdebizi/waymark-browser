@@ -1,0 +1,60 @@
+{
+  "kind": "site-pack",
+  "id": "site.tieba.baidu.com",
+  "version": "0.1.0",
+  "name": "tieba.baidu.com",
+  "description": "What is hot on Tieba now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "贴吧",
+      "zh-TW": "貼吧",
+      "en": "Tieba"
+    },
+    "origins": [
+      "https://tieba.baidu.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "tieba.baidu.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "贴吧热议榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://tieba.baidu.com/hottopic/browse/topicList",
+            "rows": {
+              "response": "/hottopic/browse/topicList",
+              "path": "data.bang_topic.topic_list"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "topic_id",
+          "title": "topic_name",
+          "url": {
+            "template": "https://tieba.baidu.com/hottopic/browse/hottopic?topic_id={topic_id}"
+          },
+          "heat": "discuss_num (count)",
+          "text": "topic_desc",
+          "published": "create_time (unix s)"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

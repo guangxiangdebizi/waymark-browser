@@ -55,7 +55,9 @@ function startInstance(i) {
   const base = JSON.parse(readFileSync(join(AIB, 'config', 'electron.json'), 'utf8').replace(/^\uFEFF/, ''));
   const port = 9520 + i;
   const cfg = { ...base, settingsFile: join(dir, 'settings.json'), server: { ...base.server, port },
-    browser: { ...base.browser, userDataDir: join(dir, 'profile'), ambientMouse: { ...base.browser.ambientMouse, enabled: ambient } },
+    browser: { ...base.browser, userDataDir: join(dir, 'profile'), ambientMouse: { ...base.browser.ambientMouse, enabled: ambient },
+      // The detector runs on this machine but stands for a site of the open web, so it gets that input (#101).
+      inputRules: [{ origin: `http://127.0.0.1:${SITE_PORT}`, tier: 'standard_web' }] },
     audit: { ...base.audit, directory: join(dir, 'audit') } };
   writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg, null, 2));
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ capabilities: { clipboard: 'action.clipboard.virtual' }, browser: { ambientMouse: { enabled: ambient } } }));

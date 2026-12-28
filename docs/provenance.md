@@ -39,7 +39,9 @@ claude mcp add --transport http waymark "http://127.0.0.1:9510/mcp?agent=claude-
 url = "http://127.0.0.1:9510/mcp?agent=codex"
 ```
 
-or declare it once per session: `name_session { name: "Weekly report", agent: "workbuddy", window: "WB-2" }`.
+`&profile=extended` in the same address chooses which tools the client loads ([tool profiles](tool-profiles.md)).
+
+Or declare it once per session: `name_session { name: "Weekly report", agent: "workbuddy", window: "WB-2" }`.
 
 The CLI declares itself with `--agent NAME` or `WAYMARK_AGENT=NAME`. Run over SSH, it is `unknown`: the agent's
 environment markers stay on the agent's machine and an SSH command has no terminal, so pass `--agent` in the remote
@@ -111,8 +113,8 @@ Every metric appears in `/api/insights`, the MCP `stats` tool and `waymark stats
 - Everything stays on this computer. Nothing is uploaded.
 - Fill values, typed text, pasted text and OCR answers never enter the ledger; only their length does. Password values never enter snapshots. Tool-call summaries keep argument names, refs and URL paths, never values.
 - Credential-like URL parameters (`token`, `password`, `code`, `sig`, `session`, `api_key`, ...) are replaced by `***` in the ledger, including OAuth fragments. Turn off with `audit.redactUrls: false`.
-- Screenshots are small JPEGs under `<audit dir>/screens/`, deleted after `audit.screenshotRetentionDays` (default 14). Turn them off with `audit.captureScreenshots: false`.
-- `audit.retentionDays` (default 0 = keep) removes older ledger entries at startup. `waymark prune --days N` shows what would be removed and deletes with `--yes`; the ledger is rewritten through a temporary file, so an interruption never corrupts it.
+- Screenshots are small JPEGs under `<audit dir>/screens/`, deleted after `audit.screenshotRetentionDays` (default 14). Beyond `audit.maxScreenshotBytes` (default 2 GB, 0 for no limit) the oldest go earlier. An entry whose picture is gone was not lost: `audit.retention` in the ledger says how many were removed, by which setting, and how old the oldest one left is. Turn them off with `audit.captureScreenshots: false`.
+- `audit.retentionDays` (default 0 = keep) removes older ledger entries after a start, while Waymark is already at work. `waymark prune --days N` shows what would be removed and deletes with `--yes`; the ledger is rewritten through a temporary file, so an interruption never corrupts it.
 
 ## APIs
 
@@ -120,7 +122,7 @@ Every metric appears in `/api/insights`, the MCP `stats` tool and `waymark stats
 |---|---|
 | `GET /api/agents?days=&q=` | Agents with their sessions |
 | `GET /api/sessions/:key?idle=1` | One session: tabs and timeline |
-| `GET /api/insights?days=&agent=&session=` | The full statistics report |
+| `GET /api/insights?days=&agent=&session=` | The full statistics report; with `&format=xlsx`, `csv`, `md` or `json`, its tables as a file |
 | `GET /api/identity` | How Waymark identifies the caller |
 | `GET /api/audit/events?agent=&session=&calls=1` | Ledger entries, filterable by agent and session |
 | `GET /api/audit/screens/:file` | A trace screenshot |

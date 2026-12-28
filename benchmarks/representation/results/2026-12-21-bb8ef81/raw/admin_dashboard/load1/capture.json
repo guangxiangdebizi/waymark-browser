@@ -1,0 +1,121 @@
+{
+  "url": "http://127.0.0.1:47156/fixtures/05_admin_dashboard.html",
+  "pageId": 6,
+  "failedAttempts": [],
+  "navigate": {
+    "isError": false
+  },
+  "served": [
+    {
+      "at": "2026-12-21T02:06:56.105Z",
+      "method": "GET",
+      "path": "/fixtures/05_admin_dashboard.html",
+      "status": 200,
+      "bytes": 10886,
+      "sha256": "f017321f20fa24848ed2b01d4cb34c81e325e1136bc1e9b4e4a17349dfdc8ddc"
+    }
+  ],
+  "requests": [
+    {
+      "at": "2026-12-21T02:06:56.105Z",
+      "method": "GET",
+      "path": "/fixtures/05_admin_dashboard.html",
+      "status": 200,
+      "bytes": 10886,
+      "sha256": "f017321f20fa24848ed2b01d4cb34c81e325e1136bc1e9b4e4a17349dfdc8ddc"
+    }
+  ],
+  "env": {
+    "readyState": "complete",
+    "fontsStatus": "loaded",
+    "innerWidth": 1416,
+    "innerHeight": 808,
+    "outerWidth": 1440,
+    "outerHeight": 900,
+    "devicePixelRatio": 1,
+    "scrollX": 0,
+    "scrollY": 0,
+    "screen": {
+      "width": 1366,
+      "height": 768
+    },
+    "documentHeight": 1870,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.4402.55 Safari/537.36",
+    "language": "zh-CN",
+    "bodyFontFamily": "\"Times New Roman\"",
+    "bodyFontSize": "16px",
+    "resourceRequests": []
+  },
+  "state": {
+    "beforeSha256": "135204b89765de40503534254ebc941dec1206adb65d9390b4d5cf2a79d9232d",
+    "afterSha256": "0da450d227b4f5db40faee5b92cc41f0ef8864908c20640895a2864ee3e9bbe0",
+    "afterStrippedSha256": "135204b89765de40503534254ebc941dec1206adb65d9390b4d5cf2a79d9232d",
+    "refAttributesStripped": 46,
+    "identical": true
+  },
+  "axFrames": [
+    {
+      "frameId": "7C34A8DE454706B91B250FC9AEC8AF93",
+      "url": "http://127.0.0.1:47156/fixtures/05_admin_dashboard.html",
+      "nodes": 352
+    }
+  ],
+  "l0": {
+    "isError": false,
+    "contentItems": 1
+  },
+  "reads": [
+    {
+      "args": {},
+      "isError": false,
+      "contentItems": 1
+    }
+  ],
+  "platformFonts": {
+    "h1": [
+      {
+        "familyName": "Microsoft YaHei",
+        "postScriptName": "MicrosoftYaHei-Bold",
+        "isCustomFont": false,
+        "glyphCount": 7
+      }
+    ],
+    "p": [
+      {
+        "familyName": "Microsoft YaHei",
+        "postScriptName": "MicrosoftYaHei",
+        "isCustomFont": false,
+        "glyphCount": 2
+      }
+    ],
+    "a": [
+      {
+        "familyName": "Microsoft YaHei",
+        "postScriptName": "MicrosoftYaHei",
+        "isCustomFont": false,
+        "glyphCount": 4
+      }
+    ],
+    "button": [
+      {
+        "familyName": "Microsoft YaHei",
+        "postScriptName": "MicrosoftYaHei",
+        "isCustomFont": false,
+        "glyphCount": 4
+      }
+    ]
+  },
+  "errors": {},
+  "timingsMs": {
+    "navigate": 710,
+    "ready": 52,
+    "env": 26,
+    "dom_rendered": 16,
+    "ax": 148,
+    "l0_snapshot": 63,
+    "read_1": 55,
+    "dom_after": 17,
+    "platform_fonts": 175,
+    "close_tab": 21
+  }
+}

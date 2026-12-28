@@ -1,0 +1,58 @@
+{
+  "kind": "site-pack",
+  "id": "site.samr.gov.cn",
+  "version": "0.1.0",
+  "name": "SAMR news (newest first)",
+  "description": "Public SAMR news (newest first) list, in the order shown on the page.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "en": "SAMR news (newest first)",
+      "zh-CN": "市场监管总局新闻（按时间）",
+      "zh-TW": "市場監管總局新聞（按時間）"
+    },
+    "origins": [
+      "https://www.samr.gov.cn"
+    ],
+    "hosts": [
+      "samr.gov.cn"
+    ],
+    "lastVerified": "2026-12-27",
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "市场监管总局新闻（按时间）",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "page",
+            "open": "https://www.samr.gov.cn/xw/zj/",
+            "rows": {
+              "each": ".Three_zhnlist_02 ul:has(a[href*=\"/xw/zj/art/\"])"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-27"
+            },
+            "lastVerified": "2026-12-27",
+            "verifiedAs": "Signed out, Chinese page, direct line (country unknown), 2026-12-27."
+          }
+        ],
+        "fields": {
+          "title": "a.text-tag",
+          "url": "a.text-tag@href",
+          "published": ".nav04Left02_contenttime"
+        },
+        "expect": {
+          "minRows": 2,
+          "permalinks": true,
+          "times": [
+            "published"
+          ]
+        }
+      }
+    }
+  }
+}

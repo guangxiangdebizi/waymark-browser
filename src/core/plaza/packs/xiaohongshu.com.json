@@ -1,0 +1,72 @@
+{
+  "kind": "site-pack",
+  "id": "site.xiaohongshu.com",
+  "version": "0.1.0",
+  "name": "Xiaohongshu",
+  "description": "Xiaohongshu: how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "origins": [],
+    "lastVerified": "2026-12-18",
+    "verifiedAs": "not yet checked against real accounts; written from what the site served",
+    "signIn": {
+      "site": "xiaohongshu.com",
+      "probe": {
+        "url": "https://edith.xiaohongshu.com/api/sns/web/v2/user/me",
+        "loggedIn": {
+          "status": 200,
+          "bodyMatches": "\"guest\"\\s*:\\s*false"
+        },
+        "loggedOut": [
+          {
+            "bodyMatches": "\"guest\"\\s*:\\s*true"
+          },
+          {
+            "bodyMatches": "\"code\"\\s*:\\s*-101\\b"
+          }
+        ]
+      },
+      "account": {
+        "regex": "\"nickname\"\\s*:\\s*\"([^\"]+)\""
+      },
+      "verified": false,
+      "note": "The web app's own who-am-I call answers visitors too: data.guest says which. web_session is set for visitors as well, so no cookie name tells a signed-in visitor apart and none is listed."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "json": {
+              "code": 0,
+              "success": true,
+              "data": {
+                "guest": false,
+                "nickname": "小红薯一号"
+              }
+            }
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 200,
+            "json": {
+              "code": 0,
+              "success": true,
+              "data": {
+                "guest": true
+              }
+            }
+          },
+          {
+            "status": 200,
+            "json": {
+              "code": -101,
+              "success": false
+            }
+          }
+        ]
+      }
+    }
+  }
+}

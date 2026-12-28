@@ -5,7 +5,7 @@ import type { ConsoleHumanHelp as HumanHelp } from '../core/ports.js';
 import type { AppConfig } from '../types.js';
 import { historyShortcut } from './macos.js';
 import type { HistoryStep } from './menus.js';
-import { uiSession } from './uiSession.js';
+import { uiSession } from './personaApplier.js';
 import { dismissToastCard, showToastCard } from './toastCard.js';
 
 export interface AuxTabView {
@@ -20,9 +20,13 @@ export interface ShellAuxDeps {
   homeUrl: string;
   t: (key: string, values?: unknown[]) => string;
   shell: () => BrowserWindow | undefined;
+  /** Shows the window, in front (windowPresence.ts). */
+  bringForward: () => void;
   activeId: () => number;
   panelOpen: () => boolean;
   overlayOpen: () => boolean;
+  /** What the system wants in place before it shows a notification (windowsShortcuts.ts). */
+  beforeNotice?: () => void;
   tabs: () => ReadonlyMap<number, AuxTabView>;
   runtime: () => BrowserRuntime | undefined;
   inputLocks: Map<number, Map<string, number>>;
@@ -42,21 +46,13 @@ export interface ShellAuxDeps {
 
 /**
  * Auxiliary shell windows (`/legacy/agents`, `/legacy/insights`), desktop notifications/toasts, keyboard shortcuts,
- * and IPC work/help state broadcasters split from `electron-main.ts` to keep every module focused and under 600 lines.
+ * and IPC work/help state broadcasters split from `desktopMain.ts` to keep every module focused and under 600 lines.
  */
 export class ShellAuxController {
   private readonly windows = new Map<string, BrowserWindow>();
   private readonly notices = new Set<Notification>();
 
   constructor(private readonly d: ShellAuxDeps) {}
-
-  focusWindow(): void {
-    const win = this.d.shell();
-    if (!win || win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  }
 
   openWindow(kind: 'agents' | 'insights', query = ''): boolean {
     const existing = this.windows.get(kind);
@@ -86,10 +82,10 @@ export class ShellAuxController {
   notify(title: string, body: string, tabId?: number, helpId?: string): boolean {
     const openTarget = () => {
       if (tabId !== undefined) {
-        if (helpId || this.d.tabs().get(tabId)?.mirrorPageId !== undefined) this.d.activate(tabId);
+        if (helpId) this.d.activate(tabId);
         else this.d.selectByUser(tabId);
       }
-      this.focusWindow();
+      this.d.bringForward();
     };
     if (tabId !== undefined || helpId !== undefined) {
       const tab = tabId !== undefined ? this.d.tabs().get(tabId) : undefined;
@@ -100,8 +96,9 @@ export class ShellAuxController {
       };
       const onResolve = helpId ? () => finish(helpId, 'resolve') : undefined;
       const onCancel = helpId ? () => finish(helpId, 'cancel') : undefined;
-      showToastCard({ title, body, onOpen: openTarget, helpId, onResolve, onCancel, profile: tab?.profile, engine: tab?.mirrorPageId !== undefined ? 'external' : undefined });
+      showToastCard({ title, body, t: this.d.t, onOpen: openTarget, helpId, onResolve, onCancel, profile: tab?.profile, engine: tab?.mirrorPageId !== undefined ? 'external' : undefined });
     }
+    this.d.beforeNotice?.();
     if (!Notification.isSupported()) return Boolean(tabId !== undefined || helpId !== undefined);
     const notification = new Notification({ title, body });
     this.notices.add(notification);

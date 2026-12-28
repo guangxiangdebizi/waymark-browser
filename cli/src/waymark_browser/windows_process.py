@@ -1,0 +1,82 @@
+"""What Windows says about a running process. The PowerShell call is the only platform input: tests pass `runner`.
+
+The upgrade script uses this file too (scripts/windows_process.py). The app asks the same question in the same form
+(src/core/platform/win32.ts).
+"""
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import PureWindowsPath
+import subprocess
+
+# One line without double quotes, which is how it survives the command line; base64, because an account name or a path
+# would otherwise come back in the console's code page.
+QUERY = "; ".join((
+    "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=%d'",
+    "if (-not $p) { exit 1 }",
+    "$o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction SilentlyContinue",
+    "$owner = if ($o -and $o.ReturnValue -eq 0) { $o.Domain + '\\' + $o.User } else { $null }",
+    "$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name",
+    "$started = if ($p.CreationDate) { $p.CreationDate.ToUniversalTime().ToString('o') } else { $null }",
+    "$facts = @{ image = $p.Name; command = $p.CommandLine; owner = $owner; session = $p.SessionId; me = $me; started = $started }",
+    "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress $facts)))",
+))
+
+
+def describe(pid: int, *, runner=subprocess.run) -> dict:
+    """{image, command, owner, session, me, started} of a process; empty when Windows does not say.
+
+    `owner` and `me` (the account asking) read DOMAIN\\name. `command` and `owner` are null for a process out of reach.
+    `started` is in UTC, to a tenth of a microsecond.
+    """
+    try:
+        done = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", QUERY % int(pid)], capture_output=True, timeout=30)
+        facts = json.loads(base64.b64decode(done.stdout)) if done.returncode == 0 else {}
+        return facts if isinstance(facts, dict) else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+RUNNING = "; ".join((
+    "$all = @(Get-CimInstance Win32_Process | ForEach-Object { @{ pid = $_.ProcessId; image = $_.ExecutablePath; command = $_.CommandLine } })",
+    "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $all)))",
+))
+
+
+def running(*, runner=subprocess.run) -> list[dict]:
+    """[{pid, image, command}] of every process. Raises RuntimeError when Windows does not say: no answer is not "none".
+
+    `image` (the full path) and `command` are null for a process out of reach.
+    """
+    try:
+        done = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", RUNNING], capture_output=True, timeout=60)
+        found = json.loads(base64.b64decode(done.stdout)) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Windows did not list the running processes: {error}") from error
+    if not isinstance(found, list) or not found:
+        raise RuntimeError("Windows did not list the running processes")
+    return found
+
+
+def desktop_process(facts: dict) -> bool | None:
+    """Whether this process hosts the desktop app: True, False for the server, None when it cannot be told.
+
+    Electron hosts the desktop app. Node hosts the server, or the desktop through a launcher that lies in dist/app.
+    """
+    image = PureWindowsPath(facts.get("image") or "").stem.lower()
+    if image == "electron":
+        return True
+    command = (facts.get("command") or "").replace("\\", "/").lower()
+    if "dist/app/" in command:
+        return True
+    return False if image == "node" and "dist/index.js" in command else None
+
+
+def foreign_owner(facts: dict) -> str | None:
+    """The signed-in account a process belongs to when it is not the one asking; None for our own or an unknown one.
+
+    Session 0 holds services: nobody is signed in there, so nothing can be started "in their session".
+    """
+    owner, me = facts.get("owner"), facts.get("me")
+    return owner if owner and me and facts.get("session") and owner.casefold() != me.casefold() else None

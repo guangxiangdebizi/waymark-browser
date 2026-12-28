@@ -1,0 +1,38 @@
+name: 插件提案
+description: 想为某个能力插槽写一个实现
+labels: ["plugin"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        插件协议见 docs/plugins.md，示例在 examples/plugins/。先在这里说说想法，可以少走弯路。
+  - type: dropdown
+    id: slot
+    attributes:
+      label: 插槽
+      options: [pointer, scroll, keyboard, pacing, idle, ocr, clipboard, discriminator.content, discriminator.risk, policy.browser, policy.safety, session.cadence, policy.input, notifier, sync.storage, 不确定]
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 做什么、怎么做
+      description: 模型或算法、训练数据从哪来、为什么比内置实现好
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行方式
+      options: [JavaScript 模块, 外部进程（Python 等）]
+  - type: textarea
+    id: deps
+    attributes:
+      label: 依赖与数据外发
+      description: 请列出依赖及许可证，说明哪些数据会发送到哪里，谁可以访问
+  - type: checkboxes
+    id: claim
+    attributes:
+      label: 认领
+      options:
+        - label: 我打算自己实现

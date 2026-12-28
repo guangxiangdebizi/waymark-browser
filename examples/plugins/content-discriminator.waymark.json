@@ -1,0 +1,19 @@
+{
+  "kind": "capability",
+  "id": "discriminator.content.local-llm",
+  "version": "1.0.0",
+  "name": "Content check by a language model",
+  "description": "Scores text before it is typed with a chat model.",
+  "author": "Waymark examples",
+  "files": [
+    "content-discriminator.mjs"
+  ],
+  "capability": {
+    "slot": "discriminator.content",
+    "provider": "discriminator.content.local-llm",
+    "runtime": "node",
+    "dataEgress": "remote",
+    "egressNote": "Sends the text to be typed to the chat model at WAYMARK_LOCAL_LLM_URL (default http://127.0.0.1:11434). Pointed at another host, the text leaves this computer.",
+    "module": "content-discriminator.mjs"
+  }
+}

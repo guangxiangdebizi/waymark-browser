@@ -39,7 +39,7 @@ interface Flow {
   event?: string;
 }
 
-type HostRuntime = Pick<BrowserRuntime, 'tabOwnership' | 'getPage'>;
+type HostRuntime = Pick<BrowserRuntime, 'tabOwnership' | 'getPage'> & Partial<Pick<BrowserRuntime, 'signInWarning'>>;
 
 // Only a trusted chat host can create a remotely completable request. No owner identifiers,
 // signed messages or verification receipts enter the task stream, desktop or MCP result.
@@ -58,9 +58,15 @@ class HostLogins {
     });
   }
 
-  private owns({ task, page }: Claim) {
+  private owns({ task, page }: Claim, allowResumable = false) {
     const current = this.tasks.get(task);
-    return current && activeTask(current) && this.runtime.tabOwnership.get(page)?.taskId === task;
+    const live = current && (activeTask(current) || (allowResumable && current.status === 'idle' && this.tasks.keepIdle()));
+    if (!live) return false;
+    const ownerId = this.runtime.tabOwnership.get(page)?.taskId;
+    if (ownerId === task) return true;
+    if (!allowResumable || !ownerId) return false;
+    const ownerTask = this.tasks.get(ownerId);
+    return Boolean(ownerTask && activeTask(ownerTask) && ownerTask.groupId === current.groupId);
   }
 
   async accept(claim: Claim) {
@@ -68,12 +74,12 @@ class HostLogins {
     if (this.instance !== claim.instance) return;
     if (!this.flows.has(key) && claim.op === 'open') {
       if (!this.owns(claim)) return;
-      const tab = await this.runtime.getPage(page);
+      const [tab, warning] = await Promise.all([this.runtime.getPage(page), this.runtime.signInWarning?.({ page })]);
       // Recheck after the only yield: concurrent retries must not mint two prompts.
       if (tab.isClosed() || !this.owns(claim) || Date.now() - claim.issuedAt > 60000) return;
       if (!this.flows.has(key)) {
         if (this.help.pending(page) || this.help.awaitingAccount(page)) return;
-        const item = this.help.requestHostLogin(task, page);
+        const item = this.help.requestHostLogin(task, page, warning);
         this.flows.set(key, { owner, conversation, item, expiresAt: Date.now() + 600000 });
       }
     }
@@ -85,21 +91,21 @@ class HostLogins {
       const used = this.events.get(claim.event);
       if (used && used !== key) return;
       if (openHelp(item)) {
-        if (Date.now() >= expiresAt || !this.owns(claim)) return;
+        if (Date.now() >= expiresAt || !this.owns(claim, true)) return;
         this.events.set(claim.event, key);
         flow.event = claim.event;
         this.help.finish(item.id, 'resolved');
       }
     }
     if (claim.op === 'verify') {
-      if (item.status !== 'resolved' || flow.receipt !== claim.receipt || !this.owns(claim)) return;
+      if (item.status !== 'resolved' || flow.receipt !== claim.receipt || !this.owns(claim, true)) return;
       if (item.accountCheck === 'required') this.help.verifyAccount(item);
     }
     const check = item.status === 'resolved' && item.accountCheck === 'required';
     if (check) flow.receipt ??= randomUUID();
     return {
       request: item.id, status: item.status, expiresAt, expired: openHelp(item) && Date.now() >= expiresAt,
-      ...(check ? { receipt: flow.receipt } : {}), ready: item.accountCheck === 'verified' && !!this.owns(claim)
+      ...(check ? { receipt: flow.receipt } : {}), ready: item.accountCheck === 'verified' && !!this.owns(claim, true)
     };
   }
 }

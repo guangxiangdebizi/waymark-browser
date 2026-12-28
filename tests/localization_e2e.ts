@@ -1,12 +1,13 @@
 import { loadConfig } from '../src/config.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
 import { createTranslator, languageCodes } from '../src/i18n.js';
 import { startWaymark } from '../src/app/start.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'waymark-languages-'));
 const output = resolve('.research/readme-en');
@@ -60,7 +61,7 @@ try {
     assert.ok(console);
     return console;
   }
-  let home = await openConsole('settings');
+  let home = await openConsole('settings?section=appearance');
   async function selectLanguage(locale: string) {
     await home.locator('#language').selectOption(locale);
     await home.waitForFunction(locale => document.documentElement.lang === locale && (document.getElementById('language') as HTMLSelectElement)?.value === locale, locale);
@@ -95,14 +96,14 @@ try {
   trackErrors();
   shell = await app.electronApp.firstWindow();
   await shell.waitForFunction(() => document.documentElement.lang === 'zh-CN' && document.getElementById('mcp-state')?.textContent?.includes('MCP \u5728\u7ebf'));
-  home = await openConsole('settings');
+  home = await openConsole('settings?section=appearance');
   await home.waitForFunction(() => document.documentElement.lang === 'zh-CN' && (document.getElementById('language') as HTMLSelectElement)?.value === 'zh-CN');
   assert.equal(app.config.uiLanguage, 'zh-CN');
   console.log('LANGUAGE PERSISTENCE PASS: full app restart');
   await selectLanguage('en');
   await shot(home, 'models.png');
   home = await openConsole('');
-  await home.locator('.home-head').waitFor();
+  await home.locator('.hm .wl-top').waitFor();
 
   app.runtime.audit.setSession('README demo');
   const demo = await app.runtime.tabs('new', undefined, `http://127.0.0.1:${fixturePort}/`) as { id: number };
@@ -135,5 +136,5 @@ try {
   await app.runtime.close();
   await app.closed;
   await new Promise<void>(done => fixture.close(() => done()));
-  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  removeDir(directory);
 }

@@ -1,33 +1,54 @@
-# waymark-browser (npm)
+# Waymark for Node.js
 
-Install and start [Waymark](https://github.com/guangxiangdebizi/waymark-browser), the open-source desktop browser that AI agents (Claude Code, Codex, WorkBuddy and any MCP client) and people share:
+**`waymark-browser` is not published on the npm registry.** Install the browser from [PyPI](https://pypi.org/project/waymark-browser/) and use the JavaScript SDK directly from this checkout. The SDK needs Node.js 22 or later and has no external dependencies.
 
-```bash
-npx waymark-browser
-```
+## Start Waymark
 
-The first run creates a private Python environment in `~/.waymark/venv`, installs the `waymark-browser` CLI of the same version from PyPI (local ddddocr CAPTCHA solving included), sets up the desktop app and starts it. Later runs just start it; after an upgrade it updates the app first.
-
-Everything is on out of the box: ddddocr for text, slider and click CAPTCHAs, human-like pointer paths and typing, autonomous pointer drift while the agent thinks, a screenshot after each step in the action ledger, and page scripts for `evaluate`. Pointer drift has a switch in Settings; the others are turned off in `config/local.json` (see the main README).
-
-Any CLI command works through npx too:
+The desktop app also needs Python 3.9+ and Node.js **22.13+** with npm. In a Python virtual environment, run
 
 ```bash
-npx waymark-browser doctor     # check Python, Node.js, ddddocr and the app
-npx waymark-browser stop
-npx waymark-browser mcp        # stdio MCP bridge for clients without HTTP transport
+python -m pip install waymark-browser
+waymark setup
+waymark start
 ```
 
-Needs Node.js 22+ and Python 3.9+ (on Windows a missing Python is installed for the current user with winget). If PyPI is unreachable it retries through a mirror.
+For later sessions, run only `waymark start`. The SDK connects to the running app.
 
-## 中文
+## Use it from a program
 
-```bash
-npx waymark-browser
+Download or clone [the repository](https://github.com/guangxiangdebizi/waymark-browser). Save this as `read-page.mjs` in the repository root, next to the `npm` directory.
+
+```js
+import { WaymarkClient } from './npm/sdk/index.mjs';
+
+const wm = new WaymarkClient({ agent: 'reader', session: 'example' });
+try {
+  const tab = await wm.open('https://example.com');
+  try {
+    const page = await wm.read({ page: tab.id, grep: 'Example' });
+    console.log(page.outcome === 'content' ? page.text : page.outcome);
+  } finally {
+    await wm.closeTab(tab.id);
+  }
+} finally {
+  await wm.close();
+}
 ```
 
-第一次运行会在 `~/.waymark/venv` 建一个独立的 Python 环境，从 PyPI 装同版本的 `waymark-browser` 命令行（自带本地 ddddocr 验证码识别），装好桌面浏览器并启动；以后再运行就直接启动，升级后会先更新浏览器。
+Run `node read-page.mjs`. The script opens a tab, prints matching lines or the reason it couldn't read the page, and closes its own tab. Closing the client alone leaves the task and its tabs in Waymark.
 
-所有功能默认开启：ddddocr 识别文字/滑块/点选验证码、拟人鼠标轨迹与打字、AI 思考时鼠标自主游走、每步操作截图存进溯源记录、`evaluate` 页面脚本。鼠标游走可在「设置」里关；其余在 `config/local.json` 里关（见主仓库 README）。
+For CommonJS, use this line in a `.cjs` file and put the calls inside an async function.
 
-需要 Node.js 22+ 和 Python 3.9+（Windows 上没有 Python 会用 winget 为当前用户自动安装）。连不上 PyPI 时会自动改用国内镜像。
+```js
+const { WaymarkClient } = require('./npm/sdk/index.cjs');
+```
+
+Both entry points have TypeScript declarations. Keep `npm/package.json` alongside `npm/sdk/` because the client reads the version from it. If you move the script, adjust the import relative to the script.
+
+## Work with a running browser
+
+- The default address is `http://127.0.0.1:9510`. Set `WAYMARK_URL` or pass `url` to the constructor for a different instance. To continue a CLI task, use the same address, agent and session.
+- Use `wm.snapshot({ page: tab.id })` to find controls, `wm.act(...)` to interact with one, or `wm.batch(...)` to group steps. Use `wm.tools()` to list tools and `wm.call(name, args)` to call any of them.
+- For Playwright or Puppeteer, use `const lease = await wm.cdpLease('work')` with a Chrome, Edge or Chromium profile named `work`. Keep `lease.cdpUrl` private. Call `await lease.end()` in a `finally` block. See [external programs](../docs/external-programs.md).
+
+Errors have a `code`, a `hint` and `data`. A `StaleRefError` means you need a fresh snapshot. On `PausedError`, wait for the person to return control. On `UncertainError`, check the page before trying again. The action may already have happened.

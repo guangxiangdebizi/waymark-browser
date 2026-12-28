@@ -115,7 +115,7 @@ try {
   assert.equal(value('title"'), 'Checkout total does not refresh after entering a coupon code');
   assert.match(value('steps to reproduce'), /^1\. Add any item to the cart\n2\. Go to checkout/);
   assert.equal(value('expected result'), 'The total drops by 10% immediately');
-  assert.match(line('severity'), / selected="高 · High"/);
+  assert.match(line('severity'), / selected="High"/);
   const tree = await api('agents?days=1');
   assert.ok(tree.agents.some((agent: any) => agent.agent === 'waymark-demo'), 'the agent manager lists waymark-demo');
   console.log(`DEMO E2E PASS: port ${port}, fill ${fill.id}, snapshot ${fill.basisSnapshotId} sha256 ${fill.basisSnapshotHash}, ${Date.now() - started} ms`);

@@ -1,7 +1,9 @@
+import { createTranslator } from '../i18n.js';
+
 const STYLE = `
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: #111318; color: #e8eaf0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; user-select: none; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: #111318; color: #e8eaf0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; user-select: none; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: #1b1e26; border-bottom: 1px solid #2b303d; flex-shrink: 0; flex-wrap: wrap; }
   .badge { background: rgba(16,185,129,.16); color: #34d399; border: 1px solid rgba(52,211,153,.35); padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 12px; white-space: nowrap; }
   .url { flex: 1; min-width: 160px; color: #9aa3b5; font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11,142 +13,89 @@ const STYLE = `
   .badge { overflow: hidden; text-overflow: ellipsis; }
   .help-text { flex: 1; font-size: 13px; }
   .help-text b { color: #fff; }
-  .input-row { display: flex; max-width: 100%; align-items: center; gap: 6px; }
-  input.txt { background: #101217; color: #f3f4f6; border: 1px solid #363c4c; border-radius: 6px; padding: 4px 9px; width: 220px; font-size: 12px; outline: none; }
+  /* Under the picture, where the thumb is; the keyboard of a phone pushes it up. */
+  .input-row { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 12px; background: #1b1e26; border-top: 1px solid #2b303d; flex-shrink: 0; }
+  input.txt { background: #101217; color: #f3f4f6; border: 1px solid #363c4c; border-radius: 6px; padding: 4px 9px; min-height: 44px; width: 420px; min-width: 0; font-size: 14px; outline: none; }
   @media (max-width: 600px), (pointer: coarse) {
-    .input-row { width: 100%; flex-wrap: wrap; }
-    .input-row .txt { min-width: 0; width: auto; flex: 1 1 160px; height: 44px; font-size: 16px; }
-    .input-row button, .help button { min-height: 44px; flex: auto; }
+    .input-row { padding: 8px; }
+    .input-row .txt { width: auto; flex: 1 1 120px; height: 44px; font-size: 16px; }
+    .help button { min-height: 44px; flex: auto; }
     .bar { max-height: 50vh; overflow-y: auto; }
   }
   input.txt:focus { border-color: #38bdf8; }
-  button { background: #282e3d; color: #e5e7eb; border: 1px solid #3b4357; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+  button { background: #282e3d; color: #e5e7eb; border: 1px solid #3b4357; border-radius: 6px; min-width: 44px; min-height: 44px; padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
   button:hover { background: #333b4d; }
+  #home { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; color: #a5b4fc; text-decoration: none; white-space: nowrap; }
   button.ok { background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
   button.ok:hover { background: #047857; }
+  button[aria-pressed=true] { background: #92400e; border-color: #d97706; }
+  select { background:#202839; color:#e5e7eb; border:1px solid #45516a; border-radius:6px; padding:6px; min-height:44px; min-width:44px; max-width:100%; }
+  #tabs { flex:1 1 130px; max-width:270px; font-size:14px }
+  [hidden] { display:none!important }
+  .watching .bar > :not(#layout), .watching .stage, .watching .input-row, .watching #pill { display:none }
+  #grid { display:grid; min-height:0; flex:1; gap:8px; padding:8px; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:minmax(165px,1fr); overflow:auto }
+  #grid:empty { display:none }
+  #grid[data-count="1"] { grid-template-columns:minmax(0,1fr) }
+  #grid article { min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr); background:#1b1e26; border-radius:10px; padding:6px; gap:4px }
+  #grid header { display:flex; gap:6px }
+  #grid select { flex:1; width:0 }
+  #grid img { display:block; width:100%; height:100%; object-fit:contain; background:#0d0f14; border-radius:4px }
+  #grid p { margin:auto; text-align:center; color:#adc0de }
+  .status-panel { display:flex; align-items:center; gap:12px; justify-content:center }
+  .offline .stage, .offline .input-row { display:none }
+  .offline .status-panel { flex:1; flex-direction:column; text-align:center; padding:18px; background:#10151e }
+  .offline #pill { font-size:16px; max-width:32em }
+  .offline #retry { background:#2256ce; padding-inline:24px }
+  img#screen:not([src]) { display:none }
+  #hand { min-width:110px }
+  @media (max-width:700px), (pointer:coarse) {
+    #grid { grid-template-columns:minmax(0,1fr); gap:4px; padding:4px }
+    .bar { gap:6px; padding:8px }
+    .url { order:4; flex-basis:100%; min-width:0; font-size:11px }
+    .badge { min-width:0; max-width:48%; padding:5px 8px }
+    #layout { flex:1 1 45% }
+    #tabs { flex:1 1 90px }
+    #hand { min-width:84px }
+    #back { padding:4px 6px }
+  }
   .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; padding: 8px; background: #0d0f14; }
-  .frame-wrap { position: relative; min-height: 0; max-width: 100%; max-height: 100%; display: inline-flex; box-shadow: 0 12px 36px rgba(0,0,0,.55); border-radius: 6px; overflow: hidden; border: 1px solid #262b36; }
-  img#screen { display: block; max-width: 100%; max-height: calc(100vh - 96px); width: auto; height: auto; object-fit: contain; cursor: pointer; background: #fff; }
-  .ripple { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 2px solid #38bdf8; background: rgba(56,189,248,.25); pointer-events: none; animation: pop .45s ease-out forwards; }
-  @keyframes pop { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.9); opacity: 0; } }
-  .status-pill { position: absolute; right: 14px; bottom: 12px; background: rgba(17,19,24,.82); color: #9ca3af; padding: 3px 9px; border-radius: 999px; font-size: 11px; border: 1px solid #2b303d; pointer-events: none; }
+  img#screen { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; cursor: pointer; touch-action: none; }
+  .status-pill { padding: 6px 12px; color: #adc0de; font-size: 12px; }
   #keytrap { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }`;
 
-const CLIENT_EVENTS = `
-  const rel = (ev) => {
-    const r = img.getBoundingClientRect();
-    if (!r.width || !r.height) return null;
-    return { rx: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), ry: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)), px: ev.clientX - r.left, py: ev.clientY - r.top };
-  };
-  img.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
-    const p = rel(ev);
-    if (p) { downAt = p; img.setPointerCapture(ev.pointerId); }
-  });
-  img.addEventListener('pointerup', (ev) => {
-    if (!downAt) return;
-    const up = rel(ev) || downAt;
-    const dist = Math.hypot(up.px - downAt.px, up.py - downAt.py);
-    const dot = document.createElement('div');
-    dot.className = 'ripple'; dot.style.left = up.px + 'px'; dot.style.top = up.py + 'px';
-    wrap.appendChild(dot); setTimeout(() => dot.remove(), 460);
-    if (dist > 14) void postAct({ kind: 'drag', fromRx: downAt.rx, fromRy: downAt.ry, toRx: up.rx, toRy: up.ry }, '拟人拖动滑块…');
-    else { keytrap.focus(); void postAct({ kind: 'click', rx: up.rx, ry: up.ry }, '拟人轨迹点击…'); }
-    downAt = null;
-  });
-  let wheelTimer = null, accY = 0, lastW = { rx: 0.5, ry: 0.5 };
-  img.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    const p = rel(ev); if (p) lastW = p;
-    accY += ev.deltaY;
-    if (!wheelTimer) wheelTimer = setTimeout(() => {
-      const dy = Math.max(-900, Math.min(900, accY)); accY = 0; wheelTimer = null;
-      void postAct({ kind: 'wheel', rx: lastW.rx, ry: lastW.ry, deltaX: 0, deltaY: dy }, '滚动页面…');
-    }, 110);
-  }, { passive: false });
-  let typeBuf = '', typeTimer = null;
-  keytrap.addEventListener('keydown', (ev) => {
-    if (document.activeElement === quickText) return;
-    if (ev.key === 'Backspace' || ev.key === 'Enter' || ev.key === 'Tab' || ev.key === 'Escape') {
-      ev.preventDefault(); void postAct({ kind: 'key', key: ev.key }, '按键 ' + ev.key);
-    }
-  });
-  keytrap.addEventListener('input', () => {
-    if (!keytrap.value) return;
-    typeBuf += keytrap.value; keytrap.value = '';
-    clearTimeout(typeTimer);
-    typeTimer = setTimeout(() => { const t = typeBuf; typeBuf = ''; if (t) void postAct({ kind: 'type', text: t }, '拟人节奏输入…'); }, 180);
-  });`;
-
-function clientPoller(pageId: number): string {
-  return `(() => {
-  const pageId = ${pageId};
-  const img = document.getElementById('screen'), wrap = document.getElementById('wrap'), pill = document.getElementById('pill');
-  const urlBox = document.getElementById('urlBox'), badge = document.getElementById('engineBadge');
-  const helpBanner = document.getElementById('helpBanner'), helpReason = document.getElementById('helpReason');
-  const resolveBtn = document.getElementById('resolveBtn'), quickText = document.getElementById('quickText'), keytrap = document.getElementById('keytrap');
-  let activeHelpId = null, busyFrame = false, downAt = null, lastUrl = '';
-  const postAct = async (payload, label) => {
-    pill.textContent = label || '拟人代发中…';
-    try { await fetch('/api/copilot/' + pageId + '/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); setTimeout(pullFrame, 80); } catch {}
-  };
-  ${CLIENT_EVENTS}
-  const sendQuick = (submit) => {
-    const val = quickText.value; if (!val && !submit) return;
-    quickText.value = '';
-    if (val) void postAct({ kind: 'type', text: val, submit: !!submit }, '拟人节奏输入…');
-    else if (submit) void postAct({ kind: 'key', key: 'Enter' }, '按键 Enter');
-  };
-  document.getElementById('sendBtn').onclick = () => sendQuick(false);
-  document.getElementById('enterBtn').onclick = () => postAct({ kind: 'key', key: 'Enter' }, '按键 Enter');
-  document.getElementById('bkspBtn').onclick = () => postAct({ kind: 'key', key: 'Backspace' }, '按键 Backspace');
-  quickText.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); sendQuick(false); } });
-  resolveBtn.onclick = async () => {
-    if (!activeHelpId) return;
-    await fetch('/api/human-help/' + encodeURIComponent(activeHelpId) + '/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: 'completed via co-pilot' }) }).catch(() => {});
-    void pullMeta();
-  };
-  async function pullFrame() {
-    if (busyFrame || document.visibilityState === 'hidden') return;
-    busyFrame = true;
-    try {
-      const r = await fetch('/api/copilot/' + pageId + '/frame?t=' + Date.now(), { cache: 'no-store' });
-      if (r.ok) { const next = URL.createObjectURL(await r.blob()); const prev = lastUrl; lastUrl = next; img.src = next; if (prev) URL.revokeObjectURL(prev); pill.textContent = '实时同源投射 · 点击/扫码即生效'; }
-    } catch {} finally { busyFrame = false; }
-  }
-  async function pullMeta() {
-    if (document.visibilityState === 'hidden') return;
-    try {
-      const r = await fetch('/api/copilot/' + pageId + '/meta', { cache: 'no-store' });
-      if (!r.ok) return;
-      const m = await r.json();
-      if (m.title) document.title = m.title;
-      urlBox.textContent = m.url || '';
-      badge.textContent = '🛡️ 同源指纹沙盒 · ' + (m.engine || 'chrome').toUpperCase() + (m.profile ? ' (' + m.profile + ')' : '');
-      if (m.help && m.help.id) { activeHelpId = m.help.id; helpReason.textContent = m.help.reason || '需要您协助登录或验证'; helpBanner.classList.add('show'); }
-      else { activeHelpId = null; helpBanner.classList.remove('show'); }
-    } catch {}
-  }
-  setInterval(pullFrame, 380); setInterval(pullMeta, 1200); void pullMeta(); void pullFrame();
-})();`;
-}
-
-export function copilotHtml(pageId: number, _lang = 'zh-CN'): string {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>协同视图 · Tab ${pageId}</title><style>${STYLE}</style></head>
-<body>
+/** The live view in the console's language (#122). */
+export function copilotHtml(pageId: number, language = 'zh-CN'): string {
+  const { th, locale, dir } = createTranslator(language);
+  return `<!doctype html><html lang="${locale}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>${th('协同视图 · 标签页 {0}', [pageId])}</title><style>${STYLE}</style></head>
+<body data-page="${pageId}">
   <div id="helpBanner" class="help">
-    <div class="help-text">🔐 <b id="helpReason">需要您协助登录或验证</b> — 可直接手机扫码，或在下方画面点击/输入验证码（Waymark 按拟人曲线与节奏同源代发，绝不改变底层浏览器指纹与视口）</div>
-    <button class="ok" id="resolveBtn">✅ 我已完成登录，让 AI 继续</button>
+    <div class="help-text"><b id="helpReason"></b></div>
+    <button class="ok" id="resolveBtn">${th('已完成，让 AI 继续')}</button>
+    <button id="cancelBtn">${th('取消这次求助')}</button>
   </div>
   <div class="bar">
-    <span class="badge" id="engineBadge">🛡️ 同源指纹沙盒</span>
-    <span class="url" id="urlBox">正在连接实时画面…</span>
-    <div class="input-row">
-      <input class="txt" id="quickText" placeholder="粘贴/输入手机号或验证码，回车发送" autocomplete="off">
-      <button id="sendBtn">拟人键入</button><button id="enterBtn">回车</button><button id="bkspBtn">退格</button>
-    </div>
+    <a id="home" hidden>${th('返回管理页')}</a>
+    <select id="layout" aria-label="${th('观看布局')}">
+      <option value="0">${th('单页操作')}</option><option value="1">${th('观看 1 页')}</option>
+      <option value="2">${th('观看 2 页')}</option><option value="4">${th('观看 4 页')}</option>
+    </select>
+    <span class="badge" id="engineBadge">Waymark</span>
+    <span class="url" id="urlBox"></span>
+    <button id="back" hidden>${th('返回原标签')}</button>
+    <select id="tabs" aria-label="${th('切换标签页')}"></select>
+    <button id="hand" disabled>${th('接管此页')}</button>
   </div>
-  <div class="stage"><div class="frame-wrap" id="wrap"><img id="screen" alt="实时画面加载中…" draggable="false"></div><div class="status-pill" id="pill">同源投射中</div></div>
-  <input id="keytrap" autocomplete="off"><script>${clientPoller(pageId)}</script>
+  <main id="grid"></main>
+  <div class="stage"><img id="screen" alt="" draggable="false"></div>
+  <div class="input-row">
+    <input class="txt" id="quickText" maxlength="500" placeholder="${th('输入或粘贴文字')}" autocomplete="off">
+    <button id="sendBtn">${th('发送')}</button><button id="enterBtn">${th('回车')}</button><button id="bkspBtn">${th('退格')}</button>
+  </div>
+  <div class="status-panel">
+    <div class="status-pill" id="pill" role="status"></div><button id="retry" hidden>${th('重新连接')}</button>
+  </div>
+  <input id="keytrap" tabindex="-1" autocomplete="off">
+  <script src="/assets/i18n/${locale}.js"></script><script src="/assets/i18n.cjs"></script>
+  <script type="module" src="/assets/copilot.js"></script>
 </body></html>`;
 }

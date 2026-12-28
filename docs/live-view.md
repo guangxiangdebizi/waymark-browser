@@ -1,0 +1,10 @@
+# Live view and window layout
+
+Open a tab's live view at `/copilot/<pageId>` in the local console. The same console access rules apply. With token access enabled, use the Waymark window.
+
+- **Single tab** follows new popups in the same profile. Choose **Back to tab** to return, or pick a tab from the list. The old tab does not receive input directed at the popup.
+- **Watch 1 / 2 / 4** shows one tab per available profile. Watching does not take control. Choose **Take over** on one tile to operate it alone. In single-tab mode a gesture also takes control. **Return control** releases the hold created by this view. Requests to complete sign-in or verification still need explicit human confirmation.
+- Hiding or leaving the view disconnects it. Reconnect and check what arrived before repeating an interrupted operation. If WebSocket cannot open, the view uses only HTTP pictures and input. An unreachable HTTP viewer's hold expires after five seconds without a renewal.
+- On **Home**, choose a layout and **Arrange windows**, or call `windows` with `{"action":"arrange","layout":"grid"}`. Use `columns` for side by side or `cascade` for overlapping windows. This needs global act permission and affects all attached browser windows. It does not open new ones or select a tab. The result includes requested and actual bounds. If the desktop minimum size will not fit, use fewer windows.
+
+The console requests a one-use ticket with an authenticated JSON POST to `/api/copilot/:pageId/ticket` with mode `view` or `control`. It expires in ten seconds and cannot move between tabs or profiles. The same-origin upgrade at `/api/copilot/:pageId/live/:mode` offers subprotocols `wm-live` and the ticket, not a URL credential. Each binary message contains a four-byte big-endian length, that many UTF-8 bytes of JSON (`pageId`, `serial`), and a JPEG. Send `{"displayed":serial}` after decoding to receive the newest picture. Input uses the same manual gesture format as HTTP, with a numeric `request`; wait for its receipt before sending the next chunk. Pictures and input acknowledgments are independent.

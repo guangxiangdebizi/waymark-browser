@@ -7,7 +7,7 @@ export function registerHistory({ server, runtime, wrap }: ToolContext) {
     description: 'Search recorded HTTP(S) visits on tabs belonging to this task, including closed tabs (scope: mine, the default). Set scope: all for this instance only when cross-task access is allowed. Filters by a title/URL substring and an inclusive time range. Newest visits first.',
     inputSchema: {
       query: z.string().max(500).optional(), since: z.iso.datetime({ offset: true }).optional(),
-      until: z.iso.datetime({ offset: true }).optional(), limit: z.number().int().min(1).max(500).optional(),
+      until: z.iso.datetime({ offset: true }).optional(), limit: z.number().int().min(1).optional(),
       scope: z.enum(['mine', 'all']).optional()
     }
   }, wrap('history', async (args, actor) => {

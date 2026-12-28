@@ -1,4 +1,5 @@
-// Waymark 0.9 console (/home): Home, History, Task detail, Skills, Connected AI and Settings as hash routes.
+// The console (/home): the router, what its pages share, and the pages without a file of their own: a task, skills,
+// connected agents and settings. Where things are is in console-places.js, the lists are on console-list.js.
 // Data: DESIGN_0.9 section 2 (shapes in src/web/consoleApi.ts) and /api/events for live changes. ?mock=1 (or an
 // inlined window.__WAYMARK_MOCK__, used by preview.html) runs it on src/web/mock/*.json without a backend.
 (function () {
@@ -19,12 +20,20 @@
 
   /* ---------------- icons ---------------- */
   const ICONS = {
+    info: '<circle cx="8" cy="8" r="5.5"/><path d="M8 7.4v3.2M8 5.3v.1"/>',
+    fold: '<path d="m4 6 4 4 4-4"/>',
+    play: '<path d="M5 3.4v9.2l7.2-4.6z"/>',
+    pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+    calendar: '<rect x="2" y="3.5" width="12" height="10.5" rx="2"/><path d="M5 2v3m6-3v3M2 7h12M5 10h2m2 0h2"/>',
     home: '<path d="M2.5 7.2 8 2.8l5.5 4.4V13a.5.5 0 0 1-.5.5H10V10H6v3.5H3a.5.5 0 0 1-.5-.5z"/>',
     history: '<path d="M2.7 8a5.3 5.3 0 1 0 1.6-3.8M2.5 2.5v2.4h2.4M8 5v3.2l2 1.3"/>',
     skills: '<path d="M4 2.5h8a.5.5 0 0 1 .5.5v10.5L8 11l-4.5 2.5V3a.5.5 0 0 1 .5-.5z"/>',
+    sliders: '<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>',
     plug: '<path d="M6 2.5v3M10 2.5v3M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5v2"/>',
     gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>',
     search: '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>',
+    'list-search': '<path d="M2.5 4h11M2.5 8h4M2.5 12h4"/><circle cx="10.6" cy="9.8" r="2.4"/><path d="m12.4 11.6 1.6 1.6"/>',
+    pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
     eye: '<path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8z"/><circle cx="8" cy="8" r="1.8"/>',
     stop: '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>',
     check: '<path d="m3.5 8.5 3 3 6-7"/>',
@@ -37,6 +46,8 @@
     more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
     bookmark: '<path d="M4 2.5h8v11L8 11l-4 2.5z"/><path d="M8 5v3.5M6.3 6.8h3.4"/>',
     link: '<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.6.6M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.6-.6"/>',
+    folder: '<path d="M2.5 4.5h4l1.2 1.5h5.8v7h-11z"/>',
+    download: '<path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 13.5h10"/>',
     grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.2 9v4.5M9 11.2h4.5"/>',
     bell: '<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3zM6.5 13.5a1.5 1.5 0 0 0 3 0"/>',
     key: '<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 5.3-5.3M11 5l1.5 1.5"/>',
@@ -82,20 +93,48 @@
     return h ? t("{0} 时 {1} 分", [h, m]) : m ? t("{0} 分 {1} 秒", [m, String(s).padStart(2, '0')]) : t("{0} 秒", [s]);
   }
   const took = task => task.endedAt ? duration((Date.parse(task.endedAt) - Date.parse(task.startedAt)) / 1000) : '';
-  const clock = iso => new Date(iso).toLocaleTimeString(I.locale, { hour: '2-digit', minute: '2-digit', hour12: false });
-  const dateTime = iso => new Date(iso).toLocaleString(I.locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const clock = iso => I.at(iso, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const dateTime = iso => I.at(iso, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   function savedText(seconds) {
     const hours = seconds / 3600;
     return hours >= 1 ? t("{0} 小时", [hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10]) : t("{0} 分钟", [Math.max(0, Math.round(seconds / 60))]);
   }
-  function bytes(value) {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let n = Number(value) || 0, i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return (n >= 100 || i === 0 ? Math.round(n) : Math.round(n * 100) / 100) + ' ' + units[i];
-  }
+  const { bytes } = window.WaymarkStored;
   const hosts = sites => (sites || []).map(C.host).filter(Boolean);
   const shotUrl = name => !name ? '' : name.startsWith('mock:') ? mockShot(name) : name.startsWith('data:') ? name : '/api/audit/screens/' + encodeURIComponent(name);
+  /** A finger and no mouse: whoever holds this screen is not at the computer the windows are on (#230). */
+  const AWAY = matchMedia('(pointer: coarse) and (hover: none)');
+  function openLiveView(page) {
+    if (!page) { toast(t("这个任务现在没有打开的网页")); return; }
+    location.href = `/copilot/${page}?back=${encodeURIComponent(location.hash || '#/')}`;
+  }
+  /** The page of a task as a live picture one can touch, in this browser. */
+  const openLive = async task => openLiveView((await api.post(`/api/tasks/${encodeURIComponent(task)}/watch`, { show: false })).page);
+  /** The page where the person is: its own window at the computer, the live view elsewhere or where there is no window. */
+  async function showTask(task, said) {
+    if (AWAY.matches) { await openLive(task); return; }
+    const shown = await api.post(`/api/tasks/${encodeURIComponent(task)}/watch`);
+    if (shown?.window === false) openLiveView(shown.page); else toast(said);
+  }
+  async function showTab(id) {
+    const { page, window } = await api.post('/api/tabs/activate', { id, show: !AWAY.matches });
+    if (window) toast(t("已在 Waymark 窗口里打开")); else openLiveView(page);
+  }
+  async function arrangeWindows(layout) {
+    try {
+      const result = await api.post('/api/windows', { action: 'arrange', layout });
+      toast(result.complete ? t("已排列 {0} 个窗口", [result.arranged]) : t("已排列 {0} 个窗口，请检查其余窗口的大小限制。", [result.arranged]));
+    } catch (error) { failed(error); }
+  }
+  // A picture may be gone: kept for some days only, or not readable (#228). Then the site's sign stands there, as where there never was one.
+  document.addEventListener('error', event => {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.site === undefined) return;
+    const instead = document.createElement('span');
+    instead.className = 'ph';
+    instead.innerHTML = C.siteAvatar(img.dataset.site, Number(img.dataset.size) || 22);
+    img.replaceWith(instead);
+  }, true);
   const latestShot = task => (task.thumbnails || [])[task.thumbnails.length - 1];
   function greeting() {
     const hour = new Date().getHours();
@@ -107,7 +146,7 @@
   }
 
   /* ---------------- data ---------------- */
-  class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+  class HttpError extends Error { constructor(status, message, data) { super(message); this.status = status; this.reason = data?.reason; this.code = data?.code; this.data = data; } }
   const realApi = {
     async get(path) {
       const response = await fetch(path, { headers: { accept: 'application/json' } });
@@ -115,12 +154,38 @@
       return response.json();
     },
     async post(path, body) {
-      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': 'console' }, body: JSON.stringify(body ?? {}) });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status);
+      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
       return data;
     },
+    async patch(path, body) {
+      const response = await fetch(path, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
+      return data;
+    },
+    async del(path) {
+      const response = await fetch(path, { method: 'DELETE', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: '{}' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
+      return data;
+    },
+    /**
+     * Live changes. A browser keeps six connections to one address, for all its tabs together, so a stream in every
+     * console tab left none for the seventh. One tab holds the stream and passes on what comes; when it closes, the
+     * lock goes to another.
+     */
     events(handler) {
+      const channel = navigator.locks && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('wm-events') : undefined;
+      if (!channel) { realApi.stream(handler); return; }
+      channel.onmessage = event => handler(event.data);
+      navigator.locks.request('wm-events', () => {
+        realApi.stream(message => { handler(message); channel.postMessage(message); });
+        return new Promise(() => { /* held until the tab goes */ });
+      }).catch(() => realApi.stream(handler));
+    },
+    stream(handler) {
       let source, retry = 1000, poll;
       const open = () => {
         if (typeof EventSource === 'undefined') { startPolling(); return; }
@@ -134,7 +199,7 @@
           retry = Math.min(retry * 2, 30000);
         };
         const forward = type => event => { try { handler({ type, data: JSON.parse(event.data || '{}') }); } catch { /* not JSON */ } };
-        for (const type of ['task', 'task-removed', 'help', 'status', 'summary', 'ui-config']) source.addEventListener(type, forward(type));
+        for (const type of ['task', 'task-removed', 'help', 'status', 'summary', 'ui-config', 'sync', 'downloads', 'safety.confirm_required', 'safety.confirm_resolved']) source.addEventListener(type, forward(type));
         source.onmessage = event => { try { const message = JSON.parse(event.data); if (message && message.type) handler(message); } catch { /* keep-alive */ } };
       };
       // Without /api/events (an older backend, or the stream dropped) the current page is re-read every 5 s instead.
@@ -147,11 +212,11 @@
   const DEFAULT_UI_CONFIG = {
     preset: 'standard', toolbarActions: 'collapsed', density: 'comfortable', consoleWidth: 'normal',
     focusPolicy: 'preserve-user', thumbnailPolicy: 'auto', autoOpenPanel: true, autoCollapseThreshold: 0,
-    modules: { insights: true, skills: true, agents: true, ambientToggle: true, fleetHud: false, behaviorAdvisor: true },
+    modules: { insights: true, skills: true, agents: true, networkCard: true, ambientToggle: true, fleetHud: false, behaviorAdvisor: true },
     behavior: { enabled: true, cooldownHours: 72 }
   };
   const S = {
-    route: { name: 'home' }, summary: null, clients: null, settings: null, helps: [], hist: null, detail: null, live: true,
+    route: { name: 'home' }, summary: null, clients: null, settings: null, helps: [], detail: null, live: true,
     uiConfig: { ...DEFAULT_UI_CONFIG, modules: { ...DEFAULT_UI_CONFIG.modules }, behavior: { ...DEFAULT_UI_CONFIG.behavior } },
     behaviorInsights: null, fleetHealth: null,
     insights: { days: 7, agent: '', agentsSeen: [] },
@@ -171,12 +236,18 @@
   }
 
   /* ---------------- shell helpers ---------------- */
-  function toast(text) {
+  /** A word on what happened; `act` ({ label, run }) takes it back, and stays long enough to be reached. */
+  function toast(text, act) {
     const box = $('#toast');
     box.textContent = text;
     box.hidden = false;
+    if (act) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: act.label });
+      button.onclick = () => { box.hidden = true; act.run(); };
+      box.append(button);
+    }
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { box.hidden = true; }, 2600);
+    toast.timer = setTimeout(() => { box.hidden = true; }, act ? 8000 : 2600);
   }
   async function copy(text, message) {
     try { await navigator.clipboard.writeText(text); }
@@ -190,6 +261,7 @@
     toast(message || t("已复制"));
   }
   const failed = error => toast(t("操作失败：") + (error?.message || error));
+  const confirmPanel = window.WaymarkConfirm({ api, toast, failed });
 
   let layerResolve;
   function closeLayer(value) {
@@ -206,13 +278,17 @@
     closeMenu();
     closeLayer();
     closeLayer.focus = document.activeElement;
+    // An offer to take something back belongs to the page, and would lie over what is asked now.
+    if ($('#toast button')) $('#toast').hidden = true;
     const layer = $('#layer');
-    layer.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title"${wide ? ' style="width:min(760px,100%)"' : ''}>
+    layer.innerHTML = `<div class="dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="dlg-title"${wide ? ' style="width:min(760px,100%)"' : ''}>
       <h3 id="dlg-title">${esc(title)}</h3>${body}
       <div class="acts">${actions.map((action, index) => `<button class="btn${action.primary ? ' primary' : ''}${action.danger ? ' danger' : ''}" data-dlg="${index}">${esc(action.label)}</button>`).join('')}</div></div>`;
     layer.hidden = false;
-    const box = layer.querySelector('.dialog');
-    (box.querySelector('.btn.primary') || box.querySelector('.btn'))?.focus();
+    const box = layer.querySelector('.dialog'), button = box.querySelector('.btn.primary') || box.querySelector('.btn');
+    // A long result has its buttons at its end, and is read from its beginning (#354).
+    const inSight = button && button.getBoundingClientRect().bottom <= Math.min(innerHeight, box.getBoundingClientRect().bottom);
+    (inSight ? button : box).focus({ preventScroll: true });
     return new Promise(resolve => {
       layerResolve = value => resolve({ value, box });
       layer.onclick = event => {
@@ -231,16 +307,19 @@
   }
   let menuBox;
   function closeMenu() { menuBox?.remove(); menuBox = undefined; }
-  function openMenu(anchor, items) {
+  /** `note` is one line about what the menu belongs to; it is read out with the menu and cannot be chosen. An item with
+   *  `html` draws itself. `left`: the menu begins where the anchor does, and not ends there. */
+  function openMenu(anchor, items, note = '', { left = false, cls = '' } = {}) {
     closeMenu();
     menuBox = document.createElement('div');
-    menuBox.className = 'menu';
+    menuBox.className = `menu ${cls}`;
     menuBox.setAttribute('role', 'menu');
-    menuBox.innerHTML = items.map((item, index) => `<button role="menuitem" class="${item.danger ? 'danger' : ''}" data-menu="${index}">${item.icon ? ic(item.icon) : ''}${esc(item.label)}</button>`).join('');
+    if (note) menuBox.setAttribute('aria-describedby', 'menu-note');
+    menuBox.innerHTML = (note ? `<p class="menu-note" id="menu-note">${esc(note)}</p>` : '') + items.map((item, index) => `<button role="menuitem" class="${item.cls || (item.danger ? 'danger' : '')}"${item.current ? ' aria-current="true"' : ''} data-menu="${index}">${item.html || (item.icon ? ic(item.icon) : '') + esc(item.label)}</button>`).join('');
     document.body.append(menuBox);
     const rect = anchor.getBoundingClientRect();
     const width = menuBox.offsetWidth;
-    menuBox.style.left = Math.max(8, Math.min(innerWidth - width - 8, rect.right - width)) + 'px';
+    menuBox.style.left = Math.max(8, Math.min(innerWidth - width - 8, left ? rect.left : rect.right - width)) + 'px';
     const below = rect.bottom + 6;
     menuBox.style.top = (below + menuBox.offsetHeight > innerHeight - 8 ? rect.top - menuBox.offsetHeight - 6 : below) + 'px';
     menuBox.querySelector('button')?.focus();
@@ -251,13 +330,21 @@
       closeMenu();
       item.run();
     });
+    return menuBox;
   }
   document.addEventListener('mousedown', event => { if (menuBox && !menuBox.contains(event.target)) closeMenu(); });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
-    if (menuBox) closeMenu(); else closeLayer();
+    if (menuBox) closeMenu(); else if (!$('#layer').hidden) closeLayer(); else S.list?.escape();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.closest('input,textarea,select,[contenteditable]') && S.list?.search()) event.preventDefault();
   });
 
+  /** The page starts again in the other language. */
+  function languageChanged(code) {
+    if (MOCK) { const url = new URL(location.href); url.searchParams.set('lang', code); location.replace(url.href); } else location.reload();
+  }
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
     else delete document.documentElement.dataset.theme;
@@ -265,103 +352,98 @@
   }
 
   /* ---------------- shared pieces ---------------- */
-  function thumb(task, { pill = false, cls = 'thumb' } = {}) {
-    const shot = latestShot(task);
-    const inner = shot ? `<img src="${esc(shotUrl(shot))}" alt="" loading="lazy">` : `<span class="ph">${C.siteAvatar(task.sites?.[0] || task.name, 28)}</span>`;
-    return `<a class="${cls}" href="#/history/${esc(task.id)}" tabindex="-1" aria-hidden="true">${inner}${pill ? statusPill(task.status) : ''}</a>`;
-  }
-  function nowCard(task) {
-    const waiting = task.status === 'waiting_human';
-    const step = waiting && task.needsLook ? task.needsLook.reason : L.stepText(task.currentStep) || t("正在准备…");
-    const sites = hosts(task.sites);
-    return `<article class="now${waiting ? ' wait' : ''}" data-task="${esc(task.id)}">
-      ${thumb(task, { pill: true })}
-      <div class="body">
-        <a class="name ellipsis" href="#/history/${esc(task.id)}">${esc(L.taskName(task.name))}</a>
-        <div class="cur">${ic(waiting ? 'hand' : 'steps')}<span class="ellipsis" title="${esc(step)}">${esc(step)}</span><span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span></div>
-        <div class="meta"><span class="who">${C.avatar(task.client, 18)}${esc(C.label(task.client))}</span>${task.tabs != null ? `<span class="sep"></span><span>${esc((Number(task.tabs) === 1 ? t("1 个标签") : t("{0} 个标签", [task.tabs])))}</span>` : ''}${sites.length ? `<span class="sep"></span><span class="ellipsis">${esc(sites.slice(0, 2).join(', '))}</span>` : ''}</div>
-        <div class="acts">
-          ${waiting && task.needsLook?.helpId ? `<button class="btn primary" data-act="help-go" data-help="${esc(task.needsLook.helpId)}" data-task="${esc(task.id)}">${ic('hand')}${th("去处理")}</button>` : `<button class="btn" data-act="watch" data-task="${esc(task.id)}">${ic('eye')}${th("查看")}</button>`}
-          <button class="btn ghost" data-act="stop" data-task="${esc(task.id)}">${ic('stop')}${th("停止")}</button>
-        </div>
-      </div></article>`;
-  }
-  function taskRow(task, { showDate = false } = {}) {
-    const sites = hosts(task.sites);
-    const reason = task.needsLook && !isLive(task) ? `<div class="meta" style="color:var(--bad);margin-top:3px">${ic('alert')}<span class="ellipsis">${esc(task.needsLook.reason)}</span></div>` : '';
-    return `<div class="row" data-href="#/history/${esc(task.id)}" data-task="${esc(task.id)}" role="link" tabindex="0">
-      <div class="mini">${latestShot(task) ? `<img src="${esc(shotUrl(latestShot(task)))}" alt="" loading="lazy">` : `<span class="ph">${C.siteAvatar(task.sites?.[0] || task.name, 22)}</span>`}${C.avatar(task.client, 20)}</div>
-      <div class="txt"><b class="ellipsis">${esc(L.taskName(task.name))}</b>
-        <div class="meta"><span class="who">${esc(C.label(task.client))}</span><span class="sep"></span><span>${esc(showDate ? dateTime(task.startedAt) : clock(task.startedAt))}</span>
-        ${isLive(task) ? `<span class="sep"></span><span data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span>` : task.endedAt ? `<span class="sep"></span><span>${esc(t("用时 {0}", [took(task)]))}</span>` : ''}
-        ${sites.length ? `<span class="sep"></span><span class="ellipsis">${esc(sites.slice(0, 2).join(', '))}</span>` : ''}</div>${reason}</div>
-      <div class="side">${finished(task) ? `<button class="btn soft sm" data-act="make-skill" data-task="${esc(task.id)}">${ic('bookmark')}${th("存成技能")}</button>` : ''}${statusPill(task.status)}</div></div>`;
-  }
   const HELP_ICON = { login: 'key', captcha: 'shield', approval: 'check', other: 'hand' };
-  const HELP_KIND = { login: () => t("需要登录"), captcha: () => t("人机验证"), approval: () => t("需要你确认"), other: () => t("需要你帮忙") };
-  function needCard(help) {
-    return `<div class="need" data-help="${esc(help.id)}">
-      <span class="ico">${ic(HELP_ICON[help.kind] || 'hand')}</span>
-      <div class="txt"><b class="ellipsis">${esc(t("{0} 需要你：{1}", [L.taskName(help.taskName), help.reason]))}</b>
-        <div class="meta"><span class="who">${C.avatar(help.client, 16)}${esc(C.label(help.client))}</span><span class="sep"></span><span>${esc(HELP_KIND[help.kind]?.() || help.kind)}</span>${help.origin ? `<span class="sep"></span><span>${esc(C.host(help.origin))}</span>` : ''}<span class="sep"></span><span>${esc(L.when(help.createdAt))}</span></div></div>
-      <div class="acts">
-        <button class="btn primary sm" data-act="help-go" data-help="${esc(help.id)}" data-task="${esc(help.taskId)}">${th("我来处理")}</button>
-        <button class="btn sm" data-act="help-done" data-help="${esc(help.id)}">${th("完成")}</button>
-        <button class="btn ghost sm" data-act="help-cancel" data-help="${esc(help.id)}" title="${th("取消这次求助，AI 会收到“已取消”")}">${th("取消")}</button>
-      </div></div>`;
-  }
   const empty = (icon, title, text, action = '') => `<div class="empty"><div class="ill">${ic(icon)}</div><b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
   const errorBox = error => `<div class="card">${empty('alert', t("读取失败"), t("Waymark 内核没有回应（{0}）。确认 App 仍在运行后刷新这个页面。", [error?.message || error]), `<button class="btn" data-act="reload">${th("重新读取")}</button>`)}</div>`;
 
   /* ---------------- nav ---------------- */
-  const NAV = [['home', '#/', 'home', () => t("主页")], ['insights', '#/insights', 'gauge', () => t("数据面板")], ['history', '#/history', 'history', () => t("历史")], ['skills', '#/skills', 'skills', () => t("技能")], ['agents', '#/agents', 'plug', () => t("已连接的 AI")], ['settings', '#/settings', 'gear', () => t("设置")]];
-  function renderNav() {
-    const mods = S.uiConfig?.modules || {};
-    const visibleNav = NAV.filter(([name]) => !['insights', 'skills', 'agents'].includes(name) || mods[name] !== false || S.route.name === name);
-    const pending = S.helps.filter(help => help.status === 'pending' || help.status === 'claimed').length;
-    $('#nav-links').innerHTML = visibleNav.map(([name, href, icon, label]) => `<a href="${href}" class="${S.route.name === name || (name === 'history' && S.route.name === 'task') ? 'on' : ''}"${S.route.name === name ? ' aria-current="page"' : ''}>${ic(icon)}<span>${esc(label())}</span>${name === 'home' && pending ? `<span class="badge" title="${th("需要你处理")}">${pending}</span>` : ''}</a>`).join('');
-    $('#nav-connected').parentElement.hidden = mods.agents === false;
-    const merged = new Map();
-    for (const client of S.summary?.connected || []) merged.set(`${client.kind}:${client.label}`, client);
-    for (const client of (S.clients?.clients || []).filter(client => client.connected)) merged.set(`${client.kind}:${client.label}`, client);
-    const list = [...merged.values()];
-    $('#nav-connected').innerHTML = list.length
-      ? `<span class="stack">${list.slice(0, 4).map(client => C.avatar(client, 22)).join('')}</span><span class="label">${esc((Number(list.length) === 1 ? t("1 个 AI 已连接") : t("{0} 个 AI 已连接", [list.length])))}</span>`
-      : `<span class="dot"></span><span class="label">${th("还没有 AI 连接")}</span>`;
-  }
+  const instances = window.WaymarkInstances({ api, ic, openMenu, dialog, toast, changed: () => { renderNav(); if (S.route.name === 'home' && S.summary) home.draw(); } });
+  const places = window.WaymarkPlaces({ S, ic, openMenu, count: () => home.count(), find: () => search.open(), more: instances.more, elsewhere: instances.waits });
+  const renderNav = () => places.draw();
 
   /* ---------------- router ---------------- */
-  function parseHash() {
-    const raw = location.hash.replace(/^#\/?/, '');
-    const [path, search = ''] = raw.split('?');
-    const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
-    const q = new URLSearchParams(search);
-    if (parts[0] === 'history' && parts[1]) return { name: 'task', id: parts[1], q };
-    if (['insights', 'history', 'skills', 'agents', 'settings'].includes(parts[0])) return { name: parts[0], q };
-    return { name: 'home', q };
-  }
-  let quietHash = '';
-  function setHashQuietly(hash) { quietHash = hash; history.replaceState(null, '', hash); }
+  const parseHash = () => places.read(location.hash);
+  /** The address of what is shown. The page is not drawn again for it; only a link, Back and Forward report a change. */
+  const setHashQuietly = (hash, push = false) => {
+    // Marks where Back leads to: the same address can also be a link, which starts the page anew.
+    if (push) history.replaceState({ below: true }, '');
+    history[push ? 'pushState' : 'replaceState'](null, '', hash);
+  };
   window.addEventListener('hashchange', () => {
-    if (location.hash === quietHash) return;
+    const next = parseHash();
+    // Back out of an item, or a link to another one of the same list: the list goes there itself.
+    if (next.name === S.route.name && S.list?.follow(next.q, Boolean(history.state?.below))) { S.route = next; closeMenu(); closeLayer(); return; }
     route();
   });
+  /** What a page with a list needs from the console (console-list.js). */
+  const listContext = token => ({ api, ic, toast, dialog, openMenu, closeLayer, failed, copy, showTab, query: S.route.q, place: (hash, push) => { setHashQuietly(hash, push); noteOpened(); }, paint: html => paint(token, html), active: () => current(token), list: list => { S.list = list; return list; }, saw: id => { home.saw(id); renderNav(); } });
+  /** What the person has opened is offered again where they search (console-search.js). */
+  function noteOpened() {
+    const { name, id, q } = parseHash(), open = q?.get('open');
+    const row = name === 'task' ? S.detail?.task.id === id && S.detail.task : open && S.list?.row?.(open);
+    if (!row) return;
+    if (name === 'task' || name === 'history') search.saw('history', row.id, L.taskName(row.name), '#/history/' + encodeURIComponent(row.id));
+    else search.saw(name, open, S.list.name(row));
+  }
+  /** Goes to a page and presses the button at its head, as a person would. */
+  let starting;
+  function startOn(name, act) { starting = { name, act }; if (S.route.name === name) begin(); else location.hash = '#/' + name; }
+  function begin() {
+    const { name, act } = starting || {};
+    starting = undefined;
+    if (name === S.route.name) $(`.wl-top [data-do="${act}"]`)?.click();
+  }
   function route() {
     closeMenu();
     closeLayer();
+    S.list = null;
     S.route = parseHash();
     if (S.uiConfig?.behavior?.enabled !== false) {
       api.post('/api/ui-behavior/events', { type: 'console_route', target: S.route.name }).catch(() => undefined);
     }
     renderNav();
     const token = ++S.renderToken;
-    const view = { home: viewHome, insights: viewInsights, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings: viewSettings }[S.route.name];
-    document.title = (S.route.name === 'home' ? t("主页") : NAV.find(item => item[0] === S.route.name)?.[3]() || t("任务")) + ' · Waymark';
+    const schedules = token => window.WaymarkSchedules(listContext(token));
+    const tabs = token => window.WaymarkTabs({ ...listContext(token), goTo: showTab, arrange: arrangeWindows, away: AWAY.matches });
+    const downloads = token => window.WaymarkDownloads({ ...listContext(token), away: AWAY.matches });
+    const accountContext = token => ({ ...listContext(token), engineLabel, engineOptions: profileEngineOptionsHtml, swatches: profileSwatchesHtml, settingsRead: settings => { S.settings = settings; },
+      profileAction: (name, profile, button, warning = '') => ACTIONS[name]({ dataset: { profile, warning }, set disabled(value) { if (button) button.disabled = value; } }) });
+    const network = token => window.WaymarkAccounts(accountContext(token));
+    const proxies = token => window.WaymarkProxies(accountContext(token)), rules = token => window.WaymarkRules(accountContext(token)), signIns = token => window.WaymarkSignInList(listContext(token));
+    const settings = token => window.WaymarkSettings({ ...listContext(token), S, applyUiConfig, applyTheme, languageChanged, get profiles() { return S.settings?.profiles || []; }, profileAction: (name, profile) => ACTIONS[name]({ dataset: { profile } }) });
+    const automations = token => window.WaymarkRecipes(listContext(token));
+    const view = { home: viewHome, tabs, downloads, schedules, network, proxies, rules, 'sign-ins': signIns, automations, insights: viewInsights, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings }[S.route.name];
+    document.title = places.title(S.route.name) + ' · Waymark';
     window.scrollTo(0, 0);
-    view(token).catch(error => { if (token === S.renderToken) $('#view').innerHTML = errorBox(error); });
+    view(token).then(() => { if (current(token)) { noteOpened(); begin(); } }, error => { if (token === S.renderToken) $('#view').innerHTML = errorBox(error); });
   }
   const current = token => token === S.renderToken;
-  const paint = (token, html) => { if (current(token)) $('#view').innerHTML = html; return current(token); };
+  const paint = (token, html) => { if (current(token)) { $('#view').innerHTML = html; places.dress($('#view'), token); } return current(token); };
+
+  /* ---------------- search over everything ---------------- */
+  const search = window.WaymarkSearch({ api, ic, failed, context: () => ({ ...listContext(S.renderToken), took, latestShot, shotUrl, finished }), pages: () => places.pages(), acts: () => [
+    { id: 'new-account', label: t("新建账号"), words: 'new account profile add create', icon: 'plus', run: () => startOn('network', 'new') },
+    { id: 'new-schedule', label: t("新建定时任务"), words: 'new schedule plan add create', icon: 'plus', run: () => startOn('schedules', 'add') },
+    S.paused ? { id: 'resume', label: t("恢复 AI"), words: 'resume agents continue all', icon: 'play', run: () => pauseAll(false) } : { id: 'pause', label: t("暂停所有 AI"), words: 'pause stop all agents hold', icon: 'pause', run: () => pauseAll(true) },
+    // The windows are on the computer, and whoever holds a phone does not see them.
+    ...(AWAY.matches ? [] : [['grid', t("网格平铺")], ['columns', t("分列平铺")], ['cascade', t("层叠窗口")]].map(([layout, label]) => ({ id: 'arrange-' + layout, label: t("排列窗口：{0}", [label]), words: 'arrange windows tile ' + layout, icon: 'grid', run: () => arrangeWindows(layout) })))
+  ] });
+  async function pauseAll(paused) {
+    ({ paused: S.paused } = await api.post('/api/control', { paused }));
+    toast(S.paused ? t("已暂停：AI 的所有操作会被拒绝") : t("已恢复 AI 自动化"));
+  }
+  // Only here: a page that is shown in a tab of its own has its Ctrl+K for itself.
+  document.addEventListener('keydown', event => {
+    if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || !$('#layer').hidden) return;
+    event.preventDefault();
+    closeMenu();
+    search.open();
+  });
+  {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'find', innerHTML: `${ic('search')}<span>${th("搜索一切")}</span><kbd>${/^Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>` });
+    button.addEventListener('click', () => search.open());
+    $('#nav-links').before(button);
+  }
 
   /* ---------------- home ---------------- */
   async function loadHomeExtras() {
@@ -371,35 +453,40 @@
       (mods.behaviorAdvisor !== false && S.uiConfig?.behavior?.enabled !== false)
         ? api.get('/api/ui-behavior/insights').then(b => { S.behaviorInsights = b; }).catch(() => { S.behaviorInsights = null; })
         : Promise.resolve(),
+      api.get('/api/claims').then(({ claims }) => { S.holds = claims || []; }).catch(() => { S.holds = []; })
     ];
     await Promise.all(tasks);
   }
+  const home = window.WaymarkHome({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding: () => onboarding(), extras: {
+    top: summary => [summary.degraded && { key: 'degraded', html: `<div class="degraded">${ic('alert')}<span>${th("浏览器内核暂时不可用，AI 的操作会直接返回 BROWSER_DEGRADED；Waymark 每 30 秒尝试自动恢复一次。")}</span></div>` }, instances.line()],
+    end: () => [[fleetHudHtml(), 'hud'], [behaviorAdvisorHtml(), 'advisor']].map(([html, key]) => html && { key, html })
+  } });
   async function viewHome(token) {
-    if (!S.summary) paint(token, `<h1 class="page">${esc(greeting())}</h1><div class="skeleton" style="height:120px;margin-top:30px"></div><div class="skeleton"></div>`);
-    const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras()]);
+    paint(token, home.html());
+    if (S.summary) home.draw();
+    const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras(), home.slow(true)]);
     S.summary = summary;
     S.helps = summary.needsLook || S.helps;
     renderNav();
-    if (!current(token)) return;
-    paint(token, homeHtml(summary));
+    if (current(token)) home.draw();
   }
   function fleetHudHtml() {
     if (!S.uiConfig?.modules?.fleetHud || !S.fleetHealth) return '';
     const h = S.fleetHealth;
     const tone = h.status === 'healthy' ? 'ok' : h.status === 'degraded' ? 'warn' : 'bad';
     return `<div class="fleet-hud" id="fleet-hud">
-      <span class="fh-item"><span class="dot ${tone}"></span><b>${th("高并发舰队态势")}</b></span>
-      <span class="fh-item">${th("实时标签")} <b>${esc(String(h.livePages ?? 0))}</b></span>
-      <span class="fh-item">${th("并发导航")} <b>${esc(String(h.inFlightNavigations ?? 0))}</b> / ${th("排队")} <b>${esc(String(h.queuedNavigations ?? 0))}</b></span>
-      <span class="fh-item">${th("事件循环 P90")} <b>${esc(String(Math.round(h.eventLoopLagMs?.p90 ?? 0)))} ms</b></span>
-      <span class="fh-item">${th("CDP P90")} <b>${esc(String(Math.round(h.cdpRttP90Ms ?? 0)))} ms</b></span>
+      <span class="fh-item"><span class="dot ${tone}"></span><b>${th("运行状态")}</b></span>
+      <span class="fh-item">${th("打开的标签")} <b>${esc(String(h.livePages ?? 0))}</b></span>
+      <span class="fh-item">${th("正在加载")} <b>${esc(String(h.inFlightNavigations ?? 0))}</b> / ${th("排队")} <b>${esc(String(h.queuedNavigations ?? 0))}</b></span>
+      <span class="fh-item">${th("界面延迟")} <b>${esc(String(Math.round(h.eventLoopLagMs?.p90 ?? 0)))} ms</b></span>
+      <span class="fh-item">${th("浏览器延迟")} <b>${esc(String(Math.round(h.cdpRttP90Ms ?? 0)))} ms</b></span>
     </div>`;
   }
   const SUGGESTION_TEXT = {
-    'high-concurrency-fleet': () => [t("检测到高并发多标签场景，建议开启并发焦点与缩略图节流保护"), t("自动折叠后台任务标签组并按需捕获缩略图，避免点击窗口时产生主线程卡顿。")],
-    'disable-auto-open-panel': () => [t("建议关闭自动展开 AI 侧边栏"), t("检测到你多次在侧边栏自动弹出后立即手动关闭，改为按需点开更清爽。")],
-    'expand-toolbar-icons': () => [t("建议将工作台常用按钮固定到右上角工具栏"), t("检测到你频繁点开折叠工作台菜单，固定为单图标可减少一步点击。")],
-    'switch-to-simple-preset': () => [t("建议切换至极简托管模式"), t("你近期未使用高级数据或技能页，极简模式可隐藏技术入口、专注网页浏览。")],
+    'high-concurrency-fleet': () => [t("标签很多，切换起来可能会卡"), t("换成“多任务”样式，后台标签会自动折叠，截图也只在需要时做。")],
+    'disable-auto-open-panel': () => [t("不再自动弹出 AI 侧栏？"), t("你好几次在它弹出后马上关掉了。改成需要时自己点开。")],
+    'expand-toolbar-icons': () => [t("把常用按钮直接放到右上角？"), t("你经常点开那个菜单，直接放出来能少点一次。")],
+    'switch-to-simple-preset': () => [t("换成“简洁”样式？"), t("你最近没用过数据和技能页，收起来会清爽一些。")],
   };
   function behaviorAdvisorHtml() {
     if (S.uiConfig?.modules?.behaviorAdvisor === false || S.uiConfig?.behavior?.enabled === false) return '';
@@ -408,7 +495,7 @@
     const [title, reason] = SUGGESTION_TEXT[first.id]?.() || [first.title, first.reason];
     return `<div class="advisor-card" id="behavior-advisor">
       <div class="adv-txt">
-        <span class="adv-tag">${ic('bulb')}${th("本机零隐私习惯建议")}</span>
+        <span class="adv-tag">${ic('bulb')}${th("界面建议")}</span>
         <b>${esc(title)}</b>
         <p>${esc(reason)}</p>
       </div>
@@ -417,29 +504,6 @@
         <button class="btn ghost sm" data-act="adv-dismiss" data-id="${esc(first.id)}">${th("暂不调整")}</button>
       </div>
     </div>`;
-  }
-  function homeHtml(summary) {
-    const live = summary.happeningNow || [];
-    const needs = (summary.needsLook || []).filter(help => help.status === 'pending' || help.status === 'claimed');
-    const recent = summary.recent || [];
-    const nothingYet = !live.length && !recent.length;
-    const lede = live.length ? (Number(live.length) === 1 ? t("你的 AI 正在做 1 件事。") : t("你的 AI 正在做 {0} 件事。", [live.length])) : t("现在没有 AI 在工作。");
-    const quick = (boot.quickLinks || []).map(link => `<a href="${esc(link.url)}" translate="no">${C.siteAvatar(link.url, 20)}${esc(link.name)}</a>`).join('');
-    return `<div class="home-head">
-        <div class="hello"><h1 class="page">${esc(greeting())}</h1><p class="lede" style="margin-bottom:0">${esc(lede)}${(S.clients?.mcp || boot.mcp) && !nothingYet ? ` <code class="mono" style="font-size:12px;opacity:.65;margin-left:6px">${esc(S.clients?.mcp || boot.mcp)}</code>` : ''}</p></div>
-        <form class="search" id="go" role="search">${ic('search')}<input class="input" id="go-q" placeholder="${th("搜索或输入网址")}" autocomplete="off" spellcheck="false" aria-label="${th("搜索或输入网址")}"></form>
-      </div>
-      ${quick ? `<div class="quick" style="margin-top:16px">${quick}</div>` : ''}
-      ${fleetHudHtml()}
-      ${behaviorAdvisorHtml()}
-      ${(summary.savedSeconds > 0 || summary.savedTokens > 0) ? `<div class="saved"><b>${esc(savedText(summary.savedSeconds || 0))}</b><span>${th("帮你省下的时间")}</span>${summary.savedTokens > 0 ? `<span class="tok-pill">${esc(t("约省 {0} Token", [new Intl.NumberFormat(I.locale).format(summary.savedTokens)]))}</span>` : ''}${S.uiConfig?.modules?.insights !== false ? `<a class="more" href="#/insights">${th("打开数据面板")} ${ic('arrow')}</a>` : ''}</div>` : ''}
-      ${summary.degraded ? `<div class="degraded">${ic('alert')}<span>${th("浏览器内核暂时不可用，AI 的操作会直接返回 BROWSER_DEGRADED；Waymark 每 30 秒尝试自动恢复一次。")}</span></div>` : ''}
-      ${needs.length ? `<h2 class="sec"><span class="sec-dot"></span>${th("需要你处理")}</h2><div class="needs">${needs.map(needCard).join('')}</div>` : ''}
-      <h2 class="sec">${th("正在进行")}</h2>
-      ${live.length ? `<div class="now-grid${live.length === 1 ? ' single' : ''}">${live.map(nowCard).join('')}</div>`
-        : nothingYet ? `<div class="card">${onboarding()}</div>`
-        : `<div class="card">${empty('sparkle', t("现在很安静"), t("AI 通过 Waymark 打开网页时，任务会出现在这里，你可以随时查看或停止。"))}</div>`}
-      ${recent.length ? `<h2 class="sec">${th("最近任务")}<a class="more" href="#/history">${th("在历史中查看全部")} ${ic('arrow')}</a></h2><div class="card list">${recent.map(task => taskRow(task, { showDate: new Date(task.startedAt).toDateString() !== new Date().toDateString() })).join('')}</div>` : ''}`;
   }
   function onboarding() {
     const mcp = S.clients?.mcp || boot.mcp || '';
@@ -459,88 +523,23 @@
     window.WaymarkConsoleInsights?.render($('#view'), report, S.insights, patch => {
       Object.assign(S.insights, patch);
       viewInsights(S.renderToken).catch(failed);
-    });
+    }, { ic, openMenu, toast, failed });
+    places.dress($('#view'), token);
+    const { savedSeconds = 0, savedTokens = 0 } = S.summary || {};
+    if (savedSeconds || savedTokens) $('.ins-head')?.insertAdjacentHTML('afterend', `<div class="saved"><b>${esc(savedText(savedSeconds))}</b><span>${th("帮你省下的时间")}</span><button class="icon-btn" data-act="saved-info" aria-label="${th("“省下的时间”怎么算")}" title="${th("“省下的时间”怎么算")}">${ic('info')}</button>${savedTokens ? `<span class="tok-pill">${esc(t("约省 {0} Token", [new Intl.NumberFormat(I.locale).format(savedTokens)]))}</span>` : ''}</div>`);
   }
 
   /* ---------------- history ---------------- */
-  async function viewHistory(token) {
-    const q = S.route.q;
-    S.hist = { q: q.get('q') || '', filter: q.get('filter') === 'needs' ? 'needs' : 'all', client: q.get('client') || '', tasks: [], nextBefore: null, loading: true, needsCount: S.hist?.needsCount };
-    paint(token, `<h1 class="page">${th("历史")}</h1><p class="lede">${th("AI 用 Waymark 做过的每件事，最新的在最上面。点开一个任务可以看到每一步。")}</p>
-      <div class="toolbar">
-        <form class="search" id="hist-search" role="search">${ic('search')}<input class="input" id="hist-q" placeholder="${th("搜索任务名或网站")}" value="${esc(S.hist.q)}" autocomplete="off" aria-label="${th("搜索任务")}"></form>
-        <div class="seg" id="hist-filter" role="tablist"><button data-filter="all" role="tab">${th("全部")}</button><button data-filter="needs" role="tab">${th("需要看一下")}<span id="needs-count"></span></button></div>
-        <select class="select" id="hist-client" aria-label="${th("按 AI 筛选")}"><option value="">${th("全部 AI")}</option>${C.ORDER.filter(kind => kind !== 'unknown').map(kind => `<option value="${kind}">${esc(C.meta(kind).label)}</option>`).join('')}</select>
-      </div><div id="hist-list"></div>`);
-    $('#hist-client').value = S.hist.client;
-    syncHistControls();
-    await loadHistory(token, true);
-    if (S.hist.needsCount === undefined) api.get('/api/tasks?needsLook=true&limit=100').then(data => { S.hist.needsCount = data.tasks.length; syncHistControls(); }).catch(() => undefined);
-  }
-  function syncHistControls() {
-    document.querySelectorAll('#hist-filter button').forEach(button => button.classList.toggle('on', button.dataset.filter === S.hist.filter));
-    document.querySelectorAll('#hist-filter button').forEach(button => button.setAttribute('aria-selected', String(button.dataset.filter === S.hist.filter)));
-    const count = $('#needs-count');
-    if (count) count.textContent = S.hist.needsCount ? ` ${S.hist.needsCount}` : '';
-  }
-  function histQuery(before) {
-    const p = new URLSearchParams({ limit: '30' });
-    if (S.hist.q) p.set('q', S.hist.q);
-    if (S.hist.client) p.set('client', S.hist.client);
-    if (S.hist.filter === 'needs') p.set('needsLook', 'true');
-    if (before) p.set('before', before);
-    return '/api/tasks?' + p;
-  }
-  async function loadHistory(token, reset) {
-    const box = $('#hist-list');
-    if (reset) { S.hist.tasks = []; S.hist.nextBefore = null; if (box) box.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>'; }
-    const p = new URLSearchParams();
-    if (S.hist.q) p.set('q', S.hist.q);
-    if (S.hist.filter === 'needs') p.set('filter', 'needs');
-    if (S.hist.client) p.set('client', S.hist.client);
-    setHashQuietly('#/history' + (p.toString() ? '?' + p : ''));
-    const data = await api.get(histQuery(reset ? null : S.hist.nextBefore));
-    if (!current(token)) return;
-    S.hist.tasks = reset ? data.tasks : S.hist.tasks.concat(data.tasks);
-    S.hist.nextBefore = data.nextBefore || null;
-    renderHistoryList();
-  }
-  function renderHistoryList() {
-    const box = $('#hist-list');
-    if (!box) return;
-    const tasks = S.hist.tasks;
-    if (!tasks.length) {
-      box.innerHTML = `<div class="card" style="margin-top:20px">${S.hist.q || S.hist.client || S.hist.filter === 'needs'
-        ? empty('search', S.hist.filter === 'needs' && !S.hist.q && !S.hist.client ? t("没有需要你看的任务") : t("没有找到匹配的任务"), S.hist.filter === 'needs' ? t("失败、卡住或等你处理的任务会出现在这里。") : t("换个关键词，或清除筛选条件。"))
-        : empty('history', t("还没有任务"), t("AI 通过 Waymark 完成的任务会按天列在这里，保留天数可以在设置里改。"), `<a class="btn" href="#/agents">${th("连接一个 AI")}</a>`)}</div>`;
-      return;
-    }
-    const groups = [];
-    for (const task of tasks) {
-      const label = L.dayLabel(task.startedAt);
-      if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, tasks: [] });
-      groups[groups.length - 1].tasks.push(task);
-    }
-    box.innerHTML = groups.map(group => `<div class="day">${esc(group.label)}</div><div class="card list">${group.tasks.map(task => taskRow(task)).join('')}</div>`).join('')
-      + (S.hist.nextBefore ? `<div class="loadmore"><button class="btn" data-act="more-history">${th("显示更早的任务")}</button></div>` : '');
-  }
-  let searchTimer;
-  document.addEventListener('input', event => {
-    if (event.target.id !== 'hist-q') return;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { S.hist.q = event.target.value.trim(); loadHistory(S.renderToken, true).catch(failed); }, 250);
-  });
-  document.addEventListener('change', event => {
-    if (event.target.id === 'hist-client') { S.hist.client = event.target.value; loadHistory(S.renderToken, true).catch(failed); }
-  });
+  const tick = () => document.querySelectorAll('[data-elapsed]').forEach(node => { node.textContent = elapsed(node.dataset.elapsed); });
+  const viewHistory = token => window.WaymarkTasks({ ...listContext(token), took, latestShot, shotUrl, finished, tick });
 
   /* ---------------- task detail ---------------- */
   async function viewTask(token) {
-    paint(token, `<a class="back" href="#/history">${ic('back')}${th("历史")}</a><div class="skeleton" style="height:180px"></div><div class="skeleton"></div>`);
+    paint(token, `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a><div class="skeleton" style="height:180px"></div><div class="skeleton"></div>`);
     let detail;
     try { detail = await api.get('/api/tasks/' + encodeURIComponent(S.route.id)); }
     catch (error) {
-      if (error.status === 404) { paint(token, `<a class="back" href="#/history">${ic('back')}${th("历史")}</a><div class="card">${empty('history', t("找不到这个任务"), t("它可能已经按保留天数被清理了。"))}</div>`); return; }
+      if (error.status === 404) { paint(token, `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a><div class="card">${empty('history', t("找不到这个任务"), t("它可能已经按保留天数被清理了。"))}</div>`); return; }
       throw error;
     }
     S.detail = detail;
@@ -557,9 +556,9 @@
     const needs = task.needsLook;
     const heroShot = latestShot(task) || steps.find(step => step.screenshot)?.screenshot || '';
     const heroVisual = heroShot
-      ? `<button type="button" class="thumb thumb-btn" data-act="shot" data-shot="${esc(heroShot)}"><img src="${esc(shotUrl(heroShot))}" alt=""><span class="zoom-tag">${ic('eye')}${th("点击查看画面")}</span></button>`
+      ? `<button type="button" class="thumb thumb-btn" data-act="shot" data-shot="${esc(heroShot)}"><img src="${esc(shotUrl(heroShot))}" alt="" data-site="${esc(task.sites?.[0] || task.name)}" data-size="28"><span class="zoom-tag">${ic('eye')}${th("点击查看画面")}</span></button>`
       : `<div class="thumb thumb-badge" aria-hidden="true">${C.siteAvatar(sites[0] || task.name, 40)}</div>`;
-    return `<a class="back" href="#/history">${ic('back')}${th("历史")}</a>
+    return `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a>
       <div class="detail-head">
         ${heroVisual}
         <div class="info">
@@ -583,9 +582,9 @@
         <div class="stat"><span>${th("标签")}</span><b>${tabs.length}</b></div>
       </div>
       ${needs ? `<div class="banner ${needs.kind === 'error' ? 'bad' : 'warn'}">${ic(needs.kind === 'error' ? 'alert' : HELP_ICON[needs.kind] || 'hand')}<span class="txt">${esc(needs.reason)}</span>${needs.helpId && isLive(task) ? `<button class="btn primary sm" data-act="help-go" data-help="${esc(needs.helpId)}" data-task="${esc(task.id)}">${th("去处理")}</button>` : ''}</div>` : ''}
-      ${tabs.length ? `<h2 class="sec">${th("当时的标签")}<span class="muted" style="font-size:13px;font-weight:500">${tabs.length}</span></h2>
-      <div class="tabs-grid">${tabs.map(tab => `<div class="tabcard${tab.error ? ' err' : ''}${tab.open ? '' : ' closed'}">${C.siteAvatar(tab.url, 22)}<div class="txt"><b class="ellipsis" title="${esc(tab.title || C.host(tab.url))}">${esc(tab.title || C.host(tab.url))}</b><small class="ellipsis">${esc(tab.error ? t("打开失败") + ' · ' : '')}${esc(C.host(tab.url))} · ${esc(tab.open ? t("仍打开") : t("已关闭"))}</small></div></div>`).join('')}</div>` : ''}
-      <h2 class="sec">${th("每一步")}<span class="muted" style="font-size:13px;font-weight:500">${esc((Number(steps.length) === 1 ? t("共 1 步") : t("共 {0} 步", [steps.length])))}</span></h2>
+      ${tabs.length ? `<h2 class="sec">${th("当时的标签")}<small>${tabs.length}</small></h2>
+      <div class="tabs-grid">${tabs.map(tab => `<div class="tabcard${tab.error ? ' err' : ''}${tab.open ? '' : ' closed'}">${C.siteAvatar(tab.url, 22)}<div class="txt"><b class="ellipsis" title="${esc(tab.title || C.host(tab.url))}">${esc(tab.title || C.host(tab.url))}</b><small class="ellipsis">${esc(tab.error ? t("打开失败") + ' · ' : '')}${esc(C.host(tab.url))} · ${esc(!tab.open ? t("已关闭") : tab.state === 'suspended' ? t("已挂起") : tab.state === 'waiting' ? t("待加载") : t("已加载"))}</small></div></div>`).join('')}</div>` : ''}
+      <h2 class="sec">${th("每一步")}<small>${esc((Number(steps.length) === 1 ? t("共 1 步") : t("共 {0} 步", [steps.length])))}</small></h2>
       <div class="card tl">
         ${hidden ? `<div style="padding:8px 16px 12px 68px"><button class="btn sm" data-act="all-steps">${esc(t("显示更早的 {0} 步", [hidden]))}</button></div>` : ''}
         ${shown.length ? shown.map(stepHtml).join('') : `<div class="empty">${th("这个任务还没有记录到步骤。")}</div>`}
@@ -599,8 +598,8 @@
         ${step.url ? `<div class="url" title="${esc(step.url)}">${esc(step.url)}</div>` : ''}
         ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}</div>
       <div class="step-aside">
-        ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy"></button>` : ''}
-        <div class="when-col"><span class="when" title="${esc(new Date(step.at).toLocaleString(I.locale, { hour12: false }))}">${esc(new Date(step.at).toLocaleTimeString(I.locale, { hour12: false }))}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ''}</div>
+        ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy" data-site="${esc(step.url || '')}"></button>` : ''}
+        <div class="when-col"><span class="when" title="${esc(I.at(step.at, { hour12: false }))}">${esc(I.at(step.at, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ''}</div>
       </div></div>`;
   }
 
@@ -615,7 +614,7 @@
     paint(token, `<h1 class="page">${th("技能")}</h1><p class="lede">${th("点一下复制，粘贴给你的 AI，它就会按这个技能去做。")}</p>
       <div style="margin:-8px 0 22px"><button class="btn ghost" data-act="manual-skill">${ic('plus')}${th("手动写一个")}</button></div>
       ${skills.length ? `<div class="skills">${skills.map(skillCard).join('')}</div>${tip}`
-        : `<div class="card">${empty('skills', t("还没有技能"), unavailable ? t("技能会在 0.9.x 开放。到时候，做完一个任务后可以在历史里点“存成技能”，下次一句话就能让 AI 照做。") : t("做完一个任务后，在历史里点“存成技能”，或者跟 AI 说“把这个存成 Waymark 技能”。下次一句话就能让 AI 照做。"), `<a class="btn" href="#/history">${th("去历史里挑一个任务")}</a>`)}</div>${tip}`}`);
+        : `<div class="card">${empty('skills', t("还没有技能"), unavailable ? t("技能会在 0.9.x 开放。到时候，做完一个任务后可以在历史里点“存成技能”，下次一句话就能让 AI 照做。") : t("做完一个任务后，在它的页面上点“存成技能”，或者跟 AI 说“把这个存成 Waymark 技能”。下次一句话就能让 AI 照做。"), `<a class="btn" href="#/history">${th("去挑一个任务")}</a>`)}</div>${tip}`}`);
     S.skills = skills;
   }
   function skillCard(skill) {
@@ -642,9 +641,10 @@
     const others = clients.filter(client => !client.connected);
     const row = client => {
       const status = client.connected ? t("已连接 · 最近活动 {0}", [client.lastSeen ? L.when(client.lastSeen) : '—'])
+        : client.elsewhere ? t("登记在另一个地址 {0}，不是这个 Waymark", [client.elsewhere.replace(/^https?:\/\/|\/mcp\/?$/g, '')])
         : client.installed ? t("已安装，还没连接 Waymark") : t("这台电脑上没有找到");
       const action = client.connected ? `<span class="state">${ic('check')}${th("已连接")}</span>`
-        : client.installed ? `<button class="btn primary sm" data-act="connect" data-kind="${esc(client.kind)}">${th("一键连接")}</button>`
+        : client.installed ? `<button class="btn primary sm" data-act="connect" data-kind="${esc(client.kind)}"${client.elsewhere ? ' data-move' : ''}>${client.elsewhere ? th("改到这里") : th("一键连接")}</button>`
         : `<span class="state off">${th("未安装")}</span>`;
       return `<div class="client"><span class="logo-box">${C.avatar(client, 30)}</span><div class="txt"><b>${esc(client.label || C.meta(client.kind).label)}</b><span>${esc(status)}</span></div>${action}
         <button class="icon-btn" data-act="client-menu" data-kind="${esc(client.kind)}" aria-label="${th("更多操作")}">${ic('more')}</button></div>`;
@@ -654,182 +654,48 @@
         <div class="copyline"><code translate="no">${esc(data.mcp)}</code><button class="btn" data-act="copy" data-text="${esc(data.mcp)}">${ic('copy')}${th("复制")}</button></div></div>
       ${connected.length ? `<h2 class="sec count-head">${th("已连接")}<span>${esc(t("{0} 个", [connected.length]))}</span></h2><div class="card list">${connected.map(row).join('')}</div>` : ''}
       ${others.length ? `<h2 class="sec">${th("可以连接")}</h2><div class="card list">${others.map(row).join('')}</div>` : ''}
-      <div class="card manual"><span class="ico">${ic('grid')}</span><div class="txt"><b>${th("用的是别的 AI？")}</b><div class="sub" style="font-size:13.5px">${th("只要它支持 MCP（HTTP 传输），手动连接只需要两步。")}</div>
+      <div class="card manual"><span class="ico">${ic('bookmark')}</span><div class="txt"><b>${th("教 AI 省着用 Waymark")}</b><div class="sub">${th("给 Claude Code、Codex、Cursor、Antigravity 装一份说明：几步并成一次、只读需要的行、卡住时叫你。平时不占它的上下文，用到时才读。你改过的那份不会被覆盖。")}</div></div>
+        <button class="btn" data-act="install-skills">${ic('plus')}${th("安装说明")}</button></div>
+      <div class="card manual"><span class="ico">${ic('grid')}</span><div class="txt"><b>${th("用的是别的 AI？")}</b><div class="sub">${th("只要它支持 MCP（HTTP 传输），手动连接只需要两步。")}</div>
         <ol><li>${th("复制上面的 MCP 地址。")}</li><li>${th("在那个 AI 的 MCP 配置里加一项，名字写 waymark，类型选 HTTP：")}<pre translate="no">{ "mcpServers": { "waymark": { "url": "${esc(data.mcp)}" } } }</pre></li></ol></div>
         <button class="btn" data-act="copy" data-text='${esc(`{ "mcpServers": { "waymark": { "url": "${data.mcp}" } } }`)}'>${ic('copy')}${th("复制配置")}</button></div>`;
   }
 
-  /* ---------------- settings ---------------- */
-  const SLOT_ORDER = [['pointer', () => t("鼠标轨迹"), () => t("点击 / 悬停 / 游走")], ['keyboard', () => t("键盘输入"), () => t("打字节奏与纠错")], ['pacing', () => t("操作节奏"), () => t("AI 回得太快时补上人的反应时间")], ['idle', () => t("空闲行为"), () => t("AI 思考时指针做什么")], ['ocr', () => t("验证码识别"), () => t("本地优先，失败才交给 AI")], ['clipboard', () => t("剪贴板"), () => t("AI 复制粘贴走哪里")]];
-  const BUILTIN_NAMES = {
-    'action.pointer.bezier': () => t("内置贝塞尔轨迹"), 'action.keyboard.human': () => t("拟人打字（默认）"), 'action.keyboard.burst': () => t("混合快打"), 'action.keyboard.fast': () => t("快速输入"),
-    'action.pacing.human': () => t("拟人节奏（默认）"), 'action.pacing.off': () => t("立即执行"), 'idle.adaptive': () => t("自适应（默认）"), 'idle.drift': () => t("只悬停不点击"), 'challenge.ocr.ddddocr': () => t("本地 ddddocr"),
-    'action.clipboard.virtual': () => t("隔离（默认）"), 'action.clipboard.system': () => t("系统全局")
-  };
-  const DAYS = [1, 3, 7, 14, 30, 90];
-  async function viewSettings(token) {
-    paint(token, `<h1 class="page">${th("设置")}</h1><div class="skeleton" style="height:240px;margin-top:24px"></div>`);
-    const [settings, storage, uiCfg, behavior] = await Promise.all([
-      api.get('/api/settings'),
-      api.get('/api/storage').catch(() => null),
-      api.get('/api/ui-config').catch(() => S.uiConfig),
-      api.get('/api/ui-behavior/insights').catch(() => null),
-    ]);
-    S.settings = settings;
-    S.storage = storage;
-    if (uiCfg) applyUiConfig(uiCfg);
-    if (behavior) S.behaviorInsights = behavior;
-    applyTheme(settings.theme);
-    if (!current(token)) return;
-    paint(token, settingsHtml(settings, storage));
-    const section = S.route.q.get('section');
-    if (section) document.getElementById('set-' + section)?.scrollIntoView({ block: 'start' });
+  /* ---------------- what an account is asked for ---------------- */
+  const PROFILE_COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#f08c00', '#0c8599', '#e03131', '#5c7cfa'];
+  const ENGINE_LABELS = { chrome: 'Chrome', edge: 'Edge', electron: 'Electron', chromium: 'Chromium', firefox: 'Firefox', camoufox: 'Camoufox', auto: 'Auto' };
+  const engineLabel = value => ENGINE_LABELS[String(value || '').toLowerCase()] || String(value || 'Chrome');
+  function profileEngineOptionsHtml(selected) {
+    const opts = [
+      ['auto', t("自动（真 Chrome 优先）")],
+      ['chrome', 'Google Chrome'],
+      ['edge', 'Microsoft Edge'],
+      ['electron', t("Electron 内置")]
+    ];
+    return opts.map(([value, label]) => `<option value="${value}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
   }
-  const UI_PRESET_META = [
-    ['simple', () => t("极简托管"), () => t("折叠右上角单图标，收起技术指标与侧栏，专注浏览与人工接管。")],
-    ['standard', () => t("标准工作台"), () => t("默认平衡体验：保护当前焦点不被后台 AI 抢占，完整开放任务与技能。")],
-    ['pro', () => t("高并发舰队"), () => t("宽屏紧凑布局、自动折叠后台标签组、按需截图节流并常驻并发态势条。")],
-  ];
-  const UI_MODULE_META = [
-    ['insights', () => t("数据面板入口")],
-    ['skills', () => t("技能库入口")],
-    ['agents', () => t("已连接 AI 管理")],
-    ['ambientToggle', () => t("侧栏游走与筛选栏")],
-    ['fleetHud', () => t("主页高并发舰队态势条")],
-    ['behaviorAdvisor', () => t("本机零隐私优化建议")],
-  ];
-  function adaptiveUiSettingsHtml() {
-    const u = S.uiConfig || DEFAULT_UI_CONFIG;
-    const mods = u.modules || {};
-    const seg = (field, options) => `<div class="seg" role="radiogroup">${options.map(([val, label]) => `<button class="${u[field] === val ? 'on accent' : ''}" data-act="ui-patch" data-field="${field}" data-val="${val}" role="radio" aria-checked="${u[field] === val}">${esc(label())}</button>`).join('')}</div>`;
-    return `<h2 class="set" id="set-ui">${th("界面模式与多端适配")}</h2>
-      <div class="card group">
-        <div class="setting col"><div class="txt"><b>${th("工作台预设")}</b><p>${th("一套软件适配不同使用强度；你也可以直接通过 MCP 工具 ui_config 让 AI 对话式定制界面，实时免刷新生效。")}</p></div>
-          <div class="preset-grid">${UI_PRESET_META.map(([id, title, desc]) => `<button class="preset-card${u.preset === id ? ' on' : ''}" data-act="ui-preset" data-preset="${id}"><b>${esc(title())}</b><span>${esc(desc())}</span></button>`).join('')}</div></div>
-        <div class="setting col"><div class="txt"><b>${th("右上角工具栏形态")}</b><p>${th("折叠模式下合并为单个工作台图标并聚合待处理提醒；桌面端纯图标支持悬停提示。")}</p></div>
-          ${seg('toolbarActions', [['collapsed', () => t("折叠单图标")], ['icons', () => t("纯图标")], ['labeled', () => t("图标带文字")]])}</div>
-        <div class="setting col"><div class="txt"><b>${th("多窗口并发焦点与性能保护")}</b><p>${th("高并发运行数十个标签时，保护当前浏览焦点并对后台截图按需节流，消除切回窗口时的主线程卡顿。")}</p></div>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-            ${seg('focusPolicy', [['preserve-user', () => t("保护我的焦点")], ['follow-agent', () => t("跟随 AI 新标签")]])}
-            ${seg('thumbnailPolicy', [['auto', () => t("自动节流截图")], ['on-demand', () => t("按需省资源截图")], ['always', () => t("每步都截图")]])}
-            ${seg('consoleWidth', [['normal', () => t("标准阅读宽度")], ['wide', () => t("宽屏舰队视图")]])}
-            ${seg('density', [['comfortable', () => t("舒适间距")], ['compact', () => t("紧凑高密度")]])}
-          </div></div>
-        <div class="setting col"><div class="txt"><b>${th("按需开关功能模块")}</b></div>
-          <div class="mod-grid">${UI_MODULE_META.map(([key, label]) => `<div class="mod-item"><span>${esc(label())}</span><label class="switch"><input type="checkbox" data-ui-mod="${key}"${mods[key] !== false ? ' checked' : ''} role="switch" aria-checked="${mods[key] !== false}"><span></span></label></div>`).join('')}</div></div>
-        <div class="setting"><div class="txt"><b>${th("本机零隐私习惯自迭代")}</b><p>${th("仅在本机统计按钮点击频次与并发窗口延迟（绝不记录任何网址、标题或搜索词），主动给出防卡顿与精简建议。")}</p>
-          <div class="after" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="ui-clear-behavior">${ic('trash')}${th("清空习惯统计")}</button><button class="btn sm" data-act="ui-reset">${th("恢复默认界面")}</button></div></div>
-          <label class="switch"><input type="checkbox" id="ui-behavior-enabled"${u.behavior?.enabled !== false ? ' checked' : ''} role="switch" aria-checked="${u.behavior?.enabled !== false}"><span></span></label></div>
-      </div>`;
+  function profileSwatchesHtml(targetId, selected) {
+    return `<div class="prof-swatches">${PROFILE_COLORS.map(color => `<button type="button" class="prof-swatch${selected?.toLowerCase() === color ? ' on' : ''}" data-act="profile-swatch" data-target="${esc(targetId)}" data-color="${color}" style="--c:${color}" aria-label="${esc(color)}"></button>`).join('')}</div>`;
   }
-  const toggle = (key, value, disabled) => `<label class="switch"><input type="checkbox" data-set="${key}"${value ? ' checked' : ''}${disabled ? ' disabled' : ''} role="switch" aria-checked="${Boolean(value)}"><span></span></label>`;
-  function settingsHtml(s, storage) {
-    const showWorking = s.showWorking !== false;
-    const theme = s.theme || 'system';
-    const total = storage ? storage.totalBytes || (storage.screenshotsBytes + storage.recordingsBytes + storage.auditBytes) : 0;
-    const part = (value, color) => total ? `<i style="width:${Math.max(0.5, value / total * 100)}%;background:${color}"></i>` : '';
-    const slots = s.slots ? SLOT_ORDER.map(([slot, title, hint]) => {
-      const data = s.slots[slot];
-      if (!data) return '';
-      return `<div><div class="slot-title">${esc(title())}<small>${esc(hint())}</small></div><div class="models">${data.providers.map(provider => {
-        const friendly = BUILTIN_NAMES[provider.id]?.();
-        return `<button class="model${provider.id === data.active ? ' on' : ''}" data-act="slot" data-slot="${slot}" data-provider="${esc(provider.id)}" aria-pressed="${provider.id === data.active}"><span class="radio"></span><div><b>${esc(friendly || provider.id)} <small class="muted">v${esc(provider.version)}</small></b><span>${esc(friendly ? provider.id : provider.description)}${provider.runtime === 'external-process' ? esc(t(" · 外部进程")) : ''}</span></div></button>`;
-      }).join('')}</div></div>`;
-    }).join('') : '';
-    return `<h1 class="page">${th("设置")}</h1>
-      ${adaptiveUiSettingsHtml()}
-      <h2 class="set" id="set-ai">${th("AI 工作时")}</h2>
-      <div class="card group">
-        <div class="setting"><div class="txt"><b>${th("卡住时叫我")}</b><p>${th("AI 需要你登录、输入验证码或确认时，它会停下来等你，并发一条系统通知。关掉后，只在 AI 自己的界面里提示。")}</p>
-          <div class="after"><button class="btn sm" data-act="test-notify">${ic('bell')}${th("发一条测试通知")}</button></div></div>${toggle('notifyWhenStuck', s.notifyWhenStuck)}</div>
-        <div class="setting"><div class="txt"><b>${th("任务结束时自动收拾")}</b><p>${th("任务结束后，关掉它打开且还留在组里的标签。你拖出组的、自己点开过的标签不会关。")}</p></div>${toggle('tidyOnFinish', s.tidyOnFinish)}</div>
-        <div class="setting"><div class="txt"><b>${th("显示 AI 正在操作的页面")}</b><p>${th("AI 正在用的页面四周会亮起任务颜色，右下角有“接管”按钮，随时可以自己来。")}</p></div>${toggle('showWorking', showWorking)}</div>
-        <div class="setting child"><div class="txt"><b>${th("AI 操作时锁住我的点击和输入")}</b><p>${th("每个动作进行的一两秒内，挡住你对这个页面的点击和键盘，免得你们互相抢。")}</p></div>${toggle('lockInputWhileWorking', s.lockInputWhileWorking && showWorking, !showWorking)}</div>
-        <div class="setting"><div class="txt"><b>${th("禁止跨任务操作")}</b><p>${th("打开后，一个 AI 不能操作另一个任务或你自己的标签，会直接报错。关闭时只给它一个提醒，并记入溯源。")}</p></div>${toggle('forbidCrossTask', s.forbidCrossTask)}</div>
-      </div>
-      <h2 class="set" id="set-appearance">${th("外观")}</h2>
-      <div class="card group">
-        <div class="setting col"><div class="txt"><b>${th("主题")}</b><p>${th("跟随系统时，会随操作系统的深浅色切换。")}</p></div>
-          <div class="seg" id="theme-seg" role="radiogroup" aria-label="${th("主题")}">${[['light', 'sun', t("浅色")], ['dark', 'moon', t("深色")], ['system', 'monitor', t("跟随系统")]].map(([value, icon, label]) => `<button class="${theme === value ? 'on accent' : ''}" data-act="theme" data-theme="${value}" role="radio" aria-checked="${theme === value}">${ic(icon)}${esc(label)}</button>`).join('')}</div></div>
-        <div class="setting"><div class="txt"><b>${th("语言")}</b><p>${th("界面语言，浏览器外壳和这个控制台一起切换。")}</p></div><select class="select" id="language" aria-label="${th("语言")}">${I.codes.map(code => `<option value="${code}" lang="${code}"${code === I.locale ? ' selected' : ''}>${esc(I.languages[code])}</option>`).join('')}</select></div>
-      </div>
-      <h2 class="set" id="set-storage">${th("历史与存储")}</h2>
-      <div class="card group">
-        <div class="setting"><div class="txt"><b>${th("任务历史保留")}</b><p>${th("更早的任务、截图和录像会被自动删除。")}</p></div>
-          <select class="select" id="history-days" aria-label="${th("任务历史保留")}">${DAYS.map(day => `<option value="${day}"${Number(s.historyDays) === day ? ' selected' : ''}>${esc((Number(day) === 1 ? t("1 天") : t("{0} 天", [day])))}</option>`).join('')}</select></div>
-        <div class="setting"><div class="txt"><b>${th("已用空间")}</b>${storage ? `<p>${esc(t("这台电脑上共 {0}：截图 {1}，录像 {2}，溯源记录 {3}。", [bytes(total), bytes(storage.screenshotsBytes), bytes(storage.recordingsBytes), bytes(storage.auditBytes)]))}</p>
-          <div class="bar">${part(storage.screenshotsBytes, 'var(--accent)')}${part(storage.recordingsBytes, '#d9822b')}${part(storage.auditBytes, 'var(--ok)')}</div>
-          <div class="legend"><span><i style="background:var(--accent)"></i>${th("截图")}</span><span><i style="background:#d9822b"></i>${th("录像")}</span><span><i style="background:var(--ok)"></i>${th("溯源记录")}</span></div>` : `<p>${th("暂时读不到占用情况。")}</p>`}</div>
-          <button class="btn" data-act="cleanup">${ic('trash')}${th("立即清理")}</button></div>
-      </div>
-      <h2 class="set" id="set-profiles">${th("配置与代理")}</h2>
-      <div class="card group"><div class="setting col"><div class="txt"><p>${th("每个配置有独立的 Cookie、存储和代理，AI 用 profile 参数选择。在 config/local.json 的 profiles 里增删。")}</p></div>
-        <div>${(s.profiles || []).length ? s.profiles.map(profile => `<div class="profile"><span class="sw" style="--c:${esc(/^#[0-9a-f]{3,8}$/i.test(profile.color || '') ? profile.color : '#868e96')}"></span><b>${esc(profile.label || profile.name)}</b><span class="muted" translate="no">${esc(profile.name)}</span><code translate="no">${esc(profile.proxy || t("直连"))}</code></div>`).join('') : `<span class="muted">${th("只有默认配置。")}</span>`}</div></div></div>
-      <h2 class="set" id="set-plugins">${th("自动化插件")}</h2>
-      <div class="card group">
-        <div class="setting"><div class="txt"><b>${th("自主鼠标游走")}</b><p>${th("AI 思考时指针自己活动，做什么由下面的“空闲行为”决定。")}</p></div>${toggle('ambientMouseEnabled', s.ambientMouse?.enabled)}</div>
-        ${slots ? `<div class="setting col"><div class="txt"><p>${th("自动化层的每个环节都可以换成你自己的 JS 或 Python 实现（见 docs/plugins.md），在这里切换，溯源记录会写明用的是哪个。")}</p></div><div class="slots">${slots}</div></div>` : ''}
-      </div>
-      <h2 class="set" id="set-help">${th("帮助")}</h2>
-      <div class="card group">
-        <div class="setting"><div class="txt"><b>${th("使用指南")}</b><p>${th("一步步教你连接 AI、处理验证、用好任务和技能。")}</p></div><a class="btn" href="https://github.com/guangxiangdebizi/waymark-browser#readme" target="_blank" rel="noopener">${th("打开指南")} ${ic('external')}</a></div>
-        <div class="setting"><div class="txt"><b>${th("诊断信息")}</b><p>${th("版本、系统和运行状态，出问题时附在 issue 里。")}</p></div><button class="btn" data-act="diagnostics">${ic('copy')}${th("复制诊断信息")}</button></div>
-        <div class="setting col"><div class="txt"><b>${th("快捷键")}</b></div><dl class="keys">
-          ${[['Ctrl+T / Ctrl+W', t("新建 / 关闭标签页")], ['Ctrl+L', t("定位地址栏")], ['Ctrl+Tab', t("切换标签页")], ['Ctrl+Shift+A', t("搜索所有标签")], ['Ctrl+Shift+H', t("打开控制台")], ['Ctrl+Shift+B', t("显示 / 隐藏 AI 面板")], ['F12', t("开发者工具")]].map(([key, label]) => `<dt translate="no">${esc(I.shortcutText ? I.shortcutText(key, I.platform) : key)}</dt><dd>${esc(label)}</dd>`).join('')}</dl></div>
-      </div>`;
-  }
-  async function saveSetting(patch, message) {
-    try {
-      const result = await api.post('/api/settings', patch);
-      S.settings = { ...S.settings, ...patch, ...(result && typeof result === 'object' ? result : {}) };
-      if (S.settings.ambientMouse && 'ambientMouseEnabled' in patch) S.settings.ambientMouse = { ...S.settings.ambientMouse, enabled: patch.ambientMouseEnabled };
-      toast(message || t("已保存"));
-      return true;
-    } catch (error) { failed(error); return false; }
-  }
-  document.addEventListener('change', async event => {
-    const input = event.target;
-    if (input.matches('[data-set]')) {
-      const key = input.dataset.set;
-      input.setAttribute('aria-checked', String(input.checked));
-      const ok = await saveSetting({ [key]: input.checked });
-      if (!ok) { input.checked = !input.checked; return; }
-      if (key === 'showWorking') { const child = document.querySelector('[data-set="lockInputWhileWorking"]'); if (child) { child.disabled = !input.checked; if (!input.checked) child.checked = false; else child.checked = Boolean(S.settings.lockInputWhileWorking); } }
-    } else if (input.matches('[data-ui-mod]')) {
-      const mod = input.dataset.uiMod;
-      try {
-        const res = await api.post('/api/ui-config', { modules: { [mod]: input.checked } });
-        if (res?.config) applyUiConfig(res.config);
-        toast(t("已保存"));
-      } catch (error) { input.checked = !input.checked; failed(error); }
-    } else if (input.id === 'ui-behavior-enabled') {
-      try {
-        const res = await api.post('/api/ui-config', { behavior: { enabled: input.checked } });
-        if (res?.config) applyUiConfig(res.config);
-        toast(t("已保存"));
-      } catch (error) { input.checked = !input.checked; failed(error); }
-    } else if (input.id === 'history-days') {
-      await saveSetting({ historyDays: Number(input.value) }, t("已保存：保留 {0} 天", [input.value]));
-    } else if (input.id === 'language') {
-      input.disabled = true;
-      if (await saveSetting({ uiLanguage: input.value })) {
-        if (MOCK) { const url = new URL(location.href); url.searchParams.set('lang', input.value); location.replace(url.href); }
-        else location.reload();
-      } else { input.value = I.locale; input.disabled = false; }
-    }
-  });
+  /** What the act of an account changed is read again by the page that shows it. */
+  const reloadList = async () => { await S.list?.reload?.(); };
 
   /* ---------------- actions ---------------- */
   const ACTIONS = {
     reload: () => route(),
+    find: () => search.open(),
     'saved-info': (el, event) => {
       event.preventDefault();
       dialog({ title: t("“省下的时间”怎么算"), body: `<p>${th("Waymark 按人自己做每类动作的平均耗时估算（打开一个页面、读一屏内容、填一个表单……），再减去 AI 实际花的时间。这是估计值，不是计时。")}</p><p>${th("估算用的参数在 config 的 insights.assumptions 里，可以按你的习惯调整。")}</p>`,
-        actions: [{ label: t("看历史"), value: 'history' }, { label: t("知道了"), value: true, primary: true }] })
+        actions: [{ label: t("看 AI 任务"), value: 'history' }, { label: t("知道了"), value: true, primary: true }] })
         .then(({ value }) => { if (value === 'history') location.hash = '#/history'; });
     },
     async watch(el) {
-      try { await api.post(`/api/tasks/${encodeURIComponent(el.dataset.task)}/watch`); toast(t("已切到这个任务的标签")); }
+      try { await showTask(el.dataset.task, t("已切到这个任务的标签")); }
+      catch (error) { failed(error); }
+    },
+    async live(el) {
+      try { await openLive(el.dataset.task); }
       catch (error) { failed(error); }
     },
     async stop(el) {
@@ -845,12 +711,27 @@
       try { await api.post(`/api/tasks/${encodeURIComponent(id)}/stop`, { closeTabs }); toast(t("已停止")); refresh(); }
       catch (error) { failed(error); }
     },
+    async hold(el) {
+      try { await api.post(`/api/claims/${encodeURIComponent(el.dataset.id)}/${el.dataset.verb}`, {}); toast(el.dataset.verb === 'take' ? t("归你了，AI 会绕开它") : t("已放开")); refresh(); }
+      catch (error) { if (error.status === 404) { toast(t("已经没人占用了")); refresh(); } else failed(error); }
+    },
     async 'help-go'(el) {
       // "claim" is optional on the backend; the tab is what matters.
       api.post(`/api/human-help/${encodeURIComponent(el.dataset.help)}/claim`).catch(() => undefined);
-      try { await api.post(`/api/tasks/${encodeURIComponent(el.dataset.task)}/watch`); toast(t("已切到需要你处理的页面，处理完点“完成”")); }
+      try { await showTask(el.dataset.task, t("已切到需要你处理的页面，处理完点“完成”")); }
       catch (error) { failed(error); }
     },
+    'help-more'(el) {
+      const run = name => () => ACTIONS[name](el);
+      openMenu(el, [
+        { label: t("完成"), icon: 'check', run: run('help-done') },
+        { label: t("在这里打开实时画面"), icon: 'eye', run: run('live') },
+        { label: t("查看这个任务"), icon: 'history', run: () => { location.hash = '#/history/' + encodeURIComponent(el.dataset.task); } },
+        { label: t("取消这次求助"), icon: 'x', danger: true, run: run('help-cancel') }
+      ]);
+    },
+    'home-all'(el) { home.toggle(el.dataset.part); },
+    async 'plans-why'(el) { try { await home.why(el.dataset.plan); renderNav(); } catch (error) { failed(error); } },
     async 'help-done'(el) {
       try { await api.post(`/api/human-help/${encodeURIComponent(el.dataset.help)}/resolve`, {}); toast(t("已告诉 AI：你处理好了")); refresh(); }
       catch (error) { failed(error); }
@@ -877,15 +758,29 @@
     },
     copy: el => copy(el.dataset.text || '', el.dataset.msg),
     shot: (el, event) => { event.preventDefault(); if (el.dataset.shot) lightbox(shotUrl(el.dataset.shot)); },
-    'more-history': async el => { el.disabled = true; try { await loadHistory(S.renderToken, false); } catch (error) { failed(error); el.disabled = false; } },
     'all-steps': () => { S.detailShowAll = true; $('#view').innerHTML = taskHtml(S.detail); },
     async connect(el) {
       el.disabled = true;
       try {
-        const result = await api.post(`/api/clients/${encodeURIComponent(el.dataset.kind)}/connect`, {});
+        const result = await api.post(`/api/clients/${encodeURIComponent(el.dataset.kind)}/connect`, 'move' in el.dataset ? { move: true } : {});
         await dialog({ title: t("已连接 {0}", [C.meta(el.dataset.kind).label]), body: `<p>${esc(result?.message || t("已把 Waymark 写进它的 MCP 配置（原文件已备份）。"))}</p><p>${th("重启一次这个 AI，它就能看到 Waymark。")}</p>` });
         route();
       } catch (error) { failed(error); el.disabled = false; }
+    },
+    async 'install-skills'(el) {
+      const SAID = { installed: () => t("已装好"), updated: () => t("已更新"), current: () => t("已经是最新的"), shared: () => t("和别的 AI 共用一份，不用再装"), kept: () => t("你改过这份，没有动它"), failed: () => t("没有写进去") };
+      el.disabled = true;
+      try {
+        const { whole, words } = await api.get('/api/clients/install-skills');
+        const { value, box } = await dialog({ title: t("AI 的使用说明"), body: `<p>${th("全文 {0} 词。想让它短一点，就填一个词数：放不下的章节会放进旁边的文件，AI 用到时才打开，不会丢。以后更新也照这个长度。", [whole])}</p>
+          <label class="ps-field">${th("主文件放多少词")}<input class="input" id="skill-words" type="number" min="0" step="100" inputmode="numeric" value="${words ?? ''}" placeholder="${th("留空就是全文")}"></label>`,
+          actions: [{ label: t("取消") }, { label: t("安装说明"), value: true, primary: true }] }) || {};
+        if (!value) { el.disabled = false; return; }
+        const wanted = box.querySelector('#skill-words').value.trim();
+        const { clients } = await api.post('/api/clients/install-skills', { words: wanted === '' ? 'all' : Math.max(0, Math.round(Number(wanted))) });
+        await dialog({ title: t("AI 的使用说明"), body: `<dl class="stored nt-skills">${clients.map(item => `<div><dt><b>${esc(item.label)}</b></dt><dd>${esc((SAID[item.status] || SAID.failed)())}</dd><code class="prof-path" translate="no">${esc(item.path)}</code></div>`).join('')}</dl><p style="margin-top:12px">${th("重启这些 AI，或新开一个会话，它们就能找到。")}</p>` });
+      } catch (error) { failed(error); }
+      el.disabled = false;
     },
     'client-menu': el => {
       const client = S.clients?.clients.find(item => item.kind === el.dataset.kind);
@@ -910,7 +805,7 @@
       if (!skill) return;
       let markdown = skill.markdown;
       if (!markdown) { try { markdown = (await api.get('/api/skills/' + encodeURIComponent(skill.name))).markdown; } catch { /* show what we have */ } }
-      dialog({ wide: true, title: skill.name, body: `<p>${esc(skill.description)}</p><p class="muted" style="font-size:13px">${esc(t("位置：skills/{0}/SKILL.md", [skill.name]))}${skill.fromTask ? ' · ' + esc(t("来自任务 {0}", [skill.fromTask])) : ''}</p>${markdown ? `<pre translate="no">${esc(markdown)}</pre>` : ''}`,
+      dialog({ wide: true, title: skill.name, body: `<p>${esc(skill.description)}</p><p class="muted">${esc(t("位置：skills/{0}/SKILL.md", [skill.name]))}${skill.fromTask ? ' · ' + esc(t("来自任务 {0}", [skill.fromTask])) : ''}</p>${markdown ? `<pre translate="no">${esc(markdown)}</pre>` : ''}`,
         actions: [{ label: t("关闭"), value: false }, { label: t("复制使用语句"), value: true, primary: true }] })
         .then(({ value }) => { if (value) copy(`use the ${skill.name} skill`); });
     },
@@ -919,18 +814,6 @@
       dialog({ wide: true, title: t("手动写一个技能"), body: `<p>${th("在 Waymark 数据目录的 skills/<名字>/SKILL.md 新建文件，按下面的格式写，保存后会出现在这里。")}</p><pre translate="no">${esc(template)}</pre>`,
         actions: [{ label: t("关闭"), value: false }, { label: t("复制模板"), value: true, primary: true }] })
         .then(({ value }) => { if (value) copy(template); });
-    },
-    async theme(el) {
-      const theme = el.dataset.theme;
-      applyTheme(theme);
-      document.querySelectorAll('#theme-seg button').forEach(button => { const on = button.dataset.theme === theme; button.classList.toggle('on', on); button.classList.toggle('accent', on); button.setAttribute('aria-checked', String(on)); });
-      await saveSetting({ theme });
-    },
-    async slot(el) {
-      if (el.classList.contains('on')) return;
-      if (await saveSetting({ slots: { [el.dataset.slot]: el.dataset.provider } }, t("已切换：") + (BUILTIN_NAMES[el.dataset.provider]?.() || el.dataset.provider))) {
-        el.parentElement.querySelectorAll('.model').forEach(button => { button.classList.toggle('on', button === el); button.setAttribute('aria-pressed', String(button === el)); });
-      }
     },
     async 'test-notify'(el) {
       el.disabled = true;
@@ -946,7 +829,8 @@
       try {
         const result = await api.post('/api/storage/cleanup', { olderThanDays: days });
         toast(result?.freedBytes ? t("已清理，释放 {0}", [bytes(result.freedBytes)]) : t("已清理"));
-        route();
+        await S.list?.reload?.();
+        el.disabled = false;
       } catch (error) { failed(error); el.disabled = false; }
     },
     async diagnostics() {
@@ -956,28 +840,10 @@
         status: status && { paused: status.paused, degraded: status.degraded, busy: status.busy, tabs: status.tabs, todayActions: status.todayActions, mcp: status.mcp, slots: status.slots && Object.fromEntries(Object.entries(status.slots).map(([key, value]) => [key, value.active])), error: status.error } };
       copy(JSON.stringify(info, null, 2), t("已复制诊断信息"));
     },
-    async 'ui-preset'(el) {
-      try {
-        const res = await api.post('/api/ui-config', { preset: el.dataset.preset });
-        if (res?.config) applyUiConfig(res.config);
-        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
-        toast(t("已切换界面模式"));
-      } catch (error) { failed(error); }
-    },
-    async 'ui-patch'(el) {
-      const val = el.dataset.val === 'true' ? true : el.dataset.val === 'false' ? false : el.dataset.val;
-      try {
-        const res = await api.post('/api/ui-config', { [el.dataset.field]: val });
-        if (res?.config) applyUiConfig(res.config);
-        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
-        toast(t("已保存"));
-      } catch (error) { failed(error); }
-    },
     async 'ui-reset'() {
       try {
         const res = await api.post('/api/ui-config/reset', { preset: 'standard' });
-        if (res?.config) applyUiConfig(res.config);
-        if (S.route.name === 'settings') paint(S.renderToken, settingsHtml(S.settings, S.storage));
+        if (res?.config) { applyUiConfig(res.config); S.list?.heard?.(res.config); }
         toast(t("已恢复默认界面"));
       } catch (error) { failed(error); }
     },
@@ -985,7 +851,7 @@
       try {
         await api.post('/api/ui-behavior/clear', {});
         S.behaviorInsights = { suggestions: [], totalEvents: 0 };
-        toast(t("已清空本机习惯统计"));
+        toast(t("已清空统计"));
       } catch (error) { failed(error); }
     },
     async 'adv-accept'(el) {
@@ -997,6 +863,94 @@
         toast(t("已采纳优化建议"));
       } catch (error) { failed(error); }
     },
+    'profile-swatch'(el) {
+      const target = document.getElementById(el.dataset.target);
+      if (target) target.value = el.dataset.color;
+      el.parentElement?.querySelectorAll('.prof-swatch').forEach(btn => btn.classList.toggle('on', btn === el));
+    },
+    async 'profile-open'(el) {
+      const name = el.dataset.profile;
+      el.disabled = true;
+      try {
+        await api.post('/api/profiles/' + encodeURIComponent(name) + '/open-tab', {});
+        toast(t("已用 {0} 打开新标签页", [name]));
+        await reloadList();
+      } catch (error) { failed(error); }
+      finally { el.disabled = false; }
+    },
+    async 'profile-resume'(el) {
+      const name = el.dataset.profile;
+      el.disabled = true;
+      try {
+        await api.post('/api/profiles/' + encodeURIComponent(name) + '/reset-breaker', {});
+        toast(t("已恢复 {0} 的自动化", [name]));
+        await reloadList();
+      } catch (error) { failed(error); el.disabled = false; }
+    },
+    async 'profile-edit'(el) {
+      const name = el.dataset.profile;
+      const p = (S.settings?.profiles || []).find(item => item.name === name);
+      if (!p) return;
+      const color = /^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : PROFILE_COLORS[0];
+      const currentEngine = p.configuredEngine || p.engine || 'auto';
+      const { value, box } = await dialog({
+        title: t("编辑账号“{0}”", [name]),
+        body: `<div class="prof-edit-form" style="display:flex;flex-direction:column;gap:12px">
+          <div class="prof-field"><label for="prof-edit-label">${th("备注名称")}</label><input id="prof-edit-label" value="${esc(p.label || name)}" maxlength="24"></div>
+          <div class="prof-field"><label for="prof-edit-engine">${th("浏览器引擎")}</label><select id="prof-edit-engine">${profileEngineOptionsHtml(currentEngine)}</select></div>
+          <div class="prof-field"><label for="prof-edit-color">${th("标识颜色")}</label><div class="prof-color-row">${profileSwatchesHtml('prof-edit-color', color)}<input id="prof-edit-color" class="prof-color-input" value="${esc(color)}"></div></div>
+        </div>`,
+        actions: [{ label: t("取消"), value: false }, { label: t("保存"), value: true, primary: true }]
+      });
+      if (!value) return;
+      const patch = {};
+      const nextLabel = box.querySelector('#prof-edit-label')?.value.trim();
+      const nextColor = box.querySelector('#prof-edit-color')?.value.trim();
+      const nextEngine = box.querySelector('#prof-edit-engine')?.value;
+      if (nextLabel) patch.label = nextLabel;
+      if (nextColor) patch.color = nextColor;
+      if (nextEngine) patch.engine = nextEngine;
+      try {
+        await api.patch('/api/profiles/' + encodeURIComponent(name), patch);
+        toast(t("已保存"));
+        await reloadList();
+      } catch (error) { failed(error); }
+    },
+    async 'profile-migrate'(el) {
+      const name = el.dataset.profile;
+      el.disabled = true;
+      try {
+        const preview = await api.post('/api/profiles/' + encodeURIComponent(name) + '/migrate-engine', { dryRun: true, targetEngine: 'chrome' });
+        const domainsHtml = preview.domains?.length
+          ? `<div class="prof-domains">${preview.domains.slice(0, 20).map(d => `<code translate="no">${esc(d)}</code>`).join('')}</div>`
+          : `<p>${th("当前没有需要迁入的站点 Cookie，切换后将直接使用真 Chrome。")}</p>`;
+        const { value } = await dialog({
+          title: t("将“{0}”迁移到 Chrome？", [name]),
+          body: `<p>${esc(t("预计迁移 {0} 条 Electron Cookie 至 Chrome。", [preview.cookieCount || 0]))}</p>${domainsHtml}<p>${th("不会删除原有 Electron 数据；确认后将导入会话 Cookie 并把该配置切换为 Chrome 引擎。")}</p>`,
+          actions: [{ label: t("取消"), value: false }, { label: t("确认迁移到 Chrome"), value: true, primary: true }]
+        });
+        if (!value) return;
+        const result = await api.post('/api/profiles/' + encodeURIComponent(name) + '/migrate-engine', { dryRun: false, targetEngine: 'chrome' });
+        toast(t("已迁移 {0} 到 Chrome（导入 {1} 条 Cookie）", [name, result.imported || 0]));
+        await reloadList();
+      } catch (error) { failed(error); }
+      finally { el.disabled = false; }
+    },
+    async 'profile-delete'(el) {
+      const name = el.dataset.profile;
+      const { value } = await dialog({
+        title: t("把账号“{0}”移到回收站？", [name]),
+        body: `<p>${th("它会从列表里消失，登录状态和浏览数据都留着，可以从回收站恢复。")}</p>${el.dataset.warning ? `<p class="warn">${esc(el.dataset.warning)}</p>` : ''}`,
+        actions: [{ label: t("取消"), value: false }, { label: t("移到回收站"), value: true, danger: true }]
+      });
+      if (!value) return;
+      el.disabled = true;
+      try {
+        await api.del('/api/profiles/' + encodeURIComponent(name));
+        toast(t("已把 {0} 移到回收站", [name]));
+        await reloadList();
+      } catch (error) { failed(error); el.disabled = false; }
+    },
     async 'adv-dismiss'(el) {
       try {
         const res = await api.post('/api/ui-behavior/acknowledge', { id: el.dataset.id, action: 'dismissed' });
@@ -1006,21 +960,15 @@
     }
   };
   function findTask(id) {
-    return [S.summary?.happeningNow, S.summary?.recent, S.hist?.tasks, S.detail ? [S.detail.task] : null].flat().filter(Boolean).find(task => task.id === id);
+    return [S.summary?.happeningNow, S.summary?.recent, S.route.name === 'history' ? S.list?.rows : null, S.detail ? [S.detail.task] : null].flat().filter(Boolean).find(task => task.id === id);
   }
   document.addEventListener('click', event => {
     const target = event.target.closest('[data-act]');
     if (target && ACTIONS[target.dataset.act]) { ACTIONS[target.dataset.act](target, event); return; }
-    const filter = event.target.closest('#hist-filter [data-filter]');
-    if (filter) { S.hist.filter = filter.dataset.filter; syncHistControls(); loadHistory(S.renderToken, true).catch(failed); return; }
     const row = event.target.closest('[data-href]');
     if (row && !event.target.closest('a,button')) location.hash = row.dataset.href;
   });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && event.target.matches('.row[data-href]')) location.hash = event.target.dataset.href;
-  });
-  document.addEventListener('submit', event => {
-    if (event.target.id === 'hist-search') { event.preventDefault(); return; }
+  document.addEventListener('submit', async event => {
     if (event.target.id !== 'go') return;
     event.preventDefault();
     const value = $('#go-q').value.trim();
@@ -1034,75 +982,62 @@
   });
 
   /* ---------------- live updates ---------------- */
-  let refreshTimer;
-  /** Re-read what the current page shows, at most every 400 ms. */
-  function refresh() {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(async () => {
-      const token = S.renderToken;
-      try {
-        if (S.route.name === 'home') {
-          const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras()]);
-          S.summary = summary;
-          S.helps = S.summary.needsLook || [];
-          renderNav();
-          if (current(token) && !$('#go-q')?.value && document.activeElement?.id !== 'go-q' && $('#layer').hidden) paint(token, homeHtml(S.summary));
-        } else if (S.route.name === 'task' && S.detail && $('#layer').hidden) {
-          const [detail, summary] = await Promise.all([api.get('/api/tasks/' + encodeURIComponent(S.route.id)), api.get('/api/summary').catch(() => null)]);
-          if (summary) { S.summary = summary; renderNav(); }
-          S.detail = detail;
-          if (current(token)) { const y = scrollY; paint(token, taskHtml(S.detail)); scrollTo(0, y); }
-        } else {
-          const [helps, summary] = await Promise.all([
-            api.get('/api/human-help').catch(() => null),
-            api.get('/api/summary').catch(() => null)
-          ]);
-          if (helps) S.helps = helps.filter(help => help.status === 'pending' || help.status === 'claimed');
-          if (summary) S.summary = summary;
-          if (helps || summary) renderNav();
-        }
-      } catch { /* keep what is shown; the next event or poll tries again */ }
-    }, 400);
-  }
-  function onEvent(event) {
+  /** Re-read what the current page shows, at most every 400 ms, however many events come (#382). */
+  const refresh = window.WaymarkPace(400, async () => {
+    const token = S.renderToken;
+    try {
+      if (S.route.name === 'home') {
+        const [summary] = await Promise.all([api.get('/api/summary'), loadHomeExtras(), home.slow()]);
+        S.summary = summary;
+        S.helps = S.summary.needsLook || [];
+        renderNav();
+        if (current(token)) home.draw();
+      } else if (S.route.name === 'tabs') { window.WaymarkTabs.changed();
+      } else if (S.route.name === 'task' && S.detail && $('#layer').hidden) {
+        const [detail, summary] = await Promise.all([api.get('/api/tasks/' + encodeURIComponent(S.route.id)), api.get('/api/summary').catch(() => null)]);
+        if (summary) { S.summary = summary; renderNav(); }
+        S.detail = detail;
+        if (current(token)) { const y = scrollY; paint(token, taskHtml(S.detail)); scrollTo(0, y); }
+      } else {
+        const [helps, summary] = await Promise.all([
+          api.get('/api/human-help').catch(() => null),
+          api.get('/api/summary').catch(() => null)
+        ]);
+        if (helps) S.helps = helps.filter(help => help.status === 'pending' || help.status === 'claimed');
+        if (summary) S.summary = summary;
+        if (helps || summary) renderNav();
+      }
+    } catch { /* keep what is shown; the next event or poll tries again */ }
+  });
+  function onEvent(event) { if (event.type === 'sync') { window.WaymarkSync.changed(); return; }
+    // Without the stream nobody tells of a file; then the list is asked again with everything else.
+    if (event.type === 'downloads' || event.type === 'summary' && !S.live) window.WaymarkDownloads.changed();
+    if (event.type === 'downloads') return;
+    if (/^(connected|summary|safety\.)/.test(event.type)) confirmPanel.refresh();
+    if (event.type.startsWith('safety.')) return;
     if (event.type === 'connected') { S.live = true; return; }
     if (event.type === 'disconnected') { S.live = false; return; }
+    if (event.type === 'status' && typeof event.data?.paused === 'boolean') S.paused = event.data.paused;
     if (event.type === 'ui-config' && event.data) {
       applyUiConfig(event.data);
-      if (S.route.name === 'settings' && S.settings) paint(S.renderToken, settingsHtml(S.settings, S.storage));
+      if (S.route.name === 'settings') S.list?.heard?.(event.data);
       else if (S.route.name === 'home') refresh();
       return;
     }
     if (event.type === 'task' && event.data?.id) {
       const task = event.data;
-      if (S.route.name === 'history' && S.hist) {
-        const index = S.hist.tasks.findIndex(item => item.id === task.id);
-        if (index >= 0) { S.hist.tasks[index] = task; const row = document.querySelector(`.row[data-task="${CSS.escape(task.id)}"]`); if (row) row.outerHTML = taskRow(task); }
-        else if (!S.hist.q && !S.hist.client && S.hist.filter === 'all') { S.hist.tasks.unshift(task); renderHistoryList(); }
-        return;
-      }
+      if (S.route.name === 'history') { S.list?.put?.(task); return; }
       if (S.route.name === 'task' && S.route.id !== task.id) return;
-      if (S.route.name === 'home') {
-        // A step change on a running card is patched in place; anything else re-reads the summary.
-        const card = document.querySelector(`.now[data-task="${CSS.escape(task.id)}"]`);
-        const known = S.summary?.happeningNow?.find(item => item.id === task.id);
-        if (card && known && known.status === task.status && Boolean(known.needsLook) === Boolean(task.needsLook)) {
-          Object.assign(known, task);
-          const step = card.querySelector('.cur .ellipsis');
-          const text = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(task.currentStep);
-          if (step && text) { step.textContent = text; step.title = text; }
-          const img = card.querySelector('.thumb img');
-          if (img && latestShot(task) && img.getAttribute('src') !== shotUrl(latestShot(task))) img.src = shotUrl(latestShot(task));
-          return;
-        }
-      }
+      const known = S.route.name === 'home' && S.summary?.happeningNow?.find(item => item.id === task.id);
+      // A step on a running task changes its line; anything else re-reads the summary.
+      if (known && known.status === task.status && Boolean(known.needsLook) === Boolean(task.needsLook)) { Object.assign(known, task); home.draw(); return; }
       refresh();
       return;
     }
     refresh();
   }
   // Running clocks on cards and rows.
-  setInterval(() => document.querySelectorAll('[data-elapsed]').forEach(node => { node.textContent = elapsed(node.dataset.elapsed); }), 1000);
+  setInterval(tick, 1000);
   // Relative times ("2 分钟前") go stale; a quiet re-read every minute keeps the home page honest.
   setInterval(() => { if (S.route.name === 'home' && document.visibilityState === 'visible') refresh(); }, 60000);
 
@@ -1112,6 +1047,8 @@
     api.get('/api/ui-config').then(cfg => { applyUiConfig(cfg); if (S.route.name === 'home') refresh(); }).catch(() => undefined);
     route();
     api.get('/api/summary').then(summary => { S.summary = summary; renderNav(); }).catch(() => undefined);
+    home.slow().then(renderNav);
+    void instances.look();
     api.get('/api/clients').then(data => { S.clients = data; renderNav(); }).catch(() => undefined);
     api.get('/api/human-help').then(data => { S.helps = (data || []).filter(help => help.status === 'pending' || help.status === 'claimed'); renderNav(); }).catch(() => undefined);
     api.get('/api/settings').then(settings => {
@@ -1119,6 +1056,7 @@
       applyTheme(settings.theme);
       if (!MOCK && settings.uiLanguage && I.normalize(settings.uiLanguage) !== I.locale) location.reload();
     }).catch(() => undefined);
+    api.get('/api/status').then(({ paused }) => { S.paused = paused; }).catch(() => undefined);
     api.events(onEvent);
   }
 
@@ -1182,10 +1120,22 @@
         case 'summary': return clone(summary());
         case 'tasks': return clone(parts[1] ? (db.details[parts[1]] || notFound()) : tasks(url.searchParams));
         case 'human-help': return clone(db.help);
+        case 'tabs': {
+          const list = db.tasks.slice(0, 8), rows = list.map((task, index) => ({ id: index + 1, url: task.sites?.[0] || 'https://example.com', title: task.name, profile: 'default', taskId: task.id, agent: task.client.kind, idleMs: index * 1500000, state: index === 6 ? 'suspended' : index === 7 ? 'waiting' : 'loaded', ...(live(task) ? { keep: 'active_task' } : index > 5 ? { keep: 'may_resume' } : { tidy: 'close' }) }));
+          return clone({ tabs: rows, counts: { loaded: rows.filter(row => row.state === 'loaded').length, suspended: rows.filter(row => row.state === 'suspended').length, waiting: rows.filter(row => row.state === 'waiting').length }, tasks: list });
+        }
+        case 'downloads': return clone({ folder: true, tasks: db.tasks.slice(0, 4), files: db.downloads ||= [['orders-2026-12.xlsx', 48213, 'saved'], ['invoice 1042.pdf', 182004, 'saved'], ['setup.exe', 5210044, 'quarantined'], ['photos.zip', 0, 'running'], ['price-list.csv', 0, 'not_saved']]
+          .map(([name, size, status], i) => ({ id: 'd' + i, name, bytes: size, status, scan: status === 'quarantined' ? 'flagged' : 'clean', executable: name.endsWith('.exe'), url: 'https://shop.example/files/' + name, profile: 'default', taskId: db.tasks[i % 4]?.id, createdAt: new Date(Date.now() - i * 5_400_000).toISOString(), ...(status === 'saved' ? { path: `C:\\Waymark\\data\\downloads\\d${i}\\file\\${name}` } : {}) })) });
         case 'clients': return clone(db.clients);
         case 'skills': return clone(parts[1] ? db.skills.find(skill => skill.name === parts[1]) || notFound() : db.skills);
         case 'storage': return clone(db.storage);
         case 'settings': return clone(db.settings);
+        case 'plaza': return clone(parts[1] ? [] : { packages: [], requests: [], slots: Object.entries(db.settings.slots || {}).map(([slot, { active, providers }]) => ({ slot, active, builtin: providers[0].id, providers, packages: [] })) });
+        case 'sign-ins': return clone(db.signIns ||= { enabled: true, autoSave: true, approval: 'auto', available: true, accounts: [
+          { id: 'a1', profile: 'default', origin: 'https://github.com', account: 'you***@example.com', savedAt: now(), signedInAt: now(), usedAt: now(), usedBy: db.tasks[0]?.name, current: true },
+          { id: 'a2', profile: 'default', origin: 'https://shop.example', account: 'ann***@example.test', savedAt: now(), signedInAt: now(), current: true },
+          { id: 'a3', profile: 'default', origin: 'https://shop.example', account: 'ben***@example.test', savedAt: '2026-12-01T08:00:00Z', refusedAt: now(), current: false }
+        ] });
         case 'status': return clone(db.status);
         case 'ui-config': return clone(db.uiConfig || DEFAULT_UI_CONFIG);
         case 'ui-behavior': return { totalEvents: 18, windowFocusCount: 6, maxConcurrentTabsSeen: 16, focusP90LagMs: 12, countsByType: {}, routeCounts: {}, suggestions: [] };
@@ -1254,6 +1204,14 @@
         for (const [slot, provider] of Object.entries(slots || {})) if (db.settings.slots[slot]) db.settings.slots[slot].active = provider;
         return { ok: true };
       }
+      if (parts[0] === 'sign-ins') {
+        const all = await get('/api/sign-ins').then(() => db.signIns), item = all.accounts.find(account => account.id === parts[1]);
+        if (!item) Object.assign(all, body);
+        else if (parts[2] === 'remove') all.accounts = all.accounts.filter(account => account !== item);
+        else if (parts[2] === 'choose') all.accounts.forEach(account => { if (account.origin === item.origin) account.current = account === item; });
+        else { item.paused = parts[2] === 'pause'; delete item.refusedAt; }
+        return JSON.parse(JSON.stringify(all));
+      }
       if (parts[0] === 'storage' && parts[1] === 'cleanup') {
         const freed = Math.round(db.storage.recordingsBytes * 0.6);
         db.storage.recordingsBytes -= freed; db.storage.totalBytes -= freed;
@@ -1265,6 +1223,14 @@
         return { ok: true, config: db.uiConfig };
       }
       if (parts[0] === 'ui-behavior') return { ok: true, accepted: 1, config: db.uiConfig || DEFAULT_UI_CONFIG, insights: { suggestions: [] } };
+      if (parts[0] === 'profiles' && parts[1] && parts[2] === 'migrate-engine') {
+        const name = decodeURIComponent(parts[1]);
+        if (body.dryRun) return { profile: name, dryRun: true, fromEngine: 'electron', targetEngine: 'chrome', cookieCount: 2, domains: ['example.com'], legacyElectron: true };
+        const found = (db.settings.profiles || []).find(p => p.name === name);
+        if (found) { found.engine = 'chrome'; found.effectiveEngine = 'chrome'; found.legacyElectron = false; }
+        return { profile: name, migrated: true, dryRun: false, imported: 2, domains: ['example.com'] };
+      }
+      if (parts[0] === 'profiles' && parts[1] && parts[2] === 'open-tab') return { ok: true, id: 99, profile: decodeURIComponent(parts[1]) };
       if (parts[0] === 'clients' && parts[2] === 'connect') {
         const client = db.clients.clients.find(item => item.kind === parts[1]) || notFound();
         client.connected = true; client.lastSeen = now();
@@ -1272,7 +1238,7 @@
       }
       return notFound();
     }
-    // Running tasks move on every few seconds, the way /api/events would report them.
+    // Running tasks move on every few seconds, the way /api/events would report them. i18n-ignore: mock task data, which the server sends as written.
     const STEPS = ['点击「下一页」', '读取页面文字 · 11.2 KB', '向下滚动', '打开职位详情', '对比岗位要求与简历', '填写筛选条件', '读取页面结构 · 96 个可交互元素'];
     function events(handler) {
       listeners.add(handler);
@@ -1287,7 +1253,31 @@
         }
       }, 3000);
     }
-    return { get, post, events };
+    async function patch(path, body = {}) {
+      await load();
+      const parts = new URL(path, 'http://mock').pathname.split('/').filter(Boolean).slice(1);
+      if (parts[0] === 'profiles' && parts[1]) {
+        const name = decodeURIComponent(parts[1]);
+        db.settings.profiles ||= [];
+        const existing = db.settings.profiles.find(p => p.name === name);
+        const eff = body.engine && body.engine !== 'auto' ? body.engine : 'chrome';
+        if (existing) Object.assign(existing, body, { effectiveEngine: eff, legacyElectron: eff === 'electron' });
+        else db.settings.profiles.push({ name, label: body.label || name, color: body.color || '#1c7ed6', proxy: body.proxy || 'system', engine: body.engine || 'auto', effectiveEngine: eff, legacyElectron: eff === 'electron', isDefault: false, openTabs: 0 });
+        return { profile: name, configured: true };
+      }
+      return notFound();
+    }
+    async function del(path) {
+      await load();
+      const parts = new URL(path, 'http://mock').pathname.split('/').filter(Boolean).slice(1);
+      if (parts[0] === 'profiles' && parts[1]) {
+        const name = decodeURIComponent(parts[1]);
+        db.settings.profiles = (db.settings.profiles || []).filter(p => p.name !== name);
+        return { profile: name, deleted: true };
+      }
+      return notFound();
+    }
+    return { get, post, patch, del, events };
   }
   /** A drawn stand-in for a screenshot (mock mode only). */
   function mockShot(name) {

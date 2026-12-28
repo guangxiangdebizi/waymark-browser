@@ -1,0 +1,22 @@
+{
+  "kind": "capability",
+  "id": "pointer.windmouse",
+  "version": "1.0.1",
+  "name": "WindMouse pointer (Python)",
+  "description": "WindMouse paths from a separate Python 3 process (GPL-3.0-only).",
+  "author": "Waymark examples",
+  "files": [
+    "pointer_model.py",
+    "pointer_model.COPYING"
+  ],
+  "capability": {
+    "slot": "pointer",
+    "provider": "action.pointer.windmouse",
+    "runtime": "python",
+    "dataEgress": "local-only",
+    "command": [
+      "python",
+      "pointer_model.py"
+    ]
+  }
+}

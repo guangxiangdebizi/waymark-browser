@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuditLog, redactUrl, sessionKey, type AuditEvent } from '../src/audit/AuditLog.js';
 import { identify, normalizeAgent, agentFromUserAgent, IdentityRegistry, runAs, withCall, type Actor } from '../src/audit/Actor.js';
 import { computeInsights, registerMetric, METRICS, assignSessions } from '../src/insights/Insights.js';
 import { buildProvenance, sessionDetail } from '../src/insights/Provenance.js';
 import { summarizeArgs } from '../src/mcp/server.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 function tempLedger() {
   mkdirSync(join(process.cwd(), 'data'), { recursive: true });
   const root = mkdtempSync(join(process.cwd(), 'data', 'prov-test-'));
-  return { root, audit: new AuditLog(root), done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, audit: new AuditLog(root), done: () => removeDir(root) };
 }
 
 test('agent identity: declaration beats clientInfo beats User-Agent, and nothing is guessed', () => {
@@ -79,7 +80,7 @@ test('screenshots link back to their events and prune removes old entries atomic
     audit.attachScreenshot(event, name);
     assert.equal(audit.all().find(e => e.id === event.id)?.screenshot, name);
     assert.equal(audit.all().some(e => e.action === 'trace.screenshot'), false);
-    assert.equal(new AuditLog(root).get(event.id)?.event.screenshot, name);
+    assert.equal((await new AuditLog(root).get(event.id))?.event.screenshot, name);
     assert.equal(audit.screenshotPath('../events.jsonl'), undefined);
     assert.equal(AuditLog.safeName('..\\x.jpg'), false);
     // An old line written directly, as if from last year.
@@ -89,15 +90,15 @@ test('screenshots link back to their events and prune removes old entries atomic
     const content = readFileSync(path, 'utf8');
     writeFileSync(path, JSON.stringify(old) + '\n' + content);
     const reopened = new AuditLog(root);
-    const dry = reopened.prune(30, true);
+    const dry = await reopened.prune(30, true);
     assert.equal(dry.removed, 1);
     assert.equal(reopened.all().length, 2);
-    const real = reopened.prune(30, false);
+    const real = await reopened.prune(30, false);
     assert.equal(real.removed, 1);
     assert.equal(reopened.all().some(e => e.id === old.id), false);
     assert.ok(existsSync(join(root, 'screens', name)));
     assert.equal(reopened.record({ action: 'after.prune', status: 'info' }).sequence > event.sequence, true);
-    assert.throws(() => reopened.prune(0));
+    await assert.rejects(reopened.prune(0));
   } finally { done(); }
 });
 
@@ -193,4 +194,14 @@ test('inferred sessions split on idle gaps and tool-call summaries never carry v
   assert.equal(JSON.stringify(summary).includes('typed'), false);
   assert.equal(summary.fields, 1);
   assert.equal(summarizeArgs('navigate', { url: 'https://a.test/p?token=abc' }).url, 'https://a.test/p');
+});
+
+test('#346: refusals that nobody ran into, as ledgers up to 0.38 are full of, are neither an agent nor a count', () => {
+  const at = (s: number) => new Date(Date.parse('2026-12-21T10:00:00.000Z') + s * 1000).toISOString();
+  const refused = (s: number, actor?: Actor) => ({ id: `r${s}`, sequence: s, timestamp: at(s), pageId: 1, session: 'default', run: 'r', action: 'challenge.automation_blocked', status: 'failure', detail: { state: 'human_required' }, ...(actor ? { actor } : {}) }) as AuditEvent;
+  const codex = { agent: 'codex', source: 'declared', session: 'work', transport: 'mcp-http' } as Actor;
+  const events = [...Array.from({ length: 200 }, (_, i) => refused(i * 2)), refused(401, codex)];
+  const report = computeInsights(events, { days: 7, now: Date.parse(at(500)) });
+  assert.equal(report.metrics.find(metric => metric.id === 'blockedByChallenge')!.value, 1);
+  assert.deepEqual(buildProvenance(events, { days: 7 }).agents.map(agent => agent.agent), ['codex']);
 });

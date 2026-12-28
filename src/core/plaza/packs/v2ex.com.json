@@ -1,0 +1,58 @@
+{
+  "kind": "site-pack",
+  "id": "site.v2ex.com",
+  "version": "0.1.0",
+  "name": "v2ex.com",
+  "description": "What is hot on V2EX now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "V2EX",
+      "zh-TW": "V2EX",
+      "en": "V2EX"
+    },
+    "origins": [
+      "https://www.v2ex.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "v2ex.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "V2EX 今日热议",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://www.v2ex.com/api/topics/hot.json",
+            "rows": {
+              "response": "/api/topics/hot.json"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "id",
+          "title": "title",
+          "url": "url",
+          "author": "member.username",
+          "label": "node.title",
+          "comments": "replies (count)",
+          "published": "created (unix s)"
+        },
+        "expect": {
+          "minRows": 4
+        }
+      }
+    }
+  }
+}

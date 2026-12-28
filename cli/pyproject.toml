@@ -5,25 +5,31 @@ build-backend = "hatchling.build"
 [project]
 name = "waymark-browser"
 dynamic = ["version"]
-description = "CLI and stdio MCP bridge for Waymark, the open-source desktop browser shared by AI agents and humans."
+description = "Waymark is a desktop browser for AI agents and people. Automate tasks with MCP, Python or the CLI. You can take over a tab and review each step. Waymark Range compares what websites see in Waymark and ordinary Chrome."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "guangxiangdebizi" }]
-keywords = ["browser", "ai-agent", "mcp", "automation", "electron", "playwright", "captcha", "audit"]
+keywords = [
+  "browser-automation", "ai-agents", "mcp", "mcp-server", "model-context-protocol",
+  "human-in-the-loop", "playwright", "web-scraping", "audit-log", "cli", "python-sdk",
+]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Environment :: Console",
   "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS :: MacOS X",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Topic :: Internet :: WWW/HTTP :: Browsers",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Topic :: Software Development :: Testing",
 ]
 # ddddocr is required: local CAPTCHA solving is on out of the box. [ocr] stays as an alias for older install commands.
-dependencies = ["ddddocr>=1.5"]
+dependencies = ["ddddocr>=1.5", "tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 ocr = []
@@ -34,7 +40,10 @@ waymark = "waymark_browser.cli:main"
 [project.urls]
 Homepage = "https://github.com/guangxiangdebizi/waymark-browser"
 Source = "https://github.com/guangxiangdebizi/waymark-browser"
+Documentation = "https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/quickstart/README.md"
+Changelog = "https://github.com/guangxiangdebizi/waymark-browser/blob/main/CHANGELOG.md"
 Issues = "https://github.com/guangxiangdebizi/waymark-browser/issues"
+"Waymark Range" = "https://github.com/guangxiangdebizi/waymark-range"
 
 [tool.hatch.version]
 path = "src/waymark_browser/__init__.py"

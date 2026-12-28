@@ -3,7 +3,7 @@
 // which cannot use a proxy here, are refused rather than sent directly.
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -12,6 +12,7 @@ import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { runAs } from '../src/audit/Actor.js';
 import type { WaymarkError } from '../src/errors.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 const listen = async (handler: (req: IncomingMessage, res: ServerResponse) => void) => {
   const server = createServer(handler);
@@ -72,5 +73,5 @@ try {
   await runtime.close();
   site.server.close();
   proxy.server.close();
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

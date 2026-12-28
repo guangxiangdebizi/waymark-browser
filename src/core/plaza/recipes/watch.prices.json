@@ -1,0 +1,234 @@
+{
+  "kind": "automation",
+  "id": "watch.prices",
+  "version": "1.1.0",
+  "name": "Prices",
+  "description": "Which of these products cost more or less than the last time, or are out of stock.",
+  "author": "Waymark",
+  "automation": {
+    "format": "recipe",
+    "effects": "read",
+    "recipe": {
+      "inputs": {
+        "type": "object",
+        "required": [
+          "links"
+        ],
+        "order": [
+          "links",
+          "percent",
+          "when",
+          "below",
+          "tell"
+        ],
+        "properties": {
+          "links": {
+            "type": "string",
+            "format": "multiline",
+            "title": "Links of the products",
+            "description": "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read."
+          },
+          "percent": {
+            "type": "number",
+            "title": "Changes from this many percent up",
+            "description": "0: every change.",
+            "minimum": 0,
+            "default": 0
+          },
+          "tell": {
+            "type": "boolean",
+            "title": "Tell me when there is something",
+            "description": "Sends the finding to the chat that is set up under Notifications.",
+            "default": true
+          },
+          "when": {
+            "type": "string",
+            "title": "Notify me about",
+            "enum": [
+              "any",
+              "cheaper",
+              "restock"
+            ],
+            "default": "any"
+          },
+          "below": {
+            "type": "number",
+            "title": "Below this price",
+            "description": "Replaces price changes. 0: off. Stock alerts stay.",
+            "minimum": 0,
+            "default": 0
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "read",
+          "title": "Read each product",
+          "effect": "read",
+          "budgetMs": 1800000,
+          "steps": [
+            {
+              "kind": "collect",
+              "view": "offers",
+              "purposes": [
+                "product.offer"
+              ],
+              "links": "{{inputs.links}}",
+              "percent": "{{inputs.percent}}",
+              "tell": "{{inputs.tell}}",
+              "when": "{{inputs.when}}",
+              "below": "{{inputs.below}}"
+            }
+          ]
+        }
+      ],
+      "receipt": {
+        "fields": [],
+        "screenshots": "none"
+      }
+    }
+  },
+  "words": {
+    "en": {
+      "any": "Any change of price or stock",
+      "cheaper": "Only when it gets cheaper",
+      "restock": "Only when it is back in stock"
+    },
+    "zh-CN": {
+      "Prices": "盯价格",
+      "Which of these products cost more or less than the last time, or are out of stock.": "这些商品哪个涨价、降价或者没货了。",
+      "Read each product": "逐个看商品",
+      "Links of the products": "商品链接",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "一行一个。亚马逊可以；别的店，只要网页里标明了价格就能读，读不到的会说。",
+      "Changes from this many percent up": "变动超过百分之几才说",
+      "0: every change.": "填 0 就是有变动就说。",
+      "Tell me when there is something": "有发现就发消息给我",
+      "Sends the finding to the chat that is set up under Notifications.": "发到“通知”里设置好的群或手机。",
+      "Notify me about": "什么时候通知",
+      "any": "价格或库存变动",
+      "cheaper": "只在降价时",
+      "restock": "只在补货时",
+      "Below this price": "低于这个价格",
+      "Replaces price changes. 0: off. Stock alerts stay.": "代替涨跌提醒，填 0 关闭。库存提醒不变。"
+    },
+    "zh-TW": {
+      "Prices": "追蹤價格",
+      "Which of these products cost more or less than the last time, or are out of stock.": "這些商品哪個漲價、降價或缺貨了。",
+      "Read each product": "逐一讀取商品",
+      "Links of the products": "商品連結",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "一行一個。亞馬遜可以；其他商店只要網頁有標明價格就能讀，讀不到的會告訴你。",
+      "Changes from this many percent up": "變動超過百分之幾才告訴你",
+      "0: every change.": "填 0 就是有變動就告訴你。",
+      "Tell me when there is something": "有發現就傳訊息給我",
+      "Sends the finding to the chat that is set up under Notifications.": "傳到「通知」裡設定好的群組或手機。",
+      "Notify me about": "何時通知",
+      "any": "價格或庫存變動",
+      "cheaper": "只在降價時",
+      "restock": "只在補貨時",
+      "Below this price": "低於這個價格",
+      "Replaces price changes. 0: off. Stock alerts stay.": "取代漲跌提醒，填 0 關閉。庫存提醒不變。"
+    },
+    "ja": {
+      "Prices": "価格の変動",
+      "Which of these products cost more or less than the last time, or are out of stock.": "値上がり・値下がりした商品や、在庫切れになった商品を知らせます。",
+      "Read each product": "商品を順に読み取る",
+      "Links of the products": "商品のリンク",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "1 行に 1 つ。Amazon のほか、検索エンジン向けに価格を記載しているショップのページも読み取れます。読めなかったものは結果に表示されます。",
+      "Changes from this many percent up": "何 % 以上の変動を知らせるか",
+      "0: every change.": "0 にすると、すべての変動を知らせます。",
+      "Tell me when there is something": "見つかったらメッセージで知らせる",
+      "Sends the finding to the chat that is set up under Notifications.": "「通知」で設定したグループやスマートフォンに送ります。",
+      "Notify me about": "通知する条件",
+      "any": "価格や在庫の変化",
+      "cheaper": "値下げのみ",
+      "restock": "再入荷のみ",
+      "Below this price": "この価格未満",
+      "Replaces price changes. 0: off. Stock alerts stay.": "価格変動の代わりに通知。0 でオフ。在庫通知はそのまま。"
+    },
+    "ko": {
+      "Prices": "가격 변동",
+      "Which of these products cost more or less than the last time, or are out of stock.": "이 상품들 중 가격이 오르거나 내린 것, 품절된 것을 알려 줍니다.",
+      "Read each product": "상품별로 읽기",
+      "Links of the products": "상품 링크",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "한 줄에 하나씩. Amazon은 물론, 검색 엔진용으로 가격을 표시해 둔 쇼핑몰 페이지도 읽을 수 있습니다. 읽지 못한 것은 결과에 표시됩니다.",
+      "Changes from this many percent up": "몇 % 이상 바뀌면 알릴지",
+      "0: every change.": "0으로 두면 모든 변동을 알립니다.",
+      "Tell me when there is something": "새로운 것이 있으면 메시지로 알리기",
+      "Sends the finding to the chat that is set up under Notifications.": "“알림”에서 설정한 그룹이나 휴대폰으로 보냅니다.",
+      "Notify me about": "알림 조건",
+      "any": "가격 또는 재고 변경",
+      "cheaper": "가격 하락만",
+      "restock": "재입고만",
+      "Below this price": "이 가격 미만",
+      "Replaces price changes. 0: off. Stock alerts stay.": "가격 변동 알림 대신 사용합니다. 0은 끄기. 재고 알림은 유지됩니다."
+    },
+    "es": {
+      "Prices": "Precios",
+      "Which of these products cost more or less than the last time, or are out of stock.": "Cuáles de estos productos han subido o bajado de precio desde la última vez, o están agotados.",
+      "Read each product": "Leer cada producto",
+      "Links of the products": "Enlaces de los productos",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "Uno por línea. Funciona con Amazon y con cualquier tienda cuya página indique el precio para los buscadores. El resultado dice cuáles no se pudieron leer.",
+      "Changes from this many percent up": "Cambio mínimo (%)",
+      "0: every change.": "0: cualquier cambio.",
+      "Tell me when there is something": "Avisarme cuando haya novedades",
+      "Sends the finding to the chat that is set up under Notifications.": "Se envía al móvil o grupo configurado en «Notificaciones».",
+      "Notify me about": "Avisarme de",
+      "any": "Cambios de precio o existencias",
+      "cheaper": "Solo bajadas",
+      "restock": "Solo reposición",
+      "Below this price": "Por debajo de este precio",
+      "Replaces price changes. 0: off. Stock alerts stay.": "Sustituye los cambios de precio. 0: desactivar. Se mantienen los avisos de stock."
+    },
+    "fr": {
+      "Prices": "Prix",
+      "Which of these products cost more or less than the last time, or are out of stock.": "Lesquels de ces produits coûtent plus ou moins cher que la dernière fois, ou sont en rupture de stock.",
+      "Read each product": "Lire chaque produit",
+      "Links of the products": "Liens des produits",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "Un par ligne. Fonctionne avec Amazon et avec toute boutique dont la page indique le prix aux moteurs de recherche. Le résultat précise lesquels n’ont pas pu être lus.",
+      "Changes from this many percent up": "Changement minimal (%)",
+      "0: every change.": "0 : tout changement.",
+      "Tell me when there is something": "Me prévenir quand il y a du nouveau",
+      "Sends the finding to the chat that is set up under Notifications.": "Envoyé au téléphone ou au groupe configuré dans « Notifications ».",
+      "Notify me about": "Me prévenir pour",
+      "any": "Prix ou stock modifié",
+      "cheaper": "Baisses de prix uniquement",
+      "restock": "Retour en stock uniquement",
+      "Below this price": "Sous ce prix",
+      "Replaces price changes. 0: off. Stock alerts stay.": "Remplace les variations de prix. 0 : désactivé. Alertes stock inchangées."
+    },
+    "de": {
+      "Prices": "Preise",
+      "Which of these products cost more or less than the last time, or are out of stock.": "Welche dieser Produkte seit dem letzten Mal teurer oder günstiger geworden sind und welche nicht lieferbar sind.",
+      "Read each product": "Jedes Produkt lesen",
+      "Links of the products": "Links zu den Produkten",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "Einer pro Zeile. Amazon funktioniert, ebenso jeder Shop, dessen Seite den Preis für Suchmaschinen angibt. Im Ergebnis steht, welche sich nicht lesen ließen.",
+      "Changes from this many percent up": "Mindeständerung (%)",
+      "0: every change.": "0: jede Änderung.",
+      "Tell me when there is something": "Bescheid geben, wenn es etwas Neues gibt",
+      "Sends the finding to the chat that is set up under Notifications.": "Geht an Handy oder Gruppenchat, wie unter „Benachrichtigungen“ eingerichtet.",
+      "Notify me about": "Benachrichtigen bei",
+      "any": "Preis- oder Bestandsänderung",
+      "cheaper": "Nur Preissenkungen",
+      "restock": "Nur wieder verfügbar",
+      "Below this price": "Unter diesem Preis",
+      "Replaces price changes. 0: off. Stock alerts stay.": "Ersetzt Preisänderungen. 0: aus. Bestandsmeldungen bleiben."
+    },
+    "pt": {
+      "Prices": "Preços",
+      "Which of these products cost more or less than the last time, or are out of stock.": "Quais destes produtos ficaram mais caros ou mais baratos desde a última vez, ou estão sem estoque.",
+      "Read each product": "Ler cada produto",
+      "Links of the products": "Links dos produtos",
+      "One on each line. Amazon works, and so does any shop whose page states its price for search engines. The result says which could not be read.": "Um por linha. Funciona com a Amazon e com qualquer loja cuja página informe o preço aos buscadores. O resultado diz quais não puderam ser lidos.",
+      "Changes from this many percent up": "Mudança mínima (%)",
+      "0: every change.": "0: qualquer mudança.",
+      "Tell me when there is something": "Me avisar quando houver novidades",
+      "Sends the finding to the chat that is set up under Notifications.": "Vai para o celular ou grupo configurado em “Notificações”.",
+      "Notify me about": "Avisar sobre",
+      "any": "Mudança de preço ou estoque",
+      "cheaper": "Só quando baixar",
+      "restock": "Só reposição",
+      "Below this price": "Abaixo deste preço",
+      "Replaces price changes. 0: off. Stock alerts stay.": "Substitui mudanças de preço. 0: desligado. Avisos de estoque continuam."
+    }
+  }
+}

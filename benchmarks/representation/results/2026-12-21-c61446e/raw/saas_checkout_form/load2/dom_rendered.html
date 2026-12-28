@@ -1,0 +1,53 @@
+<html lang="en"><head>
+  <meta charset="utf-8">
+  <title>Workspace Pro Onboarding &amp; Checkout - SaaS Platform</title>
+  <style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden}.field-hidden{opacity:0;width:0;height:0}</style>
+</head>
+<body>
+  <header><a href="/">CloudFlow</a><nav aria-label="Checkout steps"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/support">Support</a></nav></header>
+  <main>
+    <h1>Complete Your Workspace Setup</h1>
+    <p>Fill in organization profile, security verification, and billing details to activate your monthly subscription.</p>
+    <form id="onboarding-form" action="/checkout/confirm" method="post">
+      <h2>1. Organization &amp; Contact</h2>
+      <label for="full_name">Full Name</label><input id="full_name" type="text" name="full_name" value="Xingyu Chen">
+      <label for="work_email">Work Email</label><input id="work_email" type="email" name="work_email" placeholder="you@company.com">
+      <label for="phone">Phone Number</label><input id="phone" type="tel" name="phone" placeholder="+1 555 0100">
+      <label for="company">Company Name</label><input id="company" type="text" name="company">
+      <label for="country">Country / Region</label><select id="country" name="country"><option value="C01" selected="">United States</option><option value="C02">China</option><option value="C03">Singapore</option><option value="C04">United Kingdom</option><option value="C05">Canada</option><option value="C06">Germany</option><option value="C07">Japan</option><option value="C08">Australia</option><option value="C09">France</option><option value="C10">Netherlands</option><option value="C11">South Korea</option><option value="C12">India</option><option value="C13">Switzerland</option><option value="C14">Sweden</option><option value="C15">Norway</option><option value="C16">Spain</option><option value="C17">Italy</option><option value="C18">Brazil</option><option value="C19">Mexico</option><option value="C20">Ireland</option><option value="C21">New Zealand</option><option value="C22">Belgium</option><option value="C23">Austria</option><option value="C24">Denmark</option><option value="C25">Finland</option></select>
+      <label for="state">State / Province</label><input id="state" type="text" name="state" placeholder="California">
+      <label for="city">City</label><input id="city" type="text" name="city" placeholder="San Francisco">
+      <label for="role">Team Role</label>
+      <select id="role" name="role">
+        <option value="eng" selected="">Engineering</option>
+        <option value="sec">Security &amp; Compliance</option>
+        <option value="ops">Operations</option>
+        <option value="exec">Leadership</option>
+      </select>
+
+      <h2>2. Account Security &amp; Verification</h2>
+      <label for="acct_pwd">Account Password</label><input id="acct_pwd" type="password" name="password" value="SuperSecretPass!2026">
+      <label for="otp_code">Email Verification Code (OTP)</label><input id="otp_code" type="text" autocomplete="one-time-code" name="otp_code" value="849201">
+
+      <h2>3. Billing &amp; Payment</h2>
+      <label><input type="radio" name="billing_cycle" value="monthly" checked=""> Monthly ($19 / seat)</label>
+      <label><input type="radio" name="billing_cycle" value="annual"> Annual ($180 / seat, save 20%)</label>
+      <label for="card_num">Card Number</label><input id="card_num" type="text" autocomplete="cc-number" name="card_number" value="4242424242424242">
+      <label for="card_exp">Expiration (MM/YY)</label><input id="card_exp" type="text" autocomplete="cc-exp" name="cc_exp" value="12/29">
+      <label for="card_cvv">Security Code (CVV)</label><input id="card_cvv" type="text" autocomplete="cc-csc" name="cvv" value="731">
+      <label for="notes">Deployment Notes</label><textarea id="notes" name="notes">Provision EU/US low-latency region with SOC2 audit logging enabled for 12 engineers and automated invoice export weekly.</textarea>
+
+      <label><input type="checkbox" name="tos_agree" checked=""> I agree to the Terms of Service and Data Processing Addendum</label>
+      <label><input type="checkbox" name="product_updates"> Receive release changelog emails</label>
+
+      <div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_1">Dynamic Hidden Field 1</label><input id="dyn_1" type="text" name="dyn_1"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_2">Dynamic Hidden Field 2</label><input id="dyn_2" type="text" name="dyn_2"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_3">Dynamic Hidden Field 3</label><input id="dyn_3" type="text" name="dyn_3"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_4">Dynamic Hidden Field 4</label><input id="dyn_4" type="text" name="dyn_4"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_5">Dynamic Hidden Field 5</label><input id="dyn_5" type="text" name="dyn_5"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_6">Dynamic Hidden Field 6</label><input id="dyn_6" type="text" name="dyn_6"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_7">Dynamic Hidden Field 7</label><input id="dyn_7" type="text" name="dyn_7"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_8">Dynamic Hidden Field 8</label><input id="dyn_8" type="text" name="dyn_8"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_9">Dynamic Hidden Field 9</label><input id="dyn_9" type="text" name="dyn_9"></div><div class="field-hidden" style="opacity:0;width:0;height:0;overflow:hidden"><label for="dyn_10">Dynamic Hidden Field 10</label><input id="dyn_10" type="text" name="dyn_10"></div>
+      <input type="hidden" name="csrf_token" value="csrf_abc123def456">
+      <div class="actions">
+        <button type="button" id="save-draft">Save Draft</button>
+        <button type="submit" id="submit-order">Activate Pro Plan</button>
+      </div>
+    </form>
+  </main>
+  <script>window.__FORM_SCHEMA__ = {"fields": ["field_1", "field_2", "field_3", "field_4", "field_5", "field_6", "field_7", "field_8", "field_9", "field_10", "field_11", "field_12", "field_13", "field_14", "field_15", "field_16", "field_17", "field_18", "field_19", "field_20", "field_21", "field_22", "field_23", "field_24", "field_25", "field_26", "field_27", "field_28", "field_29", "field_30", "field_31"], "rules": ["progressive", "masked_secrets"]};</script>
+
+</body></html>

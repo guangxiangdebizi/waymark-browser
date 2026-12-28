@@ -1,7 +1,7 @@
 import { freeLoopbackPort } from './fixtures/freePort.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -13,6 +13,7 @@ import { AuditLog } from '../src/audit/AuditLog.js';
 import { listLedgerSegments } from '../src/audit/AuditWriter.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { NavigationGate } from '../src/browser/hygiene/NavigationGate.js';
+import { EgressNavigation } from '../src/browser/network/egressNavigation.js';
 import { RuntimeState } from '../src/browser/session/RuntimeState.js';
 import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
@@ -21,10 +22,11 @@ import { ERROR_CODES, WaymarkError } from '../src/errors.js';
 import { startServer } from '../src/server.js';
 import { identifyTaskClient, TaskStore } from '../src/tasks/TaskStore.js';
 import { createSseHub } from '../src/tasks/sseHub.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 function makeTemp(t: { after(fn: () => void): void }, prefix = 'wm-018-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }));
+  t.after(() => removeDir(dir));
   return dir;
 }
 
@@ -107,16 +109,17 @@ test('Issue #18: the batched writer loses nothing: pending lines are readable, a
   assert.equal(readFileSync(path, 'utf8').includes(first.id), false);
   assert.deepEqual(audit.all().map(event => event.id), ['old-1', first.id]);
   assert.deepEqual(new AuditLog(dir, { flushIntervalMs: 10_000 }).list(5).map(event => event.id), [first.id, 'old-1']);
-  assert.equal(audit.get(first.id)?.event.id, first.id);
+  assert.equal((await audit.get(first.id))?.event.id, first.id);
   await audit.flush();
   assert.ok(readFileSync(path, 'utf8').includes(`{"torn\n{"id":"${first.id}"`), 'the first new line is not glued to the torn one');
 
-  // Prune rewrites the file while a line is still pending.
+  // Prune closes the file and rewrites it (#262) while a line is still pending.
   const second = audit.record({ action: 'fill', status: 'success' });
-  assert.equal(audit.prune(30).removed, 1);
+  assert.equal((await audit.prune(30)).removed, 1);
   assert.deepEqual(audit.all().map(event => event.id), [first.id, second.id]);
   await audit.flush();
-  assert.equal(readFileSync(path, 'utf8').split(second.id).length, 2, 'and the pending line lands once');
+  const onDisk = readdirSync(dir).filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(dir, name), 'utf8')).join('');
+  assert.deepEqual([onDisk.split(second.id).length, onDisk.split(first.id).length, onDisk.includes('old-1')], [2, 2, false], 'and the pending line lands once');
 
   // A write that fails (here: a folder in the file's place) keeps its lines and comes back.
   const blocked = makeTemp(t, 'wm-audit-blocked-');
@@ -129,7 +132,7 @@ test('Issue #18: the batched writer loses nothing: pending lines are readable, a
   await stuck.flush();
   console.warn = warn;
   assert.equal(warnings.length, 1, 'said once, never an unhandled rejection');
-  rmSync(join(blocked, 'events.jsonl'), { recursive: true });
+  removeDir(join(blocked, 'events.jsonl'));
   await stuck.flush();
   assert.ok(readFileSync(join(blocked, 'events.jsonl'), 'utf8').includes(kept.id));
 });
@@ -362,7 +365,7 @@ test('Issues #16, #21, #22: Lifecycle /healthz & /readyz, BROWSER_RESUMING drain
   }
 });
 
-test('Issue #17: a page that commits and then stalls is partial and returns on readyWhen', async t => {
+test('Issue #17: a page that commits and then stalls is partial, returns on readyWhen, and is no egress failure', async t => {
   const hanging = new Set<import('node:http').ServerResponse>();
   const site = createServer((req, res) => {
     if (req.url?.startsWith('/hang.js')) { res.writeHead(200, { 'content-type': 'application/javascript' }); res.flushHeaders(); hanging.add(res); return; }
@@ -400,6 +403,14 @@ test('Issue #17: a page that commits and then stalls is partial and returns on r
     site.closeAllConnections();
     await new Promise<void>(done => site.close(() => done()));
   }
+
+  // Loopback has no egress identity, so the ledger is asked directly: ten stalls of one proxy trip nothing.
+  const egress = new EgressNavigation({ config: { proxy: { default: 'http://127.0.0.1:1' } } as any, poolNode: () => undefined }, { lastRequestedUrl: new Map(), lastNavStatus: new Map(), lastNavFailure: new Map() });
+  const url = 'https://site.test/', identity = egress.identity('default', url);
+  assert.ok(identity?.viaProxy);
+  for (let i = 0; i < 10; i++) await egress.run({} as any, 1, url, 'default', async () => ({ response: null, committed: true, outcome: 'partial', readyState: 'loading', slowResources: [{ host: 'cdn.test' }] }));
+  assert.equal(egress.ledger.state(identity!.key), 'closed');
+  egress.close();
 });
 
 test('Issue #20: the tab cap closes the oldest idle agent tab, an idle tab is parked and comes back alone, reuseTab never shares a tab between parallel calls', async t => {

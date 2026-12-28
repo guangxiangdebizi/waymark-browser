@@ -1,0 +1,343 @@
+{
+  "kind": "site-pack",
+  "id": "site.youtube.com",
+  "version": "0.3.0",
+  "name": "YouTube",
+  "description": "YouTube: the newest videos, Shorts and streams of a channel, a single video, what was published about a word, and how to tell a signed-in visitor.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "YouTube",
+      "zh-TW": "YouTube",
+      "en": "YouTube"
+    },
+    "origins": [
+      "https://www.youtube.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "verifiedAs": "routes: signed out, through free public nodes; sign-in probe: not yet checked against real accounts",
+    "hosts": [
+      "youtube.com",
+      "youtu.be"
+    ],
+    "addresses": [
+      {
+        "match": "^(?:www\\.|m\\.)?youtube\\.com/(@[^/?#]+)",
+        "purpose": "creator.works",
+        "inputs": {
+          "handle": "$1"
+        }
+      },
+      {
+        "match": "^(?:www\\.|m\\.)?youtube\\.com/(channel/UC[\\w-]{22})",
+        "purpose": "creator.works",
+        "inputs": {
+          "handle": "$1"
+        }
+      },
+      {
+        "match": "^(?:www\\.|m\\.)?youtube\\.com/(?:watch\\?(?:.*&)?v=|shorts/|live/)([\\w-]{11})",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      },
+      {
+        "match": "^youtu\\.be/([\\w-]{11})",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "doors": [
+      {
+        "at": "^consent\\.youtube\\.com/",
+        "press": "form:has(input[name=\"set_eom\"][value=\"true\"]) button"
+      }
+    ],
+    "signIn": {
+      "site": "youtube.com",
+      "probe": {
+        "url": "https://www.youtube.com/account",
+        "loggedIn": {
+          "status": 200
+        },
+        "loggedOut": [
+          {
+            "redirectTo": "https://accounts.google.com/"
+          },
+          {
+            "urlIncludes": "ServiceLogin"
+          }
+        ]
+      },
+      "sessionCookies": [
+        "__Secure-3PSID",
+        "SID",
+        "LOGIN_INFO"
+      ],
+      "verified": false,
+      "note": "The account page is for signed-in visitors; signed out YouTube sends the visitor to Google's sign-in."
+    },
+    "fixture": {
+      "signIn": {
+        "signedIn": [
+          {
+            "status": 200,
+            "body": "<!doctype html><title>Settings - YouTube</title>"
+          }
+        ],
+        "signedOut": [
+          {
+            "status": 302,
+            "location": "https://accounts.google.com/ServiceLogin?service=youtube"
+          }
+        ]
+      }
+    },
+    "purposes": {
+      "creator.works": {
+        "inputs": {
+          "handle": "string"
+        },
+        "routes": [
+          {
+            "id": "videos",
+            "surface": "channel",
+            "open": "https://www.youtube.com/{handle}/videos?hl=en&gl=US",
+            "also": [
+              "feed"
+            ],
+            "rows": {
+              "state": "ytInitialData",
+              "find": "contentId,contentType,metadata"
+            },
+            "about": {
+              "rows": {
+                "state": "ytInitialData"
+              },
+              "fields": {
+                "name": "metadata.channelMetadataRenderer.title",
+                "followers": [
+                  {
+                    "path": "header.pageHeaderRenderer.content.pageHeaderViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+                    "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) subscribers?",
+                    "unit": "count"
+                  },
+                  {
+                    "path": "header.pageHeaderRenderer.content.pageHeaderViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+                    "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) subscribers?",
+                    "unit": "count"
+                  }
+                ],
+                "works": [
+                  {
+                    "path": "header.pageHeaderRenderer.content.pageHeaderViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+                    "match": "([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) videos?",
+                    "unit": "count"
+                  },
+                  {
+                    "path": "header.pageHeaderRenderer.content.pageHeaderViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+                    "match": "([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) videos?",
+                    "unit": "count"
+                  }
+                ],
+                "url": "metadata.channelMetadataRenderer.vanityChannelUrl",
+                "channel": "metadata.channelMetadataRenderer.externalId"
+              }
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          },
+          {
+            "id": "feed",
+            "surface": "feed",
+            "open": "https://www.youtube.com/feeds/videos.xml?channel_id={channel}",
+            "rows": {
+              "feed": true,
+              "path": "items"
+            },
+            "fields": {
+              "id": "videoId",
+              "title": "title",
+              "url": "link",
+              "published": "published (time)",
+              "views": "statistics@views (count)",
+              "likes": "starRating@count (count)",
+              "text": "description",
+              "kind": {
+                "path": "link",
+                "match": "/(shorts)/"
+              }
+            },
+            "note": "The fifteen newest of all kinds, with the exact time. The page of a channel shows its videos alone.",
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "read once from a server in the US"
+          }
+        ],
+        "fields": {
+          "id": "contentId",
+          "title": "metadata.lockupMetadataViewModel.title.content",
+          "url": {
+            "template": "https://www.youtube.com/watch?v={contentId}"
+          },
+          "published": [
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+              "match": "(\\d+ \\w+ ago)",
+              "unit": "ago"
+            },
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+              "match": "(\\d+ \\w+ ago)",
+              "unit": "ago"
+            }
+          ],
+          "views": [
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+              "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) views?",
+              "unit": "count"
+            },
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+              "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) views?",
+              "unit": "count"
+            }
+          ],
+          "length": {
+            "path": "contentImage.thumbnailViewModel.overlays[].thumbnailBottomOverlayViewModel.badges[].thumbnailBadgeViewModel.text",
+            "match": "^([\\d:]+)$"
+          }
+        },
+        "expect": {
+          "counters": [
+            "views"
+          ]
+        }
+      },
+      "search.works": {
+        "inputs": {
+          "word": "string"
+        },
+        "routes": [
+          {
+            "id": "newest",
+            "surface": "search",
+            "open": "https://www.youtube.com/results?search_query={word}&sp=CAI%3D&hl=en&gl=US",
+            "rows": {
+              "state": "ytInitialData",
+              "find": [
+                "videoId,title,publishedTimeText",
+                "contentId,contentType,metadata"
+              ]
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US, DE"
+          }
+        ],
+        "fields": {
+          "id": [
+            "videoId",
+            "contentId"
+          ],
+          "title": [
+            {
+              "path": "title.runs[].text",
+              "join": ""
+            },
+            "metadata.lockupMetadataViewModel.title.content"
+          ],
+          "url": {
+            "template": "https://www.youtube.com/watch?v={id}"
+          },
+          "author": [
+            "ownerText.runs.0.text"
+          ],
+          "text": {
+            "path": "detailedMetadataSnippets[].snippetText.runs[].text",
+            "join": ""
+          },
+          "published": [
+            "publishedTimeText.simpleText (ago)",
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+              "match": "(\\d+ \\w+ ago)",
+              "unit": "ago"
+            },
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+              "match": "(\\d+ \\w+ ago)",
+              "unit": "ago"
+            }
+          ],
+          "views": [
+            "viewCountText.simpleText (count)",
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].accessibilityLabel",
+              "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) views?",
+              "unit": "count"
+            },
+            {
+              "path": "metadata.lockupMetadataViewModel.metadata.contentMetadataViewModel.metadataRows[].metadataParts[].text.content",
+              "match": "^([\\d.,]+ ?(?:thousand|million|billion|[KMB])?) views?",
+              "unit": "count"
+            }
+          ],
+          "length": "lengthText.simpleText"
+        }
+      },
+      "work": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "watch",
+            "surface": "video",
+            "open": "https://www.youtube.com/watch?v={id}&hl=en&gl=US",
+            "rows": {
+              "state": "ytInitialPlayerResponse"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "videoDetails.videoId",
+          "title": "videoDetails.title",
+          "url": {
+            "template": "https://www.youtube.com/watch?v={videoDetails.videoId}"
+          },
+          "author": "videoDetails.author",
+          "published": "microformat.playerMicroformatRenderer.publishDate (time)",
+          "views": "videoDetails.viewCount (count)",
+          "likes": "microformat.playerMicroformatRenderer.likeCount (count)",
+          "text": "videoDetails.shortDescription"
+        }
+      }
+    }
+  }
+}

@@ -1,3 +1,6 @@
+from .cli_format import TABLE_FORMATS
+
+
 def add_parsers(sub):
     sub.add_parser("whoami", help="show how Waymark identifies this CLI (agent, source, session)")
     p = sub.add_parser("name", help="name your session in the trace (optionally declare the agent)")
@@ -15,6 +18,7 @@ def add_parsers(sub):
     p = sub.add_parser("stats", help="statistics: work per agent, automation counts, token estimates, suggestions")
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--of", dest="of_agent", metavar="AGENT", help="only this agent")
+    p.add_argument("--format", choices=TABLE_FORMATS, help="save them as a file in Waymark's downloads folder")
     p = sub.add_parser("insights", help="only the improvement suggestions")
     p.add_argument("--days", type=int, default=30)
     p = sub.add_parser("usage", help="report model tokens your session spent (shown next to the estimates)")

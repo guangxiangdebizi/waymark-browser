@@ -1,23 +1,49 @@
-import type { ElementHandle, JSHandle, Locator, Page } from 'playwright-core';
-import { primaryModifier } from '../../platform.js';
+import { press, pressShortcut, insertText } from '../../capabilities/execution/CdpExecutor.js';
+import type { ElementHandle, Frame, JSHandle, Locator, Page } from 'playwright-core';
+import { limitMs } from '../../core/deadline.js';
+import { pageSeed } from '../../core/experiment.js';
+import { pageInput } from '../input/device.js';
+import { compiled, MAX_JITTER_PX } from '../perception/aimPoint.js';
+import { DEEP_DOM_SOURCE } from '../perception/deepDom.js';
+import { SET_TYPES } from '../perception/fieldKind.js';
+import { watchElement } from '../outcome/outcomeLog.js';
+import { afterClick, noteSending } from '../session/dispatchLog.js';
 
 export type CaretMode = 'end' | 'start' | 'keep';
 
 export interface EditableSession {
   readonly isContentEditable: boolean;
   readonly beforeEmpty: boolean;
+  /** Its value is set as a whole (fieldKind.ts). Known here for a field that is named by its focus, or becomes one when it gets the focus. */
+  readonly whole: boolean;
   ensureFocus(): Promise<void>;
   newlineKey(): Promise<'Enter' | 'Shift+Enter'>;
   reconcile(expected: string): Promise<{ repaired: boolean; previousLength?: number }>;
+  /** A question to the field, answered in its page; undefined when there is no field. */
+  ask<T>(question: (el: HTMLElement) => T): Promise<T | undefined>;
+  /** Installs what may lead on from this field to another one, see enterText.ts. */
+  lead<T>(install: (el: HTMLElement, shield: BlurShield) => T): Promise<JSHandle<T> | undefined>;
+  /** Another handle to the field, which outlives the session. */
+  own(): Promise<ElementHandle<HTMLElement> | undefined>;
+  /** Have the field read again when the action ends: what a site does to a value often comes later than the keys (#183). */
+  watch(expected: string): Promise<void>;
   dispose(): Promise<void>;
 }
+
+/** Takes the focus back when something else takes it, unless `leads` knows that the page goes on to the next field (#250). */
+export interface BlurShield { stop(): void; leads?: (event: FocusEvent) => boolean }
 
 const NOOP_SESSION: EditableSession = {
   isContentEditable: false,
   beforeEmpty: false,
+  whole: false,
   ensureFocus: async () => undefined,
   newlineKey: async () => 'Enter',
   reconcile: async () => ({ repaired: false }),
+  watch: async () => undefined,
+  ask: async () => undefined,
+  lead: async () => undefined,
+  own: async () => undefined,
   dispose: async () => undefined
 };
 
@@ -29,14 +55,15 @@ function normalizeText(value: string, trimTrailingBrNewline = false): string {
 
 /**
  * Inspect an editable ref before clicking it so we never center-click an already-focused or
- * multi-line non-empty editor and split existing rich-text tokens (#46).
+ * multi-line non-empty editor and split existing rich-text tokens (#46). The point counts from the element's box, so
+ * that it means the same in the page as in the frame the element is in.
  */
 export async function inspectEditableBeforeClick(
   locator: Locator,
   caret: CaretMode,
   clear: boolean,
   timeoutMs: number
-): Promise<{ alreadyFocused: boolean; visible: boolean; clickPoint?: { x: number; y: number } }> {
+): Promise<{ alreadyFocused: boolean; visible: boolean; inside?: { x: number; y: number }; at?: { x: number; y: number }; target?: { width: number; height: number } }> {
   return await locator.evaluate((el, arg) => {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     let active: Element | null = document.activeElement;
@@ -49,8 +76,9 @@ export async function inspectEditableBeforeClick(
     const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
     const raw = isInput ? (el.value || '') : ((el as HTMLElement).innerText || '').replace(/[\r\n\u200b\ufeff\s]+/g, '');
     const nonEmpty = raw.length > 0;
-    let x = r.left + r.width * (0.35 + Math.random() * 0.3);
-    let y = r.top + r.height * (0.35 + Math.random() * 0.3);
+    const [across, down] = arg.drawn ?? [Math.random(), Math.random()];
+    let x = r.left + r.width / 2 + (across * 2 - 1) * Math.min(arg.stray, r.width * 0.15);
+    let y = r.top + r.height / 2 + (down * 2 - 1) * Math.min(arg.stray, r.height * 0.15);
     if (!arg.clear && nonEmpty && arg.caret === 'end') {
       if ((el as HTMLElement).isContentEditable) {
         try {
@@ -61,7 +89,7 @@ export async function inspectEditableBeforeClick(
           if (cr.height > 0 && cr.left >= r.left && cr.right <= r.right && cr.top >= r.top && cr.bottom <= r.bottom) {
             x = Math.min(r.right - 6, Math.max(r.left + 6, cr.right + 4));
             y = Math.min(r.bottom - 4, Math.max(r.top + 4, cr.top + cr.height * 0.5));
-            return { alreadyFocused, visible: true, clickPoint: { x, y } };
+            return { alreadyFocused, visible: true, inside: { x: x - r.left, y: y - r.top }, at: { x, y }, target: { width: r.width, height: r.height } };
           }
         } catch { /* fallback to bottom-right box */ }
       }
@@ -71,26 +99,28 @@ export async function inspectEditableBeforeClick(
       x = r.left + Math.min(16, r.width * 0.2);
       y = r.top + Math.min(16, r.height * 0.25);
     }
-    return { alreadyFocused, visible: true, clickPoint: { x, y } };
-  }, { caret, clear }, { timeout: timeoutMs });
+    return { alreadyFocused, visible: true, inside: { x: x - r.left, y: y - r.top }, at: { x, y }, target: { width: r.width, height: r.height } };
+  }, { caret, clear, stray: MAX_JITTER_PX, drawn: pageSeed() === undefined ? undefined : [Math.random(), Math.random()] as const }, { timeout: timeoutMs });
 }
 
 /**
- * Bind to the live editable DOM target after clicking/focusing, with zero DOM attribute mutations (#14, #46).
+ * Bind to the live editable DOM target after clicking/focusing, with zero DOM attribute mutations (#14, #46). `frame` is
+ * the document the locator or the point belongs to; `point` counts in that document's viewport.
  * Note: functions passed to `evaluate` / `evaluateHandle` intentionally avoid inner named function bindings so
  * tsx/esbuild `keepNames` never injects `__name(...)` helpers into the browser context.
  */
 export async function prepareEditableSession(
   page: Page,
-  options: { locator?: Locator; point?: { x: number; y: number }; clear: boolean; caret?: CaretMode; timeoutMs: number }
+  options: { handle?: ElementHandle<HTMLElement>; locator?: Locator; frame?: Frame; point?: { x: number; y: number }; clear: boolean; caret?: CaretMode; timeoutMs: number }
 ): Promise<EditableSession> {
   if (typeof page.evaluate !== 'function' || typeof page.evaluateHandle !== 'function') return NOOP_SESSION;
+  await afterClick();
   const caret: CaretMode = options.caret ?? 'end';
   const candidate = options.locator ? await options.locator.elementHandle({ timeout: Math.min(800, options.timeoutMs) }).catch(() => null) : null;
-  const handle = await resolveLiveEditable(page, candidate, options.point);
+  const handle = options.handle ?? await resolveLiveEditable(options.frame ?? page, candidate, options.point);
   if (candidate && candidate !== handle) await candidate.dispose().catch(() => undefined);
   if (!handle) {
-    if (options.clear) { await page.keyboard.press(`${primaryModifier()}+a`); await page.keyboard.press('Backspace'); }
+    if (options.clear) throw new Error('No editable target found. Nothing cleared or typed. Focus the field and retry.');
     return NOOP_SESSION;
   }
 
@@ -99,9 +129,14 @@ export async function prepareEditableSession(
   return {
     isContentEditable: meta.isContentEditable,
     beforeEmpty: meta.beforeEmpty,
+    whole: meta.whole,
     ensureFocus: () => guardFocus(handle, caret),
     newlineKey: () => meta.isContentEditable ? chooseNewlineKey(handle) : Promise.resolve('Enter'),
     reconcile: expected => (meta.beforeEmpty || options.clear) ? reconcileText(page, handle, meta, expected) : Promise.resolve({ repaired: false }),
+    watch: expected => watchElement(handle, { check: 'text', want: expected, ...(meta.beforeEmpty || options.clear ? {} : { before: meta.beforeLength }) }),
+    ask: question => handle.evaluate(question).catch(() => undefined) as Promise<never>,
+    lead: async install => shield ? await handle.evaluateHandle(install as never, shield).catch(() => undefined) as never : undefined,
+    own: async () => (await handle.evaluateHandle(el => el).catch(() => undefined))?.asElement() ?? undefined,
     dispose: async () => {
       if (shield) {
         await shield.evaluate(s => { s.stop(); }).catch(() => undefined);
@@ -113,12 +148,13 @@ export async function prepareEditableSession(
 }
 
 async function resolveLiveEditable(
-  page: Page,
+  page: Page | Frame,
   candidate: ElementHandle<Node> | null,
   point?: { x: number; y: number }
 ): Promise<ElementHandle<HTMLElement> | null> {
-  const jsHandle = await page.evaluateHandle(async ({ root, pt }: { root: Node | null; pt?: { x: number; y: number } }) => {
-    const sel = '[contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"][contenteditable], textarea, input';
+  const frame = await candidate?.ownerFrame();
+  const jsHandle = await (frame ?? page).evaluateHandle(async ({ root, pt }: { root: Node | null; pt?: { x: number; y: number } }) => {
+    const sel = '[contenteditable]:not([contenteditable="false" i]), textarea, input';
     const badTypes = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden'];
     const deadline = performance.now() + 240;
     for (let attempt = 0; ; attempt++) {
@@ -218,11 +254,12 @@ async function placeCaretInDom(handle: ElementHandle<HTMLElement>, mode: CaretMo
   if (isCe) await placeContentEditableCaret(handle, mode);
 }
 
-async function attachBlurShield(handle: ElementHandle<HTMLElement>): Promise<JSHandle<{ stop(): void }> | null> {
+async function attachBlurShield(handle: ElementHandle<HTMLElement>): Promise<JSHandle<BlurShield> | null> {
   return await handle.evaluateHandle(el => {
+    const shield: BlurShield = { stop() { el.removeEventListener('blur', handler); } };
     const handler: EventListenerObject = {
-      handleEvent() {
-        if (!el.isConnected) return;
+      handleEvent(event) {
+        if (!el.isConnected || shield.leads?.(event as FocusEvent)) return;
         if (document.activeElement !== el && !el.contains(document.activeElement)) {
           el.focus({ preventScroll: true });
           if (el.isContentEditable) {
@@ -241,27 +278,30 @@ async function attachBlurShield(handle: ElementHandle<HTMLElement>): Promise<JSH
       }
     };
     el.addEventListener('blur', handler);
-    return { stop() { el.removeEventListener('blur', handler); } };
+    return shield;
   }).catch(() => null);
 }
 
 async function clearEditableContents(page: Page, handle: ElementHandle<HTMLElement>, isContentEditable: boolean): Promise<void> {
-  for (let pass = 0; pass < 3; pass++) {
+  const touch = pageInput(page) === 'touch';
+  let empty = false;
+  const read = () => handle.evaluate(el => el.isContentEditable ? (el.innerText ?? '') : ((el as HTMLInputElement).value ?? '')).catch(() => '');
+  for (let pass = 0; pass < 3 && !empty; pass++) {
     await placeCaretInDom(handle, 'all');
     if (isContentEditable) await page.waitForTimeout(25);
-    await page.keyboard.press('Backspace');
-    if (!isContentEditable && pass === 0) {
-      const rem = await handle.evaluate(el => (el as HTMLInputElement).value ?? '').catch(() => '');
-      if (rem.length) {
-        await page.keyboard.press(`${primaryModifier()}+a`);
-        await page.keyboard.press('Backspace');
-      }
+    await press(page, 'Backspace');
+    let left = await read();
+    // A phone has no such keys.
+    if (!touch && !isContentEditable && pass === 0 && left.length) {
+      await pressShortcut(page, 'a');
+      await press(page, 'Backspace');
+      left = await read();
     }
-    const left = await handle.evaluate(el => el.isContentEditable ? (el.innerText ?? '') : ((el as HTMLInputElement).value ?? '')).catch(() => '');
     const remainingText = normalizeText(left, isContentEditable).trim();
     const hasChild = isContentEditable && await handle.evaluate(el => Boolean(el.querySelector('[contenteditable="false"]'))).catch(() => false);
-    if (!remainingText && !hasChild) break;
+    empty = !remainingText && !hasChild;
   }
+  if (touch && !empty) throw new Error('The editor refused to clear. Check the value before typing.');
 }
 
 async function initEditable(
@@ -270,21 +310,29 @@ async function initEditable(
   clear: boolean,
   caret: CaretMode,
   preserveInputCaret: boolean
-): Promise<{ meta: { isContentEditable: boolean; beforeEmpty: boolean; maxLength: number }; shield: JSHandle<{ stop(): void }> | null }> {
+): Promise<{ meta: { isContentEditable: boolean; beforeEmpty: boolean; beforeLength: number; maxLength: number; whole: boolean }; shield: JSHandle<BlurShield> | null }> {
   const shield = await attachBlurShield(handle);
-  const info = await handle.evaluate(el => {
+  const info = await handle.evaluate((el, types) => {
     const ce = el.isContentEditable;
     const active = document.activeElement;
     const focused = active === el || el.contains(active);
     if (!focused) el.focus({ preventScroll: true });
     const maxLen = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.maxLength : -1;
     const raw = ce ? (el.innerText ?? '') : ((el as HTMLInputElement).value ?? '');
-    return { isContentEditable: ce, maxLength: maxLen, text: raw, wasFocused: focused };
-  }).catch(() => ({ isContentEditable: false, maxLength: -1, text: '', wasFocused: false }));
+    return { isContentEditable: ce, maxLength: maxLen, text: raw, wasFocused: focused, whole: el instanceof HTMLInputElement && types.includes(el.type) };
+  }, SET_TYPES).catch(() => ({ isContentEditable: false, maxLength: -1, text: '', wasFocused: false, whole: false }));
+  const { isContentEditable, maxLength, whole } = info;
+  if (whole) return { meta: { isContentEditable, maxLength, whole, beforeEmpty: true, beforeLength: 0 }, shield };
 
   if (clear) {
-    await clearEditableContents(page, handle, info.isContentEditable);
-    return { meta: { isContentEditable: info.isContentEditable, beforeEmpty: true, maxLength: info.maxLength }, shield };
+    const populated = info.isContentEditable
+      ? normalizeText(info.text, true).length > 0 || await handle.evaluate(el => Boolean(el.querySelector('[contenteditable="false"], img')))
+      : info.text.length > 0;
+    if (populated) {
+      await noteSending();
+      await clearEditableContents(page, handle, info.isContentEditable);
+    }
+    return { meta: { isContentEditable, maxLength, whole, beforeEmpty: true, beforeLength: 0 }, shield };
   }
   const applyCaret = info.isContentEditable || !preserveInputCaret || !info.wasFocused;
   if (applyCaret && caret !== 'keep') {
@@ -292,7 +340,7 @@ async function initEditable(
     if (info.isContentEditable) await page.waitForTimeout(25);
   }
   const clean = normalizeText(info.text, info.isContentEditable).trim();
-  return { meta: { isContentEditable: info.isContentEditable, beforeEmpty: clean.length === 0, maxLength: info.maxLength }, shield };
+  return { meta: { isContentEditable, maxLength, whole, beforeEmpty: clean.length === 0, beforeLength: clean.length }, shield };
 }
 
 async function guardFocus(handle: ElementHandle<HTMLElement>, caret: CaretMode): Promise<void> {
@@ -318,28 +366,32 @@ async function guardFocus(handle: ElementHandle<HTMLElement>, caret: CaretMode):
 }
 
 async function chooseNewlineKey(handle: ElementHandle<HTMLElement>): Promise<'Enter' | 'Shift+Enter'> {
-  return await handle.evaluate(el => {
-    const parent = el.closest('[role="combobox"], [aria-expanded="true"]');
-    for (const node of [el, parent]) {
-      if (!node) continue;
-      if (node.getAttribute('aria-activedescendant')) return 'Shift+Enter' as const;
-      if (node.getAttribute('aria-expanded') === 'true') {
-        const id = node.getAttribute('aria-controls') || node.getAttribute('aria-owns');
-        if (!id) return 'Shift+Enter' as const;
-        const popup = document.getElementById(id);
-        if (!popup) return 'Shift+Enter' as const;
-        const r = popup.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) return 'Shift+Enter' as const;
-      }
-    }
-    for (const lb of Array.from(document.querySelectorAll('[role="listbox"]'))) {
-      const r = lb.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && lb.querySelector('[role="option"]')) return 'Shift+Enter' as const;
-    }
-    return 'Enter' as const;
-  }).catch(() => 'Enter');
+  return await handle.evaluate(CHOICE_IS_OPEN).then(open => open ? 'Shift+Enter' as const : 'Enter' as const, () => 'Enter' as const);
 }
 
+/** Whether Enter would pick from a list of suggestions, which may be in an open shadow root (#164). */
+const CHOICE_IS_OPEN = compiled<[Element], boolean>(`el => {${DEEP_DOM_SOURCE}
+    const laidOut = n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    for (const node of [el, closestDeep(el, '[role="combobox"], [aria-expanded="true"]')]) {
+      if (!node) continue;
+      if (node.getAttribute('aria-activedescendant')) return true;
+      if (node.getAttribute('aria-expanded') !== 'true') continue;
+      const id = node.getAttribute('aria-controls') || node.getAttribute('aria-owns'), popup = id && byId(node, id);
+      if (!popup || laidOut(popup)) return true;
+    }
+    const options = deepAll(document, n => n.matches('[role="option"]'));
+    return deepAll(document, n => n.matches('[role="listbox"]')).some(list => laidOut(list) && options.some(option => inside(list, option)));
+  }`);
+
+/** How long a control may take to show what was typed before it counts as missing. Formatting and search boxes set their value back late. */
+const SETTLE_MS = 400;
+const breaksIn = (text: string) => text.split('\n').length - 1;
+
+/**
+ * Enter text again of which the control kept only a part. That repeats an input, so it is done only when the page cannot
+ * have acted on the first one: a line break that is not in the text was no line break. It sent the message, chose the
+ * suggestion or submitted the form, and entering all of it again would do that a second time.
+ */
 async function reconcileText(
   page: Page,
   handle: ElementHandle<HTMLElement>,
@@ -349,19 +401,26 @@ async function reconcileText(
   if (!expected) return { repaired: false };
   const want = normalizeText(expected, false);
   if (meta.maxLength > 0 && want.length > meta.maxLength) return { repaired: false };
-  const raw = await handle.evaluate(el => el.isContentEditable ? (el.innerText ?? '') : ((el as HTMLInputElement).value ?? '')).catch(() => want);
-  const actual = normalizeText(raw, meta.isContentEditable && !want.endsWith('\n'));
-  if (actual === want || actual.length >= want.length) return { repaired: false };
+  const read = async () => normalizeText(await handle.evaluate(el => el.isContentEditable ? (el.innerText ?? '') : ((el as HTMLInputElement).value ?? '')).catch(() => want), meta.isContentEditable && !want.endsWith('\n'));
+  let actual = await read();
+  const missing = () => actual !== want && actual.length < want.length;
+  if (missing() && breaksIn(actual) < breaksIn(want)) return { repaired: false };
+  for (const end = Date.now() + SETTLE_MS; missing() && Date.now() < end;) {
+    await page.waitForTimeout(limitMs(50));
+    actual = await read();
+  }
+  if (!missing() || breaksIn(actual) < breaksIn(want)) return { repaired: false };
 
+  await noteSending();
   await placeCaretInDom(handle, 'all');
   if (meta.isContentEditable) await page.waitForTimeout(25);
-  await page.keyboard.press('Backspace');
+  await press(page, 'Backspace');
   const lines = want.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i]) await page.keyboard.insertText(lines[i]);
+    if (lines[i]) await insertText(page, lines[i]);
     if (i < lines.length - 1) {
       const nlKey = meta.isContentEditable ? await chooseNewlineKey(handle) : 'Enter';
-      await page.keyboard.press(nlKey);
+      await press(page, nlKey);
     }
   }
   return { repaired: true, previousLength: actual.length };

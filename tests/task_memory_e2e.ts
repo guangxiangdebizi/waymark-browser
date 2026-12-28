@@ -81,7 +81,8 @@ try {
   assert.equal(trace.basisSnapshotId, snap.id);
   const screenshot = await reconnected.call('screenshot', { page: made.id, format: 'png' });
   assert(screenshot.file && screenshot.bytes > 100);
-  await api('/api/settings', { idleEndMinutes: 0.025 });
+  // A quiet task keeps its tabs unless the owner wants them closed (tidyOnIdle, off by default).
+  await api('/api/settings', { idleEndMinutes: 0.025, tidyOnIdle: true });
   await until(async () => (await api(`/api/tasks/${who.taskId}`)).task.status === 'idle' && (await stats()).webContents === baseline.webContents);
   const after = await stats();
   for (const key of ['pages', 'ownership', 'refs', 'refPages', 'hashes', 'notices', 'recentPages', 'work', 'cdp']) assert.equal(after.tables[key], baseline.tables[key], key);
@@ -93,7 +94,7 @@ try {
   assert(image.ok);
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
   assert.notEqual((await reconnected.call('whoami')).taskId, who.taskId, 'the connected client can start work again');
-  await api('/api/settings', { idleEndMinutes: 0 });
+  await api('/api/settings', { idleEndMinutes: 0, tidyOnIdle: false });
 
   const stream = await connect();
   const streamedTask = await stream.call('whoami');
@@ -119,7 +120,15 @@ try {
   const native = await shell.evaluate(() => (window as any).agentShell.list()) as Array<{ id: number; pageId?: number }>;
   const nativeId = (pageId: number) => native.find(tab => tab.pageId === pageId)!.id;
   await shell.evaluate(id => (window as any).agentShell.activate(id), nativeId(tabs[0].id));
-  await shell.evaluate(id => (window as any).agentShell.move(id, null), nativeId(tabs[1].id));
+  // The window tells what a person does from what a program does: only a real click counts as dragging the tab out of its group.
+  await shell.evaluate(`(() => {
+    const button = document.createElement('button');
+    button.id = 'by-hand'; button.style.cssText = 'position:fixed;top:0;left:0;width:40px;height:40px;z-index:99999';
+    button.onclick = () => { agentShell.move(${nativeId(tabs[1].id)}, null); button.remove(); };
+    document.body.append(button);
+  })()`);
+  await shell.locator('#by-hand').click();
+  await shell.locator('#by-hand').waitFor({ state: 'detached' });
   await owner.call('request_human_help', { kind: 'other', reason: 'Inspect the local draft', page: tabs[2].id });
   assert(await shell.evaluate(id => (window as any).agentShell.takeover(id, true), nativeId(tabs[3].id)));
   const stop = await api(`/api/tasks/${t.taskId}/stop`, {});

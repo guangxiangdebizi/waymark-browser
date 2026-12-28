@@ -1,0 +1,16 @@
+{
+  "seed": "waymark-150",
+  "templates": 25,
+  "measured": {
+    "version": "0.32.0",
+    "commit": "07dc584"
+  },
+  "otpMisLock": {
+    "hits": 18,
+    "n": 100
+  },
+  "otpFlowBlocked": {
+    "hits": 0,
+    "n": 100
+  }
+}

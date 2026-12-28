@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { IdentityRegistry, agentLabel, identityHint, normalizeAgent, runAs, type Actor } from '../../audit/Actor.js';
 import { sessionKey } from '../../audit/AuditLog.js';
 import { runtimeBuildInfo } from '../../core/buildInfo.js';
+import { exportTable } from '../../core/tableExport.js';
+import { createTranslator } from '../../i18n.js';
+import { insightsTable } from '../../insights/export.js';
 import { computeInsights, serializeReport } from '../../insights/Insights.js';
+import { saveTable, tableFormat } from '../tables.js';
 import type { RequestExtra, ToolContext } from './context.js';
 
 export function registerSessionTools(ctx: ToolContext, identities: IdentityRegistry, actorFor: (extra?: RequestExtra) => Actor, hasCustomActor: boolean) {
@@ -31,6 +35,7 @@ export function registerSessionTools(ctx: ToolContext, identities: IdentityRegis
       hint: hasCustomActor ? undefined : identityHint(actor), isolation: actor.isolation, taskId: actor.taskId,
       groupId: actor.taskId ? tasks?.get(actor.taskId)?.groupId : undefined,
       lifecycleState: runtime.liveness?.()?.state ?? 'running',
+      ...(runtime.safetyStatus ? { safety: runtime.safetyStatus(sessionKey(actor)) } : {}),
       serverVersion: build.version, appDir: build.appDir, pid: build.pid, startedAt: build.startedAt
     };
   }));
@@ -41,10 +46,11 @@ export function registerSessionTools(ctx: ToolContext, identities: IdentityRegis
   }, wrap('report_usage', async args => { runtime.audit.record({ action: 'usage.reported', status: 'info', detail: args }); return { ok: true }; }));
 
   server.registerTool('stats', {
-    description: 'Summary of Waymark activity: per-agent work, success rates, CAPTCHA and input automation counts, token estimates and improvement suggestions. Estimates are labelled.',
-    inputSchema: { days: z.number().int().min(1).max(3650).optional(), agent: z.string().optional(), mine: z.boolean().optional() }
-  }, wrap('stats', async ({ days, agent, mine }, actor) => {
+    description: 'Waymark activity: work per agent, success rates, CAPTCHA and input counts, token estimates (labelled) and suggestions; with format, saved as a file.',
+    inputSchema: { days: z.number().int().min(1).max(3650).optional(), agent: z.string().optional(), mine: z.boolean().optional(), format: tableFormat }
+  }, wrap('stats', async ({ days, agent, mine, format }, actor) => {
     const report = computeInsights(await runtime.audit.read(new Date(Date.now() - (days ?? 30) * 86400000).toISOString()), { days, agent: mine ? actor.agent : agent, assumptions });
+    if (format) return await saveTable(runtime, exportTable(format, insightsTable(report, createTranslator(format === 'json' ? 'en' : runtime.getConfig().uiLanguage).t)), 'insights');
     const json = serializeReport(report);
     return { range: json.range, metrics: json.metrics, agents: json.agents, tools: json.tools, failures: json.failures.byCategory, recommendations: json.recommendations, assumptions: json.assumptions };
   }));

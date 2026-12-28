@@ -1,0 +1,171 @@
+{
+  "kind": "site-pack",
+  "id": "site.news.ycombinator.com",
+  "version": "0.1.0",
+  "name": "news.ycombinator.com",
+  "description": "Hacker News: the front page and what is written about a word.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "Hacker News",
+      "zh-TW": "Hacker News",
+      "en": "Hacker News"
+    },
+    "origins": [
+      "https://news.ycombinator.com",
+      "https://hn.algolia.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "news.ycombinator.com"
+    ],
+    "addresses": [
+      {
+        "match": "^news\\.ycombinator\\.com/item\\?id=(\\d+)",
+        "purpose": "work",
+        "inputs": {
+          "id": "$1"
+        }
+      }
+    ],
+    "access": {
+      "language": "en-US"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "Hacker News",
+        "routes": [
+          {
+            "id": "front",
+            "surface": "api",
+            "open": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=50",
+            "rows": {
+              "response": "/api/v1/search",
+              "path": "hits"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in DE"
+          },
+          {
+            "id": "page",
+            "surface": "page",
+            "open": "https://news.ycombinator.com/",
+            "rows": {
+              "each": "tr.athing"
+            },
+            "fields": {
+              "id": "@id",
+              "title": ".titleline a",
+              "url": {
+                "template": "https://news.ycombinator.com/item?id={id}"
+              },
+              "link": ".titleline a@href"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            }
+          }
+        ],
+        "fields": {
+          "id": "objectID",
+          "title": "title",
+          "url": {
+            "template": "https://news.ycombinator.com/item?id={objectID}"
+          },
+          "author": "author",
+          "published": "created_at (time)",
+          "score": "points (count)",
+          "comments": "num_comments (count)",
+          "link": "url"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      },
+      "search.works": {
+        "inputs": {
+          "word": "string"
+        },
+        "routes": [
+          {
+            "id": "newest",
+            "surface": "api",
+            "open": "https://hn.algolia.com/api/v1/search_by_date?query={word}&tags=story&hitsPerPage=50",
+            "rows": {
+              "response": "/api/v1/search_by_date",
+              "path": "hits"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "objectID",
+          "title": "title",
+          "url": {
+            "template": "https://news.ycombinator.com/item?id={objectID}"
+          },
+          "author": "author",
+          "published": "created_at (time)",
+          "score": "points (count)",
+          "comments": "num_comments (count)",
+          "link": "url"
+        }
+      },
+      "work": {
+        "inputs": {
+          "id": "string"
+        },
+        "routes": [
+          {
+            "id": "item",
+            "surface": "api",
+            "open": "https://hn.algolia.com/api/v1/items/{id}",
+            "rows": {
+              "response": "/api/v1/items/"
+            },
+            "fields": {
+              "id": "id",
+              "title": "title",
+              "url": {
+                "template": "https://news.ycombinator.com/item?id={id}"
+              },
+              "author": "author",
+              "published": "created_at (time)",
+              "score": "points (count)",
+              "comments": null,
+              "link": "url"
+            },
+            "robots": {
+              "result": "allowed",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in US"
+          }
+        ],
+        "fields": {
+          "id": "objectID",
+          "title": "title",
+          "url": {
+            "template": "https://news.ycombinator.com/item?id={objectID}"
+          },
+          "author": "author",
+          "published": "created_at (time)",
+          "score": "points (count)",
+          "comments": "num_comments (count)",
+          "link": "url"
+        }
+      }
+    }
+  }
+}

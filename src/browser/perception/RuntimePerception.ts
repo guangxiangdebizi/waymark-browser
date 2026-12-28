@@ -1,25 +1,77 @@
+import { phoneNote } from '../input/phone.js';
 import { randomUUID } from 'node:crypto';
 import type { Frame, Page } from 'playwright-core';
 import { currentActor } from '../../audit/Actor.js';
+import { callSignal } from '../../core/callSignal.js';
+import { wholeMs, type WholeStops } from '../../core/readTypes.js';
+import { timerMs } from '../../core/deadline.js';
+import { throwIfUserAborted } from '../../core/abortRegistry.js';
 import { redactUrl } from '../../audit/AuditLog.js';
 import type { ChallengeSummary, RefInfo, SnapshotResult } from '../../core/options.js';
 import { usage, WaymarkError } from '../../errors.js';
-import { annotateLogin } from '../login/ProtectedClick.js';
 import { imageSize } from '../media/imageSize.js';
 import { savePagePdf, type PdfOptions } from '../media/Pdf.js';
+import { saveText, type SavedText } from '../media/savedText.js';
 import { captureToolScreenshot } from '../media/screenshots.js';
 import { assertPageScriptsAllowed } from '../pageScripts.js';
 import type { PageFrom, PageRef } from '../PageRef.js';
-import { bounded, contentHash, domRead, grepMatcher, linkLabel, message, readNote, refNumber, snapshotNote, withoutHash } from '../runtimeHelpers.js';
-import { captureScript, type Captured } from './captureScript.js';
-import { shapeEvaluateResult } from './evaluateResult.js';
+import { bounded, contentHash, domRead, grepMatcher, linkLabel, literalPatternNote, message, readNote, snapshotNote, withoutHash } from '../runtimeHelpers.js';
+import type { Captured, CapturedItem } from './captureScript.js';
+import { noteClickListeners } from './clickListeners.js';
+import { childFrames, frameTexts, joinTexts, PAGE_TEXT_SCRIPT, type FrameText } from './shownFrames.js';
+import { inParts, placeResult, resultTooLarge, runHeld, shapeEvaluateResult, type Evaluated, type EvaluateOptions } from './evaluateResult.js';
+import { keepNumber, keptNumber } from './refRegistry.js';
+import { captureInRefWorld, refLocator } from './refWorld.js';
+import { classifyScript } from './scriptClass.js';
+import { fullText, markFresh, partsOf, restOf, storedText, viewOf, type LeftOut, type SnapshotParts, type ViewLimits } from './snapshotView.js';
 import { buildIncrementalSnapshotReply, compareSnapshotLines, type SnapshotLines } from './snapshotDiff.js';
+import { markdownScript } from './pageMarkdown.js';
+import { partlyNote, wholeText, type WholeText } from './wholeText.js';
+import type { WalkEnd, WalkLimits } from './walkThrough.js';
+import { NO_TEXT } from './readOutcome.js';
+import { planInput } from '../actions/planInput.js';
+import { inputPlans } from '../session/inputPlan.js';
 import { safePageTitle } from '../session/ReadinessWaiter.js';
+import type { ActionGuardBundle } from '../session/ActionGuardBundle.js';
+import { looking } from '../session/looking.js';
+import { pageAnswers } from '../session/unresponsive.js';
 import type { ActOn, FrameInfo, RuntimeState } from '../session/RuntimeState.js';
 import type { IdleNotice } from '../IdleController.js';
 
+/** What an act says besides the snapshot of the page it led to: where it was, what became of it. */
+const AROUND_CHANGES = 4000;
+/** What a page script gets when the caller names no time. */
+const SCRIPT_MS = 10_000;
+/** `asked`: what the caller gave the script, which is what an error names. `left`: what remains once the page has answered. */
+interface ScriptTime { asked: number; left: number }
+/** How much of a text that went to a file the reply shows, when the caller sets no limit. */
+const SAVED_PREVIEW = 1000;
+
+/** `whole`: true, or the ref or selector of what is to be gone through to its end (#269). */
+export interface ReadOptions extends WholeStops { offset?: number; grep?: string; ifNoneMatch?: string; save?: boolean; whole?: true | string; bare?: boolean }
+export interface SnapshotOptions extends ViewLimits { since?: string; rest?: string; budget?: number }
+export type SnapshotReply = SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string; challenge?: ChallengeSummary; unchanged?: boolean; basisSnapshotId?: string; added?: string[]; changed?: string[]; removed?: string[]; removedLines?: string[]; leftOut?: LeftOut };
+
+function checkLimits({ scope, maxElements }: SnapshotOptions): void {
+  if (scope !== undefined && scope !== 'all' && scope !== 'viewport') throw usage('scope is "all" (default) or "viewport".', { scope: 'viewport' });
+  if (maxElements !== undefined && !(Number.isInteger(maxElements) && maxElements >= 1)) throw usage('maxElements is a whole number from 1 on.', { maxElements: 40 });
+}
+
+/** The view a call asked for: its text, its refs, and what it leaves out. */
+function limited(saved: SnapshotResult, parts: SnapshotParts, { scope, maxElements, budget, from }: ViewLimits & { budget?: number; from?: number }) {
+  if (!from && scope !== 'viewport' && maxElements === undefined && budget === undefined) return { text: saved.text, refs: saved.refs };
+  const { text, refs, left } = viewOf(saved.id, parts, { scope, maxElements, budget, from });
+  if (!left && !from) return { text: saved.text, refs: saved.refs };
+  return { text, refs: Object.fromEntries(Object.entries(saved.refs).filter(([ref]) => refs.has(ref))), ...(left ? { leftOut: left } : {}) };
+}
+
+const VIEW_ONLY = 'This is the part in view, not the whole page: something your last action opened is above the page, and it would have closed. Close it first for a picture of everything.';
+
+/** Without a setting: pages built by scripts mostly show their first text within two or three seconds. */
+const FIRST_TEXT_MS = 5000;
+
 export class RuntimePerception {
-  constructor(private readonly s: RuntimeState) {}
+  constructor(private readonly s: RuntimeState, private readonly guards?: ActionGuardBundle) {}
 
   async pageState(page: Page): Promise<{ url: string; title: string }> {
     const id = this.s.ids.get(page);
@@ -35,6 +87,8 @@ export class RuntimePerception {
     this.s.navigations.set(pageId, { at: new Date().toISOString(), url: redactUrl(url), before });
     this.s.seenRefs.set(pageId, new Set());
     this.s.captureUrls.set(pageId, url);
+    this.guards?.observation.recordNavigation(pageId, url);
+    void this.guards?.guide.clear(this.s.pages.get(pageId), pageId);
   }
 
   noteRefs(pageId: number, url: string, refs: Iterable<string>): void {
@@ -72,7 +126,7 @@ export class RuntimePerception {
     if (!info) throw this.staleRef(pageId, ref);
     const frame = this.s.refFrames.get(pageId)?.get(ref);
     if (frame?.isDetached()) throw this.staleRef(pageId, ref, true);
-    return (frame ?? this.s.page(pageId)).locator(`[data-agent-ref="${ref}"]`);
+    return refLocator(frame ?? this.s.page(pageId), ref);
   }
 
   async liveLocator(pageId: number, ref: string) {
@@ -93,207 +147,305 @@ export class RuntimePerception {
   }
 
   async screenshot(pageRef: PageRef | undefined, options: { fullPage?: boolean; format?: 'png' | 'jpeg'; inline?: boolean; maxWidth?: number } = {}): Promise<unknown> {
-    if (options.maxWidth !== undefined && !(Number.isInteger(options.maxWidth) && options.maxWidth >= 100 && options.maxWidth <= 10000)) throw usage('maxWidth must be a whole number of pixels between 100 and 10000', { maxWidth: 1200 });
+    if (options.maxWidth !== undefined && !(Number.isInteger(options.maxWidth) && options.maxWidth >= 100)) throw usage('maxWidth must be a whole number of pixels from 100 on', { maxWidth: 1200 });
     const target = await this.s.ops.enter(pageRef, 'read'), pageId = target.id, page = this.s.page(pageId);
-    await this.s.claim(pageId);
-    try {
+    return looking(this.s, pageId, async () => {
       const type = options.format === 'jpeg' ? 'jpeg' : 'png';
       const offscreen = this.s.fittedPages.has(page) && !this.s.externalEngines.has(page);
-      const { bytes, scaled } = await captureToolScreenshot(page, { fullPage: Boolean(options.fullPage), type, maxWidth: options.maxWidth, offscreen }, this.s.captureOpts(page));
+      const fullPage = Boolean(options.fullPage) && !await this.wouldClose(pageId, page);
+      const { bytes, scaled } = await captureToolScreenshot(page, { fullPage, type, maxWidth: options.maxWidth, offscreen }, this.s.captureOpts(page));
       if (!bytes) throw new Error('The browser returned no screenshot. Try snapshot or read for this tab.');
       const size = imageSize(bytes), state = await this.pageState(page);
       if (state.url && !state.url.startsWith('about:blank')) this.s.lastShotUrl.set(pageId, state.url);
-      const event = this.s.audit.record({ pageId, action: 'screenshot', before: state, after: state, status: 'success', detail: { bytes: bytes.length, fullPage: Boolean(options.fullPage), format: type, ...(size ? { width: size.width, height: size.height } : {}), ...(options.maxWidth ? { maxWidth: options.maxWidth, scaled } : {}) } });
+      const event = this.s.audit.record({ pageId, action: 'screenshot', before: state, after: state, status: 'success', detail: { bytes: bytes.length, fullPage, format: type, ...(size ? { width: size.width, height: size.height } : {}), ...(options.maxWidth ? { maxWidth: options.maxWidth, scaled } : {}) } });
       const file = this.s.audit.saveScreenshot(event.id, bytes, type === 'jpeg' ? 'jpg' : 'png');
       if (file) { this.s.audit.attachScreenshot(event, file); if (event.actor?.taskId) this.s.tasks?.addThumbnail(event.actor.taskId, file); }
-      return { pageId, ...this.s.echo(target), ...state, traceId: event.id, file, path: file ? this.s.audit.screenshotPath(file) : undefined, bytes: bytes.length, format: type, ...(size ?? {}), ...(scaled === false ? { note: 'This browser could not capture at a smaller scale; the image is full size.' } : {}), ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
-    } finally { this.s.release(pageId); }
+      return { pageId, ...this.s.echo(target), ...state, traceId: event.id, file, path: file ? this.s.audit.screenshotPath(file) : undefined, bytes: bytes.length, format: type, ...(size ?? {}), ...(options.fullPage && !fullPage ? { note: VIEW_ONLY } : scaled === false ? { note: 'This browser could not capture at a smaller scale; the image is full size.' } : {}), ...(options.inline ? { base64: bytes.toString('base64') } : {}) };
+    });
   }
 
-  async evaluate(pageRef: PageRef | undefined, expression: string, options: { timeoutMs?: number; maxChars?: number } = {}): Promise<unknown> {
+  /** A picture of a whole long page is taken by making the window as large for a moment, and a menu closes when that happens. */
+  private async wouldClose(pageId: number, page: Page): Promise<boolean> {
+    if (this.s.opened.unseen(pageId) && this.s.lastCapture.has(pageId)) await this.capture(pageId, page).catch(() => undefined);
+    return await this.s.opened.onShow(pageId, page, this.s.refFrames.get(pageId), true);
+  }
+
+  async evaluate(pageRef: PageRef | undefined, expression: string, options: EvaluateOptions = {}): Promise<unknown> {
     assertPageScriptsAllowed(this.s.config);
     if (!expression.trim()) throw usage('evaluate needs an expression, e.g. document.title or (() => [...document.links].length)()', { expression: 'document.title' });
-    const timeout = Math.max(100, Math.min(30000, Math.floor(options.timeoutMs ?? 10000)));
     const target = await this.s.ops.enter(pageRef, 'write'), pageId = target.id, page = this.s.page(pageId);
-    await this.s.claim(pageId);
-    const start = Date.now(), script = { scriptLength: expression.length, scriptHash: contentHash(expression) };
-    let shownLines: number | undefined;
-    try {
-      let timer: NodeJS.Timeout | undefined;
-      const value = await Promise.race([page.evaluate(expression), new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`The page script did not finish within ${timeout} ms; it may still be running in the page.`)), timeout); })]).finally(() => clearTimeout(timer));
-      const { resultLength, truncated, reply } = shapeEvaluateResult(value, options.maxChars ?? this.s.config.browser.readLimit);
-      const state = await this.pageState(page);
-      this.s.audit.record({ pageId, action: 'evaluate', before: state, after: state, durationMs: Date.now() - start, status: 'success', detail: { ...script, resultLength, truncated } });
-      shownLines = truncated ? 1 : Math.ceil(resultLength / 120);
-      return { pageId, ...this.s.echo(target), ...state, ...reply, ...this.s.idleNotice(pageId) };
-    } catch (error) {
-      this.s.audit.record({ pageId, action: 'evaluate', durationMs: Date.now() - start, status: 'failure', error: message(error), detail: script });
-      throw error;
-    } finally { this.s.release(pageId, shownLines); }
+    const asked = timerMs(Math.max(100, Math.floor(options.timeoutMs ?? SCRIPT_MS))), time: ScriptTime = { asked, left: await pageAnswers(this.s, pageId, page, asked) };
+    if (this.guards && currentActor()?.transport !== 'internal') {
+      const gate = await this.guards.safetyGate.enforceBeforeAction(page, pageId, { page: pageId, kind: 'evaluate' as any, value: expression.slice(0, 200) }, { signal: callSignal() });
+      // A page script can change anything, so dry-run reports the verdict instead of running it.
+      if (this.guards.safetyGate.mode() === 'dry-run') return { pageId, ...this.s.echo(target), ...this.guards.safetyGate.preview('evaluate', gate.assessment) };
+    }
+    return looking(this.s, pageId, async look => {
+      const start = Date.now(), script = { scriptLength: expression.length, scriptHash: contentHash(expression), scriptClass: classifyScript(expression) };
+      let auditRecorded = false;
+      try {
+        throwIfUserAborted(callSignal());
+        await this.s.signIns.beforeScript(page);
+        this.s.writeGuard(pageId); this.s.assertAllowed(pageId);
+        this.s.acted.add(pageId);
+        this.s.opened.acted(pageId);
+        const { resultLength, reply, tooLarge } = inParts(options) ? await this.heldResult(page, pageId, expression, options, time) : await this.plainResult(page, expression, options, time);
+        const state = await this.pageState(page);
+        look.shownLines = tooLarge || 'file' in reply ? 1 : Math.ceil(resultLength / 120);
+        if (tooLarge) {
+          this.s.audit.record({ pageId, action: 'evaluate', before: state, after: state, durationMs: Date.now() - start, status: 'failure', error: tooLarge.note, detail: { ...script, resultLength, truncated: true, limit: tooLarge.limit } });
+          auditRecorded = true;
+          throw resultTooLarge(pageId, tooLarge);
+        }
+        this.s.audit.record({ pageId, action: 'evaluate', before: state, after: state, durationMs: Date.now() - start, status: 'success', detail: { ...script, resultLength, truncated: false, ...('file' in reply ? { savedTo: reply.file.id } : {}) } });
+        return { pageId, ...this.s.echo(target), ...state, ...reply, ...this.s.idleNotice(pageId) };
+      } catch (error) {
+        if (!auditRecorded) this.s.audit.record({ pageId, action: 'evaluate', durationMs: Date.now() - start, status: 'failure', error: message(error), detail: script });
+        throw error;
+      }
+    }, { patient: true });
   }
 
-  async snapshot(pageRef: PageRef | undefined, options: { mode?: 'full' | 'interactive'; depth?: number; since?: string } = {}): Promise<SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string; challenge?: ChallengeSummary; unchanged?: boolean; basisSnapshotId?: string; added?: string[]; changed?: string[]; removed?: string[]; removedLines?: string[] }> {
+  private async plainResult(page: Page, expression: string, options: EvaluateOptions, time: ScriptTime): Promise<Evaluated> {
+    return shapeEvaluateResult(await this.scriptWithin(page, page.evaluate(expression), time), options.maxChars ?? this.s.config.browser.readLimit);
+  }
+
+  /** A result of any size: measured in the page, then fetched in parts, into the reply or into a file (evaluateResult.ts). */
+  private async heldResult(page: Page, pageId: number, expression: string, options: EvaluateOptions, time: ScriptTime): Promise<Evaluated> {
+    const held = await this.scriptWithin(page, runHeld(page, expression), time), { resultLength, raw } = held;
+    try {
+      const place = await placeResult(resultLength, options);
+      if (place.to === 'nowhere') return { resultLength, reply: {}, tooLarge: place.reply };
+      if (place.to === 'reply') return { resultLength, reply: { result: await held.value() } };
+      const file = await saveText(this.s, pageId, { name: `evaluate.${raw ? 'txt' : 'json'}`, contentType: raw ? 'text/plain; charset=utf-8' : 'application/json', source: 'evaluate', bytes: await held.bytes(), parts: held.parts() });
+      return { resultLength, reply: { file, resultLength, ...(place.note ? { note: place.note } : {}) } };
+    } finally { void held.drop(); }
+  }
+
+  private async scriptWithin<T>(page: Page, running: Promise<T>, { asked, left }: ScriptTime): Promise<T> {
+    return await bounded(running, left, () => {
+      void this.s.externalEngines.answers(page);
+      return new Error(`The page script did not finish within ${asked} ms; it may still be running in the page.`);
+    });
+  }
+
+  async snapshot(pageRef: PageRef | undefined, options: SnapshotOptions = {}): Promise<SnapshotReply> {
+    checkLimits(options);
     const target = await this.s.ops.enter(pageRef, 'read'), pageId = target.id;
     this.s.agentPage = pageId;
+    if (options.rest) return { ...this.restOfSnapshot(pageId, options.rest, options), ...this.s.echo(target) };
     const page = this.s.page(pageId);
-    await this.s.claim(pageId);
-    let shownLines: number | undefined;
-    try {
-      const challenge = await this.s.recheckHook(pageId);
-      const { saved, refs, storedText, frames } = await this.capture(pageId, page);
-      const diff = this.s.perceptionCache.diffSnapshot(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, saved, this.s.lastCapture.get(pageId)!, options.since);
-      shownLines = diff.linesShown;
+    return looking(this.s, pageId, async look => {
+      const { saved, refs, parts, storedText, frames, note: framesNote } = await this.capture(pageId, page);
+      const session = this.s.keyOf(currentActor()) ?? 'unidentified';
+      const diff = this.s.perceptionCache.diffSnapshot(session, pageId, saved, this.s.lastCapture.get(pageId)!, options.since);
+      if (diff.mode === 'full' && diff.before?.document === this.s.lastCapture.get(pageId)!.document) {
+        const { added, changed } = compareSnapshotLines(diff.before, this.s.lastCapture.get(pageId)!);
+        markFresh(parts, [...added, ...changed]);
+      }
+      this.s.perceptionCache.keepParts(session, pageId, saved, parts);
+      // A difference is what changed, wherever it is; the limits are for the whole list.
+      const view = diff.mode === 'full' ? limited(saved, parts, options) : undefined;
+      look.shownLines = view?.leftOut ? view.leftOut.listed : diff.linesShown;
       this.s.fresh.delete(pageId);
-      const event = this.s.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: saved.text.split('\n').length, contentHash: contentHash(storedText), ...(options.since ? { since: options.since, unchanged: diff.mode === 'unchanged', savedChars: diff.savedChars } : {}) } });
+      const event = this.s.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: saved.text.split('\n').length, contentHash: contentHash(storedText), ...(view?.leftOut ? { listed: view.leftOut.listed, shownLength: view.text.length } : {}), ...(options.since ? { since: options.since, unchanged: diff.mode === 'unchanged', savedChars: diff.savedChars } : {}) } });
       if (saved.url && !saved.url.startsWith('about:blank') && this.s.lastShotUrl.get(pageId) !== saved.url) void this.s.capturePage(page, event);
-      const ignored = [...(options.mode === 'full' ? ['mode "full"'] : []), ...(options.depth !== undefined ? ['depth'] : [])];
       const echo = this.s.echo(target);
-      const note = [echo.note, ignored.length ? `${ignored.join(' and ')} ${ignored.length > 1 ? 'are' : 'is'} not supported: a snapshot always lists every visible interactive element and the h1-h3 headings. Use read for page text.` : undefined, snapshotNote(refs, page.frames().length - 1)].filter(Boolean).join(' ');
-      return buildIncrementalSnapshotReply(saved, diff, { since: options.since, echo, note, framesCount: page.frames().length - 1, frames, idle: this.s.idleNotice(pageId), challenge }) as SnapshotResult & { page: number; pageFrom?: PageFrom; note?: string; challenge?: ChallengeSummary; unchanged?: boolean; basisSnapshotId?: string; added?: string[]; changed?: string[]; removed?: string[]; removedLines?: string[] };
-    } finally { this.s.release(pageId, shownLines); }
+      const note = [echo.note, phoneNote(page), snapshotNote(refs, page.frames().length - 1), framesNote].filter(Boolean).join(' ');
+      return buildIncrementalSnapshotReply({ ...saved, ...view }, diff, { since: options.since, echo, note, framesCount: page.frames().length - 1, frames, idle: this.s.idleNotice(pageId) }) as SnapshotReply;
+    });
+  }
+
+  /** The next part of a snapshot that was given out in part. It is read from what was kept, so nothing has moved in between. */
+  private restOfSnapshot(pageId: number, handle: string, options: SnapshotOptions): SnapshotReply {
+    const asked = restOf(handle);
+    if (!asked) throw usage(`rest is the handle a snapshot gives when it leaves something out, not ${JSON.stringify(handle)}.`, { rest: '6f1c...@40' });
+    const kept = this.s.perceptionCache.partsOf(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, asked.id), now = this.s.pages.get(pageId)?.url() ?? '';
+    if (!kept || withoutHash(kept.saved.url) !== withoutHash(now)) throw new WaymarkError('SNAPSHOT_STALE', kept ? `Page ${pageId} has moved on since that snapshot; take a new one.` : `That snapshot of page ${pageId} is not kept any more; take a new one.`, { page: pageId, expected: asked.id });
+    const { id, url, title, hash } = kept.saved, view = limited(kept.saved, kept.parts, { ...options, scope: asked.scope, from: asked.from });
+    this.s.audit.record({ pageId, action: 'snapshot', target: { snapshotId: id }, basisSnapshotId: id, basisSnapshotHash: hash, after: { url, title }, status: 'success', detail: { rest: asked.from, shownLength: view.text.length } });
+    return { ...kept.saved, ...view, pageId, page: pageId };
   }
 
   async grepSource(pageRef: PageRef | undefined, over: 'ax' | 'content') {
     if (over === 'ax') return await this.snapshot(pageRef);
     const target = await this.s.ops.enter(pageRef, 'read'), page = this.s.page(target.id);
-    await this.s.claim(target.id);
-    try {
-      const challenge = await this.s.recheckHook(target.id);
-      return { ...this.s.echo(target), ...await this.pageState(page), text: (await this.visibleText(page)).text, challenge };
-    } finally { this.s.release(target.id); }
+    return looking(this.s, target.id, async () => {
+      const [state, { text }, partly] = await Promise.all([this.pageState(page), this.visibleText(target.id, page), partlyNote(this.s, target.id, page)]), echo = this.s.echo(target), note = [echo.note, partly].filter(Boolean).join(' ');
+      return { ...echo, ...(note ? { note } : {}), ...state, text };
+    });
   }
 
   async diff(pageRef: PageRef | undefined) {
     const target = await this.s.ops.enter(pageRef, 'read'), page = this.s.page(target.id);
-    await this.s.claim(target.id);
-    try {
-      const challenge = await this.s.recheckHook(target.id), previous = this.s.lastCapture.get(target.id);
+    return looking(this.s, target.id, async () => {
+      const previous = this.s.lastCapture.get(target.id);
       const { saved } = await this.capture(target.id, page);
       const delta = previous ? compareSnapshotLines(previous, this.s.lastCapture.get(target.id)!) : undefined;
       const place = { url: saved.url, title: saved.title };
       const detail = delta ? { added: delta.added.length, removed: delta.removed.length, changed: delta.changed.length } : { baseline: false };
       this.s.audit.record({ action: 'diff', pageId: target.id, status: 'success', after: place, detail });
-      return { ...this.s.echo(target), ...place, snapshotId: saved.id, baseline: !!delta, challenge, ...(delta ?? { snapshot: saved.text, note: 'No previous snapshot for this tab.' }) };
-    } finally { this.s.release(target.id); }
+      return { ...this.s.echo(target), ...place, snapshotId: saved.id, baseline: !!delta, ...(delta ?? { snapshot: saved.text, note: 'No previous snapshot for this tab.' }) };
+    });
   }
 
   async pdf(pageRef: PageRef | undefined, options: PdfOptions) {
     const target = await this.s.ops.enter(pageRef, 'read'), page = this.s.page(target.id);
-    await this.s.claim(target.id);
-    try {
-      const print = this.s.driver?.printPdf, targetId = print ? await this.s.targetIdOf(page) : undefined;
+    return looking(this.s, target.id, async () => {
+      // The window prints its own tabs. One of another browser is printed by that browser (#90).
+      const print = this.s.externalEngines.has(page) ? undefined : this.s.driver?.printPdf, targetId = print ? await this.s.targetIdOf(page) : undefined;
       const file = await savePagePdf(page, this.s.downloads.directory, options, print && targetId ? () => print(targetId, options) : undefined);
       const after = await this.pageState(page);
       this.s.audit.record({ action: 'pdf', pageId: target.id, status: 'success', after, detail: { bytes: file.bytes } });
       return { ...this.s.echo(target), ...after, ...file };
-    } finally { this.s.release(target.id); }
+    });
   }
 
-  async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; storedText: string; frames: FrameInfo[] }> {
-    const data = await domRead(page.evaluate(captureScript(this.s.frameSeq.get(pageId) ?? 0)), this.s.timeout()) as Captured;
-    if (this.s.driver?.login) await annotateLogin(this.s, page, data);
-    const inFrames: Array<Captured & { frame: Frame; info: FrameInfo }> = [], frameOf = new Map<string, Frame>();
-    if (!data.items.length || this.s.challengeOpen(pageId)) {
-      let seq = Math.max(this.s.frameSeq.get(pageId) ?? 0, ...data.items.map(item => refNumber(item.ref)));
-      const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 10);
-      for (const [index, frame] of frames.entries()) {
-        const got = await bounded(frame.evaluate(captureScript(seq)) as Promise<Captured>, 3000).catch(() => undefined);
-        if (!got) continue;
-        seq = Math.max(seq, ...got.items.map(item => refNumber(item.ref)));
-        for (const item of got.items) frameOf.set(item.ref, frame);
-        inFrames.push({ ...got, frame, info: { frame: index + 1, url: redactUrl(frame.url()), name: frame.name(), refs: got.items.length } });
-      }
-      this.s.frameSeq.set(pageId, seq);
+  async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; parts: SnapshotParts; storedText: string; frames: FrameInfo[]; note?: string }> {
+    if (!this.s.refNumbers.has(pageId)) this.s.refNumbers.raise(pageId, await bounded(keptNumber(page), 1000).catch(() => 0));
+    const visible = await childFrames(page, this.s.challengeOpen(pageId));
+    await noteClickListeners(page, visible.list.map(({ at }) => at));
+    const data = await domRead(this.s.refNumbers.hand(pageId, after => captureInRefWorld(page, after, undefined, this.s.timeout() + 500)), this.s.timeout());
+    await this.s.signIns.annotate(pageId, page, data);
+    await this.s.signIns.hideItems(page, data.items);
+    const inFrames: Array<Captured & { frame: Frame; info: FrameInfo & { dialog?: boolean } }> = [], frameOf = new Map<string, Frame>();
+    // A page without controls of its own may keep them where nothing is laid out yet, so all its frames count.
+    const { list, note } = data.items.length ? visible : await childFrames(page, true);
+    for (const { frame, at, clip, dialog } of list) {
+      const got = await bounded(this.s.refNumbers.hand(pageId, after => captureInRefWorld(at, after, clip, 3500)), 3000).catch(() => undefined);
+      if (!got) continue;
+      for (const item of got.items) frameOf.set(item.ref, at);
+      inFrames.push({ ...got, frame: at, info: { frame, url: redactUrl(at.url()), name: at.name(), refs: got.items.length, dialog } });
     }
     this.s.refFrames.set(pageId, frameOf);
-    const id = randomUUID(), url = page.url(), title = await safePageTitle(page, this.s.titles.get(pageId) ?? '');
+    void keepNumber(page, Math.max(data.seq, ...inFrames.map(got => got.seq)));
+    const id = randomUUID(), url = page.url(), title = data.title;
     this.s.titles.set(pageId, title);
     const refs = new Map<string, RefInfo>(), storedLines = new Map<string, string>();
-    const header = [`Page: ${title}`, `URL: ${url}`, `Snapshot: ${id}`, '', ...data.headings, ''], lines = [...header], kept = [...header];
-    const groups: Array<{ items: Captured['items']; frame?: FrameInfo; base: string; heading: string[] }> = [
-      { items: data.items, base: url, heading: [] },
-      ...inFrames.map(got => ({ items: got.items, frame: got.info, base: got.frame.url(), heading: ['', `Frame ${got.info.frame}: ${got.info.url}${got.info.name ? ` (name ${JSON.stringify(got.info.name)})` : ''}`, ...got.headings] }))
-    ];
-    for (const group of groups) {
-      lines.push(...group.heading); kept.push(...group.heading);
-      for (const item of group.items) {
-        const name = item.link ? `(link: ${linkLabel(item.link, group.base)})` : item.name;
-        const start = `[ref=${item.ref}] ${item.role} ${JSON.stringify(name)}`, line = start + item.state;
-        const seen = unchangedFrom?.get(item.ref);
-        refs.set(item.ref, { ref: item.ref, role: item.role, name, ...(item.inferred || item.link ? { nameInferred: true } : {}), ...(group.frame ? { frame: group.frame.frame } : {}), snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
-        storedLines.set(item.ref, start + item.stored); lines.push(line); kept.push(start + item.stored);
+    const groups = [{ data, base: url }, ...inFrames.map(got => ({ data: got, base: got.frame.url(), frame: got.info }))].map(({ data: from, base, frame }: { data: Captured; base: string; frame?: FrameInfo & { dialog?: boolean } }) => ({
+      data: from, frame, describe: (item: CapturedItem) => {
+        const name = item.link ? `(link: ${linkLabel(item.link, base)})` : item.name;
+        const start = `[ref=${item.ref}] ${item.role} ${JSON.stringify(name)}`, line = start + item.state, seen = unchangedFrom?.get(item.ref);
+        refs.set(item.ref, { ref: item.ref, role: item.role, name, ...(item.inferred || item.link ? { nameInferred: true } : {}), ...(frame ? { frame: frame.frame } : {}), snapshotId: seen && seen.line === line ? seen.snapshotId : id, line });
+        storedLines.set(item.ref, start + item.stored);
+        return { line, stored: start + item.stored };
       }
-    }
+    }));
+    const parts = partsOf({ title, url, id }, groups);
     if (this.s.pages.get(pageId) !== page || page.isClosed()) throw this.s.ops.missingPage(pageId);
-    const previous = this.s.refs.get(pageId);
+    const previous = this.s.refs.get(pageId), before = this.s.lastCapture.get(pageId), same = before?.document === data.document && withoutHash(this.s.captureUrls.get(pageId) ?? '') === withoutHash(url);
     this.s.refs.set(pageId, refs);
+    this.s.opened.seen(pageId, refs, !before || !previous ? 'nothing' : same ? 'same-page' : 'other-page', previous);
     this.noteRefs(pageId, url, refs.keys());
-    const persisted = this.s.audit.saveSnapshot({ id, pageId, url, title, text: kept.join('\n'), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
+    const persisted = this.s.audit.saveSnapshot({ id, pageId, url, title, text: storedText(parts), refs: Object.fromEntries([...refs].map(([ref, info]) => [ref, { ...info, line: storedLines.get(ref) }])) });
     this.s.snapshotHashes.set(id, persisted.hash);
     const live = new Set([...refs.values()].map(info => info.snapshotId));
     if (!live.has(id)) this.s.snapshotHashes.delete(id);
     for (const info of previous?.values() ?? []) if (!live.has(info.snapshotId)) this.s.snapshotHashes.delete(info.snapshotId);
-    const text = lines.join('\n');
+    const text = fullText(parts);
     this.s.lastCapture.set(pageId, { text, document: data.document });
-    return { saved: { ...persisted, text, refs: Object.fromEntries(refs) }, refs, storedText: persisted.text, frames: inFrames.map(got => got.info) };
+    this.guards?.observation.recordSnapshot(this.s.keyOf(currentActor()), pageId, { snapshotId: id, documentId: data.document, url, hash: persisted.hash, refs });
+    return { saved: { ...persisted, text, refs: Object.fromEntries(refs) }, refs, parts, storedText: persisted.text, frames: inFrames.map(({ info: { dialog: _dialog, ...info } }) => info), note };
   }
 
   async changes(pageId: number, page: Page, previous: Map<string, RefInfo> | undefined, baseline: SnapshotLines | undefined, beforeUrl: string) {
     const navigated = page.url() !== beforeUrl;
-    const { saved, refs } = await this.capture(pageId, page, navigated ? undefined : previous);
-    const full = () => { for (const info of refs.values()) info.snapshotId = saved.id; return saved.text; };
+    const { saved, refs, parts } = await this.capture(pageId, page, navigated ? undefined : previous), room = currentActor()?.replyBudget;
+    const full = () => {
+      for (const info of refs.values()) info.snapshotId = saved.id;
+      this.s.perceptionCache.keepParts(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, saved, parts);
+      const { text, leftOut } = limited(saved, parts, { budget: room === undefined ? undefined : Math.max(1000, room - AROUND_CHANGES) });
+      return { snapshot: text, ...(leftOut ? { leftOut } : {}) };
+    };
     const actual = this.s.lastCapture.get(pageId)!;
     if (!baseline || !previous || navigated || baseline.document !== actual.document) {
       this.s.fresh.delete(pageId);
-      return { navigated: navigated || !!baseline && baseline.document !== actual.document, snapshot: full() };
+      return { navigated: navigated || !!baseline && baseline.document !== actual.document, ...full() };
     }
     const appeared = [...refs.values()].filter(r => !previous.has(r.ref));
     this.s.fresh.set(pageId, appeared.slice(0, 20).map(r => r.ref));
     const delta = compareSnapshotLines(baseline, actual);
-    if (delta.added.length > 80) return { snapshotId: saved.id, note: `${delta.added.length} lines appeared; full snapshot follows`, snapshot: full() };
+    if (delta.added.length > 80) return { snapshotId: saved.id, note: `${delta.added.length} lines appeared; full snapshot follows`, ...full() };
     return { snapshotId: saved.id, added: delta.added, changed: delta.changed, removed: delta.removed.flatMap(line => /^\[ref=(e\d+)\]/.exec(line)?.[1] ?? []), removedLines: delta.removed };
   }
 
-  private async frameTexts(page: Page): Promise<Array<{ frame: number; url: string; name: string; text: string }>> {
-    const frames = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()).slice(0, 10);
-    return await Promise.all(frames.map(async (frame, index) => ({
-      frame: index + 1, url: redactUrl(frame.url()), name: frame.name(),
-      text: await bounded(frame.evaluate('document.body?.innerText ?? ""') as Promise<string>, 2000).catch(() => '')
-    })));
+  private async wentThrough(pageId: number, page: Page, whole: true | string, stops: WholeStops): Promise<{ text?: WholeText; note?: string; report: { whole: boolean; stopped?: WalkEnd; scrolls: number } }> {
+    let ran = false;
+    const text = await this.walking(pageId, page, stops, limits => { ran = true; return wholeText(this.s, pageId, page, { in: whole, ...limits }); });
+    if (text) return { text, note: text.note, report: { whole: text.whole, stopped: text.stopped, scrolls: text.scrolls } };
+    // Nothing scrolls there, so what is in view is all there is.
+    return ran ? { report: { whole: true, stopped: 'end', scrolls: 0 } } : { note: 'The safety mode is dry-run, so the page was not scrolled: this is what is in view.', report: { whole: false, scrolls: 0 } };
   }
 
-  private async visibleText(page: Page) {
-    let text = await domRead(page.evaluate('document.body?.innerText ?? ""'), this.s.timeout()) as string;
-    const frames = !text.trim() ? await this.frameTexts(page) : undefined;
-    if (frames?.some(frame => frame.text.trim())) text = frames.filter(frame => frame.text.trim()).map(frame => `[frame ${frame.frame}: ${frame.url}]\n${frame.text}`).join('\n\n');
-    return { text, frames };
+  /** The page's own text. From when it came a page has browser.firstTextMs to show some (#379); one that has been there longer is what it is. */
+  private async ownText(page: Page, script: string): Promise<string> {
+    const came = this.s.loadedAt.get(page), until = came === undefined || /^about:/.test(page.url()) ? 0 : came + (this.s.config.browser.firstTextMs ?? FIRST_TEXT_MS);
+    for (;;) {
+      const own = await domRead(page.evaluate(script), this.s.timeout()) as string;
+      const signs = own.trim().length;
+      if (signs >= NO_TEXT || Date.now() >= until) return own;
+      const [loading, scripted] = await bounded(page.evaluate<[boolean, boolean]>('[document.readyState !== "complete", document.scripts.length > 0]'), 1000).catch(() => [false, false]);
+      // The name of an app stands there before its scripts have drawn the rest. A page without any that says only "OK" says that.
+      if (!loading && (signs && !scripted || (await frameTexts((await childFrames(page, false)).list, script)).some(frame => frame.text.trim()))) return own;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
 
-  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: { offset?: number; grep?: string; ifNoneMatch?: string } = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; hash: string; unchanged: boolean; format?: 'text'; sourceLength: number; totalLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary }> {
-    const offset = Math.max(0, Math.floor(options.offset ?? 0)), match = options.grep ? grepMatcher(options.grep) : undefined;
-    const target = await this.s.ops.enter(pageRef, 'read'), pageId = target.id, page = this.s.page(pageId);
-    await this.s.claim(pageId);
-    let shownLines: number | undefined;
-    try {
-      const challenge = await this.s.recheckHook(pageId);
-      const { text, frames } = format === 'html' ? { text: await domRead(page.evaluate('document.documentElement?.outerHTML ?? ""'), this.s.timeout()) as string, frames: undefined } : await this.visibleText(page);
-      const title = await safePageTitle(page, this.s.titles.get(pageId) ?? '');
+  /** The text a person can reach; with `whole`, that of one document as it was gathered while it scrolled. */
+  private async visibleText(pageId: number, page: Page, whole?: WholeText, script = PAGE_TEXT_SCRIPT, bare = false): Promise<{ text: string; frames: FrameText[]; note?: string }> {
+    const own = whole && !whole.frame ? whole.text : await this.ownText(page, script), empty = !own.trim();
+    if (bare && !empty) return { text: own, frames: [] };
+    // What a frame says that nobody sees is not the page, also where the page itself says nothing. A challenge may be drawn there.
+    const { list, note } = await childFrames(page, empty && this.s.challengeOpen(pageId)), texts = (await frameTexts(list, script)).map(frame => whole?.frame === frame.frame ? { ...frame, text: whole.text } : frame);
+    const frames = empty ? texts : texts.filter(frame => frame.text.trim());
+    return { text: joinTexts(own, frames), frames, note: [empty || frames.length ? readNote(frames, own) : '', note].filter(Boolean).join(' ') };
+  }
+
+  /**
+   * Goes through what scrolls on a page, as careful with the site as an action there would be. undefined: the safety mode
+   * is dry-run, in which nothing on a page is moved.
+   */
+  async walking<T>(pageId: number, page: Page, request: WholeStops, work: (limits: WalkLimits) => Promise<T>): Promise<T | undefined> {
+    const { scrolls, timeoutMs } = request;
+    if (scrolls !== undefined && !(Number.isInteger(scrolls) && scrolls >= 1)) throw usage('scrolls is how often a page may be scrolled, a whole number from 1 on.', { whole: true, scrolls: 20 });
+    if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0)) throw usage('timeoutMs is how long to go on, in milliseconds.', { whole: true, timeoutMs: 300_000 });
+    if (this.guards && currentActor()?.transport !== 'internal') {
+      await this.guards.safetyGate.enforceBeforeAction(page, pageId, { page: pageId, kind: 'scroll' }, { signal: callSignal() });
+      if (this.guards.safetyGate.mode() === 'dry-run') return undefined;
+    }
+    const plan = await planInput(this.s, page, pageId);
+    return await inputPlans.run(plan, () => work({ ...(scrolls ? { scrolls } : {}), endsAt: Date.now() + wholeMs(request) }));
+  }
+
+  async read(pageRef: PageRef | undefined, limit?: number, format: 'text' | 'markdown' | 'html' = 'text', options: ReadOptions = {}): Promise<{ pageId: number; page: number; pageFrom?: PageFrom; note?: string; url: string; title: string; text: string; hash: string; unchanged: boolean; format?: 'text' | 'markdown'; sourceLength: number; totalLength: number; truncated: boolean; offset?: number; nextOffset?: number; matches?: number; idle?: IdleNotice; frames?: Array<{ frame: number; url: string; name: string; textLength: number }>; challenge?: ChallengeSummary; file?: SavedText; whole?: boolean; stopped?: WalkEnd; scrolls?: number }> {
+    const { whole } = options, offset = Math.max(0, Math.floor(options.offset ?? 0)), match = options.grep ? grepMatcher(options.grep) : undefined, marked = format === 'markdown' && !whole;
+    if (whole && format === 'html') throw usage('whole gathers text; the HTML of a page is only what is in it now.', { whole: true });
+    const target = await this.s.ops.enter(pageRef, whole ? 'write' : 'read'), pageId = target.id, page = this.s.page(pageId);
+    return looking(this.s, pageId, async look => {
+      const gone = whole ? await this.wentThrough(pageId, page, whole, options) : undefined;
+      const [{ text, frames, note: framesNote }, partly, title] = await Promise.all([
+        format === 'html' ? domRead(page.evaluate<string>('document.documentElement?.outerHTML ?? ""'), this.s.timeout()).then(text => ({ text, frames: undefined, note: undefined })) : this.visibleText(pageId, page, gone?.text, marked ? markdownScript(Boolean(options.bare)) : undefined, options.bare),
+        whole || format === 'html' ? undefined : partlyNote(this.s, pageId, page),
+        safePageTitle(page, this.s.titles.get(pageId) ?? '')
+      ]);
       this.s.titles.set(pageId, title);
-      let source = text, matches: number | undefined;
+      let source = await this.s.signIns.hide(page, text), matches: number | undefined;
       if (match) {
-        const lines = text.split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => line.trim() && match(line));
+        const lines = source.split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => line.trim() && match(line));
         matches = lines.length;
         source = lines.map(({ line, number }) => `${number}: ${line.length > 500 ? line.slice(0, 500) + '…' : line}`).join('\n');
       }
-      const end = offset + (limit ?? this.s.config.browser.readLimit), clipped = source.slice(offset, end), truncated = end < source.length;
-      const checked = this.s.perceptionCache.checkRead(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, `${page.url()}|${format}|${offset}|${limit ?? ''}|${options.grep ?? ''}`, clipped, options.ifNoneMatch);
-      const readEvent = this.s.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' ? 'text' : format, ...(format === 'markdown' ? { requested: 'markdown' } : {}), textLength: clipped.length, sourceLength: text.length, totalLength: source.length, truncated, hash: checked.hash, unchanged: checked.unchanged, ...(checked.savedChars ? { savedChars: checked.savedChars } : {}), ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}) } });
+      const file = options.save ? await saveText(this.s, pageId, { name: `page.${format === 'html' ? 'html' : marked ? 'md' : 'txt'}`, contentType: `text/${format === 'html' || marked ? format : 'plain'}; charset=utf-8`, source: 'read', bytes: Buffer.byteLength(source), parts: [source] }) : undefined;
+      const end = offset + (limit ?? (file ? SAVED_PREVIEW : whole ? Infinity : this.s.config.browser.readLimit)), clipped = source.slice(offset, end), truncated = end < source.length;
+      const checked = this.s.perceptionCache.checkRead(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, `${page.url()}|${format}|${offset}|${limit ?? ''}|${options.grep ?? ''}${whole ? `|whole ${whole}` : ''}`, clipped, options.ifNoneMatch);
+      const readEvent = this.s.audit.record({ pageId, action: 'read', before: { url: page.url(), title }, after: { url: page.url(), title }, status: 'success', detail: { format: format === 'markdown' && whole ? 'text' : format, textLength: clipped.length, sourceLength: text.length, totalLength: source.length, truncated, hash: checked.hash, unchanged: checked.unchanged, ...(checked.savedChars ? { savedChars: checked.savedChars } : {}), ...(offset ? { offset } : {}), ...(match ? { grep: true, matches } : {}), ...(file ? { savedTo: file.id } : {}), ...gone?.report } });
       if (page.url() && !page.url().startsWith('about:blank') && this.s.lastShotUrl.get(pageId) !== page.url()) void this.s.capturePage(page, readEvent);
-      shownLines = checked.unchanged ? 1 : Math.ceil(clipped.length / 120);
-      const echo = this.s.echo(target), markdown = format === 'markdown' ? { format: 'text' as const } : {};
-      const note = [echo.note, format === 'markdown' ? 'markdown is not implemented yet; this is the plain visible text.' : undefined, frames ? readNote(frames) : undefined].filter(Boolean).join(' ');
+      look.shownLines = checked.unchanged ? 1 : Math.ceil(clipped.length / 120);
+      const echo = this.s.echo(target), markdown = format === 'markdown' ? { format: marked ? 'markdown' as const : 'text' as const } : {};
+      const literal = matches === 0 ? literalPatternNote(options.grep!) : undefined;
+      const note = [echo.note, literal, format === 'markdown' && whole ? 'whole gathers plain text, without Markdown.' : undefined, framesNote, gone?.note, partly].filter(Boolean).join(' ');
       const frameList = frames?.length ? { frames: frames.map(({ text: inner, ...frame }) => ({ ...frame, textLength: inner.length })) } : {};
-      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: checked.text, hash: checked.hash, unchanged: checked.unchanged, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...frameList, ...this.s.idleNotice(pageId), ...(challenge ? { challenge } : {}) };
-    } finally { this.s.release(pageId, shownLines); }
+      return { pageId, ...echo, ...markdown, ...(note ? { note } : {}), url: page.url(), title, text: checked.text, hash: checked.hash, unchanged: checked.unchanged, sourceLength: text.length, totalLength: source.length, truncated, ...(offset ? { offset } : {}), ...(truncated ? { nextOffset: end } : {}), ...(match ? { matches } : {}), ...(file ? { file } : {}), ...gone?.report, ...frameList, ...this.s.idleNotice(pageId) };
+    });
   }
 }

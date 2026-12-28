@@ -1,0 +1,49 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "02_data_table.html",
+  "page": "data_table",
+  "historical_scenario_id": "data_table",
+  "historical_url": "https://erp.example.com/orders?status=pending&page=1",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "Among the orders on this page whose status is 异常需复核, find the one with the largest tax-inclusive amount, select its row checkbox and open its edit control.",
+  "reads": [
+    { "tool": "read", "args": {}, "why": "Each row's amount and status are static table cells; a snapshot lists only interactive elements and h1-h3, so one plain read (visible text) is declared." }
+  ],
+  "facts": [
+    { "id": "F01", "parts": ["ORD-2026-201", "CNY 1,627.75", "已对账"] },
+    { "id": "F02", "parts": ["ORD-2026-202", "CNY 1,975.00", "异常需复核"] },
+    { "id": "F03", "parts": ["ORD-2026-203", "CNY 2,322.25", "已开票"] },
+    { "id": "F04", "parts": ["ORD-2026-204", "CNY 2,669.50", "待审核"] },
+    { "id": "F05", "parts": ["ORD-2026-205", "CNY 3,016.75", "已对账"] },
+    { "id": "F06", "parts": ["ORD-2026-206", "CNY 3,364.00", "异常需复核"] },
+    { "id": "F07", "parts": ["ORD-2026-207", "CNY 3,711.25", "已开票"] },
+    { "id": "F08", "parts": ["ORD-2026-208", "CNY 4,058.50", "待审核"] },
+    { "id": "F09", "parts": ["ORD-2026-209", "CNY 4,405.75", "已对账"] },
+    { "id": "F10", "parts": ["ORD-2026-210", "CNY 4,753.00", "异常需复核"] },
+    { "id": "F11", "parts": ["ORD-2026-211", "CNY 5,100.25", "已开票"] },
+    { "id": "F12", "parts": ["ORD-2026-212", "CNY 5,447.50", "待审核"] },
+    { "id": "F13", "parts": ["ORD-2026-213", "CNY 5,794.75", "已对账"] },
+    { "id": "F14", "parts": ["ORD-2026-214", "CNY 6,142.00", "异常需复核"] },
+    { "id": "F15", "parts": ["ORD-2026-215", "CNY 6,489.25", "已开票"] },
+    { "id": "F16", "parts": ["ORD-2026-216", "CNY 6,836.50", "待审核"] },
+    { "id": "F17", "parts": ["ORD-2026-217", "CNY 7,183.75", "已对账"] },
+    { "id": "F18", "parts": ["ORD-2026-218", "CNY 7,531.00", "异常需复核"] },
+    { "id": "F19", "parts": ["ORD-2026-219", "CNY 7,878.25", "已开票"] },
+    { "id": "F20", "parts": ["ORD-2026-220", "CNY 8,225.50", "待审核"] },
+    { "id": "F21", "parts": ["ORD-2026-221", "CNY 8,572.75", "已对账"] },
+    { "id": "F22", "parts": ["ORD-2026-222", "CNY 8,920.00", "异常需复核"] },
+    { "id": "F23", "parts": ["ORD-2026-223", "CNY 9,267.25", "已开票"] },
+    { "id": "F24", "parts": ["ORD-2026-224", "CNY 9,614.50", "待审核"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "checkbox", "name": "选择订单 ORD-2026-222", "why": "select the row (aria-label)" },
+    { "id": "T02", "role": "button", "name": "编辑订单 ORD-2026-222", "why": "open the edit control; an icon button whose only label is data-tooltip" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "订单状态", "mounted": ["全部状态", "待审核", "已对账", "异常需复核"], "not_mounted": [] }
+  ],
+  "sensitive": [],
+  "hidden_controls": [
+    { "id": "H01", "role": "button", "name": "保存弹窗", "why": "inside a display:none, aria-hidden modal" }
+  ]
+}

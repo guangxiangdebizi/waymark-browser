@@ -1,0 +1,82 @@
+RootWebArea "Workspace Pro Onboarding & Checkout - SaaS Platform" url=https://app.example.io/onboarding/checkout?plan=pro
+  banner#1
+    link#2 url=/
+      StaticText "CloudFlow"
+    navigation#3 name="Checkout steps"
+      link#4 url=/pricing
+        StaticText "Pricing"
+      link#5 url=/docs
+        StaticText "Docs"
+      link#6 url=/support
+        StaticText "Support"
+  main#7
+    heading[level=1]#8
+      StaticText "Complete Your Workspace Setup"
+    paragraph#9
+      StaticText "Fill in organization profile, security verification, and billing details to activate your monthly subscription."
+    form#10
+      heading[level=2]#11
+        StaticText "1. Organization & Contact"
+      LabelText#12
+        StaticText "Full Name"
+      textbox#13 name="Full Name" value="Xingyu Chen"
+      LabelText#14
+        StaticText "Work Email"
+      textbox#15 name="Work Email"
+      LabelText#16
+        StaticText "Phone Number"
+      textbox#17 name="Phone Number"
+      LabelText#18
+        StaticText "Company Name"
+      textbox#19 name="Company Name"
+      LabelText#20
+        StaticText "Country / Region"
+      combobox#21 name="Country / Region" options=["United States", "China", "Singapore", "United Kingdom", "Canada", "Germany", "Japan", "Australia", "France", "Netherlands", "South Korea", "India", "Switzerland", "Sweden", "Norway", "Spain", "Italy", "Brazil", "Mexico", "Ireland", "New Zealand", "Belgium", "Austria", "Denmark", "Finland"]
+      LabelText#22
+        StaticText "State / Province"
+      textbox#23 name="State / Province"
+      LabelText#24
+        StaticText "City"
+      textbox#25 name="City"
+      LabelText#26
+        StaticText "Team Role"
+      combobox#27 name="Team Role" options=["Engineering", "Security & Compliance", "Operations", "Leadership"]
+      heading[level=2]#28
+        StaticText "2. Account Security & Verification"
+      LabelText#29
+        StaticText "Account Password"
+      textbox#30 name="Account Password" value=********************
+      LabelText#31
+        StaticText "Email Verification Code (OTP)"
+      textbox#32 name="Email Verification Code (OTP)" value="849201"
+      heading[level=2]#33
+        StaticText "3. Billing & Payment"
+      LabelText#34
+        radio#35 name="Monthly ($19 / seat)" checked=true
+        StaticText "Monthly ($19 / seat)"
+      LabelText#36
+        radio#37 name="Annual ($180 / seat, save 20%)" checked=false
+        StaticText "Annual ($180 / seat, save 20%)"
+      LabelText#38
+        StaticText "Card Number"
+      textbox#39 name="Card Number" value="4242424242424242"
+      LabelText#40
+        StaticText "Expiration (MM/YY)"
+      textbox#41 name="Expiration (MM/YY)" value="12/29"
+      LabelText#42
+        StaticText "Security Code (CVV)"
+      textbox#43 name="Security Code (CVV)" value="731"
+      LabelText#44
+        StaticText "Deployment Notes"
+      textbox#45 name="Deployment Notes" value="Provision EU/US low-latency region with SOC2 audit logging enabled for 12 engineers and automated invoice export weekly."
+      LabelText#46
+        checkbox#47 name="I agree to the Terms of Service and Data Processing Addendum" checked=true
+        StaticText "I agree to the Terms of Service and Data Processing Addendum"
+      LabelText#48
+        checkbox#49 name="Receive release changelog emails" checked=false
+        StaticText "Receive release changelog emails"
+      generic#50
+        button#51
+          StaticText "Save Draft"
+        button#52
+          StaticText "Activate Pro Plan"

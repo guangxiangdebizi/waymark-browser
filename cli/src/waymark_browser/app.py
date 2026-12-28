@@ -2,30 +2,31 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import queue
 import re
 import shutil
 import signal
-import ssl
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from . import __version__
-from .client import Client
-from .endpoints import endpoint_rows
+from . import __version__, endpoints, registrations
+from .app_log import open_log
+from .app_source import SOURCE_MARKER, app_version, check_ref, download, read_archive, release_source, safe_extract
+from .client import Client, WaymarkError
+from .doctor_fingerprint import doctor_engines_row, print_doctor_rows, version_sync_rows
+from .doctor_settings import secret_store_rows, settings_rows, sign_in_rows
+from .stopping import stop_app
+from .verify_release import REPO, TAG, VerificationError, refuse_downgrade
+from .win_shim import doctor_shim_row, ensure_waymark_command
 
-REPO = "guangxiangdebizi/waymark-browser"
 IS_WINDOWS = os.name == "nt"
 INSTALL_IDLE_LIMIT = 60
 NPM_MIRROR = "https://registry.npmmirror.com"
@@ -58,6 +59,10 @@ def permission_hint(directory: Path) -> str:
     return f'Check the owner of "{directory}"; if it was installed with sudo, install it again as your own user.'
 
 
+class NoDisplay(SystemExit):
+    """Linux without a screen to show windows on."""
+
+
 class AppDirUnreadable(SystemExit):
     """An app directory exists but this user may not read it, e.g. it was installed from an elevated terminal."""
 
@@ -72,11 +77,16 @@ def is_app_dir(path: Path) -> bool:
         return False
 
 
-def remembered_app_dir() -> str | None:
+def install_record() -> dict:
     try:
-        value = json.loads(install_file().read_text(encoding="utf-8")).get("app_dir")
-    except (OSError, ValueError, AttributeError):
-        return None
+        record = json.loads(install_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def remembered_app_dir() -> str | None:
+    value = install_record().get("app_dir")
     return value if isinstance(value, str) and value else None
 
 
@@ -157,113 +167,71 @@ def run(command: list[str], cwd: Path, env: dict | None = None) -> None:
 
 
 # ---------------------------------------------------------------- setup
-class Unreachable(SystemExit):
-    """GitHub could not be reached at all (network, proxy, TLS), as opposed to a ref that does not exist."""
-
-
-class RefNotFound(SystemExit):
-    """GitHub returned 404 for a source ref."""
-
-
-def certificate_hint(error: urllib.error.URLError) -> str:
-    # python.org's macOS installer leaves Python without CA certificates until its "Install Certificates" command runs.
-    if sys.platform == "darwin" and isinstance(error.reason, ssl.SSLCertVerificationError):
-        folder = f"/Applications/Python {sys.version_info[0]}.{sys.version_info[1]}"
-        return (f'\nThis Python cannot verify HTTPS certificates. If it came from python.org, run "{folder}/Install Certificates.command" '
-                "once, or install the CLI with Homebrew's Python (pipx install waymark-browser).")
-    return ""
-
-
-def download(ref: str) -> bytes:
-    try:
-        with urllib.request.urlopen(f"https://codeload.github.com/{REPO}/tar.gz/{ref}", timeout=120) as response:
-            return response.read()
-    except urllib.error.HTTPError as error:
-        failure = RefNotFound if error.code == 404 else SystemExit
-        raise failure(f"Could not download {REPO}@{ref}: {error}") from error
-    except urllib.error.URLError as error:
-        raise Unreachable(f"Could not download {REPO}@{ref}: {error.reason}{certificate_hint(error)}") from error
-
-
-def safe_extract(archive: bytes, target: Path) -> None:
-    """Extract a GitHub tarball, dropping its top-level folder and refusing paths outside target."""
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-        root = target.resolve()
-        for member in tar.getmembers():
-            parts = Path(member.name).parts[1:]
-            if not parts or member.issym() or member.islnk() or member.isdev():
-                continue
-            destination = (root / Path(*parts)).resolve()
-            if root not in destination.parents and destination != root:
-                raise SystemExit(f"Refusing to extract unsafe path: {member.name}")
-            if member.isdir():
-                destination.mkdir(parents=True, exist_ok=True)
-            elif member.isfile():
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                source = tar.extractfile(member)
-                destination.write_bytes(source.read() if source else b"")
-
-
-SOURCE_MARKER = ".waymark-source.json"
-
-
-def read_archive(path: str) -> bytes:
-    try:
-        with open(Path(path).expanduser(), "rb") as handle:
-            return handle.read()
-    except OSError as error:
-        raise SystemExit(f"Cannot read source archive {path}: {error.strerror or error}") from None
-
-
-def setup_source(ref: str | None, archive_path: str | None) -> tuple[bytes, dict]:
+def setup_source(ref: str | None, archive_path: str | None, allow_unverified: bool = False) -> tuple[bytes, dict]:
     if archive_path:
         print(f"Using local source archive {archive_path} ...", flush=True)
-        return read_archive(archive_path), {"archive": str(Path(archive_path).expanduser().resolve())}
+        return read_archive(archive_path)
     if not ref:
         try:
             archive = APP_ARCHIVE.read_bytes()
         except FileNotFoundError:
-            print("No bundled app source; using GitHub.", flush=True)
+            print("No bundled app source; using the published release.", flush=True)
         except OSError as error:
             raise SystemExit(f"Cannot read bundled app source: {error}") from error
         else:
             print(f"Using bundled Waymark app source (wheel v{__version__}) ...", flush=True)
             return archive, {"bundled": True, "version": __version__}
     requested = ref or f"v{__version__}"
-    print(f"Downloading {REPO}@{requested} ...", flush=True)
-    try:
-        archive = download(requested)
-    except RefNotFound:
-        if ref:
-            raise
-        print(f"Tag {requested} not found; falling back to main.", flush=True)
-        requested, archive = "main", download("main")
-    return archive, {"repo": REPO, "ref": requested}
+    if allow_unverified:
+        print(f"Downloading {REPO}@{requested} WITHOUT verification (--allow-unverified) ...", flush=True)
+        return download(requested), {"repo": REPO, "ref": requested, "verified": False}
+    print(f"Downloading release {REPO}@{requested} and checking it against its published checksums ...", flush=True)
+    return release_source(requested)
 
 
-def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None) -> Path:
+def _replace_files(source: Path, target: Path, keep: set[str]) -> None:
+    for item in target.iterdir():
+        if item.name not in keep:
+            shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink()
+    for item in source.iterdir():
+        if item.name not in keep:
+            shutil.move(str(item), str(target / item.name))
+
+
+def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None,
+          allow_unverified: bool = False, allow_downgrade: bool = False) -> Path:
     target = (Path(app_dir).expanduser() if app_dir else home() / "app").resolve()
     if archive_path and ref:
         raise SystemExit("setup: use either --ref (download from GitHub) or --archive (a local source .tar.gz), not both")
+    check_ref(ref, allow_unverified)
     if target.exists() and (not target.is_dir() or
                             (any(target.iterdir()) and not is_app_dir(target)) or
                             (target / ".git").exists()):
         raise SystemExit(f"Refusing to replace {target}: choose an empty directory or a Waymark installation without .git.")
-    archive, source = setup_source(ref, archive_path)
+    installed = app_version(target)
+    if ref and TAG.fullmatch(ref):
+        refuse_downgrade(installed, ref[1:], allow_downgrade)  # before downloading anything
+    archive, source = setup_source(ref, archive_path, allow_unverified)
     source["sha256"] = hashlib.sha256(archive).hexdigest()
-    target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         staging = Path(temp) / "src"
         staging.mkdir()
         safe_extract(archive, staging)
         if not is_app_dir(staging):
             raise SystemExit("Source archive is not a Waymark app checkout")
-        # Replace code but keep user data (profile, audit ledger, settings) and node_modules.
-        for item in target.iterdir():
-            if item.name not in {"data", "node_modules", ".venv"}:
-                shutil.rmtree(item) if item.is_dir() else item.unlink()
-        for item in staging.iterdir():
-            shutil.move(str(item), str(target / item.name))
+        found = app_version(staging)
+        if source.get("commit") and found != source["version"]:
+            raise VerificationError(f"The archive of {source['ref']} holds Waymark {found}; it was not installed")
+        refuse_downgrade(installed, found, allow_downgrade)
+        target.mkdir(parents=True, exist_ok=True)
+        keep = {"data", "node_modules", ".venv"}
+        # config/local.json belongs to the user. Leave it in place while updating the shipped defaults.
+        config = target / "config"
+        if config.is_dir() and not config.is_symlink() and (config / "local.json").exists():
+            (staging / "config").mkdir(exist_ok=True)
+            _replace_files(staging / "config", config, {"local.json"})
+            keep.add("config")
+        _replace_files(staging, target, keep)
     # Where this install came from, so a test run can confirm it runs the source it meant to.
     (target / SOURCE_MARKER).write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
     print(f"App source installed to {target}", flush=True)
@@ -273,6 +241,7 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
     build(target)
     remember_app_dir(target)
     ensure_ddddocr()
+    ensure_waymark_command()
     print("Done. Start the browser with: waymark start", flush=True)
     return target
 
@@ -358,9 +327,9 @@ def npm_progress(line: str) -> bool:
 def build(app_dir: Path) -> None:
     version = node_version()
     if not version:
-        raise SystemExit("Node.js 22+ is required: https://nodejs.org/")
-    if version < (22,):
-        print(f"Warning: Node.js {'.'.join(map(str, version))} found; Waymark is tested on 22+.", flush=True)
+        raise SystemExit("Node.js 22.13+ is required: https://nodejs.org/")
+    if version < (22, 13):
+        print(f"Warning: Node.js {'.'.join(map(str, version))} found; it lacks the database that schedules, access tokens and accounts need. Install 22.13 or newer.", flush=True)
     npm = tool("npm")
     if not npm:
         raise SystemExit("npm was not found next to Node.js")
@@ -418,19 +387,6 @@ def read_state() -> dict:
         return {}
 
 
-def alive(pid: int | None) -> bool:
-    if not pid:
-        return False
-    if IS_WINDOWS:
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
-        return str(pid) in out
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
 def electron_binary(directory: Path) -> Path | None:
     package = directory / "node_modules" / "electron"
     try:
@@ -452,23 +408,17 @@ def launch_command(directory: Path, node: str, env: dict) -> list:
     if binary and (directory / "dist" / "app" / "inprocess.js").exists() and env.get("WAYMARK_LEGACY_DRIVER") != "1":
         env["WAYMARK_INPROCESS"] = "1"
         extra = env.get("WAYMARK_ELECTRON_ARGS", "").split()
-        return [str(binary), *extra, str(Path("dist") / "app" / "electron-main.js")]
+        return [str(binary), *extra, str(Path("dist") / "app" / "electron-main.js"), "--waymark-inprocess"]
     return [node, str(Path("dist") / "app" / "launcher.js")]
 
 
-def start(app_dir: str | None, port: int | None, foreground: bool, timeout: float, url: str | None) -> int:
-    directory = find_app_dir(app_dir)
-    if not directory:
-        raise SystemExit("Waymark app not found. Install it with `waymark setup`, or pass --app-dir / set WAYMARK_APP_DIR.")
-    client = Client(url or (f"http://127.0.0.1:{port}" if port else None), timeout=10)
-    if client.health():
-        print(f"Waymark is already running at {client.url}")
-        return 0
+def prepare(directory: Path, port: int | None) -> tuple[list, dict]:
+    """The command that starts the app, and the environment it needs."""
     if not (directory / "dist" / "app" / "launcher.js").exists():
         build(directory)
     node = tool("node")
     if not node:
-        raise SystemExit("Node.js 22+ is required: https://nodejs.org/")
+        raise SystemExit("Node.js 22.13+ is required: https://nodejs.org/")
     env = dict(os.environ)
     if port:
         env["WAYMARK_PORT"] = str(port)
@@ -477,6 +427,7 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
         for candidate in (
             sys.executable,
             str(home() / "venv" / Path(*rel_py)),
+            str(Path.home() / ".recruit-assistant" / "venv" / Path(*rel_py)),
         ):
             if Path(candidate).is_file() and has_ddddocr(candidate):
                 env["WAYMARK_PYTHON"] = candidate
@@ -484,14 +435,58 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
                 break
     if sys.platform.startswith("linux"):
         if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
-            raise SystemExit("No display found. Waymark is a desktop app; on a headless server run: xvfb-run -a waymark start --foreground")
+            raise NoDisplay("No display found. Waymark is a desktop app; on a headless server run: xvfb-run -a waymark start --foreground")
         if hasattr(os, "geteuid") and os.geteuid() == 0 and "--no-sandbox" not in env.get("WAYMARK_ELECTRON_ARGS", ""):
             env["WAYMARK_ELECTRON_ARGS"] = (env.get("WAYMARK_ELECTRON_ARGS", "") + " --no-sandbox").strip()
-    command = launch_command(directory, node, env)
+    return launch_command(directory, node, env), env
+
+
+def show_window(client: Client) -> bool:
+    """Brings the window of a Waymark that runs to the front (#338). False: there is none, or that release cannot be asked."""
+    client.headers["X-Waymark-Local-Settings"] = "1"
+    try:
+        return bool((client.api("window/show", {}) or {}).get("window"))
+    except (WaymarkError, ValueError):
+        return False
+
+
+# Set for whoever asks and not for an instance in its own folder: what belongs to that one is in its script (src/core/instances.ts).
+FOREIGN = re.compile(r"WAYMARK_(?!HOME$)|AGENT_BROWSER_|ELECTRON_|NODE_OPTIONS$|PYTHONPATH$", re.IGNORECASE)
+
+
+def start(app_dir: str | None, port: int | None, foreground: bool, timeout: float, url: str | None, *, attended: bool = True) -> int:
+    """`attended`: a person asked for it and gets the window. Without one Waymark runs with none until somebody asks (#338)."""
+    from . import service  # which starts by this module what has no script of its own
+    client = Client(url or (f"http://127.0.0.1:{port}" if port else None), timeout=10)
+    asked, terminal = port or (urlsplit(url).port if url else None), attended and sys.stdout.isatty()
+    script = service.launch_script(asked) if asked and not app_dir else None
+    if script and not script.is_file():
+        script = None
+    directory = find_app_dir(app_dir)
+    if not directory and not script:
+        raise SystemExit("Waymark app not found. Install it with `waymark setup`, or pass --app-dir / set WAYMARK_APP_DIR.")
+    if client.health():
+        # A person who starts it again looks for its window. An agent or a script only wants to know that it runs.
+        shown = terminal and show_window(client)
+        print("\n".join([f"Waymark is already running at {client.url}" + (". Its window is in front now." if shown else ""), *endpoints.notice(client.url)]))
+        return 0
+    if script:
+        # The default app on this port would be another Waymark: an empty one, in the way of the one that was meant (#360).
+        env = {key: value for key, value in os.environ.items() if not FOREIGN.match(key)} | ({"WAYMARK_START_WINDOW": "front"} if terminal else {})
+        if foreground:
+            return subprocess.call(service.command_of(script), cwd=script.parent, env=env)
+        service.start_one({"port": asked}, env=env, seconds=timeout)
+        print("\n".join([f"Waymark is running. MCP endpoint: {client.url}/mcp", *endpoints.notice(client.url)]))
+        return 0
+    command, env = prepare(directory, port)
+    if not attended:
+        env["WAYMARK_ROLLOUT_BACKGROUND"] = "1"
     if foreground:
         return subprocess.call(command, cwd=directory, env=env)
-    log_file().parent.mkdir(parents=True, exist_ok=True)
-    log = open(log_file(), "a", encoding="utf-8")
+    log, appends = open_log(log_file())
+    env.pop("WAYMARK_LOG_FILE", None)
+    if appends:
+        env["WAYMARK_LOG_FILE"] = str(log_file().resolve())
     kwargs: dict = {"cwd": directory, "env": env, "stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
     if IS_WINDOWS:
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED_PROCESS
@@ -505,37 +500,17 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
         if process.poll() is not None:
             raise SystemExit(f"Waymark exited during startup (code {process.returncode}). Log: {log_file()}")
         if client.health():
-            print(f"Waymark is running. MCP endpoint: {client.url}/mcp")
+            print("\n".join([f"Waymark is running. MCP endpoint: {client.url}/mcp", *endpoints.notice(client.url)]))
             return 0
         time.sleep(1)
     raise SystemExit(f"Waymark did not become ready within {timeout:.0f}s. Log: {log_file()}")
 
 
 def stop() -> int:
-    state = read_state()
-    pid = state.get("pid")
-    if not alive(pid):
-        print("No Waymark process started by this CLI is running.")
-        state_file().unlink(missing_ok=True)
-        return 0
-    if IS_WINDOWS:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            os.kill(pid, signal.SIGTERM)
-        for _ in range(20):
-            if not alive(pid):
-                break
-            time.sleep(0.25)
-        else:
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except OSError:
-                pass
+    outcome = stop_app(read_state())
     state_file().unlink(missing_ok=True)
-    print("Waymark stopped.")
+    print({"none": "No Waymark process started by this CLI is running.", "closed": "Waymark stopped.",
+           "ended": "Waymark did not close in time and was ended by force. Its last few seconds of changes may be missing."}[outcome])
     return 0
 
 
@@ -546,6 +521,17 @@ def _norm_app_path(value: str) -> str:
         return str(Path(value).expanduser().resolve()).rstrip("/")
     except OSError:
         return value.rstrip("/")
+
+
+def graphics_rows(client: Client) -> list:
+    try:
+        problem = (client.api("health?graphics=1") or {}).get("graphics")
+    except (WaymarkError, ValueError, AttributeError, OSError):
+        return []
+    if not isinstance(problem, dict) or problem.get("count", 0) < 2:
+        return []
+    card = " ".join(str(problem.get(key) or "") for key in ("card", "driver", "date")).strip()
+    return [("Graphics", f"{problem['count']} unexpected exits in 7 days. {card or 'Driver unknown'}. Try updating the driver or improving cooling.", False)]
 
 
 def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None) -> int:
@@ -564,32 +550,32 @@ def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None
         running_text = f"yes at {client.url}{suffix}"
     rows = [
         ("Python", f"{sys.version.split()[0]} ({sys.executable})", True),
-        ("Node.js", ".".join(map(str, version)) if version else "missing - install Node.js 22+", bool(version) and version >= (22,)),
+        ("Node.js", ".".join(map(str, version)) if version else "missing - install Node.js 22.13+", bool(version) and version >= (22, 13)),
         ("npm", tool("npm") or "missing", bool(tool("npm"))),
         ("App directory", str(directory) if directory else unreadable or "not installed - run `waymark setup`", bool(directory)),
         ("App built", "yes" if directory and (directory / "dist" / "app" / "launcher.js").exists() else "no", bool(directory and (directory / "dist" / "app" / "launcher.js").exists())),
         ("ddddocr", "installed" if has_ddddocr() else "missing - run `waymark setup` or pip install -U waymark-browser", has_ddddocr()),
         ("Running", running_text, True),
+        doctor_engines_row(directory, info),
     ]
-    if info and info.get("version"):
-        srv_ver, srv_dir = str(info["version"]), str(info.get("appDir") or "")
-        sync_ok = srv_ver == __version__ and (not (directory and srv_dir) or _norm_app_path(srv_dir) == _norm_app_path(str(directory)))
-        if sync_ok:
-            rows.append(("Version sync", f"in sync (v{__version__})", True))
-        else:
-            daemon_desc = f"v{srv_ver} ({srv_dir})" if srv_dir else f"v{srv_ver}"
-            inst_desc = f"v{__version__} ({directory})" if directory else f"v{__version__}"
-            rows.append(("Version sync", f"daemon is {daemon_desc}, installed is {inst_desc} - restart the Waymark instance on {client.url}", False))
+    rows.extend(version_sync_rows(info, directory, __version__, client.url, _norm_app_path, install_record()))
+    if info:
+        rows.extend(graphics_rows(client))
     steps: list[str] = []
     if mcp_endpoint:  # issue #49: a read-only check that an independently registered MCP client reaches the same process
-        endpoint, steps = endpoint_rows(client.url, info, mcp_endpoint)
+        endpoint, steps = endpoints.endpoint_rows(client.url, info, mcp_endpoint)
         rows.extend(endpoint)
+    elif not os.getenv("WAYMARK_HOME"):  # #49: the same check by itself for local clients registered over HTTP; a custom home is not this user's setup
+        endpoint, steps = endpoints.registration_rows(client.url, info, registrations.find(), home())
+        rows.extend(endpoint)
+    settings, notes = settings_rows(info)
+    rows.extend([*settings, *sign_in_rows(info), *secret_store_rows(info)])
+    steps.extend(notes)
+    rows.extend(doctor_shim_row())
+    from . import service
+    if left_down := service.problem():
+        rows.append(("Start after sign-in", left_down, False))
     if sys.platform.startswith("linux"):
         display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         rows.append(("Display", display or "none - use xvfb-run on servers", bool(display)))
-    width = max(len(name) for name, _, _ in rows)
-    for name, value, ok in rows:
-        print(f"{'OK ' if ok else '!! '} {name.ljust(width)}  {value}")
-    for line in steps:
-        print(line)
-    return 0 if all(ok for _, _, ok in rows) else 1
+    return print_doctor_rows(rows, steps)

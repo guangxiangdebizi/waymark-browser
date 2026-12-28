@@ -1,10 +1,12 @@
+import { executePlan, executeTypingSteps, typeKey } from '../execution/CdpExecutor.js';
 import type { Page } from 'playwright-core';
+import { throwIfUserAborted } from '../../core/abortRegistry.js';
 import {
   DEFAULT_TYPING,
   type CapabilityManifest, type KeyboardActor, type KeyboardContext, type KeyboardInput,
   type TypingCadenceOptions, type TypingModel, type TypingOptions, type TypingStep
 } from '../../core/options.js';
-import { executeTypingSteps, planTypingSteps, resolveCadenceOptions } from './typingCadence.js';
+import { planTypingSteps, resolveCadenceOptions } from './typingCadence.js';
 
 export { DEFAULT_TYPING, type KeyboardActor, type KeyboardContext, type KeyboardInput, type TypingCadenceOptions, type TypingOptions };
 
@@ -26,9 +28,9 @@ export class HumanKeyboard implements KeyboardActor {
   }
 
   async type(page: Page, text: string, context?: KeyboardContext): Promise<void> {
-    const resolved = resolveCadenceOptions(this.base, context?.speed, context?.typing);
+    const resolved = resolveCadenceOptions(this.base, context?.speed, context?.typing, context?.habits);
     const steps = planTypingSteps(text, resolved, Boolean(context?.isContentEditable));
-    await executeTypingSteps(page, steps, context);
+    await executePlan(page, {kind: 'keys', steps}, context);
   }
 }
 
@@ -62,7 +64,11 @@ export class FastKeyboard implements KeyboardActor {
       return;
     }
     await context?.ensureFocus?.();
-    await page.keyboard.type(text, { delay: 8 });
+    // Key by key, so that a cancelled or timed-out call stops where it is.
+    for (const char of text) {
+      throwIfUserAborted(context?.signal);
+      await typeKey(page, char, 8);
+    }
   }
 
   async invoke(input: KeyboardInput): Promise<void> {
@@ -120,7 +126,8 @@ function sanitizeSteps(steps: TypingStep[]): TypingStep[] {
     if (step.kind === 'insert') return { kind: 'insert', text: String(step.text ?? ''), pauseMs: boundMs(step.pauseMs) };
     if (step.kind === 'newline') return { kind: 'newline', pauseMs: boundMs(step.pauseMs) };
     if (step.kind === 'typo') return { kind: 'typo', wrong: String(step.wrong ?? '').slice(0, 1) || 'a', char: String(step.char ?? '').slice(0, 1), dwellMs: boundMs(step.dwellMs, 2, 500), gapMs: boundMs(step.gapMs), backspaceGapMs: boundMs(step.backspaceGapMs ?? step.gapMs) };
-    return { kind: 'key', char: String(step.char ?? '').slice(0, 1), dwellMs: boundMs(step.dwellMs, 2, 500), gapMs: boundMs(step.gapMs) };
+    const dwellMs = boundMs(step.dwellMs, 2, 500);
+    return { kind: 'key', char: String(step.char ?? '').slice(0, 1), dwellMs, gapMs: boundMs(step.gapMs, -(dwellMs - 1)) };
   });
 }
 

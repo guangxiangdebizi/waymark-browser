@@ -1,12 +1,15 @@
 import type { BrowserContext, Page } from 'playwright-core';
 import { SYSTEM_ACTOR } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
-import type { HygieneSettings } from '../../core/options.js';
+import { hygieneSettings, type HygieneSettings } from '../../core/options.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
 import type { RuntimeState } from '../session/RuntimeState.js';
+import { MemoryGovernor, type MemoryActions } from './MemoryGovernor.js';
 import { parkProfile } from './ProfileParking.js';
 import type { SelfHealthMonitor } from './SelfHealthMonitor.js';
 import { sweepIdleAndExcessAgentTabs } from './TabEvictor.js';
+import { countTarget, countUnowned, emptyCensus, liveTargets, ownership, unownedCount, type CdpTarget, type LiveTargets, type TargetCensus } from './targetOwnership.js';
+export type { TargetCensus } from './targetOwnership.js';
 
 export type ReconcileTrigger = 'periodic' | 'on-demand' | 'crash' | (string & {});
 export interface ReconcilerStats { runs: number; orphansClosed: number; contextsRecycled: number; shardsRestarted: number; tabsEvicted?: number; tabsParked?: number; lastRunAt?: string }
@@ -15,7 +18,6 @@ export interface ShardHygienePort {
   renderersByShard(): Array<{ shardId: number; renderers: number; responsive: boolean }>;
   restartShard(shardId: number, reason: string): Promise<void>;
 }
-export interface TargetCensus { engines: number; pages: number; iframes: number; serviceWorkers: number; sharedWorkers: number; byProfile: Record<string, number> }
 export interface ReconcileReport {
   trigger: ReconcileTrigger;
   orphans: Array<{ kind: string; targetId?: string; url: string; profile: string }>;
@@ -24,26 +26,21 @@ export interface ReconcileReport {
   parked?: number[];
   recycled?: string;
   restartedShard?: number;
+  /** What memory pressure made it park (#100). */
+  memory?: MemoryActions;
   census: TargetCensus;
 }
-
-interface CdpTarget { targetId: string; type: string; url: string }
-/** Browser-internal surfaces are never orphans of ours. */
-const INTERNAL_URL = /^(?:devtools|chrome|chrome-extension|chrome-untrusted|edge):\/\//i;
-/** Targets that each hold a renderer or worker process of their own (iframes share their page's or are counted apart). */
-const RENDERERS = new Set(['page', 'background_page', 'service_worker', 'shared_worker', 'app', 'webview']);
-const emptyCensus = (): TargetCensus => ({ engines: 0, pages: 0, iframes: 0, serviceWorkers: 0, sharedWorkers: 0, byProfile: {} });
-const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
 
 /**
  * Issue #11: every live page and every DevTools page target must be owned (a registered tab), being created, a
  * shell/internal surface, or a registered helper. Each run closes what is not (stage 1), recycles one named profile
- * context that still holds far more renderers than tabs or keeps leaking (stage 2), and restarts only the engine shard
+ * context that still holds many renderers nothing uses or keeps leaking (stage 2), and restarts only the engine shard
  * that is over its renderer budget or stopped answering (stage 3). Every remedy is a 'system/reconcile' ledger entry.
  */
 export class ResourceReconciler {
   readonly stats: ReconcilerStats = { runs: 0, orphansClosed: 0, contextsRecycled: 0, shardsRestarted: 0 };
   shards?: ShardHygienePort;
+  readonly memory: MemoryGovernor;
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<ReconcileReport>;
   private readonly firstSeen = new Map<string, number>();
@@ -52,7 +49,9 @@ export class ResourceReconciler {
   private readonly settled = new WeakMap<Promise<BrowserContext>, BrowserContext>();
   private readonly watched = new WeakSet<Promise<BrowserContext>>();
 
-  constructor(private readonly s: RuntimeState, private readonly monitor: SelfHealthMonitor, private readonly settings: HygieneSettings) {}
+  constructor(private readonly s: RuntimeState, private readonly monitor: SelfHealthMonitor, private readonly settings: HygieneSettings) {
+    this.memory = new MemoryGovernor(s, settings, () => this.contexts());
+  }
 
   start(): void {
     if (!this.settings.enabled || this.timer || this.settings.reconcileIntervalMs <= 0) return;
@@ -68,13 +67,19 @@ export class ResourceReconciler {
     return this.running;
   }
 
+  /** Memory ran out between two runs: park what is idle now. The other stages can wait. */
+  async relieve(): Promise<void> {
+    await this.running?.catch(() => undefined);
+    await this.memory.tick('low_memory').catch(() => undefined);
+  }
+
   private async run(trigger: ReconcileTrigger): Promise<ReconcileReport> {
     const report: ReconcileReport = { trigger, orphans: [], pruned: [], census: emptyCensus() };
     if (this.s.closing || this.s.reconnecting || this.s.lostAt) return report;
     this.stats.runs++;
     this.stats.lastRunAt = new Date().toISOString();
     report.pruned = await this.prune(trigger);
-    const swept = await sweepIdleAndExcessAgentTabs(this.s, this.settings, trigger);
+    const swept = await sweepIdleAndExcessAgentTabs(this.s, { ...this.settings, idleAgentTabTtlMs: hygieneSettings(this.s.config).idleAgentTabTtlMs }, trigger);
     if (swept.evicted.length) {
       report.evicted = swept.evicted;
       this.stats.tabsEvicted = (this.stats.tabsEvicted ?? 0) + swept.evicted.length;
@@ -84,8 +89,11 @@ export class ResourceReconciler {
       this.stats.tabsParked = (this.stats.tabsParked ?? 0) + swept.parked.length;
     }
     for (const [profile, context] of await this.contexts()) await this.stageOrphans(profile, context, trigger, report);
+    await this.reconcileExternalTargets(trigger, report);
     report.recycled = await this.stageRecycle(trigger, report.census);
     report.restartedShard = await this.stageShards(trigger);
+    // Measured pressure, not leaks: this one closes idle desktop browsers and shard profiles as well.
+    report.memory = await this.memory.tick(trigger).catch(() => undefined);
     for (const [targetId, at] of this.firstSeen) if (Date.now() - at > 10 * 60000) this.firstSeen.delete(targetId);
     return report;
   }
@@ -130,10 +138,17 @@ export class ResourceReconciler {
     return pruned;
   }
 
+  private registered(page: Page): boolean {
+    const id = this.s.ids.get(page);
+    return id !== undefined && this.s.pages.get(id) === page;
+  }
+
+  /** A persistent context's untouched start page waits to be reused by the profile's first tab (NavigationService.newPage). */
+  private untouchedStart(page: Page, pages: Page[]): boolean { return pages.length === 1 && page.url() === 'about:blank'; }
+
   /** A page is ours if registered, being created, a shell/internal surface, a helper, or an external engine's. */
   private excused(page: Page): boolean {
-    const id = this.s.ids.get(page);
-    if (id !== undefined && this.s.pages.get(id) === page) return true;
+    if (this.registered(page)) return true;
     if (this.s.helperPages.has(page) || this.s.externalEngines.has(page)) return true;
     try { if (!this.s.pageFilter(page)) return true; } catch { return true; }
     return this.s.creatingTabs > 0;
@@ -150,8 +165,7 @@ export class ResourceReconciler {
     const now = Date.now();
     const pages = context.pages().filter(page => !page.isClosed());
     for (const page of pages) {
-      // A persistent context's untouched start page waits to be reused by the profile's first tab (NavigationService.newPage).
-      if (this.excused(page) || (pages.length === 1 && page.url() === 'about:blank')) continue;
+      if (this.excused(page) || this.untouchedStart(page, pages)) continue;
       if (!this.pageSeen.has(page)) this.pageSeen.set(page, now);
       if (now - this.pageSeen.get(page)! < this.settings.createGraceMs) continue;
       const url = page.url();
@@ -176,8 +190,8 @@ export class ResourceReconciler {
     if (!cdp) return undefined;
     const sent = performance.now();
     const answer = await cdp.send('Target.getTargets').catch(() => undefined) as { targetInfos?: CdpTarget[] } | undefined;
-    this.monitor.recordCdpRtt(performance.now() - sent);
     if (!answer?.targetInfos) { await cdp.detach().catch(() => undefined); return undefined; }
+    this.monitor.recordCdpRtt(performance.now() - sent);
     return {
       list: answer.targetInfos,
       close: async targetId => Boolean((await cdp.send('Target.closeTarget', { targetId }).catch(() => undefined))?.success),
@@ -185,30 +199,42 @@ export class ResourceReconciler {
     };
   }
 
-  private count(census: TargetCensus, profile: string, target: CdpTarget, delta = 1): void {
-    if (target.type === 'page') census.pages += delta;
-    else if (target.type === 'iframe') census.iframes += delta;
-    else if (target.type === 'service_worker') census.serviceWorkers += delta;
-    else if (target.type === 'shared_worker') census.sharedWorkers += delta;
-    if (RENDERERS.has(target.type)) census.byProfile[profile] = (census.byProfile[profile] ?? 0) + delta;
+  /** Closes what nothing uses once it is past the grace period; what does not close stays in the census as unowned. */
+  private async settleTarget(target: CdpTarget, profile: string, live: LiveTargets, now: number, close: (id: string) => Promise<boolean>, trigger: ReconcileTrigger, report: ReconcileReport): Promise<void> {
+    countTarget(report.census, profile, target);
+    if (ownership(target, live) !== 'unowned' || this.s.creatingTabs > 0 || !this.aged(target.targetId, now)) return;
+    const closable = target.type === 'page' || target.type === 'service_worker';
+    if (!closable || !await close(target.targetId)) { countUnowned(report.census, profile, target); return; }
+    countTarget(report.census, profile, target, -1);
+    const kind = target.type !== 'page' ? target.type : target.url === '' ? 'zombie_target' : 'target';
+    this.closedOrphan(report, { kind, targetId: target.targetId, url: target.url, profile }, trigger);
   }
 
   private async scanTargets(profile: string, context: BrowserContext, pages: Page[], trigger: ReconcileTrigger, report: ReconcileReport): Promise<void> {
     const scan = await this.targets(context, pages);
     if (!scan) return;
     try {
-      const known = new Set((await Promise.all(pages.map(page => this.s.targetIdOf(page)))).filter(Boolean));
-      const origins = new Set(pages.map(page => originOf(page.url())).filter(Boolean));
+      const used = pages.filter(page => this.excused(page) || this.untouchedStart(page, pages));
+      const live = await liveTargets(used, page => this.s.targetIdOf(page));
       const now = Date.now();
-      for (const target of scan.list) {
-        this.count(report.census, profile, target);
-        if (INTERNAL_URL.test(target.url) || known.has(target.targetId) || this.s.creatingTabs > 0) continue;
-        const stray = target.type === 'page' || (target.type === 'service_worker' && !origins.has(originOf(target.url)));
-        if (!stray || !this.aged(target.targetId, now) || !await scan.close(target.targetId)) continue;
-        this.count(report.census, profile, target, -1);
-        this.closedOrphan(report, { kind: target.type === 'page' ? 'target' : target.type, targetId: target.targetId, url: target.url, profile }, trigger);
-      }
+      for (const target of scan.list) await this.settleTarget(target, profile, live, now, scan.close, trigger, report);
     } finally { await scan.done(); }
+  }
+
+  private async reconcileExternalTargets(trigger: ReconcileTrigger, report: ReconcileReport): Promise<void> {
+    const snapshots = await this.s.externalEngines?.inspectTargets?.() ?? [];
+    const now = Date.now();
+    for (const snap of snapshots) {
+      report.census.engines++;
+      if (snap.rttMs !== undefined) this.monitor.recordCdpRtt(snap.rttMs);
+      try {
+        const used = snap.pages.filter(page => this.registered(page) || this.untouchedStart(page, snap.pages));
+        const live = await liveTargets(used, page => this.s.targetIdOf(page));
+        for (const target of snap.targets) await this.settleTarget(target, snap.profile, live, now, snap.closeTarget, trigger, report);
+      } finally {
+        await snap.done();
+      }
+    }
   }
 
   /** Renderer and target counts of every engine of this process, without closing anything (for /api/health). */
@@ -219,8 +245,21 @@ export class ResourceReconciler {
       const pages = context.pages().filter(page => !page.isClosed());
       const scan = this.s.driver ? undefined : await this.targets(context, pages);
       if (!scan) { census.pages += pages.length; census.byProfile[profile] = (census.byProfile[profile] ?? 0) + pages.length; continue; }
-      for (const target of scan.list) this.count(census, profile, target);
+      for (const target of scan.list) countTarget(census, profile, target);
       await scan.done();
+    }
+    const seenExternal = new Set<BrowserContext>();
+    for (const snap of await this.s.externalEngines?.inspectTargets?.() ?? []) {
+      seenExternal.add(snap.context);
+      census.engines++;
+      try { for (const target of snap.targets) countTarget(census, snap.profile, target); }
+      finally { await snap.done(); }
+    }
+    for (const active of this.s.externalEngines?.activeProfiles?.() ?? []) {
+      if (seenExternal.has(active.context)) continue;
+      census.engines++;
+      census.pages += active.openTabs;
+      census.byProfile[active.profile] = (census.byProfile[active.profile] ?? 0) + active.openTabs;
     }
     return census;
   }
@@ -233,14 +272,14 @@ export class ResourceReconciler {
     if (this.s.driver) return undefined;
     for (const profile of [...this.s.profileContexts.keys()]) {
       const live = this.livePagesOf(profile);
-      const targets = census.byProfile[profile] ?? 0;
-      const excess = targets > live.length + this.settings.rendererSlack;
+      const unowned = unownedCount(census, profile);
+      const excess = unowned > this.settings.rendererSlack;
       const leaky = (this.leaks.get(profile) ?? 0) >= this.settings.maxOrphansBeforeRecycle;
       if ((!excess && !leaky) || live.some(id => this.s.held(id))) continue;
       const parked = await parkProfile(this.s, profile);
       this.leaks.delete(profile);
       this.stats.contextsRecycled++;
-      this.record({ stage: 'recycle_context', profile, reason: trigger, why: excess ? 'excess_renderers' : 'repeated_leaks', targets, livePages: live.length, parkedTabs: parked.map(tab => tab.id) });
+      this.record({ stage: 'recycle_context', profile, reason: trigger, why: excess ? 'excess_renderers' : 'repeated_leaks', targets: census.byProfile[profile] ?? 0, unowned, unownedKinds: census.unowned[profile], livePages: live.length, parkedTabs: parked.map(tab => tab.id) });
       return profile;
     }
     return undefined;

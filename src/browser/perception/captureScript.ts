@@ -1,49 +1,45 @@
-const snapshotPrelude = `(() => {
-      // Visible to a person: has size, no transparent/hidden ancestor, not clipped away by an overflow:hidden|clip ancestor.
-      // Scroll containers (overflow:auto|scroll) do not count as clipping: their content is reachable by scrolling.
-      const visible = (el) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 1 || rect.height <= 1) return false;
-        if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-        const style = getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) <= 0.05) return false;
-        let pastScrollport = false;
-        for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
-          const ps = getComputedStyle(p);
-          const flow = ps.overflow + ps.overflowX + ps.overflowY;
-          // A real scroll container reaches its content by scrolling, so it never clips; note we are now inside its scrollport.
-          if (/auto|scroll/.test(flow) && (p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1)) { pastScrollport = true; continue; }
-          if (!/hidden|clip/.test(flow)) continue;
-          // A rounded overflow:hidden wrapper around that scrollport only frames it; the scrollport already governs
-          // what is in view, so don't let the wrapper falsely clip options scrolled within a listbox popup (#6).
-          if (pastScrollport) continue;
-          const pr = p.getBoundingClientRect();
-          if (Math.min(rect.right, pr.right) - Math.max(rect.left, pr.left) <= 1 || Math.min(rect.bottom, pr.bottom) - Math.max(rect.top, pr.top) <= 1) return false;
-        }
-        return true;
-      };
-      const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, 180);
-      const labelOf = (el) => {
-        const by = el.getAttribute('aria-labelledby');
-        if (by) { const text = by.split(/\\s+/).map(id => document.getElementById(id)?.innerText || '').join(' '); if (clean(text)) return clean(text); }
-        if (el.labels && el.labels.length) return clean(Array.from(el.labels).map(l => l.innerText).join(' '));
-        const wrap = el.closest('label');
-        return wrap ? clean(wrap.innerText) : '';
-      };
-      const nameOf = (el) => clean(
+import { CLICKABLE_SOURCE, CONTROL_SELECTOR, EDITOR_SOURCE } from './clickables.js';
+import { DEEP_DOM_SOURCE } from './deepDom.js';
+import { LABEL_SOURCE } from './labelText.js';
+import { OPEN_DIALOGS_SOURCE } from './openDialogs.js';
+import { REF_SOURCE } from './refRegistrySource.js';
+import { SPLIT_FIELD_SOURCE } from './splitFields.js';
+import { UPLOAD_SLOT_SOURCE } from './uploadSlots.js';
+import { VISIBLE_SOURCE } from './visibility.js';
+
+/**
+ * Browser-side accessible-name helpers (clean, labelOf, nameOf, stableNameOf). The snapshot names refs with this text and the
+ * safety probe re-reads names with the same text, so a drift check compares like with like. Needs DEEP_DOM_SOURCE.
+ */
+export const ACCESSIBLE_NAME_SOURCE = `${LABEL_SOURCE}
+      const clean = (text) => oneLine(text).slice(0, 180);
+      const labelOf = (el) => clean(labelledBy(el) || (el.localName === 'label' ? labelText(el) : ''));
+      const nameFrom = (el, withText) => clean(
         el.getAttribute('aria-label') || labelOf(el) || el.getAttribute('title') ||
         (el instanceof HTMLInputElement ? el.placeholder || (['button', 'submit', 'reset'].includes(el.type) ? el.value : '') : '') ||
-        (el instanceof HTMLSelectElement ? '' : el.textContent) || el.getAttribute('name') || ''
+        (el instanceof HTMLTextAreaElement || el.isContentEditable ? el.getAttribute('placeholder') || el.getAttribute('name') : '') ||
+        (withText && !(el instanceof HTMLSelectElement) ? flatText(el) : '') || el.getAttribute('name') || ''
       );
-      // Fields whose value is never shown: passwords, payment cards, one-time codes, files, and fields named like them.
+      const nameOf = (el) => nameFrom(el, true);
+      // The same name without the element's own text, which typing changes.
+      const stableNameOf = (el) => nameFrom(el, false);
+`;
+
+/** `secretField(el)`. Needs DEEP_DOM_SOURCE and ACCESSIBLE_NAME_SOURCE. */
+export const SECRET_FIELD_SOURCE = `${SPLIT_FIELD_SOURCE}      // Fields whose value is never shown: passwords, payment cards, one-time codes in one field or in boxes, files, and fields named like them.
       const SECRET_HINT = /(^|[^a-z])(pass(word|wd|code|phrase)?|pwd|pin|cvv2?|cvc2?|csc|otp|ssn)([^a-z]|$)|card.?(number|num|no)|cc.?(num|csc|cvv|exp)|security.?code|one.?time|verif(y|ication).?code|sms.?code|auth.?code|密码|口令|卡号|验证码|校验码|安全码|动态码/i;
       const secretField = (el) => {
-        if (el.type === 'password' || el.type === 'file') return true;
+        if (el.type === 'password' || el.type === 'file' || codeBox(el)) return true;
         const tokens = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
         if (tokens.some(token => token.startsWith('cc-') || token === 'one-time-code' || token.endsWith('-password'))) return true;
         return SECRET_HINT.test([el.name, el.id, el.getAttribute('aria-label'), labelOf(el), el.placeholder].filter(Boolean).join(' '));
       };
-      const VALUE_LIMIT = 60;
+`;
+
+const snapshotPrelude = `(() => {
+${DEEP_DOM_SOURCE}
+${VISIBLE_SOURCE}
+${ACCESSIBLE_NAME_SOURCE}${SECRET_FIELD_SOURCE}      const VALUE_LIMIT = 60;
       const shownValue = (value) => {
         const chars = Array.from(value);
         return chars.length > VALUE_LIMIT ? JSON.stringify(chars.slice(0, VALUE_LIMIT).join('') + '…') + ' (' + chars.length + ' chars)' : JSON.stringify(value);
@@ -72,10 +68,10 @@ const snapshotPrelude = `(() => {
         if (role === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox') {
           const active = el.getAttribute('aria-activedescendant');
           const own = el.querySelector('[role="listbox"]');
-          const picked = (active && document.getElementById(active)?.textContent) || (own ? '' : (el.value || el.textContent || ''));
+          const picked = (active && byId(el, active)?.textContent) || (own ? '' : (el.value || el.textContent || ''));
           const selected = clean(picked || el.getAttribute('data-value') || '');
           const listId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
-          const list = (listId && document.getElementById(listId)) || own || document.querySelector('[role="listbox"]');
+          const list = (listId && byId(el, listId)) || own || document.querySelector('[role="listbox"]');
           const options = list ? Array.from(list.querySelectorAll('[role="option"]')).map(o => clean(o.getAttribute('aria-label') || o.textContent)).filter(Boolean) : [];
           const expandedC = el.getAttribute('aria-expanded');
           const opts = options.length ? ' options=[' + options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '') + ']' : (expandedC ? ' expanded=' + expandedC : '');
@@ -89,9 +85,9 @@ const snapshotPrelude = `(() => {
       const fromContent = (node, depth) => {
         if (depth > 6) return '';
         const parts = [];
-        for (const child of Array.from(node.childNodes)) {
+        for (const child of flatChildren(node)) {
           if (child.nodeType === 3) { parts.push(child.textContent); continue; }
-          if (child.nodeType !== 1 || child.getAttribute('aria-hidden') === 'true') continue;
+          if (child.nodeType !== 1 || child.getAttribute('aria-hidden') === 'true' || /^(style|script)$/.test(child.localName)) continue;
           const label = child.getAttribute('aria-label');
           if (label && label.trim()) { parts.push(label); continue; }
           const tag = child.tagName.toLowerCase();
@@ -102,7 +98,6 @@ const snapshotPrelude = `(() => {
         }
         return parts.join(' ');`;
 
-// seed: refs handed out in frames are numbered on from the page's, so a ref names one element across all frames.
 const captureHelpers = `
       };
       // Inferred names (shown in parentheses): hints the page left for people or developers, never the accessible name.
@@ -148,29 +143,18 @@ const captureHelpers = `
         if (content) return { name: content };
         const inferred = inferredName(el);
         return inferred.link ? { name: '', link: inferred.link } : { name: inferred.name, inferred: Boolean(inferred.name) };
-      };
-      const fileAnchor = (input) => {
-        if (!(input instanceof HTMLInputElement) || input.type !== 'file' || input.disabled || input.getAttribute('aria-disabled') === 'true') return null;
-        const lbl = (input.labels && input.labels[0]) || input.closest('label');
-        if (lbl && visible(lbl)) return lbl;
-        let p = input.parentElement;
-        for (let depth = 0; p && p !== document.body && p !== document.documentElement && depth < 5; depth++) {
-          if (p.hasAttribute('hidden') || p.getAttribute('aria-hidden') === 'true') return null;
-          if (visible(p)) return p;
-          p = p.parentElement;
-        }
-        return null;
       };`;
 
-export const captureScript = (seed: number) => `${snapshotPrelude}${captureHelpers}
-      const selector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="option"],[role="menuitem"],[role="slider"],[contenteditable="true"],[data-agent-challenge-handle]';
-      window.__agentRefSeq = Math.max(window.__agentRefSeq || 0, ${seed});
-      const items = [];
-      for (const el of Array.from(document.querySelectorAll(selector))) {
-        if (el.type === 'hidden') continue;
-        // Styled controls hide the real input and draw their own look. A checkbox/radio is clicked through its visible label;
-        // a styled file input inside an active upload container keeps its ref on the <input type="file"> for direct upload;
-        // a transparent submit/button laid over a visible button face still takes the click itself.
+/**
+ * `describeControl(el, marks)`: the line of an element that declares itself a control, and `target`, the element its ref goes
+ * on; undefined when it is not on show. Styled controls hide the real input and draw their own look. A checkbox/radio
+ * is clicked through its visible label; a styled file input inside an active upload container keeps its ref on the
+ * <input type="file"> for direct upload, with its place among the inputs of that container (#71); a transparent submit/button laid over a visible button face still takes the
+ * click itself.
+ */
+const DESCRIBE_SOURCE = `
+      const describeControl = (el, marks) => {
+        if (el.type === 'hidden') return undefined;
         let target = el;
         let uploadHost = null;
         if (!visible(el)) {
@@ -179,13 +163,12 @@ export const captureScript = (seed: number) => `${snapshotPrelude}${captureHelpe
           const r = el.getBoundingClientRect();
           if (label && visible(label)) target = label;
           else if (input && input.type === 'file') {
-            uploadHost = fileAnchor(input);
-            if (!uploadHost) continue;
+            uploadHost = uploadHostOf(input);
+            if (!uploadHost) return undefined;
           }
-          else if (!(input && ['submit', 'button'].includes(input.type) && r.width > 1 && r.height > 1 && el.parentElement && visible(el.parentElement))) continue;
+          else if (!(input && ['submit', 'button'].includes(input.type) && r.width > 1 && r.height > 1 && el.parentElement && visible(el.parentElement))) return undefined;
         }
-        let ref = target.getAttribute('data-agent-ref');
-        if (!ref) { ref = 'e' + (++window.__agentRefSeq); target.setAttribute('data-agent-ref', ref); }
+        if (isEditor(el) && /^(textbox|searchbox)?$/.test(el.getAttribute('role') || '')) return { target, ...describeEditor(el) };
         // The grip of a slider challenge Waymark found (often a bare div) is listed too, so an agent can drag it (#18).
         const grip = el.hasAttribute('data-agent-challenge-handle');
         const role = el.getAttribute('role') || (grip ? 'slider' : el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase());
@@ -193,13 +176,61 @@ export const captureScript = (seed: number) => `${snapshotPrelude}${captureHelpe
         let label = named(el);
         if (!label.name && !label.link && uploadHost) {
           const hostText = clean(nameOf(uploadHost) || fromContent(uploadHost, 0));
-          if (hostText) label = { name: '(upload: ' + hostText + ')', inferred: true };
+          const mark = marks.get(el);
+          if (hostText || mark) label = { name: '(upload: ' + [hostText, mark].filter(Boolean).join('; ') + ')', inferred: true };
         }
-        items.push({ ref, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored });
-      }
-      const headings = Array.from(document.querySelectorAll('h1,h2,h3')).filter(visible)
-        .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
-      return { items, headings, loginCandidate: !!document.querySelector('input[type="password" i]'), document: window.__waymarkDocumentId ||= Math.random().toString(36).slice(2) };
+        return { target, role, ...(grip && !label.name && !label.link ? { name: '(challenge slider handle)', inferred: true } : label), state, stored };
+      };`;
+
+/** The part of a document that is on screen, in its own viewport's pixels. A frame can be scrolled half out of the page. */
+export interface Clip { left: number; top: number; right: number; bottom: number }
+
+/** after: the last ref number used on the tab. New refs go on from there, so a ref names one element across documents and frames. */
+export const CAPTURE_SOURCE = `(after, bounds) => ${snapshotPrelude}${captureHelpers}
+${REF_SOURCE}
+${CLICKABLE_SOURCE}
+${UPLOAD_SLOT_SOURCE}
+${EDITOR_SOURCE}
+${DESCRIBE_SOURCE}
+${OPEN_DIALOGS_SOURCE}
+      const internal = '[data-waymark-internal],#waymark-agent-pointer,#waymark-guide-host';
+      const describeAll = (all, heard) => {
+        const entries = new Map(), listed = new Set(), marks = uploadMarks(all.filter(el => el.matches(FILE_INPUT)));
+        for (const el of all) {
+          if (!el.matches(${JSON.stringify(CONTROL_SELECTOR)}) || el.closest(internal)) continue;
+          const entry = describeControl(el, marks);
+          if (entry) { entries.set(el, entry); listed.add(entry.target); }
+        }
+        for (const [el, text] of findClickables(all, listed, heard)) if (!el.closest(internal)) entries.set(el, { target: el, ...describeClickable(el, text, listed) });
+        return entries;
+      };
+      // Kept with the refs, so that a name from this snapshot finds its element (#251). It holds no element itself.
+      const lookAgain = heard => () => Array.from(describeAll(deepAll(document), heard).values(), ({ target, role, name }) => ({ el: target, role, name }));
+      const capture = () => {
+        registry.seq = Math.max(registry.seq, after);
+        for (const [ref, held] of registry.at) if (!held.deref()) registry.at.delete(ref);
+        const all = deepAll(document), entries = describeAll(all, registry.heard);
+        registry.look = lookAgain(registry.heard);
+        registry.heard = new WeakSet();
+        const clip = bounds || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        const onScreen = el => {
+          let r = el.getBoundingClientRect();
+          for (let n = el; n && r.width <= 1 && r.height <= 1; n = composedParent(n)) r = n.getBoundingClientRect(); // a hidden file input is where its box is
+          return r.right > clip.left && r.bottom > clip.top && r.left < clip.right && r.top < clip.bottom;
+        };
+        const dialogs = openDialogs(all).filter(({ el }) => !el.closest(internal));
+        const items = all.filter(el => entries.has(el)).map(el => {
+          const { target, ...entry } = entries.get(el), dialog = dialogs.length ? dialogOf(target, dialogs) : -1;
+          return { ref: refFor(target), ...entry, onScreen: onScreen(target), ...(dialog >= 0 ? { dialog } : {}) };
+        });
+        const headings = all.filter(el => /^h[123]$/.test(el.localName) && visible(el))
+          .map(el => el.tagName.toLowerCase() + ': ' + nameOf(el)).slice(0, 60);
+        return { items, headings, dialogs: dialogs.map(({ el, modal }) => ({ name: dialogName(el), modal })), seq: registry.seq, title: document.title, loginCandidate: !!document.querySelector('input[type="password" i]'), document: registry.document };
+      };
+      return capture();
     })()`;
 
-export type Captured = { items: Array<{ ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string }>; headings: string[]; document: string; loginCandidate?: boolean };
+export const captureScript = (after: number, clip?: Clip) => `(${CAPTURE_SOURCE})(${after}, ${JSON.stringify(clip ?? null)})`;
+
+export interface CapturedItem { ref: string; role: string; name: string; inferred?: boolean; link?: string; state: string; stored: string; onScreen?: boolean; dialog?: number }
+export interface Captured { items: CapturedItem[]; headings: string[]; dialogs?: Array<{ name: string; modal: boolean }>; seq: number; title: string; document: string; loginCandidate?: boolean }

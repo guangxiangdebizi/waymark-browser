@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>学术检索结果：browser agent - 文献检索平台</title>
+  <style>.hidden-panel{display:none}.badge{border-radius:4px}.result-card{margin-bottom:12px}</style>
+</head>
+<body class="bg-slate-50 font-sans">
+  <header class="site-header bg-white border-b px-6 py-3 flex items-center justify-between">
+    <a class="brand font-bold text-xl" href="/">ScholarIndex</a>
+    <form class="search-bar flex gap-2" action="/search">
+      <input type="text" name="q" value="browser agent" aria-label="检索关键词" placeholder="输入关键词、作者或 DOI">
+      <select name="sort" aria-label="排序方式">
+        <option value="rel" selected>相关度优先</option>
+        <option value="time">最新发表</option>
+        <option value="cite">引用次数最多</option>
+      </select>
+      <button type="submit">检索</button>
+    </form>
+    <nav aria-label="主导航"><a class="nav-link px-3 py-2 text-slate-700" href="/advanced">高级检索</a><a class="nav-link px-3 py-2 text-slate-700" href="/library">我的收藏</a><a class="nav-link px-3 py-2 text-slate-700" href="/alerts">引用追踪</a><a class="nav-link px-3 py-2 text-slate-700" href="/help">帮助中心</a></nav>
+  </header>
+  <main class="container mx-auto grid grid-cols-12 gap-6 py-6">
+    <aside class="col-span-3 bg-white p-4 rounded border">
+      <h2>筛选条件</h2>
+      <div class="space-y-2"><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_0" checked> <span>浏览器自动化</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_1" checked> <span>大模型推理优化</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_2" > <span>无障碍树压缩</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_3" > <span>人机行为检测</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_4" > <span>验证码识别</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_5" > <span>Web 安全与审计</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_6" > <span>跨站脚本隔离</span></label><label class="flex items-center gap-2 text-sm"><input type="checkbox" name="topic_7" > <span>DOM 差分增量</span></label></div>
+      <div class="mt-4">
+        <label for="year-from">起始年份</label>
+        <input id="year-from" type="number" value="2023">
+        <label for="year-to">结束年份</label>
+        <input id="year-to" type="number" value="2027">
+        <button type="button" id="apply-filter">应用筛选</button>
+      </div>
+      <div class="hidden-panel" style="display:none">
+        <input type="text" name="internal_debug_token" value="hidden-value">
+        <button type="button">隐藏调试按钮</button>
+      </div>
+    </aside>
+    <section class="col-span-9">
+      <h1>检索结果：共找到 1,284 篇“browser agent”相关文献</h1>
+      <p class="text-sm text-slate-600 mb-4">当前显示第 1–20 条，按相关度排序。以下结果包含近五年顶会与预印本论文元数据。</p>
+      
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1001" data-rank="1">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1001?utm_source=search&token=public1">基于受限语义快照的浏览器代理低开销执行框架 #1</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 15 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #1" aria-label="收藏文献 1">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1001.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #1</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1002" data-rank="2">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1002?utm_source=search&token=public2">基于受限语义快照的浏览器代理低开销执行框架 #2</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 18 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #2" aria-label="收藏文献 2">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1002.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #2</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1003" data-rank="3">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1003?utm_source=search&token=public3">基于受限语义快照的浏览器代理低开销执行框架 #3</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 21 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #3" aria-label="收藏文献 3">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1003.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #3</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1004" data-rank="4">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1004?utm_source=search&token=public4">基于受限语义快照的浏览器代理低开销执行框架 #4</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 24 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #4" aria-label="收藏文献 4">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1004.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #4</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1005" data-rank="5">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1005?utm_source=search&token=public5">基于受限语义快照的浏览器代理低开销执行框架 #5</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 27 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #5" aria-label="收藏文献 5">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1005.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #5</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1006" data-rank="6">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1006?utm_source=search&token=public6">基于受限语义快照的浏览器代理低开销执行框架 #6</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 30 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #6" aria-label="收藏文献 6">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1006.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #6</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1007" data-rank="7">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1007?utm_source=search&token=public7">基于受限语义快照的浏览器代理低开销执行框架 #7</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 33 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #7" aria-label="收藏文献 7">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1007.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #7</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1008" data-rank="8">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1008?utm_source=search&token=public8">基于受限语义快照的浏览器代理低开销执行框架 #8</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 36 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #8" aria-label="收藏文献 8">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1008.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #8</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1009" data-rank="9">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1009?utm_source=search&token=public9">基于受限语义快照的浏览器代理低开销执行框架 #9</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 39 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #9" aria-label="收藏文献 9">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1009.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #9</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1010" data-rank="10">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1010?utm_source=search&token=public10">基于受限语义快照的浏览器代理低开销执行框架 #10</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 42 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #10" aria-label="收藏文献 10">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1010.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #10</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1011" data-rank="11">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1011?utm_source=search&token=public11">基于受限语义快照的浏览器代理低开销执行框架 #11</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 45 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #11" aria-label="收藏文献 11">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1011.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #11</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1012" data-rank="12">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1012?utm_source=search&token=public12">基于受限语义快照的浏览器代理低开销执行框架 #12</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 48 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #12" aria-label="收藏文献 12">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1012.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #12</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1013" data-rank="13">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1013?utm_source=search&token=public13">基于受限语义快照的浏览器代理低开销执行框架 #13</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 51 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #13" aria-label="收藏文献 13">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1013.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #13</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1014" data-rank="14">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1014?utm_source=search&token=public14">基于受限语义快照的浏览器代理低开销执行框架 #14</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 54 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #14" aria-label="收藏文献 14">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1014.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #14</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1015" data-rank="15">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1015?utm_source=search&token=public15">基于受限语义快照的浏览器代理低开销执行框架 #15</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 57 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #15" aria-label="收藏文献 15">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1015.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #15</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1016" data-rank="16">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1016?utm_source=search&token=public16">基于受限语义快照的浏览器代理低开销执行框架 #16</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 60 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #16" aria-label="收藏文献 16">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1016.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #16</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1017" data-rank="17">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1017?utm_source=search&token=public17">基于受限语义快照的浏览器代理低开销执行框架 #17</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 63 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #17" aria-label="收藏文献 17">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1017.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #17</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1018" data-rank="18">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1018?utm_source=search&token=public18">基于受限语义快照的浏览器代理低开销执行框架 #18</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 66 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #18" aria-label="收藏文献 18">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1018.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #18</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1019" data-rank="19">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1019?utm_source=search&token=public19">基于受限语义快照的浏览器代理低开销执行框架 #19</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 69 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #19" aria-label="收藏文献 19">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1019.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #19</button>
+              </div>
+            </article>
+            
+            <article class="result-card border rounded-lg p-4 mb-3 bg-white shadow-sm" data-item-id="res-1020" data-rank="20">
+              <div class="flex items-start justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold"><a href="https://catalog.example.edu/paper/1020?utm_source=search&token=public20">基于受限语义快照的浏览器代理低开销执行框架 #20</a></h3>
+                  <p class="text-xs text-slate-500 mt-1">作者：陈星宇，张伟，李敏 &middot; 2026 年 &middot; 引用 72 &middot; IEEE/ACM 收录</p>
+                </div>
+                <button type="button" class="btn btn-icon bookmark-btn" data-tooltip="收藏文献 #20" aria-label="收藏文献 20">
+                  <svg class="w-4 h-4" viewBox="0 0 16 16"><path d="M2 2h12v12l-6-4-6 4z"/></svg>
+                </button>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">针对大模型代理在网页自动化中直接传输完整 DOM 树导致上下文膨胀与推理延迟过高的问题，本文提出按可见性与可交互性双层裁剪的紧凑引用表示方法，在 20 组多步骤表单任务中显著降低输入 Token 开销并保留完整动作语义。</p>
+              <div class="flex gap-2 mt-2">
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Web Agent</span>
+                <span class="badge bg-slate-100 px-2 py-0.5 text-xs">Token Reduction</span>
+                <a class="text-xs text-blue-600" href="https://catalog.example.edu/pdf/1020.pdf">PDF 全文</a>
+                <button type="button" class="text-xs text-slate-600">引用 BibTeX #20</button>
+              </div>
+            </article>
+            
+      <nav aria-label="分页导航" class="pagination flex gap-2 mt-6"><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=1">1</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=2">2</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=3">3</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=4">4</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=5">5</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=6">6</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=7">7</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=8">8</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=9">9</a><a class="page-link px-2 py-1 border" href="https://catalog.example.edu/search?q=browser+agent&page=10">10</a><a href="https://catalog.example.edu/search?q=browser+agent&page=2">下一页</a></nav>
+    </section>
+  </main>
+  <footer class="border-t py-6 px-6 text-xs text-slate-500">
+    <p>&copy; 2026 ScholarIndex 文献检索平台 &middot; 服务条款与隐私保护</p>
+    <a href="/about">关于我们</a> <a href="/api-docs">开放 API</a> <a href="/privacy">隐私声明</a>
+  </footer>
+  <script id="__NEXT_DATA__" type="application/json">{"query": "browser agent", "total": 1284, "items": [{"id": 1001, "score": 0.98, "tags": ["agent", "dom", "llm"]}, {"id": 1002, "score": 0.97, "tags": ["agent", "dom", "llm"]}, {"id": 1003, "score": 0.96, "tags": ["agent", "dom", "llm"]}, {"id": 1004, "score": 0.95, "tags": ["agent", "dom", "llm"]}, {"id": 1005, "score": 0.94, "tags": ["agent", "dom", "llm"]}, {"id": 1006, "score": 0.9299999999999999, "tags": ["agent", "dom", "llm"]}, {"id": 1007, "score": 0.9199999999999999, "tags": ["agent", "dom", "llm"]}, {"id": 1008, "score": 0.91, "tags": ["agent", "dom", "llm"]}, {"id": 1009, "score": 0.9, "tags": ["agent", "dom", "llm"]}, {"id": 1010, "score": 0.89, "tags": ["agent", "dom", "llm"]}, {"id": 1011, "score": 0.88, "tags": ["agent", "dom", "llm"]}, {"id": 1012, "score": 0.87, "tags": ["agent", "dom", "llm"]}, {"id": 1013, "score": 0.86, "tags": ["agent", "dom", "llm"]}, {"id": 1014, "score": 0.85, "tags": ["agent", "dom", "llm"]}, {"id": 1015, "score": 0.84, "tags": ["agent", "dom", "llm"]}, {"id": 1016, "score": 0.83, "tags": ["agent", "dom", "llm"]}, {"id": 1017, "score": 0.82, "tags": ["agent", "dom", "llm"]}, {"id": 1018, "score": 0.81, "tags": ["agent", "dom", "llm"]}, {"id": 1019, "score": 0.8, "tags": ["agent", "dom", "llm"]}, {"id": 1020, "score": 0.79, "tags": ["agent", "dom", "llm"]}, {"id": 1021, "score": 0.78, "tags": ["agent", "dom", "llm"]}, {"id": 1022, "score": 0.77, "tags": ["agent", "dom", "llm"]}, {"id": 1023, "score": 0.76, "tags": ["agent", "dom", "llm"]}, {"id": 1024, "score": 0.75, "tags": ["agent", "dom", "llm"]}, {"id": 1025, "score": 0.74, "tags": ["agent", "dom", "llm"]}, {"id": 1026, "score": 0.73, "tags": ["agent", "dom", "llm"]}, {"id": 1027, "score": 0.72, "tags": ["agent", "dom", "llm"]}, {"id": 1028, "score": 0.71, "tags": ["agent", "dom", "llm"]}, {"id": 1029, "score": 0.7, "tags": ["agent", "dom", "llm"]}]}</script>
+</body>
+</html>

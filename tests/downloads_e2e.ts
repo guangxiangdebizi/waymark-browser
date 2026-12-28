@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppConfig } from '../src/types.js';
@@ -8,6 +8,7 @@ import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { runAs, type Actor } from '../src/audit/Actor.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 // The download tool against real Chrome and a local site that hands files only to its signed-in session (an HttpOnly
 // cookie the page cannot read): by link ref and by address, into the isolated folder, without the page running
@@ -92,10 +93,10 @@ try {
   await assert.rejects(() => runtime.download(tab.id, { url: '/files/tool', ref: 'e1' }), /either url .*, ref, or a target query/);
   runtime.setPaused(true);
   await assert.rejects(() => runtime.download(tab.id, { url: '/files/tool' }), /paused automation/);
-  assert.throws(() => runtime.listDownloads(), /paused automation/);
+  await assert.rejects(runtime.listDownloads(), /paused automation/);
   await assert.rejects(() => runtime.readDownload(report.id), /paused automation/);
   runtime.setPaused(false);
-  assert.deepEqual(runtime.listDownloads().map(r => r.id).sort(), [report.id, small.id].sort());
+  assert.deepEqual((await runtime.listDownloads()).map(r => r.id).sort(), [report.id, small.id].sort());
   assert.deepEqual(readdirSync(join(directory, 'downloads')).sort(), [report.id, small.id].sort(), 'refused downloads left nothing behind');
 
   // The ledger: who downloaded what (masked address, name, size, hash, scan); never content, cookies or link tokens.
@@ -108,11 +109,11 @@ try {
   // Not a link, over the limit, a blob address. Malformed calls and calls while paused are refused before they start, like other tools.
   assert.equal(runtime.audit.list(50, e => e.action === 'download' && e.status === 'failure').length, 3);
 
-  runtime.deleteDownload(small.id);
-  assert.deepEqual(runtime.listDownloads().map(r => r.id), [report.id]);
+  await runtime.deleteDownload(small.id);
+  assert.deepEqual((await runtime.listDownloads()).map(r => r.id), [report.id]);
   console.log('DOWNLOADS E2E PASS: by ref and url with the session cookie, isolated folder, limits, no page side effects, refused while paused, ledger without content or secrets');
 } finally {
   await runtime.close();
   fixture.close();
-  rmSync(directory, { recursive: true, force: true });
+  removeDir(directory);
 }

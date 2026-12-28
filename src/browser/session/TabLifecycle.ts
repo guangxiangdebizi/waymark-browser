@@ -1,30 +1,47 @@
+import { layoutOf, prepareLayout } from '../input/phone.js';
+import { netLogOf } from '../../audit/netlog/netlog.js';
+import { adoptHabits } from './profileHabits.js';
 import type { Page } from 'playwright-core';
 import { LOCAL_UI_ACTOR, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
-import { activeTask } from '../../core/taskPorts.js';
-import { profileNames } from '../../profiles.js';
+import { activeTask, type HumanHelpPort } from '../../core/taskPorts.js';
+import { isVisitorName } from '../../core/collectOptions.js';
+import { DEFAULT_PROFILE, isAnonymousProfile, profileNames } from '../../profiles.js';
+import { isRestorableUrl } from '../WorkspaceStore.js';
 import { recordVisit } from '../history.js';
-import { type CloseReason, type Notice, type Tombstone } from '../PageRef.js';
+import { watchSessions } from '../idle/liveConsole.js';
+import { browserEnded } from '../engine/ownedProcess.js';
+import { type CloseCause, type CloseReason, type Notice, type Tombstone } from '../PageRef.js';
 import { hasShellTargets, shellIdForTarget, type ShellTabEvent } from '../TabEvents.js';
+import { awaitedDocument, followDocuments } from './nextDocument.js';
 import type { RuntimeState } from './RuntimeState.js';
 
 const TOMBSTONE_MS = 24 * 3600 * 1000;
 const TOMBSTONE_LIMIT = 200;
 const NOTICE_LIMIT = 10;
+const lifecycleByFitted = new WeakMap<object, TabLifecycle>();
+
+/** Release any CDP viewport overrides held by a runtime's TabLifecycle when its desktop window is revealed (#93). */
+export async function releaseRuntimeFittedViewports(runtime?: { fittedPages?: object }): Promise<void> {
+  const lifecycle = runtime?.fittedPages ? lifecycleByFitted.get(runtime.fittedPages) : undefined;
+  if (lifecycle) await lifecycle.releaseFittedViewports();
+}
 
 export class TabLifecycle {
   private readonly materializing = new Map<number, Promise<void>>();
-  constructor(private readonly s: RuntimeState) {}
+  constructor(private readonly s: RuntimeState) {
+    lifecycleByFitted.set(this.s.fittedPages, this);
+  }
 
   noteClosing(pageId: number, reason: CloseReason, options: { override?: boolean } = {}): void {
     if (options.override === false && this.s.pendingClose.has(pageId)) return;
     this.s.pendingClose.set(pageId, reason);
   }
 
-  closeReasonOf(actor: Actor | undefined): CloseReason {
+  closeReasonOf(actor: Actor | undefined, cause?: CloseCause): CloseReason {
     const key = this.s.keyOf(actor) ?? 'internal';
-    if (actor?.agent === 'human') return { kind: 'user', key };
-    return { kind: 'agent', agent: actor?.agent ?? 'waymark', session: actor?.session, window: actor?.window, key };
+    if (actor?.agent === 'human') return { kind: 'user', key, ...(cause ? { cause } : {}) };
+    return { kind: 'agent', agent: actor?.agent ?? 'waymark', session: actor?.session, window: actor?.window, key, ...(cause ? { cause } : {}) };
   }
 
   rememberOpened(id: number, actor: Actor | undefined): void {
@@ -61,7 +78,8 @@ export class TabLifecycle {
     const opener = this.s.openers.get(id);
     const openerKey = this.s.keyOf(opener);
     const openerTask = opener?.taskId ? this.s.tasks?.get(opener.taskId) : undefined;
-    if (openerKey && (!openerTask || activeTask(openerTask))) keys.add(openerKey);
+    // A task that went quiet goes on when its session comes back, and that is when it has to hear of it.
+    if (openerKey && (!openerTask || activeTask(openerTask) || openerTask.status === 'idle')) keys.add(openerKey);
     for (const [key, focused] of this.s.focus) if (focused === id) keys.add(key);
     if (except) keys.delete(except);
     for (const key of keys) {
@@ -94,18 +112,20 @@ export class TabLifecycle {
     for (const [other, old] of this.s.tombstones) if (now - Date.parse(old.closedAt) > TOMBSTONE_MS) this.s.tombstones.delete(other);
     while (this.s.tombstones.size > TOMBSTONE_LIMIT) this.s.tombstones.delete(this.s.tombstones.keys().next().value!);
     if (reason.key === undefined) {
-      try { this.s.audit.record({ actor: reason.kind === 'user' ? LOCAL_UI_ACTOR : SYSTEM_ACTOR, pageId: id, action: 'tabs.closed', status: 'info', before: { url, title: tomb.lastTitle ?? '' }, detail: { by: reason.kind } }); } catch { /* bookkeeping */ }
+      try { this.s.audit.record({ actor: reason.kind === 'user' ? LOCAL_UI_ACTOR : SYSTEM_ACTOR, pageId: id, action: 'tabs.closed', status: 'info', before: { url, title: tomb.lastTitle ?? '' }, detail: { by: reason.kind, ...(reason.cause ? { cause: reason.cause } : {}) } }); } catch { /* bookkeeping */ }
     }
     this.notify(id, { type: 'tab_closed', page: id, at: tomb.closedAt, by: reason.kind, ...(reason.agent ? { agent: reason.agent } : {}), lastUrl: tomb.lastUrl, title: tomb.lastTitle }, reason.key);
   }
 
   register(page: Page, keep?: number): number {
+    this.s.dialogs.attach(page);
     if (!this.s.pageFilter(page)) return 0;
     // A profile's startup blank is quarantined until a newPage claims it, so a late 'page' event never makes it a tab.
     if (keep === undefined && this.s.helperPages.has(page)) return 0;
     const existing = this.s.ids.get(page);
     if (existing) return existing;
     const id = keep ?? this.s.nextPageId++;
+    watchSessions(page, this.s.pages.get(id));
     this.s.ids.set(page, id);
     this.s.pages.set(id, page);
     if (!this.s.tabOwnership.has(id)) this.s.tabOwnership.set(id, { lastUsed: Date.now() });
@@ -116,20 +136,38 @@ export class TabLifecycle {
       : undefined;
     if (contextProfile) this.s.pageProfiles.set(id, contextProfile);
     else if (this.s.driver?.profiles && profileNames(this.s.config).length > 1) void this.s.profileOf(id).catch(() => undefined);
+    if (contextProfile) void prepareLayout(this.s, page, contextProfile).catch(() => this.s.audit.record({
+      action:'layout.failed', pageId:id, status:'warning', detail:{profile:contextProfile}
+    }));
+    adoptHabits(this.s, page, id, contextProfile);
+    this.s.signIns.attach(page);
+    this.s.pageDownloads.attach(page);
+    followDocuments(page);
+    // A form can submit back to the same address, including outside an agent action.
+    page.on('response', response => {
+      const request = response.request();
+      if (!request.isNavigationRequest() || this.s.pages.get(id) !== page) return;
+      try { if (request.frame() !== page.mainFrame()) return; } catch { return; }
+      if (request.method() === 'POST') this.s.pinnedPages.set(id, 'shows the result of a submission');
+      else if (!request.redirectedFrom() && response.ok()) this.s.pinnedPages.delete(id);
+    });
+    this.s.loadedAt.set(page, Date.now());
     page.on('close', () => {
-      const gone = () => { if (this.s.pages.get(id) === page && !this.s.lostAt && !this.s.reconnecting) this.unregister(id); };
+      const gone = () => { if (this.s.pages.get(id) === page && !this.s.lostAt && !this.s.reconnecting) this.unregister(id, browserEnded(page.context?.() ?? {}) ? { kind: 'crash', cause: 'browser_ended' } : undefined); };
       if (this.s.driver?.reconnect) setImmediate(gone); else gone();
     });
+    page.on('domcontentloaded', () => { if (this.s.pages.get(id) === page) { this.s.acted.delete(id); this.s.opened.forget(id); } });
     page.on('crash', () => { if (this.s.pages.get(id) === page) this.pageCrashed(id); });
     page.on('framenavigated', frame => {
       if (frame !== page.mainFrame() || this.s.pages.get(id) !== page) return;
+      this.s.loadedAt.set(page, Date.now());
       this.s.uploads.forget(page);
       const url = frame.url();
       if (this.s.pageFilter(page) && url !== `http://${this.s.config.server.host}:${this.s.config.server.port}/home`) {
         void recordVisit(this.s.audit, page, id, this.s.pageProfiles.get(id), url, this.s.tabOwnership.get(id)?.taskId).catch(() => undefined);
       }
     });
-    if (this.s.driver || hasShellTargets()) void this.s.targetIdOf(page).then(target => {
+    if (this.s.driver || hasShellTargets() || netLogOf(this.s.config)?.enabled) void this.s.targetIdOf(page).then(target => {
       if (!target || this.s.pages.get(id) !== page) return;
       this.s.pageTargets.set(id, target);
       const shellId = shellIdForTarget(target);
@@ -139,13 +177,35 @@ export class TabLifecycle {
     return id;
   }
 
+  private parkLostTab(id: number, page: Page): void {
+    const s = this.s, lazy = s.lazyTabs.get(id), url = lazy?.url ?? page.url();
+    const opener = s.openers.get(id), ownership = s.tabOwnership.get(id);
+    const openedBy = opener ? { agent: opener.agent, session: opener.session, window: opener.window } : lazy?.openedBy;
+    const { host, port } = s.config.server, pinned = s.pinnedPages.get(id);
+    const notRestored = isRestorableUrl(url, pinned, host, port) ? undefined : pinned ?? 'address cannot be reloaded automatically';
+    s.parked.set(id, {
+      id, url, title: lazy?.title ?? s.titles.get(id) ?? '', profile: s.pageProfiles.get(id) ?? lazy?.profile ?? DEFAULT_PROFILE,
+      opener, openedBy, ownership, wholeContext: false, restored: true, browserEnded: true, notRestored
+    });
+  }
+
   unregister(id: number, reason?: CloseReason | null): void {
     const page = this.s.pages.get(id);
     if (!page) return;
+    if (!this.s.closing && !this.s.pendingClose.has(id) && reason?.cause === 'browser_ended') {
+      this.parkLostTab(id, page);
+      reason = null;
+    }
     this.s.cancelChallengeOnClose(id);
     this.s.onTaskTabChange?.(id, 'closed', this.s.pageTargets.get(id));
-    const help = this.s.humanHelp?.pending(id);
-    if (help) this.s.humanHelp?.finish(help.id, 'cancelled', 'Tab closed');
+    let help = this.s.humanHelp?.pending(id);
+    while (help) {
+      const finished = this.s.humanHelp?.finish(help.id, 'cancelled', 'Tab closed');
+      const next = this.s.humanHelp?.pending(id);
+      if (!next || next === help || finished === undefined) break;
+      help = next;
+    }
+    (this.s.humanHelp as (HumanHelpPort & { clearAccountCheck?: (page: number) => void }) | undefined)?.clearAccountCheck?.(id);
     this.s.tabOwnership.delete(id);
     if (page && reason !== null) this.bury(id, page, this.s.pendingClose.get(id) ?? reason ?? { kind: 'unknown' });
     const order = [...this.s.pages.keys()];
@@ -159,13 +219,17 @@ export class TabLifecycle {
     for (const ref of this.s.refs.get(id)?.values() ?? []) this.s.snapshotHashes.delete(ref.snapshotId);
     this.s.refs.delete(id);
     this.s.idleNotices.delete(id);
+    this.s.dialogs.forget(id);
+    this.s.pageDownloads.forget(id);
+    this.s.painting.release(id);
     const fit = this.s.fittedPages.get(page);
     this.s.fittedPages.delete(page);
     if (fit) void fit.session.detach().catch(() => undefined);
     this.s.capturing.delete(page);
     this.s.lastShotUrl.delete(id);
     this.s.refFrames.delete(id);
-    this.s.frameSeq.delete(id);
+    this.s.acted.delete(id);
+    this.s.opened.forget(id);
     this.s.tabTakeovers.delete(id);
     for (const [key, event] of this.s.work) if (event.tabId === id) this.s.endWork(key);
     if (this.s.busyPages.delete(id)) this.s.onStatus?.();
@@ -180,7 +244,7 @@ export class TabLifecycle {
 
   /** Debounced: called on every navigate/act/close, so the write leaves the hot path (#21). */
   persistWorkspace(): void {
-    if (!this.workspaceEnabled()) return;
+    if (this.s.closing || !this.workspaceEnabled()) return;
     this.s.workspace.saveSoon(() => this.workspaceState());
   }
 
@@ -197,7 +261,8 @@ export class TabLifecycle {
   }
 
   private workspaceState() {
-    return { nextPageId: this.s.nextPageId, activePage: this.s.activePage, pages: this.s.pages, lazyTabs: this.s.lazyTabs, parked: this.s.parked, ownership: this.s.tabOwnership, titles: this.s.titles, profiles: this.s.pageProfiles, openers: this.s.openers, pinnedPages: this.s.pinnedPages };
+    return { nextPageId: this.s.nextPageId, activePage: this.s.activePage, pages: this.s.pages, lazyTabs: this.s.lazyTabs, parked: this.s.parked, ownership: this.s.tabOwnership, titles: this.s.titles, profiles: this.s.pageProfiles, openers: this.s.openers, pinnedPages: this.s.pinnedPages,
+      passing: (profile: string) => isVisitorName(profile) && isAnonymousProfile(this.s.config, profile) };
   }
 
   async restoreWorkspaceOnLaunch(): Promise<void> {
@@ -208,11 +273,13 @@ export class TabLifecycle {
       context: this.s.context ?? { pages: () => [] }, hasPage: p => this.s.ids.has(p), nextId: () => this.s.nextPageId, setNextId: n => { this.s.nextPageId = n; },
       markTouched: id => { this.s.tabOwnership.set(id, { touched: true, lastUsed: Date.now() }); },
       park: (tab, profile) => {
+        // The Waymark before this one said more about it a moment ago: its owner and its task (#142).
+        if (this.s.parked.has(tab.id)) return true;
         const agent = tab.openedBy?.agent;
         if (!server && (!agent || agent === 'human') && !this.s.externalEngines.chooseExternal(profile, tab.url, true)) return false;
         const opener = tab.openedBy ? { ...tab.openedBy, source: 'declared', transport: 'internal', isolation: 'shared-stateless' } as Actor : undefined;
         const ownership = tab.touched ? { touched: true, lastUsed: Date.now() } : undefined;
-        this.s.parked.set(tab.id, { ...tab, profile, opener, ownership, wholeContext: false });
+        this.s.parked.set(tab.id, { ...tab, profile, opener, ownership, wholeContext: false, restored: true });
         return true;
       },
       createPage: async profile => this.s.pageFactory ? await this.s.pageFactory('about:blank', profile) : await (await this.s.ops.contextFor(profile)).newPage(),
@@ -251,23 +318,37 @@ export class TabLifecycle {
     await work;
   }
 
+  async releaseFittedViewports(): Promise<void> {
+    if (!this.s.fittedPages.size) return;
+    const fitted = [...this.s.fittedPages];
+    this.s.fittedPages.clear();
+    await Promise.all(fitted.map(async ([, fit]) => {
+      await fit.session.send?.('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
+      await fit.session.detach().catch(() => undefined);
+    }));
+    // Detaching cleared every device emulation of those tabs, the persona's DPR and screen included (issue #15).
+    await Promise.all(fitted.map(async ([fittedPage]) => {
+      const target = await this.s.targetIdOf(fittedPage).catch(() => undefined);
+      if (target) await this.s.driver?.reapplyIdentity?.(target).catch(() => undefined);
+    }));
+  }
+
   async fitViewport(page: Page): Promise<void> {
-    if (this.s.externalEngines.has(page)) return;
+    if (layoutOf(page) || this.s.externalEngines.has(page)) return;
     const state = await this.s.driver?.windowState?.().catch(() => undefined);
     if (!state) return;
-    if (state.shown) {
-      if (!this.s.fittedPages.size) return;
-      const fitted = [...this.s.fittedPages];
-      this.s.fittedPages.clear();
-      await Promise.all(fitted.map(([, fit]) => fit.session.detach().catch(() => undefined)));
+    if (state.laidOut ?? state.shown) {
+      await this.releaseFittedViewports();
       return;
     }
-    if (this.s.fittedPages.has(page) || page.isClosed()) return;
+    if (this.s.fittedPages.has(page) || page.isClosed() || awaitedDocument(page)) return;
     const session = await this.s.context!.newCDPSession(page).catch(() => undefined);
     if (!session) return;
     const metrics = await session.send('Page.getLayoutMetrics').catch(() => undefined);
     if (!metrics || metrics.cssLayoutViewport.clientWidth > 0) { await session.detach().catch(() => undefined); return; }
-    await session.send('Emulation.setDeviceMetricsOverride', { width: state.width, height: state.height, deviceScaleFactor: 0, mobile: false });
+    const target = await this.s.targetIdOf(page).catch(() => undefined);
+    const identity = target ? await this.s.driver?.deviceIdentity?.(target).catch(() => undefined) : undefined;
+    await session.send('Emulation.setDeviceMetricsOverride', { width: state.width, height: state.height, deviceScaleFactor: identity?.deviceScaleFactor ?? 0, mobile: false, ...(identity ? { screenWidth: identity.screenWidth, screenHeight: identity.screenHeight } : {}) });
     this.s.fittedPages.set(page, { session, width: state.width, height: state.height });
     page.once('close', () => this.s.fittedPages.delete(page));
   }

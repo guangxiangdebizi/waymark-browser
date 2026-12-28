@@ -13,7 +13,7 @@ if (process.env.WAYMARK_LEGACY_DRIVER === '1') {
   process.on('SIGTERM', () => { void runtime.close(); });
   await closed;
 } else {
-  const args = [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js')];
+  const args = [...(env('ELECTRON_ARGS')?.split(/\s+/).filter(Boolean) ?? []), resolve('dist/app/electron-main.js'), '--waymark-inprocess'];
   const child = spawn(electronPath as unknown as string, args, { stdio: 'inherit', env: desktopEnv({ WAYMARK_INPROCESS: '1' }) });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   child.on('exit', code => process.exit(code ?? 0));

@@ -1,4 +1,5 @@
 import type { AppConfig } from '../types.js';
+import { withToolProfile } from '../tasks/clientAddress.js';
 import { themeCss } from './theme.js';
 import { normalizeLanguage, createTranslator } from '../i18n.js';
 
@@ -17,7 +18,7 @@ const safeUrl = (value: string) => /^(https?:\/\/|\/)/i.test(value) ? value : '#
 export function homeHtml(config: AppConfig): string {
   const locale = normalizeLanguage(config.uiLanguage);
   const t = createTranslator(locale).t;
-  const mcp = `http://${config.server.host}:${config.server.port}/mcp`;
+  const mcp = withToolProfile(`http://${config.server.host}:${config.server.port}/mcp`);
   const links = (config.home?.quickLinks?.length ? config.home.quickLinks : DEFAULT_LINKS).slice(0, 15).map(link => {
     const name = config.home?.quickLinks?.length ? link.name : t(link.name);
     const label = escapeHtml(('icon' in link && link.icon) || Array.from(name)[0] || '?');
@@ -74,6 +75,7 @@ form .btn{height:38px;border-radius:19px;padding:0 18px}
     <div class="stat"><span>剪贴板</span><b id="s-clip">—</b></div>
     <div class="stat"><span>自主鼠标游走</span><b id="s-mouse">—</b></div>
     <div class="stat"><span>今日 AI 动作</span><b id="s-today">—</b></div>
+    <div class="stat"><span>安全门禁</span><b><select id="s-safety" aria-label="安全门禁模式" style="padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text);font-size:12px"><option value="guard">守卫（零弹窗）</option><option value="review-writes">发布、付款、删除前问我</option><option value="review">高危操作先问我</option><option value="dry-run">演练（只预演，不执行）</option><option value="off">关闭</option></select></b></div>
     <div class="stat"><span>待处理验证</span><b id="s-ch">—</b></div>
   </div>
   <div class="card"><h3>让 AI 连接这个浏览器</h3>
@@ -86,7 +88,7 @@ form .btn{height:38px;border-radius:19px;padding:0 18px}
   <div class="card wide"><h3>AI 最近在做什么</h3><ul class="recent" id="recent"><li class="muted">读取中…</li></ul></div>
 </section>
 </main>
-<script src="/assets/translations.cjs"></script>
+<script src="/assets/i18n/${locale}.js"></script>
 <script src="/assets/i18n.cjs"></script>
 <script src="/assets/labels.js"></script>
 <script src="/assets/home.js"></script></body></html>`;

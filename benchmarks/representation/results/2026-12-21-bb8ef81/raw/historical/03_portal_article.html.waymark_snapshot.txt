@@ -1,0 +1,43 @@
+Page: 深度技术解析：面向大模型 Agent 的低 Token 浏览器架构 - 技术门户
+URL: https://tech.example.org/articles/waymark-behavior-benchmark
+Snapshot: 00000000-0000-4000-8000-000000000001
+
+h2: 文章目录
+h1: 面向大模型 Agent 的拟人化低 Token 消耗浏览器自动化系统
+h2: 1. 研究背景与 PRA 循环开销瓶颈
+h2: 2. 可见性裁剪与引用编号（Snapshot Ref）机制
+h2: 3. 本地能力插槽与三级验证码流转
+h3: 读者讨论（8）
+h3: 相关推荐
+
+[ref=e1] a "TechPortal"
+[ref=e2] a "首页"
+[ref=e3] a "大模型工程"
+[ref=e4] a "系统架构"
+[ref=e5] a "安全评测"
+[ref=e6] a "开源项目"
+[ref=e7] a "登录"
+[ref=e8] a "章节 1：执行层设计与实测分析"
+[ref=e9] a "章节 2：执行层设计与实测分析"
+[ref=e10] a "章节 3：执行层设计与实测分析"
+[ref=e11] a "章节 4：执行层设计与实测分析"
+[ref=e12] a "章节 5：执行层设计与实测分析"
+[ref=e13] a "章节 6：执行层设计与实测分析"
+[ref=e14] a "首页"
+[ref=e15] a "大模型工程"
+[ref=e16] button "点赞文章"
+[ref=e17] button "收藏文章"
+[ref=e18] button "分享链接"
+[ref=e19] textarea "发表评论" empty
+[ref=e20] select "评论标签" selected="架构讨论" options=["架构讨论", "性能评测", "安全审计"]
+[ref=e21] button "提交评论"
+[ref=e22] a "延伸阅读 1：MCP 浏览器安全隔离与审计实践"
+[ref=e23] a "延伸阅读 2：MCP 浏览器安全隔离与审计实践"
+[ref=e24] a "延伸阅读 3：MCP 浏览器安全隔离与审计实践"
+[ref=e25] a "延伸阅读 4：MCP 浏览器安全隔离与审计实践"
+[ref=e26] a "延伸阅读 5：MCP 浏览器安全隔离与审计实践"
+[ref=e27] a "延伸阅读 6：MCP 浏览器安全隔离与审计实践"
+[ref=e28] a "延伸阅读 7：MCP 浏览器安全隔离与审计实践"
+[ref=e29] a "延伸阅读 8：MCP 浏览器安全隔离与审计实践"
+[ref=e30] a "延伸阅读 9：MCP 浏览器安全隔离与审计实践"
+[ref=e31] a "延伸阅读 10：MCP 浏览器安全隔离与审计实践"

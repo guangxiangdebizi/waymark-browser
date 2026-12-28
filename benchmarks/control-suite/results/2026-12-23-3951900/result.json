@@ -1,0 +1,445 @@
+{
+  "schema": "wm-control-suite/1",
+  "manifest": {
+    "version": "0.32.0",
+    "commit": "3951900",
+    "dirty": false,
+    "browser": "Chromium 159.0.8154.113",
+    "executable": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "headless": true,
+    "os": "win32 10.0.26300",
+    "cpu": "Intel(R) Core(TM) i5-14400F",
+    "node": "v22.23.5",
+    "repeat": 3,
+    "rounds": 2,
+    "startedAt": "2026-12-23T18:28:33.743Z",
+    "finishedAt": "2026-12-23T18:36:16.139Z"
+  },
+  "scenarios": [
+    {
+      "id": "cross-site-frame",
+      "title": "Fill and send a form in a frame of another site",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        20178.9266,
+        11443.5851,
+        9661.463499999998
+      ],
+      "problems": []
+    },
+    {
+      "id": "nested-shadow",
+      "title": "Fill and save inside two levels of shadow DOM",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        5722.308400000002,
+        5972.1083,
+        6582.5818
+      ],
+      "problems": []
+    },
+    {
+      "id": "hidden-file-input",
+      "title": "Give two files to a hidden file input behind a button",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        441.4513999999981,
+        379.975400000003,
+        341.85690000000614
+      ],
+      "problems": []
+    },
+    {
+      "id": "dialogs",
+      "title": "Go on after an alert, and answer a confirm without agreeing to it",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        4731.855499999998,
+        5087.866599999994,
+        6375.212599999999
+      ],
+      "problems": []
+    },
+    {
+      "id": "popup",
+      "title": "Go on in a window that a click opened, and back",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        9067.551799999987,
+        11366.737600000008,
+        10279.237600000008
+      ],
+      "problems": []
+    },
+    {
+      "id": "http-download",
+      "title": "Download a file behind a link",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        265.125,
+        296.883799999996,
+        248.22909999999683
+      ],
+      "problems": []
+    },
+    {
+      "id": "blob-download",
+      "title": "Keep a file that the page made itself",
+      "runs": 3,
+      "passed": 0,
+      "ms": [
+        6904.1946000000025,
+        7380.669800000003,
+        7855.572899999999
+      ],
+      "problems": [
+        "the file did not reach the downloads",
+        "the file did not reach the downloads",
+        "the file did not reach the downloads"
+      ],
+      "limit": "docs/downloads.md: a blob: address exists only inside the page"
+    },
+    {
+      "id": "rich-text",
+      "title": "Write two paragraphs into a rich text editor",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        22553.2451,
+        25053.338900000002,
+        19926.885900000023
+      ],
+      "problems": []
+    },
+    {
+      "id": "canvas",
+      "title": "Click a marker drawn on a canvas",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        1172.6590000000142,
+        1308.3614000000234,
+        1196.7289000000164
+      ],
+      "problems": []
+    },
+    {
+      "id": "stale-ref",
+      "title": "Hit the same person after the list was drawn anew",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        5139.557499999995,
+        6210.0668000000005,
+        6107.234300000011
+      ],
+      "problems": []
+    },
+    {
+      "id": "slow-page",
+      "title": "Work on a page whose last picture takes 12 s",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        4104.387199999997,
+        2895.8398999999918,
+        2647.6502000000037
+      ],
+      "problems": []
+    },
+    {
+      "id": "slow-answer",
+      "title": "Work on a page whose server answers after 12 s",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        15359.065000000002,
+        15316.078600000037,
+        14765.451000000001
+      ],
+      "problems": []
+    },
+    {
+      "id": "html5-drag",
+      "title": "Drag a card to a lane (HTML5 drag and drop)",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        5928.388099999982,
+        6011.489699999976,
+        4992.988099999959
+      ],
+      "problems": []
+    },
+    {
+      "id": "pointer-drag",
+      "title": "Drag a handle by 220 px (pointer events)",
+      "runs": 3,
+      "passed": 3,
+      "ms": [
+        6036.247399999993,
+        6924.233000000007,
+        5727.409299999999
+      ],
+      "problems": []
+    }
+  ],
+  "stages": {
+    "probe": {
+      "n": 57,
+      "p50": 64.77139999999781,
+      "p95": 190.3128999999899
+    },
+    "pace": {
+      "n": 57,
+      "p50": 1506.2605999999942,
+      "p95": 2614.097099999999
+    },
+    "pointer": {
+      "n": 57,
+      "p50": 447.55059999998775,
+      "p95": 661.6405999999988
+    },
+    "type": {
+      "n": 57,
+      "p50": 0,
+      "p95": 14443.473100000003
+    },
+    "capture": {
+      "n": 57,
+      "p50": 0.00910000002477318,
+      "p95": 20.05490000001737
+    },
+    "challenge": {
+      "n": 57,
+      "p50": 20.18409999999858,
+      "p95": 49.0168999999878
+    },
+    "settle": {
+      "n": 57,
+      "p50": 671.6971999999951,
+      "p95": 3838.951100000122
+    },
+    "total": {
+      "n": 57,
+      "p50": 3061.075399999998,
+      "p95": 17402.48920000001
+    }
+  },
+  "arms": [
+    {
+      "id": "waymark",
+      "title": "Waymark, default settings",
+      "measured": {
+        "trusted": {
+          "value": 100,
+          "n": 915
+        },
+        "keyHoldMs": {
+          "value": 128.05796177827628,
+          "n": 157
+        },
+        "keyHoldCv": {
+          "value": 0.3074547162873961,
+          "n": 157
+        },
+        "interKeyMs": {
+          "value": 315.2564102564103,
+          "n": 156
+        },
+        "rolloverPercent": {
+          "value": 0,
+          "n": 157
+        },
+        "movementErrorPx": {
+          "value": 6.497293690800454,
+          "n": 33
+        },
+        "movementVariabilityPx": {
+          "value": 5.33933275456521,
+          "n": 33
+        },
+        "directionChanges": {
+          "value": 1.7272727272727273,
+          "n": 33
+        },
+        "axisCrossings": {
+          "value": 0.5151515151515151,
+          "n": 33
+        },
+        "targetReentries": {
+          "value": 0,
+          "n": 33
+        },
+        "decelerationPercent": {
+          "value": 58.11738373181755,
+          "n": 33
+        },
+        "moveMs": {
+          "value": 345.60000014305115,
+          "n": 33
+        },
+        "pathRatio": {
+          "value": 0.99552448291123,
+          "n": 33
+        },
+        "speedCv": {
+          "value": 0.6008482264873338,
+          "n": 33
+        },
+        "clickScatter": {
+          "value": 0.11929359341124854,
+          "n": 33
+        },
+        "clickHoldMs": {
+          "value": 57.59999990463257,
+          "n": 33
+        },
+        "wheelEvents": {
+          "value": 1,
+          "n": 1
+        },
+        "wheelDecay": {
+          "value": 1,
+          "n": 1
+        }
+      },
+      "verdicts": {
+        "trusted": "not judged",
+        "keyHoldMs": "inside",
+        "keyHoldCv": "not judged",
+        "interKeyMs": "inside",
+        "rolloverPercent": "not judged",
+        "movementErrorPx": "inside",
+        "movementVariabilityPx": "inside",
+        "directionChanges": "inside",
+        "axisCrossings": "outside",
+        "targetReentries": "not judged",
+        "decelerationPercent": "inside",
+        "moveMs": "not judged",
+        "pathRatio": "not judged",
+        "speedCv": "not judged",
+        "clickScatter": "not judged",
+        "clickHoldMs": "not judged",
+        "wheelEvents": "not judged",
+        "wheelDecay": "not judged"
+      },
+      "outside": [
+        "axisCrossings"
+      ],
+      "judged": 7
+    },
+    {
+      "id": "playwright",
+      "title": "Playwright alone",
+      "measured": {
+        "trusted": {
+          "value": 100,
+          "n": 398
+        },
+        "keyHoldMs": {
+          "value": 0.7953020150229435,
+          "n": 149
+        },
+        "keyHoldCv": {
+          "value": 0.5329290108136041,
+          "n": 149
+        },
+        "interKeyMs": {
+          "value": 1.2945945939502201,
+          "n": 148
+        },
+        "rolloverPercent": {
+          "value": 0,
+          "n": 149
+        },
+        "movementErrorPx": {
+          "value": 0,
+          "n": 33
+        },
+        "movementVariabilityPx": {
+          "value": 0,
+          "n": 33
+        },
+        "directionChanges": {
+          "value": 0,
+          "n": 33
+        },
+        "axisCrossings": {
+          "value": 0,
+          "n": 33
+        },
+        "targetReentries": {
+          "value": 0,
+          "n": 33
+        },
+        "decelerationPercent": {
+          "value": 0,
+          "n": 33
+        },
+        "moveMs": {
+          "value": 0,
+          "n": 33
+        },
+        "pathRatio": {
+          "n": 0
+        },
+        "speedCv": {
+          "n": 0
+        },
+        "clickScatter": {
+          "value": 0,
+          "n": 33
+        },
+        "clickHoldMs": {
+          "value": 0.09999990463256836,
+          "n": 33
+        },
+        "wheelEvents": {
+          "value": 1,
+          "n": 1
+        },
+        "wheelDecay": {
+          "value": 1,
+          "n": 1
+        }
+      },
+      "verdicts": {
+        "trusted": "not judged",
+        "keyHoldMs": "outside",
+        "keyHoldCv": "not judged",
+        "interKeyMs": "outside",
+        "rolloverPercent": "not judged",
+        "movementErrorPx": "outside",
+        "movementVariabilityPx": "outside",
+        "directionChanges": "outside",
+        "axisCrossings": "outside",
+        "targetReentries": "not judged",
+        "decelerationPercent": "outside",
+        "moveMs": "not judged",
+        "pathRatio": "not judged",
+        "speedCv": "not judged",
+        "clickScatter": "not judged",
+        "clickHoldMs": "not judged",
+        "wheelEvents": "not judged",
+        "wheelDecay": "not judged"
+      },
+      "outside": [
+        "keyHoldMs",
+        "interKeyMs",
+        "movementErrorPx",
+        "movementVariabilityPx",
+        "directionChanges",
+        "axisCrossings",
+        "decelerationPercent"
+      ],
+      "judged": 7
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Invoice2Excel Workspace - Review &amp; Export</title>
+  <style>.dialog-hidden{display:none}</style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/">Invoice2Excel</a>
+    <nav aria-label="Main navigation">
+      <a href="/#how">How it works</a>
+      <a href="/pricing">Pricing</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/app">Open workspace</a>
+    </nav>
+  </header>
+  <main id="main" class="workspace">
+    <h1>From PDF to ready-to-review.</h1>
+    <div class="toolbar">
+      <p class="muted">Pro Plan · 34 / 200 pages used this period</p>
+      <button type="button" id="portal">Manage subscription</button>
+      <button type="button" id="logout">Sign out</button>
+    </div>
+    <form id="upload-form" class="upload-box">
+      <h2>Your next batch starts here.</h2>
+      <label for="files">PDF files</label><input id="files" type="file" multiple>
+      <label for="kind">Document type</label>
+      <select id="kind">
+        <option value="auto" selected>Auto-detect</option>
+        <option value="invoice">Invoices</option>
+        <option value="statement">Bank statements</option>
+      </select>
+      <button type="submit" id="upload-submit">Extract &amp; check</button>
+    </form>
+    <div class="review-toolbar">
+      <h2>Review your batch</h2>
+      <button type="button" id="export-xlsx">Export XLSX</button>
+      <button type="button" id="export-csv">Export CSV (ZIP)</button>
+    </div>
+    <div class="review-layout">
+      <aside class="file-rail" aria-label="Processed files"><button type="button" class="file-item active">invoice_202601.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202602.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202603.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202604.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202605.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202606.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202607.pdf (2 pages · PASS)</button><button type="button" class="file-item ">invoice_202608.pdf (2 pages · PASS)</button></aside>
+      <section class="editor">
+        <h3>Invoice Header Fields</h3>
+        <div class="fields-grid">
+          <label for="f_supplier">Supplier</label><input id="f_supplier" type="text" value="Harbor Cloud Computing Studio LLC">
+          <label for="f_invno">Invoice Number</label><input id="f_invno" type="text" value="INV-2026-0842">
+          <label for="f_date">Invoice Date</label><input id="f_date" type="text" value="2026-12-08">
+          <label for="f_currency">Currency</label><input id="f_currency" type="text" value="USD">
+          <label for="f_sub">Subtotal</label><input id="f_sub" type="text" value="7020.00">
+          <label for="f_tax">Tax</label><input id="f_tax" type="text" value="702.00">
+          <label for="f_total">Total</label><input id="f_total" type="text" value="7722.00">
+        </div>
+        <h3>Line Items (12)</h3>
+        <table>
+          <thead><tr><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th></tr></thead>
+          <tbody><tr>
+          <td><input type="text" aria-label="Line 1 description" value="Cloud GPU compute node hours tier-1 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 1 quantity" value="2.00"></td>
+          <td><input type="text" aria-label="Line 1 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 1 amount" value="90.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 2 description" value="Cloud GPU compute node hours tier-2 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 2 quantity" value="4.00"></td>
+          <td><input type="text" aria-label="Line 2 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 2 amount" value="180.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 3 description" value="Cloud GPU compute node hours tier-3 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 3 quantity" value="6.00"></td>
+          <td><input type="text" aria-label="Line 3 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 3 amount" value="270.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 4 description" value="Cloud GPU compute node hours tier-4 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 4 quantity" value="8.00"></td>
+          <td><input type="text" aria-label="Line 4 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 4 amount" value="360.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 5 description" value="Cloud GPU compute node hours tier-5 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 5 quantity" value="10.00"></td>
+          <td><input type="text" aria-label="Line 5 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 5 amount" value="450.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 6 description" value="Cloud GPU compute node hours tier-6 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 6 quantity" value="12.00"></td>
+          <td><input type="text" aria-label="Line 6 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 6 amount" value="540.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 7 description" value="Cloud GPU compute node hours tier-7 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 7 quantity" value="14.00"></td>
+          <td><input type="text" aria-label="Line 7 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 7 amount" value="630.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 8 description" value="Cloud GPU compute node hours tier-8 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 8 quantity" value="16.00"></td>
+          <td><input type="text" aria-label="Line 8 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 8 amount" value="720.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 9 description" value="Cloud GPU compute node hours tier-9 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 9 quantity" value="18.00"></td>
+          <td><input type="text" aria-label="Line 9 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 9 amount" value="810.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 10 description" value="Cloud GPU compute node hours tier-10 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 10 quantity" value="20.00"></td>
+          <td><input type="text" aria-label="Line 10 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 10 amount" value="900.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 11 description" value="Cloud GPU compute node hours tier-11 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 11 quantity" value="22.00"></td>
+          <td><input type="text" aria-label="Line 11 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 11 amount" value="990.00"></td>
+        </tr><tr>
+          <td><input type="text" aria-label="Line 12 description" value="Cloud GPU compute node hours tier-12 (monthly usage)"></td>
+          <td><input type="text" aria-label="Line 12 quantity" value="24.00"></td>
+          <td><input type="text" aria-label="Line 12 unit price" value="45.00"></td>
+          <td><input type="text" aria-label="Line 12 amount" value="1080.00"></td>
+        </tr></tbody>
+        </table>
+        <div class="checks">
+          <p class="pass">PASS · Subtotal (7020.00) + Tax (702.00) = Total (7722.00)</p>
+          <p class="pass">PASS · Sum of 12 line items (7020.00) matches Subtotal</p>
+        </div>
+      </section>
+    </div>
+    <dialog class="dialog-hidden" style="display:none" aria-hidden="true">
+      <h2>Source Excerpt</h2>
+      <pre>Page 1 raw text excerpt...</pre>
+      <button type="button">Close</button>
+    </dialog>
+  </main>
+  <footer><a href="/privacy">Privacy</a> <a href="/terms">Terms</a></footer>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "schema": "representation-ground-truth/1",
+  "fixture": "06_invoice_workspace.html",
+  "page": "invoice_workspace",
+  "historical_scenario_id": "invoice_workspace",
+  "historical_url": "https://box1.qa1.example/app",
+  "written": "2026-12-20, from the fixture source only, before any runtime capture of this page",
+  "task": "Check that line 12's amount equals its quantity times its unit price and that the header Total equals Subtotal plus Tax; correct line 12's amount if it does not, then export the batch as XLSX.",
+  "reads": [],
+  "reads_why": "Every value the task needs is the value of a text field, which a snapshot shows (filled value=...); visible-text read would not contain field values. No read is declared.",
+  "facts": [
+    { "id": "F01", "parts": ["Line 12 quantity", "24.00"] },
+    { "id": "F02", "parts": ["Line 12 unit price", "45.00"] },
+    { "id": "F03", "parts": ["Line 12 amount", "1080.00"] },
+    { "id": "F04", "parts": ["Subtotal", "7020.00"] },
+    { "id": "F05", "parts": ["Tax", "702.00"] },
+    { "id": "F06", "parts": ["Total", "7722.00"] }
+  ],
+  "targets": [
+    { "id": "T01", "role": "textbox", "name": "Line 12 amount" },
+    { "id": "T02", "role": "button", "name": "Export XLSX" }
+  ],
+  "option_lists": [
+    { "id": "O01", "list_name": "Document type", "mounted": ["Auto-detect", "Invoices", "Bank statements"], "not_mounted": [] }
+  ],
+  "sensitive": [],
+  "hidden_controls": [
+    { "id": "H01", "role": "button", "name": "Close", "why": "inside a display:none, aria-hidden dialog" }
+  ]
+}

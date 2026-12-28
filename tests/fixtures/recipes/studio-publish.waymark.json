@@ -1,0 +1,436 @@
+{
+  "kind": "automation",
+  "id": "studio.publish-video",
+  "version": "1.0.0",
+  "name": "Publish a video",
+  "description": "Uploads a video to the creator back office, fills in its details, covers, AI declaration and chapters, reads everything back, and publishes it when this run is allowed to.",
+  "author": "Waymark tests",
+  "automation": {
+    "format": "recipe",
+    "effects": "publish",
+    "pack": "site.studio.example",
+    "recipe": {
+      "origins": [
+        "https://studio.example"
+      ],
+      "signIn": {
+        "site": "studio.example"
+      },
+      "inputs": {
+        "type": "object",
+        "required": [
+          "video",
+          "title"
+        ],
+        "order": [
+          "video",
+          "title",
+          "intro",
+          "tags",
+          "collection",
+          "coverH",
+          "coverV",
+          "chapters"
+        ],
+        "properties": {
+          "video": {
+            "type": "string",
+            "format": "file",
+            "title": "Video file"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 55,
+            "title": "Title"
+          },
+          "intro": {
+            "type": "string",
+            "format": "multiline",
+            "maxLength": 1000,
+            "title": "Introduction",
+            "default": ""
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "maxItems": 10,
+            "title": "Hashtags"
+          },
+          "collection": {
+            "type": "string",
+            "title": "Collection",
+            "default": ""
+          },
+          "coverH": {
+            "type": "string",
+            "format": "file",
+            "title": "Landscape cover"
+          },
+          "coverV": {
+            "type": "string",
+            "format": "file",
+            "title": "Portrait cover"
+          },
+          "chapters": {
+            "type": "array",
+            "title": "Chapters",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": [
+                "at",
+                "title"
+              ],
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "title": "Second"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 40,
+                  "title": "Chapter title"
+                }
+              }
+            }
+          }
+        }
+      },
+      "phases": [
+        {
+          "name": "duplicate",
+          "title": "Look for the same title",
+          "effect": "read",
+          "budgetMs": 30000,
+          "steps": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/manage"
+            },
+            {
+              "kind": "if",
+              "when": {
+                "exists": {
+                  "role": "link",
+                  "name": "{{inputs.title}}"
+                }
+              },
+              "then": [
+                {
+                  "kind": "fail",
+                  "message": "A work titled \"{{inputs.title}}\" is published already"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "upload",
+          "title": "Upload the video",
+          "effect": "draft",
+          "budgetMs": 600000,
+          "irreversible": true,
+          "alreadyDone": {
+            "open": "https://studio.example/drafts",
+            "when": {
+              "exists": {
+                "role": "link",
+                "name": "{{inputs.video|basename}}"
+              }
+            }
+          },
+          "steps": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/upload"
+            },
+            {
+              "kind": "upload",
+              "target": "upload input",
+              "files": "{{inputs.video}}"
+            },
+            {
+              "kind": "waitUntil",
+              "until": {
+                "exists": "upload done"
+              },
+              "timeoutMs": 600000
+            }
+          ]
+        },
+        {
+          "name": "details",
+          "title": "Fill in the details",
+          "effect": "draft",
+          "budgetMs": 180000,
+          "steps": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/drafts"
+            },
+            {
+              "kind": "click",
+              "target": {
+                "role": "link",
+                "name": "{{inputs.video|basename}}"
+              }
+            },
+            {
+              "kind": "fill",
+              "target": "title field",
+              "value": "{{inputs.title}}"
+            },
+            {
+              "kind": "fill",
+              "target": "intro field",
+              "value": "{{inputs.intro}}",
+              "content": true
+            },
+            {
+              "kind": "forEach",
+              "in": "inputs.tags",
+              "as": "tag",
+              "steps": [
+                {
+                  "kind": "if",
+                  "when": {
+                    "not": {
+                      "exists": {
+                        "selector": ".tag",
+                        "text": "#{{tag}}"
+                      }
+                    }
+                  },
+                  "then": [
+                    {
+                      "kind": "type",
+                      "target": "topic input",
+                      "value": "{{tag}}"
+                    },
+                    {
+                      "kind": "press",
+                      "target": "topic input",
+                      "key": "Enter"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "select",
+              "target": "collection",
+              "value": "{{inputs.collection}}"
+            },
+            {
+              "kind": "upload",
+              "target": "landscape cover",
+              "files": "{{inputs.coverH}}"
+            },
+            {
+              "kind": "upload",
+              "target": "portrait cover",
+              "files": "{{inputs.coverV}}"
+            },
+            {
+              "kind": "if",
+              "when": {
+                "not": {
+                  "text": "declaration status",
+                  "equals": "内容由 AI 生成"
+                }
+              },
+              "then": [
+                {
+                  "kind": "click",
+                  "target": "declaration button"
+                },
+                {
+                  "kind": "waitUntil",
+                  "until": {
+                    "visible": "declaration dialog"
+                  },
+                  "timeoutMs": 5000
+                },
+                {
+                  "kind": "check",
+                  "target": "AI-generated option"
+                },
+                {
+                  "kind": "click",
+                  "target": "declaration confirm"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "chapters",
+          "title": "Add the chapters",
+          "effect": "draft",
+          "budgetMs": 180000,
+          "steps": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/drafts"
+            },
+            {
+              "kind": "click",
+              "target": {
+                "role": "link",
+                "name": "{{inputs.video|basename}}"
+              }
+            },
+            {
+              "kind": "forEach",
+              "in": "inputs.chapters",
+              "as": "chapter",
+              "steps": [
+                {
+                  "kind": "fill",
+                  "target": "playhead",
+                  "value": "{{chapter.at}}"
+                },
+                {
+                  "kind": "if",
+                  "when": {
+                    "enabled": "add chapter"
+                  },
+                  "then": [
+                    {
+                      "kind": "click",
+                      "target": "add chapter"
+                    }
+                  ]
+                },
+                {
+                  "kind": "fill",
+                  "target": {
+                    "role": "textbox",
+                    "name": "章节 {{chapter.at}}"
+                  },
+                  "value": "{{chapter.title}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "publish",
+          "title": "Publish",
+          "effect": "publish",
+          "budgetMs": 60000,
+          "irreversible": true,
+          "alreadyDone": {
+            "open": "https://studio.example/manage",
+            "when": {
+              "exists": {
+                "role": "link",
+                "name": "{{inputs.title}}"
+              }
+            }
+          },
+          "prepare": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/drafts"
+            },
+            {
+              "kind": "click",
+              "target": {
+                "role": "link",
+                "name": "{{inputs.video|basename}}"
+              }
+            }
+          ],
+          "steps": [
+            {
+              "kind": "click",
+              "target": "publish button"
+            },
+            {
+              "kind": "waitUntil",
+              "until": {
+                "url": {
+                  "contains": "/manage"
+                }
+              },
+              "timeoutMs": 30000
+            }
+          ]
+        },
+        {
+          "name": "moderation",
+          "title": "Read the moderation result",
+          "effect": "read",
+          "budgetMs": 30000,
+          "steps": [
+            {
+              "kind": "navigate",
+              "url": "https://studio.example/manage"
+            },
+            {
+              "kind": "read",
+              "target": {
+                "role": "status",
+                "name": "{{inputs.title}}"
+              },
+              "into": "moderation",
+              "property": "text"
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "field": "title",
+          "target": "title field",
+          "expect": "{{inputs.title}}"
+        },
+        {
+          "field": "intro",
+          "target": "intro field",
+          "expect": "{{inputs.intro}}"
+        },
+        {
+          "field": "hashtags",
+          "target": "tag list",
+          "property": "text",
+          "expect": "{{inputs.tags|join:\" \"}}"
+        },
+        {
+          "field": "collection",
+          "target": "collection",
+          "expect": "{{inputs.collection}}"
+        },
+        {
+          "field": "covers",
+          "target": "cover count",
+          "property": "text",
+          "expect": "2"
+        },
+        {
+          "field": "AI declaration",
+          "target": "declaration status",
+          "property": "text",
+          "expect": "内容由 AI 生成"
+        },
+        {
+          "field": "chapters",
+          "target": "chapter list",
+          "property": "text",
+          "expect": "{{inputs.chapters|map:title|join:\" / \"}}"
+        }
+      ],
+      "receipt": {
+        "fields": [
+          "moderation"
+        ],
+        "screenshots": "checks"
+      }
+    }
+  }
+}

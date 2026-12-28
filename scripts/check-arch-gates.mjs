@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { isTypeScript, sourceFiles } from './source-metrics.mjs';
+import { scanStateGates } from './state-gates.mjs';
 
 /**
  * Architecture gates that dependency-cruiser cannot express, checked on the TypeScript/JS AST (issues #12, #30).
@@ -13,6 +14,8 @@ import { isTypeScript, sourceFiles } from './source-metrics.mjs';
  *    literals (outside `String.raw`), where JavaScript silently drops the backslash and turns `\s` into `'s'`.
  * 3. connect-over-cdp-requires-is-local: every `connectOverCDP(...)` call must pass `{ isLocal: true }` so Playwright
  *    keeps local file paths for uploads instead of buffering or throwing at 50 MiB (issues #28, #36, #44).
+ * 4-5. no-plaintext-secret-write and no-raw-sqlite-outside-stores: see scripts/state-gates.mjs (#117).
+ * 6. types-only: the contracts between channels, planners and executors (TYPES_ONLY) hold no code (#201, #202).
  */
 
 export const ATOMIC_WRITE_MODULE = 'src/core/atomicWrite.ts';
@@ -107,6 +110,58 @@ function scanConnectOverCdp(path, source, violations) {
   visit(source);
 }
 
+/** Contracts that every side reads. Code in one of them would be shared by layers that must not know each other. */
+export const TYPES_ONLY = new Set(['src/core/channel.ts', 'src/core/inputPlan.ts']);
+function scanTypesOnly(path, source, violations) {
+  if (!TYPES_ONLY.has(path)) return;
+  for (const statement of source.statements) {
+    const typeOnly = ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
+      ts.isImportDeclaration(statement) && statement.importClause?.isTypeOnly || ts.isExportDeclaration(statement) && statement.isTypeOnly;
+    if (!typeOnly) violations.push({ path, line: source.getLineAndCharacterOfPosition(statement.getStart(source)).line + 1,
+      rule: 'types-only', message: 'This file is a contract and holds types only' });
+  }
+}
+
+const MOUSE_AND_KEYS = 'src/capabilities/execution/CdpExecutor.ts';
+/** Who may send input to a page (#202): mouse and keys, a finger, and what a person does in the live view. */
+export const INPUT_EXECUTORS = new Set([MOUSE_AND_KEYS, 'src/browser/input/TouchExecutor.ts', 'src/browser/input/ReplayExecutor.ts']);
+/** The pages of Waymark itself, where `input.click()` is a call of the DOM. */
+const OWN_PAGES = /^src\/(?:web|app\/shell)\//;
+/** Playwright's own clicks go out with a mouse whatever the page is operated with. */
+const LOCATOR_INPUT = new Set(['click', 'dblclick', 'tap', 'hover', 'dragTo', 'press', 'pressSequentially']);
+const LOCATOR = /(?:^|\.)(?:page|frame|locator|handle|element|control|input|button|submit)!?$|\.(?:first|last|nth|locator|getBy\w+)\([^)]*\)$/i;
+
+function scanInput(path, source, violations) {
+  const executor = INPUT_EXECUTORS.has(path), playwright = path === MOUSE_AND_KEYS;
+  const devices = new Set(['mouse', 'keyboard', 'touchscreen']);
+  const methods = new Set(['move', 'click', 'dblclick', 'down', 'up', 'wheel', 'press', 'type', 'insertText', 'tap']);
+  const field = node => ts.isPropertyAccessExpression(node) ? node.name.text :
+    ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : '';
+  const visit = node => {
+    const member = field(node);
+    if (/(?:copilot|ReplayExecutor|manualInput|LiveContacts?)/i.test(path) &&
+        ((ts.isStringLiteral(node) && /\/(?:providers\/|InputActor|HumanKeyboard|HumanDrag|typingCadence|pointerPlan)/.test(node.text)) ||
+        (ts.isIdentifier(node) && /^(?:executePlan|planTypingSteps|planPointerPath|HumanKeyboard|InputActor)$/.test(node.text)))) {
+      violations.push({ path, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+        rule: 'manual-only', message: 'Manual input must not call an agent planner' });
+    }
+    const binding = ts.isBindingElement(node) && (node.propertyName || node.name).text;
+    if (!executor && ts.isCallExpression(node)) {
+      const first = node.arguments[0], method = field(node.expression), receiver = node.expression.expression?.getText(source) ?? '';
+      const raw = method === 'send' && first && ts.isStringLiteralLike(first) && first.text.startsWith('Input.');
+      if (raw || !OWN_PAGES.test(path) && LOCATOR_INPUT.has(method) && LOCATOR.test(receiver)) violations.push({ path, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+        rule: 'input-port', message: raw ? `Only an executor sends ${first.text}` : `${receiver}.${method}() always is a mouse or a key; use clickControl or an executor` });
+    }
+    if (!playwright && ((devices.has(member) && (/page$/i.test(node.expression.getText(source)) || methods.has(field(node.parent)))) ||
+        (devices.has(binding) && /page$/i.test(node.parent.parent.initializer?.getText(source) || '')))) {
+      violations.push({ path, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+        rule: 'input-port', message: 'Send browser input through the channel executor' });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+}
+
 /** Violations of the architecture gates in one source text: [{ path, line, rule, message }]. */
 export function scanSource(path, text) {
   const kind = /\.([mc]?js)$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
@@ -114,6 +169,9 @@ export function scanSource(path, text) {
   const violations = [];
   scanEscapes(path, text, source, violations);
   scanConnectOverCdp(path, source, violations);
+  scanInput(normalize(path), source, violations);
+  scanTypesOnly(normalize(path), source, violations);
+  scanStateGates(normalize(path), source, violations);
   if (normalize(path) === ATOMIC_WRITE_MODULE) return violations;
 
   const fsNames = new Set();
@@ -189,5 +247,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const violations = scanTree(process.argv[2] ?? 'src');
   for (const item of violations) console.error(`${item.path}:${item.line}: [${item.rule}] ${item.message}`);
   if (violations.length) process.exitCode = 1;
-  else console.log('Architecture gates passed (rename-only-in-atomic-write, no-swallowed-string-escape, connect-over-cdp-requires-is-local).');
+  else console.log('Architecture gates passed (rename-only-in-atomic-write, no-swallowed-string-escape, connect-over-cdp-requires-is-local, no-plaintext-secret-write, no-raw-sqlite-outside-stores, input-port, manual-only, types-only).');
 }

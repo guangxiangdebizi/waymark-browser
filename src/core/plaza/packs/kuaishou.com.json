@@ -1,0 +1,63 @@
+{
+  "kind": "site-pack",
+  "id": "site.kuaishou.com",
+  "version": "0.1.0",
+  "name": "kuaishou.com",
+  "description": "What is hot on Kuaishou now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "快手",
+      "zh-TW": "快手",
+      "en": "Kuaishou"
+    },
+    "origins": [
+      "https://www.kuaishou.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "kuaishou.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "快手热榜",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "page",
+            "open": "https://www.kuaishou.com/?isHome=1",
+            "rows": {
+              "state": "__APOLLO_STATE__",
+              "find": "name,hotValue,rank"
+            },
+            "robots": {
+              "result": "disallowed",
+              "checked": "2026-12-26"
+            },
+            "enabled": "visitors",
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": [
+            "id",
+            "name"
+          ],
+          "title": "name",
+          "url": {
+            "template": "https://www.kuaishou.com/search/video?searchKey={name}"
+          },
+          "heat": "hotValue (count)",
+          "label": "tagType"
+        },
+        "expect": {
+          "minRows": 10
+        }
+      }
+    }
+  }
+}

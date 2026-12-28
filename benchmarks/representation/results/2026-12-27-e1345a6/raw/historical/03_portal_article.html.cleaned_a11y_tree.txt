@@ -1,0 +1,217 @@
+RootWebArea "深度技术解析：面向大模型 Agent 的低 Token 浏览器架构 - 技术门户" url=https://tech.example.org/articles/waymark-behavior-benchmark
+  banner#1
+    link#2 url=/
+      StaticText "TechPortal"
+    navigation#3 name="频道导航"
+      link#4 url=/
+        StaticText "首页"
+      link#5 url=/llm
+        StaticText "大模型工程"
+      link#6 url=/arch
+        StaticText "系统架构"
+      link#7 url=/sec
+        StaticText "安全评测"
+      link#8 url=/oss
+        StaticText "开源项目"
+    link#9 url=/login
+      StaticText "登录"
+  main#10
+    complementary#11
+      heading[level=2]#12
+        StaticText "文章目录"
+      list#13
+        listitem#14
+          link#15 url=#sec-1
+            StaticText "章节 1：执行层设计与实测分析"
+        listitem#16
+          link#17 url=#sec-2
+            StaticText "章节 2：执行层设计与实测分析"
+        listitem#18
+          link#19 url=#sec-3
+            StaticText "章节 3：执行层设计与实测分析"
+        listitem#20
+          link#21 url=#sec-4
+            StaticText "章节 4：执行层设计与实测分析"
+        listitem#22
+          link#23 url=#sec-5
+            StaticText "章节 5：执行层设计与实测分析"
+        listitem#24
+          link#25 url=#sec-6
+            StaticText "章节 6：执行层设计与实测分析"
+    article#26
+      navigation#27 name="面包屑"
+        link#28 url=/
+          StaticText "首页"
+        StaticText "/"
+        link#29 url=/llm
+          StaticText "大模型工程"
+        StaticText "/"
+        generic#30
+          StaticText "正文"
+      heading[level=1]#31
+        StaticText "面向大模型 Agent 的拟人化低 Token 消耗浏览器自动化系统"
+      paragraph#32
+        StaticText "作者：陈星宇 · 发布时间：2026-12-01 · 阅读 18,420"
+      heading[level=2]#33
+        StaticText "1. 研究背景与 PRA 循环开销瓶颈"
+      paragraph#34
+        StaticText "第 1 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#35
+        StaticText "第 2 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#36
+        StaticText "第 3 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#37
+        StaticText "第 4 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#38
+        StaticText "第 5 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#39
+        StaticText "第 6 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      heading[level=2]#40
+        StaticText "2. 可见性裁剪与引用编号（Snapshot Ref）机制"
+      paragraph#41
+        StaticText "第 7 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#42
+        StaticText "第 8 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#43
+        StaticText "第 9 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#44
+        StaticText "第 10 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#45
+        StaticText "第 11 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      code#46
+        generic#47
+          StaticText "[ref=e1] textbox \"Email\" empty [ref=e2] button \"Sign in to workspace\""
+      heading[level=2]#48
+        StaticText "3. 本地能力插槽与三级验证码流转"
+      paragraph#49
+        StaticText "第 12 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#50
+        StaticText "第 13 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#51
+        StaticText "第 14 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#52
+        StaticText "第 15 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      paragraph#53
+        StaticText "第 16 节讨论浏览器代理上下文压缩机制：在传统的感知-推理-行动（PRA）循环中，代理每执行一次点击或填写操作，都会重新获取整页 DOM 或完整无障碍树。然而，真实网页的静态正文、导航骨架、装饰容器、内联样式与隐藏弹窗往往占据超过 85% 的文本体积。通过将页面表示限定在可见可交互控件集合与一级至三级标题（h1–h3），并对输入值截断及敏感字段脱敏，浏览器执行层能够在不丢失任何交互引用（ref）定位能力的前提下，将单步输入上下文压缩至千 Token 量级以内。"
+      table#54
+        rowgroup#55
+          row#56
+            columnheader#57
+              StaticText "模块"
+            columnheader#58
+              StaticText "职责"
+            columnheader#59
+              StaticText "模型上下文开销"
+        rowgroup#60
+          row#61
+            cell#62
+              StaticText "Snapshot 引擎"
+            cell#63
+              StaticText "可见控件采集与引用编号"
+            cell#64
+              StaticText "低（仅交互元素与 h1–h3）"
+          row#65
+            cell#66
+              StaticText "Pointer / Keyboard"
+            cell#67
+              StaticText "贝塞尔轨迹与对数正态按键时长"
+            cell#68
+              StaticText "零 Token（本地执行）"
+          row#69
+            cell#70
+              StaticText "Challenge Broker"
+            cell#71
+              StaticText "本地 ddddocr 识别与人工接管"
+            cell#72
+              StaticText "零 Token（答案不入上下文）"
+      region#73
+        button#74 name="点赞文章"
+          StaticText "点赞 (428)"
+        button#75 name="收藏文章"
+          StaticText "收藏"
+        button#76 name="分享链接"
+          StaticText "分享"
+      region#77
+        heading[level=3]#78
+          StaticText "读者讨论（8）"
+        form#79
+          LabelText#80
+            StaticText "发表评论"
+          textbox#81 name="发表评论"
+          combobox#82 name="评论标签" options=["架构讨论", "性能评测", "安全审计"]
+          button#83
+            StaticText "提交评论"
+        generic#84
+          generic#85
+            StaticText "读者 #1"
+          paragraph#86
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#87
+          generic#88
+            StaticText "读者 #2"
+          paragraph#89
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#90
+          generic#91
+            StaticText "读者 #3"
+          paragraph#92
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#93
+          generic#94
+            StaticText "读者 #4"
+          paragraph#95
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#96
+          generic#97
+            StaticText "读者 #5"
+          paragraph#98
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#99
+          generic#100
+            StaticText "读者 #6"
+          paragraph#101
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#102
+          generic#103
+            StaticText "读者 #7"
+          paragraph#104
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+        generic#105
+          generic#106
+            StaticText "读者 #8"
+          paragraph#107
+            StaticText "文中关于把鼠标轨迹和键盘时序下沉到能力插槽的设计非常务实，实测确实省掉了大量重试步骤。"
+    complementary#108
+      heading[level=3]#109
+        StaticText "相关推荐"
+      list#110
+        listitem#111
+          link#112 url=https://tech.example.org/post/501
+            StaticText "延伸阅读 1：MCP 浏览器安全隔离与审计实践"
+        listitem#113
+          link#114 url=https://tech.example.org/post/502
+            StaticText "延伸阅读 2：MCP 浏览器安全隔离与审计实践"
+        listitem#115
+          link#116 url=https://tech.example.org/post/503
+            StaticText "延伸阅读 3：MCP 浏览器安全隔离与审计实践"
+        listitem#117
+          link#118 url=https://tech.example.org/post/504
+            StaticText "延伸阅读 4：MCP 浏览器安全隔离与审计实践"
+        listitem#119
+          link#120 url=https://tech.example.org/post/505
+            StaticText "延伸阅读 5：MCP 浏览器安全隔离与审计实践"
+        listitem#121
+          link#122 url=https://tech.example.org/post/506
+            StaticText "延伸阅读 6：MCP 浏览器安全隔离与审计实践"
+        listitem#123
+          link#124 url=https://tech.example.org/post/507
+            StaticText "延伸阅读 7：MCP 浏览器安全隔离与审计实践"
+        listitem#125
+          link#126 url=https://tech.example.org/post/508
+            StaticText "延伸阅读 8：MCP 浏览器安全隔离与审计实践"
+        listitem#127
+          link#128 url=https://tech.example.org/post/509
+            StaticText "延伸阅读 9：MCP 浏览器安全隔离与审计实践"
+        listitem#129
+          link#130 url=https://tech.example.org/post/510
+            StaticText "延伸阅读 10：MCP 浏览器安全隔离与审计实践"

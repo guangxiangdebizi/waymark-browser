@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,11 @@ import { chromium } from 'playwright-core';
 import { loadConfig } from '../src/config.js';
 import { findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
 import { startStealthCdpProxy } from '../src/browser/engine/StealthCdpProxy.js';
+import { waitForCdpReady } from '../src/browser/engine/stealthChromium.js';
+import { peekPersona } from '../src/browser/persona/PersonaCatalog.js';
+import { bindPersonaToEngine } from '../src/browser/persona/IdentityResolver.js';
 import { describeProfiles, ProfileConfigError, profileSettings, resolveEnginePolicy } from '../src/profiles.js';
+import { removeDir } from './fixtures/removeDir.js';
 
 test('engine policy resolves profile engine, host engineRules, and desktop/server defaults', () => {
   const cfg = {
@@ -25,7 +29,7 @@ test('engine policy resolves profile engine, host engineRules, and desktop/serve
   };
   assert.equal(resolveEnginePolicy(cfg, 'recruit-boss', 'https://example.com'), 'chrome');
   assert.equal(resolveEnginePolicy(cfg, 'recruit-shell', 'https://www.zhipin.com/web/user/'), 'edge');
-  assert.equal(resolveEnginePolicy(cfg, 'recruit-shell', 'https://ehire.51job.com/'), 'electron');
+  assert.equal(resolveEnginePolicy(cfg, 'recruit-shell', 'https://ehire.51job.com/'), 'auto');
   assert.equal(resolveEnginePolicy(cfg, 'recruit-auto', 'https://ehire.51job.com/'), 'auto');
   const listed = describeProfiles(cfg, '/tmp/wm');
   assert.equal(listed.find(p => p.name === 'recruit-boss')?.engine, 'chrome');
@@ -71,7 +75,7 @@ test('desktop loadConfig reads data/electron-settings.json and falls back/merges
     assert.equal(c2.profiles?.['from-electron']?.engine, 'chrome');
   } finally {
     process.chdir(prev);
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -90,12 +94,13 @@ test('StealthCdpProxy blocks Runtime.enable console stack probe while preserving
     'about:blank'
   ], { stdio: 'ignore' });
 
+  let engineChrome: string | undefined;
+  let applied = 0;
   const proxy = await (async () => {
-    for (let i = 0; i < 60; i++) {
-      try { const r = await fetch(`http://127.0.0.1:${port}/json/version`); if (r.ok) break; } catch {}
-      await new Promise(r => setTimeout(r, 100));
-    }
-    return await startStealthCdpProxy(`http://127.0.0.1:${port}`, { stealthShell: true, stealthOffscreen: true });
+    // The profile's persona, bound to this engine's own Chrome version, as ExternalEngines hands it over (issue #15).
+    engineChrome = await waitForCdpReady(port, { exitCode: null }, 30_000, userDir);
+    const persona = bindPersonaToEngine(peekPersona('stealth-test', userDir), engineChrome);
+    return await startStealthCdpProxy(`http://127.0.0.1:${port}`, { stealthShell: true, persona, onApplied: () => { applied++; } });
   })();
 
   const htmlServer = (await import('node:http')).createServer((req, res) => {
@@ -127,6 +132,9 @@ test('StealthCdpProxy blocks Runtime.enable console stack probe while preserving
 
     assert.equal(probe.stackGetterCalled, false, 'Runtime.enable Error.stack console serialization must not trigger');
     assert.ok(probe.chromeKeys.includes('app') && probe.chromeKeys.includes('csi'));
+    assert.ok(probe.brands.includes('Google Chrome'), `expected Google Chrome in brands: ${JSON.stringify(probe.brands)}`);
+    assert.ok(engineChrome && probe.ua.includes(`Chrome/${engineChrome.split('.')[0]}.0.0.0 `), `the persona carries the engine's own version: ${probe.ua}`);
+    assert.ok(applied > 0, 'the proxy reports the persona as applied');
     assert.ok(probe.outerDelta <= 160);
 
     await page.locator('#btn').click();
@@ -164,6 +172,6 @@ test('StealthCdpProxy blocks Runtime.enable console stack probe while preserving
     htmlServer.close();
     await proxy.close();
     try { proc.kill(); } catch {}
-    try { rmSync(userDir, { recursive: true, force: true }); } catch {}
+    try { removeDir(userDir); } catch {}
   }
 });

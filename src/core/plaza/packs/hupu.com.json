@@ -1,0 +1,58 @@
+{
+  "kind": "site-pack",
+  "id": "site.hupu.com",
+  "version": "0.1.0",
+  "name": "hupu.com",
+  "description": "What is hot on Hupu now.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "虎扑",
+      "zh-TW": "虎撲",
+      "en": "Hupu"
+    },
+    "origins": [
+      "https://m.hupu.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "hupu.com"
+    ],
+    "access": {
+      "language": "zh-CN"
+    },
+    "purposes": {
+      "hot.list": {
+        "title": "虎扑步行街热帖",
+        "routes": [
+          {
+            "id": "board",
+            "surface": "api",
+            "open": "https://m.hupu.com/api/v2/bbs/topicThreads?topicId=1&page=1",
+            "rows": {
+              "response": "/api/v2/bbs/topicThreads",
+              "path": "data.topicThreads"
+            },
+            "robots": {
+              "result": "unreadable",
+              "checked": "2026-12-26"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out"
+          }
+        ],
+        "fields": {
+          "id": "tid",
+          "title": "title",
+          "url": "url",
+          "author": "username",
+          "comments": "replies (count)",
+          "likes": "recommendNum (count)"
+        },
+        "expect": {
+          "minRows": 5
+        }
+      }
+    }
+  }
+}

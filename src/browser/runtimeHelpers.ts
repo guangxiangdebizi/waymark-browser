@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
 import { redactUrl } from '../audit/AuditLog.js';
 import { fromRoot } from '../config.js';
 import { usage, WaymarkError } from '../errors.js';
+import type { ResolvedTargetFacts } from '../core/safetyTypes.js';
 import type { RefInfo } from '../types.js';
-import { hasTargetQuery, type TargetQuery } from './perception/isolatedTarget.js';
+import { askedQuery, hasTargetQuery, type TargetQuery } from './perception/isolatedTarget.js';
+import { engineRegistry } from './engine/EngineProviderRegistry.js';
 export { hasTargetQuery };
 
 interface PointLike { x: number; y: number }
@@ -32,9 +32,10 @@ export function snapshotNote(refs: Map<string, RefInfo>, frameCount: number): st
   return 'The page has no interactive elements and no frames. If read shows no text either, it may still be loading or be between redirects: wait {"ms": 1000} and snapshot again, or navigate {"action": "reload"}.';
 }
 
-/** Said with a read of a document that has no text of its own. */
-export function readNote(frames: Array<{ frame: number; url: string; text: string }>): string {
+/** Said with a read that has frames in it, or of a document that has no text of its own. */
+export function readNote(frames: Array<{ frame: number; url: string; text: string }>, own = ''): string {
   const filled = frames.filter(frame => frame.text.trim());
+  if (filled.length && own.trim()) return `The page's own text comes first, then that of ${filled.length === 1 ? 'its visible frame' : `its ${filled.length} visible frames`}, each after a "[frame N: address]" line.`;
   if (filled.length) return `The page's own document has no text; this is the text of ${filled.length === 1 ? 'its frame' : `${filled.length} of its frames`}, each after a "[frame N: address]" line. snapshot lists the frames' interactive elements too.`;
   if (frames.length) return `The page's own document and its ${frames.length} frame${frames.length > 1 ? 's' : ''} have no text: the content may be drawn (canvas, images) or not loaded yet. Take a snapshot or a screenshot, or wait {"ms": 1000} and read again.`;
   return 'The page\'s document is empty (no text) and has no frames: it may still be loading or be between redirects. wait {"ms": 1000} and read again, or navigate {"action": "reload"}.';
@@ -88,8 +89,13 @@ export function matchesSite(url: string, patterns: string[] | undefined): boolea
   });
 }
 
+const BETWEEN_SLASHES = /^\/(.+)\/([a-z]*)$/;
+/** #375: nothing was found, and what was looked for reads like a pattern. Most people expect one of something called grep. */
+export const literalPatternNote = (pattern: string): string | undefined => !BETWEEN_SLASHES.test(pattern) && /\||\.[*+]|\\[dwsb]|\[.+\]/.test(pattern)
+  ? `No line contains ${JSON.stringify(pattern)} as it is written. For a regular expression put it between slashes: ${JSON.stringify(`/${pattern}/i`)}.` : undefined;
+
 export function grepMatcher(pattern: string): (line: string) => boolean {
-  const literal = /^\/(.+)\/([a-z]*)$/.exec(pattern);
+  const literal = BETWEEN_SLASHES.exec(pattern);
   if (literal) {
     let regex: RegExp;
     try { regex = new RegExp(literal[1], literal[2].replace(/[gy]/g, '')); } catch (error) { throw usage(`Invalid grep pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
@@ -106,18 +112,8 @@ export function resolveBrowserExecutable(configured: string): string | undefined
     if (!existsSync(fromRoot(named))) throw new Error(`WAYMARK_CHROME names ${named}, which does not exist`);
     return fromRoot(named);
   }
-  const local = process.env.LOCALAPPDATA ?? '';
-  const candidates = process.platform === 'win32' ? [
-    `${local}\\Google\\Chrome\\Application\\chrome.exe`,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
-  ] : process.platform === 'darwin' ? [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    join(homedir(), 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
-  ] : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/snap/bin/chromium'];
-  const found = candidates.find(existsSync);
+  // One discovery for every Chromium-family engine (#99): Chrome, then Edge, then Chromium.
+  const found = (['chrome', 'edge', 'chromium'] as const).map(kind => engineRegistry.detect(kind)).find(Boolean);
   if (!found) throw new Error('No Chromium executable found; set browser.executablePath or WAYMARK_CHROME');
   return found;
 }
@@ -134,7 +130,6 @@ export function linkLabel(href: string, pageUrl: string): string {
     return (target.origin === origin ? path : target.host + (path === '/' ? '' : path)).slice(0, 120);
   } catch { return masked.slice(0, 120); }
 }
-export const refNumber = (ref: string) => Number(ref.slice(1)) || 0;
 export function bounded<T>(work: Promise<T>, ms: number, failure?: () => Error): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(failure?.() ?? new Error(`no answer within ${ms} ms`)), ms);
@@ -149,44 +144,6 @@ export function domRead<T>(work: Promise<T>, ms: number): Promise<T> {
 export function required(value: string | undefined, name: string): string { if (!value) throw usage(`${name} is required`); return value; }
 export function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 export function contentHash(text: string): string { return createHash('sha256').update(text.replace(/^Snapshot: .*$/m, '')).digest('hex').slice(0, 16); }
-
-/** Micro-actions that only touch the page they are on; everything else may navigate and gets the full settle budget. */
-const MICRO_ACTS = new Set(['fill', 'type', 'select', 'paste', 'hover', 'scroll']);
-
-/**
- * Settle after an action within one hard time budget (quiet-period OR cap), awaiting finite CSS animations inside that
- * same budget — never the old uncapped +1500ms on top. For a same-URL micro-action on a ready document the budget is
- * tiny (quiet 40–80ms, cap 150–350ms) and attribute-only heartbeat mutations (style / data-* / aria-live without any
- * childList or form-control change) do not reset the quiet timer, so a page that mutates continuously (telemetry,
- * live regions) settles in ~100–350ms instead of stalling on the cap every time (#6).
- */
-export async function settleAfterAct(page: Page, kind: string, beforeUrl: string, settleMs = 200): Promise<void> {
-  let micro = MICRO_ACTS.has(kind) && page.url() === beforeUrl;
-  if (micro) micro = (await page.evaluate('document.readyState').catch(() => '')) === 'complete';
-  const quietMs = micro ? Math.min(80, Math.max(40, settleMs)) : 200;
-  const maxMs = micro ? Math.min(350, Math.max(150, settleMs * 2)) : 2000;
-  await settleDom(page, quietMs, maxMs, micro);
-}
-
-/** Wait until the DOM stops changing (quietMs without mutations) and finite animations end, all bounded by maxMs. */
-export async function settleDom(page: Page, quietMs = 200, maxMs = 2000, ignoreHeartbeat = false): Promise<void> {
-  await page.evaluate(`new Promise(resolve => {
-    const deadline = Date.now() + ${maxMs};
-    const ignore = ${ignoreHeartbeat};
-    let timer, finished = false;
-    const heartbeat = m => m.type === 'attributes' && (m.attributeName === 'style' || (m.attributeName || '').indexOf('data-') === 0 || m.attributeName === 'aria-live' || m.attributeName === 'aria-busy');
-    const settle = () => {
-      if (finished) return; finished = true; observer.disconnect(); clearTimeout(cap); clearTimeout(timer);
-      const left = Math.max(0, deadline - Date.now());
-      const running = (document.getAnimations ? document.getAnimations() : [])
-        .filter(a => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime));
-      Promise.race([Promise.all(running.map(a => a.finished.catch(() => null))), new Promise(r => setTimeout(r, left))]).then(() => resolve(true));
-    };
-    const observer = new MutationObserver(records => { if (ignore && records.every(heartbeat)) return; clearTimeout(timer); timer = setTimeout(settle, ${quietMs}); });
-    observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-    timer = setTimeout(settle, ${quietMs}); const cap = setTimeout(settle, ${maxMs});
-  })`).catch(() => undefined);
-}
 
 /** Origins of tabs a person holds (e.g. a CAPTCHA handed over): auth_status skips them. */
 export function collectTakenOverOrigins(pages: Map<number, Page>, guard: (id: number) => void): Set<string> {
@@ -227,19 +184,36 @@ export async function waitPageClosed(page: Page, ms: number): Promise<boolean> {
   return page.isClosed();
 }
 
+/** Part of the message of a failed open whose tab is kept. */
+export const STAYS_OPEN = ' The tab stays open on the browser\'s error page.';
+
+/** What to do with the tab that stays, where nothing is known about why its address failed. */
+export const staysOpenHint = (pageId: number): string => `Close it with tabs {"action": "close", "page": ${pageId}} (CLI: waymark close ${pageId}), or load another address in it with navigate {"page": ${pageId}, "url": "..."}.`;
+
 export function buildOpenFailedError(pageId: number, error: unknown): WaymarkError {
   const reason = message(error).split('\n')[0];
   return new WaymarkError(error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' : 'NAVIGATION_FAILED',
-    `New tab ${pageId} could not load the address (${reason}). The tab stays open on the browser's error page.`, {
-      page: pageId, hint: `Close it with tabs {"action": "close", "page": ${pageId}} (CLI: waymark close ${pageId}), or load another address in it with navigate {"page": ${pageId}, "url": "..."}.`
+    `New tab ${pageId} could not load the address (${reason}).${STAYS_OPEN}`, {
+      page: pageId, hint: staysOpenHint(pageId)
     });
 }
 
-export function buildSafeTarget(input: RefCheckInput & { value?: string; key?: string; direction?: string; amount?: number }): unknown {
-  const q = { ...(input.selector ? { selector: input.selector } : {}), ...(input.text ? { text: input.text } : {}), ...(input.find ? { find: input.find } : {}), ...(input.nth !== undefined ? { nth: input.nth } : {}), ...(input.frame !== undefined ? { frame: input.frame } : {}) };
-  if (input.kind === 'fill') return { ...q, fields: input.fields?.map(f => ({ ref: f.ref, valueLength: f.value.length })) };
+/**
+ * What a query turned out to mean, called what a snapshot calls it. An editor without a label of its own is named by what
+ * is typed into it, and that does not belong in the ledger.
+ */
+function elementOf(facts: ResolvedTargetFacts | undefined): { role: string; name: string } | undefined {
+  if (!facts?.found || facts.host) return undefined;
+  const editor = facts.isEditable && !['input', 'textarea'].includes(facts.tag ?? ''), name = facts.isEditable ? facts.stableName : facts.accName;
+  return name ? { role: editor ? 'textbox' : facts.role ?? facts.tag ?? '', name } : undefined;
+}
+
+/** What an act was aimed at, for the ledger: every way there is to say it, and of a typed value only its length. `facts`: what was read of the element before the act. */
+export function buildSafeTarget(input: RefCheckInput & { value?: string; key?: string; direction?: string; amount?: number; offset?: PointLike; at?: PointLike; button?: string }, facts?: ResolvedTargetFacts): unknown {
+  const element = !input.ref && hasTargetQuery(input) ? elementOf(facts) : undefined, q = { ...askedQuery(input), ...(element ? { element } : {}) };
+  if (input.kind === 'fill') return { ...q, ...(input.fields ? { fields: input.fields.map(f => ({ ref: f.ref, valueLength: f.value.length })) } : { valueLength: input.value?.length }) };
   if (input.kind === 'paste' || input.kind === 'type' || input.kind === 'select') return { ...q, ref: input.ref, valueLength: input.value?.length };
   if (input.kind === 'copy') return { ...q, ref: input.ref };
   if (input.kind === 'drag') return { ref: input.ref, from: input.from, to: input.to, dx: input.dx, dy: input.dy };
-  return { ...q, ref: input.ref, key: input.key, direction: input.direction, amount: input.amount };
+  return { ...q, ref: input.ref, key: input.key, direction: input.direction, amount: input.amount, offset: input.offset, at: input.at, ...(input.button === 'right' ? { button: input.button } : {}), ...(input.kind === 'scroll' ? { dx: input.dx, dy: input.dy } : {}) };
 }

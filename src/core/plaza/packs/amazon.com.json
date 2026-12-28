@@ -1,0 +1,134 @@
+{
+  "kind": "site-pack",
+  "id": "site.amazon.com",
+  "version": "0.1.1",
+  "name": "amazon.com",
+  "description": "Prices of products on Amazon, in any of its countries.",
+  "author": "Waymark",
+  "sitePack": {
+    "names": {
+      "zh-CN": "亚马逊",
+      "zh-TW": "亞馬遜",
+      "en": "Amazon"
+    },
+    "origins": [
+      "https://www.amazon.com"
+    ],
+    "lastVerified": "2026-12-26",
+    "hosts": [
+      "amazon.com",
+      "amazon.co.uk",
+      "amazon.de",
+      "amazon.co.jp",
+      "amazon.fr",
+      "amazon.it",
+      "amazon.es",
+      "amazon.ca",
+      "amazon.com.au",
+      "amazon.in",
+      "amazon.com.mx",
+      "amazon.com.br",
+      "amazon.nl",
+      "amazon.se",
+      "amazon.pl",
+      "amazon.ae",
+      "amazon.sg"
+    ],
+    "short": [
+      "amzn.to",
+      "amzn.asia",
+      "a.co"
+    ],
+    "addresses": [
+      {
+        "match": "^((?:www\\.)?amazon\\.[a-z.]+)/(?:[^?#]*/)?(?:dp|gp/product)/(\\w{10})",
+        "purpose": "product.offer",
+        "inputs": {
+          "url": "https://$1/dp/$2"
+        },
+        "label": "$2"
+      }
+    ],
+    "access": {
+      "prefer": [
+        "US"
+      ],
+      "money": {
+        "amazon.com": "$"
+      },
+      "language": "en-US"
+    },
+    "doors": [
+      {
+        "at": "^www\\.amazon\\.com/",
+        "press": "form[action*=\"/validateCaptcha\"] button"
+      }
+    ],
+    "refusals": [
+      {
+        "when": "a page that asks to go on shopping, or for characters, with the status 200",
+        "scope": "site",
+        "match": {
+          "selector": "form[action*=\"/validateCaptcha\"]"
+        }
+      }
+    ],
+    "purposes": {
+      "product.offer": {
+        "inputs": {
+          "url": "string"
+        },
+        "routes": [
+          {
+            "id": "item",
+            "surface": "product",
+            "open": "{url}",
+            "rows": {
+              "each": "#dp, #ppd"
+            },
+            "lastVerified": "2026-12-26",
+            "verifiedAs": "signed out, public proxies in CA, US"
+          }
+        ],
+        "fields": {
+          "id": {
+            "page": "url",
+            "match": "/dp/(\\w{10})"
+          },
+          "title": "#productTitle",
+          "url": {
+            "page": "url",
+            "match": "^([^?]+)"
+          },
+          "price": [
+            "#corePrice_feature_div .a-price .a-offscreen (price)",
+            "#corePriceDisplay_desktop_feature_div .a-price .a-offscreen (price)",
+            ".a-price .a-offscreen (price)"
+          ],
+          "currency": [
+            ".a-price .a-price-symbol (currency)",
+            ".a-price .a-offscreen (currency)"
+          ],
+          "seller": [
+            "#sellerProfileTriggerId",
+            "#merchantInfoFeature_feature_div .offer-display-feature-text-message"
+          ],
+          "available": [
+            "#add-to-cart-button@id (true)",
+            "#buy-now-button@id (true)",
+            "#outOfStock@id (false)"
+          ],
+          "rating": "#acrPopover (number)",
+          "reviews": "#acrCustomerReviewText (count)"
+        },
+        "one": true,
+        "expect": {
+          "minRows": 1,
+          "counters": [
+            "price"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,57 +1,74 @@
 import { z } from 'zod';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from '../../capabilities/slots.js';
-import { CircuitBreaker } from '../../ecosystem/CircuitBreaker.js';
-import { PluginRuntime } from '../../ecosystem/PluginRuntime.js';
+import { channelsOf } from '../../channels/Channels.js';
+import { WaymarkError } from '../../errors.js';
+
+const USER_OWNED_SLOTS = new Set<string>(['policy.safety', 'discriminator.risk', 'notifier']);
+/** Where a person's sign-ins are kept is not a choice an agent is offered at all (#123). */
+const AGENT_SLOTS = CAPABILITY_SLOTS.filter(slot => slot !== 'sync.storage');
+import { pluginsOf } from '../../ecosystem/PluginRuntime.js';
+import { plazaOf } from '../../ecosystem/plaza/service.js';
+import { agentRunHint, recipesOf } from '../../ecosystem/recipes/service.js';
 import type { ChallengeBroker } from '../../challenge/ChallengeBroker.js';
-import type { BrowserRuntime } from '../../browser/BrowserRuntime.js';
 import type { ToolContext } from './context.js';
-
-const instances = new WeakMap<BrowserRuntime, { breaker: CircuitBreaker; runtime: PluginRuntime }>();
-
-function getEcosystem(rt: BrowserRuntime, challenges: ChallengeBroker) {
-  let pair = instances.get(rt);
-  if (!pair) {
-    const breaker = new CircuitBreaker(rt.audit);
-    pair = { breaker, runtime: new PluginRuntime(rt, challenges, breaker) };
-    instances.set(rt, pair);
-  }
-  return pair;
-}
 
 export function registerPluginsTools({ server, runtime, wrap }: ToolContext, challenges: ChallengeBroker) {
   server.registerTool('capabilities', {
     description: 'List registered local providers with versions and data-egress metadata.',
     inputSchema: {}
-  }, wrap('capabilities', async () => runtime.capabilities.list()));
+  }, wrap('capabilities', async () => [...runtime.capabilities.list(), ...channelsOf(runtime).registry.list().map(({ id, version, kind, dataEgress, description }) => ({ id, version, kind, dataEgress, description }))]));
   server.registerTool('plugins', {
-    description: 'Manage native dual-track workflow plugins, hot-swappable capability slots (including discriminator.content, discriminator.risk, policy.browser), and profile circuit breakers (#7).',
+    description: 'Workflow plugins, the capability slots with their providers, and the circuit breakers of profiles. plaza_search finds packages by name; plaza_propose asks a person to install one.',
     inputSchema: {
-      action: z.enum(['list', 'inspect', 'validate', 'run', 'slots', 'set_slot', 'breaker_status', 'breaker_reset']),
+      action: z.enum(['list', 'inspect', 'validate', 'run', 'slots', 'set_slot', 'breaker_status', 'breaker_reset', 'plaza_search', 'plaza_propose']),
       name: z.string().min(1).max(300).optional(),
       dryRun: z.boolean().optional(),
-      slot: z.enum(CAPABILITY_SLOTS).optional(),
+      slot: z.enum(AGENT_SLOTS).optional(),
       provider: z.string().min(1).max(160).optional(),
       profile: z.string().min(1).max(32).optional()
     }
   }, wrap('plugins', async args => {
-    const eco = getEcosystem(runtime, challenges);
+    const eco = pluginsOf(runtime, challenges);
     if (args.action === 'slots') return runtime.slots();
     if (args.action === 'set_slot') {
       if (!args.slot || !args.provider) throw new Error('set_slot requires slot and provider');
+      if (USER_OWNED_SLOTS.has(args.slot)) {
+        throw new WaymarkError('ACTION_DENIED', `Slot "${args.slot}" is user-owned and cannot be modified via MCP; change it in local settings.`);
+      }
       runtime.setSlot(args.slot as CapabilitySlot, args.provider);
       return { ok: true, slots: runtime.slots() };
     }
     if (args.action === 'breaker_status') return { breakers: args.profile ? [eco.breaker.statusFor(args.profile)] : eco.breaker.listStatuses() };
     if (args.action === 'breaker_reset') {
-      if (!args.profile) throw new Error('breaker_reset requires profile');
-      return eco.breaker.reset(args.profile);
+      throw new WaymarkError('ACTION_DENIED', 'Circuit breaker resets are user-owned and cannot be self-cleared via MCP. The user clears it in Settings, under profiles.');
     }
-    if (args.action === 'list') return { plugins: await eco.runtime.discover() };
+    if (args.action === 'plaza_search') return { packages: plazaOf(runtime, challenges).registry.search(args.name ?? '').map(({ manifest, ...rest }) => ({ id: manifest.id, kind: manifest.kind, version: manifest.version, description: manifest.description, ...rest,
+      // A recipe (#94) runs with its inputs through the schedules tool, once or on a schedule; inspect shows its form.
+      ...(manifest.automation?.recipe ? { recipe: { effects: manifest.automation.effects, inputs: manifest.automation.recipe.inputs.required, run: agentRunHint(manifest.id, Object.keys(manifest.automation.recipe.inputs.properties)) } } : {}) })) };
+    if (args.action === 'plaza_propose') {
+      if (!args.name) throw new Error('plaza_propose requires name (the package id)');
+      // An agent proposes; installing, trusting code and granting permissions stay with the person (#125).
+      const request = plazaOf(runtime, challenges).registry.propose(args.name, { person: false, label: 'mcp' });
+      return { pending: true, request, next: 'The person approves or declines it in the Waymark console, under Capabilities. Nothing is installed until then.' };
+    }
+    if (args.action === 'list') {
+      const { plugins, skipped } = eco.runtime.scan();
+      return skipped.length ? { plugins, skipped } : { plugins };
+    }
     if (!args.name) throw new Error(`${args.action} requires name (plugin id or file path)`);
+    const recipes = recipesOf(runtime, challenges);
+    if (recipes.list().some(item => item.id === args.name)) {
+      // A recipe: its form and phases, or a run without inputs; with inputs it runs through schedules (agentRunHint).
+      if (args.action !== 'run') { const recipe = await recipes.show(args.name); return { recipe, run: agentRunHint(args.name, Object.keys(recipe.inputs.properties)) }; }
+      return await recipes.run(args.name, { profile: args.profile }, { person: false, label: 'mcp', via: 'agent' });
+    }
     if (args.action === 'inspect' || args.action === 'validate') {
       const loaded = await eco.runtime.load(args.name);
-      return { valid: true, manifest: loaded.manifest, hasScript: Boolean(loaded.run) };
+      return { valid: true, manifest: loaded.manifest, hasScript: Boolean(loaded.module), ...(loaded.module ? { sha256: loaded.module.sha256, trusted: eco.runtime.isTrusted(loaded) } : {}) };
     }
+    // An automation a person installed from the plaza runs here, through the same runner and its guardrails (#125).
+    const plaza = plazaOf(runtime, challenges);
+    if (plaza.registry.installed().some(entry => entry.id === args.name && entry.kind === 'automation')) return await plaza.runAutomation(args.name, { dryRun: args.dryRun });
     return await eco.runtime.run(args.name, { dryRun: args.dryRun });
   }));
 }

@@ -1,14 +1,17 @@
 import json
 import os
 import tempfile
+import io
+import socket
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from waymark_browser import WaymarkClient, identity, routing
-from waymark_browser.client import NotRunningError, WaymarkError
+from waymark_browser import WaymarkClient, bridge, callers, identity, routing
+from waymark_browser.client import AnswerLostError, Client, NotRunningError, WaymarkError
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,7 +62,8 @@ class ClientTests(unittest.TestCase):
 
     def test_session_fallback(self):
         with patch.dict(os.environ, {}, clear=True), WaymarkClient(self.url) as client:
-            self.assertEqual(client.headers["X-Waymark-Session"], f"terminal-{os.getppid()}")
+            self.assertEqual(client.headers["X-Waymark-Session"], callers.caller().session)
+            self.assertEqual(client.headers["X-Waymark-Process"], callers.caller().header)
 
     def test_error_does_not_repeat_or_poison_the_next_call(self):
         with WaymarkClient(self.url) as client:
@@ -105,3 +109,155 @@ class ClientTests(unittest.TestCase):
                          ["admitted", "after-rollback", "reconnected", "lost", "next"])
         self.assertEqual(self.server.requests[0][0], self.server.requests[1][0])
         self.assertEqual(other.requests[0][0], other.requests[1][0])
+
+
+class IdleHandler(Handler):
+    """Ends an idle connection after `timeout`, and says so in advance when `announced` is set, as Node does."""
+    timeout = 0.4
+    announced = None
+
+    def end_headers(self):
+        if self.announced:
+            self.send_header("Keep-Alive", f"timeout={self.announced}")
+        super().end_headers()
+
+
+class IdleConnectionTests(unittest.TestCase):
+    """#177: a pause between two calls is no failure, and nothing is sent twice."""
+
+    def serve(self, **settings):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), type("Idle", (IdleHandler,), settings))
+        server.requests = []
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, f"http://127.0.0.1:{server.server_port}"
+
+    def names(self, server):
+        return [item[3]["params"]["name"] for item in server.requests]
+
+    def test_a_call_after_the_app_closed_the_idle_connection_succeeds_and_runs_once(self):
+        server, url = self.serve()
+        with WaymarkClient(url) as client:
+            self.assertEqual(client.call("first"), 2)
+            time.sleep(0.8)
+            self.assertEqual(client.call("second"), 2)
+            self.assertEqual(client.call("third"), 2)
+        self.assertEqual(self.names(server), ["first", "second", "third"])
+        first, second, third = (item[0] for item in server.requests)
+        self.assertNotEqual(first, second)
+        self.assertEqual(second, third, "calls in a row share a connection")
+
+    def test_the_limit_the_app_announces_is_kept_even_before_the_connection_ends(self):
+        server, url = self.serve(timeout=30, announced=1)
+        with WaymarkClient(url) as client:
+            client.call("first")
+            time.sleep(0.6)
+            client.call("second")
+        self.assertEqual(self.names(server), ["first", "second"])
+        self.assertNotEqual(server.requests[0][0], server.requests[1][0], "half of a very short limit is margin")
+
+    def test_a_connection_that_breaks_after_the_request_is_not_replayed_and_is_named_for_what_it_is(self):
+        server, url = self.serve()
+        with WaymarkClient(url) as client:
+            client.call("first")
+            with self.assertRaises(AnswerLostError) as caught:
+                client.call("lost")
+            self.assertEqual(client.call("after"), 2)
+        self.assertEqual(self.names(server), ["first", "lost", "after"])
+        self.assertEqual((caught.exception.code, caught.exception.data), ("CONNECTION_LOST", {"mayHaveTakenEffect": True}))
+        self.assertIn("may or may not have run", str(caught.exception))
+        self.assertNotIn("not reachable", str(caught.exception))
+
+    def test_an_end_that_comes_while_the_request_is_written_says_that_the_connection_was_idle(self):
+        server, url = self.serve()
+        with WaymarkClient(url) as client:
+            client.call("first")
+            client._last_used -= 7
+            with patch("waymark_browser.sdk.closed_by_peer", return_value=False):
+                time.sleep(0.8)
+                with self.assertRaisesRegex(AnswerLostError, "it had been idle for 8 s and was closed meanwhile"):
+                    client.call("second")
+        self.assertEqual(self.names(server), ["first"])
+
+    def test_the_bridge_starts_the_app_for_a_refused_request_but_never_repeats_a_sent_one(self):
+        server, url = self.serve()
+        request = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "lost"}}
+        out, started = io.StringIO(), []
+        bridge.serve(Client(url), io.StringIO(json.dumps(request) + "\n"), out, on_down=lambda: started.append(1) or True)
+        self.assertEqual(self.names(server), ["lost"], "it was sent twice before")
+        self.assertEqual(started, [])
+        self.assertIn("may or may not have run", json.loads(out.getvalue())["error"]["message"])
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+        bridge.serve(Client(closed), io.StringIO(json.dumps(request) + "\n"), out, on_down=lambda: started.append(1) or False)
+        self.assertEqual(started, [1])
+
+
+class LeaseHandler(BaseHTTPRequestHandler):
+    """The two lease routes of the app (src/http/cdpLeaseApi.ts)."""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append((self.command, self.path, body, self.headers))
+        status, answer = self.server.answers.pop(0)
+        if status == "gone":
+            self.close_connection = True
+            return
+        data = json.dumps(answer).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_DELETE = answer
+
+
+class LeaseTests(unittest.TestCase):
+    """#106: a DevTools address for the length of a block."""
+    given = (201, {"id": "L1", "cdpUrl": "http://127.0.0.1:5/secret", "taskId": "t"})
+
+    def client(self, *answers):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), LeaseHandler)
+        server.requests, server.answers = [], list(answers)
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        client = WaymarkClient(f"http://127.0.0.1:{server.server_port}", agent="report")
+        self.addCleanup(client.close)
+        return client, server.requests
+
+    def test_the_lease_lasts_as_long_as_the_block(self):
+        client, requests = self.client(self.given, (200, {"ended": True}))
+        with client.cdp_lease(profile="a b/c", ttl=60, task="Invoices") as cdp_url:
+            self.assertEqual(cdp_url, "http://127.0.0.1:5/secret")
+            self.assertEqual(len(requests), 1)
+        self.assertEqual([(method, path, body) for method, path, body, _ in requests], [
+            ("POST", "/api/profiles/a%20b%2Fc/cdp-lease", {"ttlSeconds": 60, "task": "Invoices"}),
+            ("DELETE", "/api/cdp-lease/L1", {}),
+        ])
+        for *_, headers in requests:
+            self.assertEqual(headers["X-Waymark-Local-Settings"], "1")
+            self.assertEqual(headers["X-Waymark-Agent"], "report")
+
+    def test_an_error_in_the_block_ends_the_lease_and_stays_the_error(self):
+        for last in ((200, {"ended": True}), ("gone", None)):
+            client, requests = self.client(self.given, last)
+            with self.assertRaisesRegex(ZeroDivisionError, "mine"):
+                with client.cdp_lease():
+                    raise ZeroDivisionError("mine")
+            self.assertEqual([method for method, *_ in requests], ["POST", "DELETE"])
+
+    def test_a_refusal_carries_the_code_and_what_goes_with_it(self):
+        client, requests = self.client((409, {"error": "Another program holds this profile", "code": "ACTION_DENIED", "taskId": "t9"}))
+        with self.assertRaises(WaymarkError) as caught:
+            with client.cdp_lease(profile="work"):
+                self.fail("no lease was given")
+        self.assertEqual((caught.exception.code, caught.exception.data["taskId"]), ("ACTION_DENIED", "t9"))
+        self.assertEqual(len(requests), 1)

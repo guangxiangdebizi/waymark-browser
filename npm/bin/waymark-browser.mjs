@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// `npx waymark-browser`: installs the waymark-browser Python CLI of the same version (with ddddocr) into a private
+// `node npm/bin/waymark-browser.mjs`: installs the waymark-browser Python CLI of the same version (with ddddocr) into a private
 // venv under WAYMARK_HOME, sets up the desktop app on first run or after an upgrade, then starts it. With arguments it
-// runs that CLI command instead (`npx waymark-browser doctor`, `... mcp`, `... stop`).
+// runs that CLI command instead (`... doctor`, `... mcp`, `... stop`). The npm package is not published yet.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -77,7 +77,7 @@ export function main(argv = process.argv.slice(2)) {
   if (!existsSync(python)) {
     const system = findPython() ?? installPython();
     if (!system) {
-      console.error('Waymark needs Python 3.9+ and Node.js 22+. Install Python from https://www.python.org/downloads/ (macOS: brew install python; Debian/Ubuntu: sudo apt install python3 python3-venv), then run npx waymark-browser again.');
+      console.error('Waymark needs Python 3.9+ and Node.js 22.13+. Install Python from https://www.python.org/downloads/ (macOS: brew install python; Debian/Ubuntu: sudo apt install python3 python3-venv), then run this again.');
       return 1;
     }
     const [command, ...prefix] = system;
@@ -91,7 +91,7 @@ export function main(argv = process.argv.slice(2)) {
   const cli = args => loud(python, ['-m', 'waymark_browser', ...args]);
   if (argv.length) return cli(argv);
   const state = appState(python);
-  if (state === 2 && upgraded) console.log(`Waymark is running an older version. Run npx waymark-browser stop, then npx waymark-browser to start ${version}.`);
+  if (state === 2 && upgraded) console.log(`Waymark is running an older version. Run waymark stop, then waymark start to use ${version}.`);
   if (state === 1 || (state === 0 && upgraded)) {
     const code = cli(['setup']);
     if (code !== 0) return code;

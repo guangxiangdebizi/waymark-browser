@@ -155,7 +155,8 @@ class FakeWaymark(BaseHTTPRequestHandler):
             return {"id": page, "url": args["url"], "title": "QA-1042", "openedBy": {"agent": actor["agent"], "session": actor.get("session")}}
         if name == "snapshot":
             html = state.page_html[args["page"]][0]
-            labels = re.findall(r'<(input|textarea|select)[^>]*aria-label="([^"]+)"', html)
+            by_id = {id_: tag for tag, id_ in re.findall(r'<(input|textarea|select) id="(\w+)"', html)}
+            labels = [(by_id[id_], label) for id_, label in re.findall(r'<label for="(\w+)">([^<]+)</label>', html)]
             roles = {"input": "textbox", "textarea": "textbox", "select": "combobox"}
             refs = {f"e{i + 2}": {"ref": f"e{i + 2}", "role": roles[tag], "name": label} for i, (tag, label) in enumerate(labels)}
             options = dict(re.findall(r'<option value="([^"]*)"[^>]*>([^<]+)</option>', html))
@@ -254,14 +255,14 @@ class AutoModeTests(unittest.TestCase):
             self.assertIn(PAUSED, out)
 
     def test_fills_every_field_from_the_real_page_labels(self):
-        with fake_waymark() as (state, url):
-            code, _, err = run_demo(url, auto=True, lang="zh")
-            self.assertEqual(code, 0, err)
-            snapshot = state.snapshots[state.last_snapshot]
-            names = {line.split('"')[1] for line in snapshot["text"].splitlines() if line.startswith("[ref=")}
-            self.assertEqual(names, {"标题 Title", "复现步骤 Steps to reproduce", "期望结果 Expected result", "严重程度 Severity"})
-            sent = {field["ref"]: field["value"] for field in state.last_fill["fields"]}
-            self.assertEqual(sent["e2"], "结算页优惠码输入后总价未刷新")
+        for lang, labels, title in (("zh", {"标题", "复现步骤", "期望结果", "严重程度"}, "结算页优惠码输入后总价未刷新"),
+                                    ("en", {"Title", "Steps to reproduce", "Expected result", "Severity"}, "Checkout total does not refresh after entering a coupon code")):
+            with self.subTest(lang), fake_waymark() as (state, url):
+                code, _, err = run_demo(url, auto=True, lang=lang)
+                self.assertEqual(code, 0, err)
+                snapshot = state.snapshots[state.last_snapshot]
+                self.assertEqual({line.split('"')[1] for line in snapshot["text"].splitlines() if line.startswith("[ref=")}, labels)
+                self.assertEqual({field["ref"]: field["value"] for field in state.last_fill["fields"]}["e2"], title)
 
     def test_already_paused_is_left_alone(self):
         with fake_waymark() as (state, url):
@@ -316,9 +317,9 @@ class AutoModeTests(unittest.TestCase):
         long_steps = values["steps"]
         self.assertGreater(len(long_steps), demo.VALUE_LIMIT)
         cut = json.dumps(long_steps[:60] + "…") + f" ({len(long_steps)} chars)"
-        text = (f'[ref=e2] textbox "标题 Title" filled value={json.dumps(values["title"])}\n[ref=e3] textbox "复现步骤 Steps to reproduce" filled value={cut}\n'
-                f'[ref=e4] textbox "期望结果 Expected result" filled value={json.dumps(values["expected"])}\n[ref=e5] combobox "严重程度 Severity" selected="高 · High" options=["a"]')
-        self.assertIn("'高 · High'", demo.check_fields({"text": text}, refs, values))
+        text = (f'[ref=e2] textbox "Title" filled value={json.dumps(values["title"])}\n[ref=e3] textbox "Steps to reproduce" filled value={cut}\n'
+                f'[ref=e4] textbox "Expected result" filled value={json.dumps(values["expected"])}\n[ref=e5] combobox "Severity" selected="High" options=["a"]')
+        self.assertIn("'High'", demo.check_fields({"text": text}, refs, values))
         with self.assertRaises(demo.DemoFailure):
             demo.check_fields({"text": text.replace(f"({len(long_steps)} chars)", "(999 chars)")}, refs, values)
 
@@ -346,7 +347,7 @@ class InteractiveTests(unittest.TestCase):
             code, out, _ = run_demo(url, auto=False, lang="zh", lines=["", "", "q"], on_line=person)
             self.assertEqual(code, 0)
             self.assertIn("现在轮到你", out)
-            self.assertIn("「活动」页的控制卡里点「暂停 AI」", out)
+            self.assertIn("状态栏里的「接管」", out)
             self.assertIn("管理中心", out)
             self.assertIn("Shift+Command+M", out)
             self.assertIn("写入成功", out, "first Enter: not paused yet")
@@ -357,18 +358,28 @@ class InteractiveTests(unittest.TestCase):
         with fake_waymark() as (state, url):
             code, out, _ = run_demo(url, auto=False, lang="en", lines=["q"])
             self.assertEqual(code, 0)
-            self.assertIn('click "Pause AI" in the control card on the Activity tab', out)
+            self.assertIn('Click "Take over" in the bar under the page', out)
             self.assertIn("Agent manager", out)
             self.assertIn(f"http://127.0.0.1:", out)
 
 
 class TicketPageTests(unittest.TestCase):
     def test_page_has_no_external_reference(self):
-        html = demo.ticket_html().decode("utf-8")
-        self.assertNotRegex(html, r"(?i)https?://|(src|href|action)\s*=|@import|url\(|<script|<link|<img|<iframe")
-        for words in ("Title", "Steps to reproduce", "Expected result", "Severity", "QA-1042", "Acme Shop"):
-            self.assertIn(words, html)
-        self.assertIn('value="high">高 · High', html)
+        for lang in demo.PAGE:
+            html = demo.ticket_html(lang).decode("utf-8")
+            self.assertNotRegex(html, r"(?i)https?://|(src|href|action)\s*=|@import|url\(|<script|<link|<img|<iframe")
+            for words in ("title", "steps", "expected", "severity", "heading", "banner"):
+                self.assertIn(demo.PAGE[lang][words], html)
+            self.assertIn(f'value="high">{demo.PAGE[lang]["high"]}<', html)
+            self.assertNotIn("{{", html)
+
+    def test_page_is_in_one_language(self):
+        self.assertEqual(set(demo.PAGE["en"]), set(demo.PAGE["zh"]))
+        self.assertNotRegex(demo.ticket_html("en").decode("utf-8"), r"[\u3000-\u9fff\uff00-\uffef]")
+        chinese = demo.ticket_html("zh").decode("utf-8")
+        for key, words in demo.PAGE["en"].items():
+            if key not in ("lang", "tab", "shop"):
+                self.assertNotIn(f">{words}<", chinese)
 
     def test_server_serves_only_the_ticket_locally_with_a_closed_csp(self):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -398,11 +409,12 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(demo.detect_lang({}, windows_ui_language=lambda: 0x0404), "zh")
 
     def test_refs_from_snapshot_text_when_refs_are_absent(self):
-        text = '[ref=e1] heading "QA"\n[ref=e2] textbox "标题 Title" empty\n[ref=e3] textbox "复现步骤 Steps to reproduce" empty\n' \
-               '[ref=e4] textbox "期望结果 Expected result" empty\n[ref=e5] combobox "严重程度 Severity" selected="请选择"'
-        self.assertEqual(demo.find_refs({"text": text}), {"title": "e2", "steps": "e3", "expected": "e4", "severity": "e5"})
+        for lang, page in demo.PAGE.items():
+            text = f'[ref=e1] heading "QA"\n[ref=e2] textbox "{page["title"]}" empty\n[ref=e3] textbox "{page["steps"]}" empty\n' \
+                   f'[ref=e4] textbox "{page["expected"]}" empty\n[ref=e5] combobox "{page["severity"]}" selected="{page["choose"]}"'
+            self.assertEqual(demo.find_refs({"text": text}, lang), {"title": "e2", "steps": "e3", "expected": "e4", "severity": "e5"})
         with self.assertRaises(demo.DemoFailure):
-            demo.find_refs({"text": '[ref=e2] textbox "Title"\n[ref=e3] textbox "Subtitle"'})
+            demo.find_refs({"text": '[ref=e2] textbox "Title"\n[ref=e3] textbox "Title"'})
 
     def test_client_name_defaults_to_the_cli(self):
         self.assertEqual(Client("http://127.0.0.1:1").client_name, "waymark-cli")
@@ -446,7 +458,7 @@ class SetupArchiveTests(unittest.TestCase):
             data = self.archive(temp).read_bytes()
             target = Path(temp) / "app"
             with patch.object(app, "download", return_value=data), contextlib.redirect_stdout(io.StringIO()):
-                app.setup(str(target), "0123abc", skip_install=True)
+                app.setup(str(target), "0123abc", skip_install=True, allow_unverified=True)
             self.assertEqual(json.loads((target / app.SOURCE_MARKER).read_text(encoding="utf-8"))["ref"], "0123abc")
 
     def test_archive_and_ref_together_are_refused(self):
@@ -463,7 +475,7 @@ class SetupArchiveTests(unittest.TestCase):
     def test_cli_passes_archive(self):
         with patch.object(app, "setup") as setup:
             self.assertEqual(cli.main(["setup", "--dir", "x", "--archive", "src.tar.gz", "--no-build"]), 0)
-            setup.assert_called_once_with("x", None, True, "src.tar.gz")
+            setup.assert_called_once_with("x", None, True, "src.tar.gz", False, False)
 
     def test_setup_never_touches_real_user_waymark_home(self):
         real_install = REAL_DEFAULT_HOME / "install.json"

@@ -10,7 +10,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from waymark_browser.client import Client, NotRunningError, WaymarkError
+from waymark_browser.client import Client, NotRunningError, WaymarkError, asked_seconds
 
 
 class TricklingServer(BaseHTTPRequestHandler):
@@ -48,6 +48,16 @@ class QuickServer(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class AnotherProgram(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"<!doctype html><title>Another program</title>")
+
+
 def serve(handler):
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
@@ -71,10 +81,43 @@ class ClientTimeoutTests(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, NotRunningError)
         self.assertLess(elapsed, 3.5)
 
+    def test_a_call_that_asks_for_more_time_is_waited_for(self):
+        # #220: `waymark eval --timeout 300000` was given up after the client's own 120 s.
+        call = lambda name, **arguments: {"method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        self.assertEqual(asked_seconds(call("evaluate", timeoutMs=300_000)), 330)
+        self.assertEqual(asked_seconds(call("read", readyWhen={"timeoutMs": 200_000}, readinessMs=100)), 230)
+        self.assertEqual(asked_seconds(call("read", scrolls=100)), 430)
+        self.assertEqual(asked_seconds(call("wait", **{"for": "time", "value": 240_000})), 270)
+        self.assertEqual(asked_seconds(call("read", page=1)), 0)
+        self.assertEqual(asked_seconds({"method": "initialize"}), 0)
+
+        class Noting(Client):
+            seen = []
+
+            def _request(self, *args, **kwargs):
+                self.seen.append(self.timeout)
+                return 202, "", ""
+
+        usual, short = Noting("http://127.0.0.1:1"), Noting("http://127.0.0.1:1", timeout=5)
+        for client in (usual, short):
+            client.post_rpc(call("batch", budgetMs=600_000))
+        usual.post_rpc(call("evaluate", timeoutMs=1000))
+        self.assertEqual(Noting.seen, [630, 5, 120], "a shorter limit is the caller's own word")
+        self.assertEqual(usual.timeout, 120)
+
     def test_a_quick_reply_is_read_whole(self):
         server = serve(QuickServer)
         try:
             self.assertEqual(Client(f"http://127.0.0.1:{server.server_address[1]}", timeout=2).call("read"), {"ok": True})
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_another_program_on_the_port_is_named_as_one(self):
+        server = serve(AnotherProgram)
+        try:
+            with self.assertRaisesRegex(WaymarkError, "is not Waymark"):
+                Client(f"http://127.0.0.1:{server.server_address[1]}").api("status")
         finally:
             server.shutdown()
             server.server_close()

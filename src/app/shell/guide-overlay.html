@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Waymark Guide Overlay</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent; pointer-events: none; }
+    #layer { position: fixed; inset: 0; pointer-events: none; }
+    .box {
+      position: fixed; box-sizing: border-box; border-width: 2px; border-style: solid;
+      border-radius: 7px; background: rgba(14, 165, 233, 0.12);
+      box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+    }
+    .ring {
+      position: fixed; box-sizing: border-box; border-width: 2.5px; border-style: solid;
+      border-radius: 999px; background: rgba(14, 165, 233, 0.10);
+    }
+    .label {
+      position: fixed; max-width: 280px; padding: 4px 9px; border-radius: 7px;
+      background: rgba(15, 23, 42, 0.92); color: #f8fafc; border: 1px solid #38bdf8;
+      font: 600 12px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <svg id="svg" style="position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none"></svg>
+  <div id="layer"></div>
+  <script>
+    window.__renderGuide = function(items) {
+      const layer = document.getElementById('layer');
+      const svg = document.getElementById('svg');
+      layer.textContent = '';
+      svg.textContent = '';
+      const ns = 'http://www.w3.org/2000/svg';
+      const defs = document.createElementNS(ns, 'defs');
+      svg.appendChild(defs);
+      let arrowIdx = 0;
+      for (const a of (items || [])) {
+        const c = a.color || '#0ea5e9';
+        if (a.box && (a.shape === 'box' || a.shape === 'ring')) {
+          const el = document.createElement('div');
+          el.className = a.shape === 'ring' ? 'ring' : 'box';
+          el.style.borderColor = c;
+          el.style.left = a.box.x + 'px';
+          el.style.top = a.box.y + 'px';
+          el.style.width = Math.max(10, a.box.width) + 'px';
+          el.style.height = Math.max(10, a.box.height) + 'px';
+          layer.appendChild(el);
+        }
+        if (a.shape === 'arrow' && a.from && a.to) {
+          const mid = 'wm-arr-' + (++arrowIdx);
+          const marker = document.createElementNS(ns, 'marker');
+          marker.setAttribute('id', mid);
+          marker.setAttribute('markerWidth', '10');
+          marker.setAttribute('markerHeight', '10');
+          marker.setAttribute('refX', '8');
+          marker.setAttribute('refY', '4');
+          marker.setAttribute('orient', 'auto');
+          const tip = document.createElementNS(ns, 'path');
+          tip.setAttribute('d', 'M0,0 L8,4 L0,8 L2,4 z');
+          tip.setAttribute('fill', c);
+          marker.appendChild(tip);
+          defs.appendChild(marker);
+          const line = document.createElementNS(ns, 'line');
+          line.setAttribute('x1', String(a.from.x));
+          line.setAttribute('y1', String(a.from.y));
+          line.setAttribute('x2', String(a.to.x));
+          line.setAttribute('y2', String(a.to.y));
+          line.setAttribute('stroke', c);
+          line.setAttribute('stroke-width', '3');
+          line.setAttribute('stroke-linecap', 'round');
+          line.setAttribute('marker-end', 'url(#' + mid + ')');
+          svg.appendChild(line);
+        }
+        if (a.label) {
+          const tag = document.createElement('div');
+          tag.className = 'label';
+          tag.style.borderColor = c;
+          tag.textContent = a.label;
+          const x = a.box ? Math.max(8, Math.min(window.innerWidth - 200, a.box.x)) : (a.to ? a.to.x : 16);
+          const y = a.box ? (a.box.y > 36 ? a.box.y - 30 : a.box.y + a.box.height + 8) : (a.to ? a.to.y : 16);
+          tag.style.left = x + 'px';
+          tag.style.top = y + 'px';
+          layer.appendChild(tag);
+        }
+      }
+    };
+  </script>
+</body>
+</html>
