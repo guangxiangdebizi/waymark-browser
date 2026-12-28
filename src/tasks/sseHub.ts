@@ -10,7 +10,7 @@ export interface SseHub {
 }
 
 export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHub {
-  const streams = new Set<Response>();
+  const streams = new Map<Response, () => void>();
   let lastSummaryAt = 0;
   let pendingSummary: ReturnType<typeof setTimeout> | undefined;
 
@@ -18,8 +18,12 @@ export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHu
     // Desktop hooks consume the object itself. Only network subscribers need a JSON frame.
     if (streams.size) {
       const frame = `event: ${event}\ndata: ${JSON.stringify(body)}\n\n`;
-      for (const stream of streams) {
-        if (!stream.write(frame) && stream.writableLength > 256 * 1024) stream.end();
+      for (const [stream, detach] of streams) {
+        if (!stream.write(frame) && stream.writableLength > 256 * 1024) {
+          // close may be much later than end: no other event or heartbeat can write while the stream drains.
+          detach();
+          stream.end();
+        }
       }
     }
     hooks.event?.({ type: event, data: body });
@@ -49,7 +53,6 @@ export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHu
   const attachRoute = (app: Express, statusData: () => unknown, initialEvents?: () => Array<[string, unknown]>): void => {
     app.get('/api/events', (_req, res) => {
       res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' }).flushHeaders();
-      streams.add(res);
       let welcome = `event: ready\ndata: {}\n\nevent: status\ndata: ${JSON.stringify(statusData())}\n\n`;
       for (const [ev, data] of initialEvents?.() ?? []) {
         welcome += `event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -57,7 +60,9 @@ export function createSseHub(hooks: ServerHooks, summaryThrottleMs = 250): SseHu
       res.write(welcome);
       const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 15_000);
       heartbeat.unref?.();
-      res.once('close', () => { streams.delete(res); clearInterval(heartbeat); });
+      const detach = () => { streams.delete(res); clearInterval(heartbeat); };
+      streams.set(res, detach);
+      res.once('close', detach);
     });
   };
 
