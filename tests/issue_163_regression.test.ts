@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { runAs, type Actor } from '../src/audit/Actor.js';
+import { scrollPage } from '../src/browser/actions/scrollAction.js';
 import type { WaymarkError } from '../src/errors.js';
 import { perceptionHarness, type PerceptionHarness } from './fixtures/perception.js';
 
@@ -40,6 +41,36 @@ for (const path of ['/list', '/smooth', '/shadow', '/frame']) {
     assert.deepEqual(await scrolls(path, Array.from({ length: 10 }, () => 300)), Array.from({ length: 10 }, () => 300));
   });
 }
+
+test('an untargeted wheel burst can look still before its final turn is painted', async t => {
+  const { page } = await h.open('/short'), list = page.locator('#list');
+  // Use the real scroller with a controlled clock and two wheel turns of 150 px.
+  let clock = Date.now(), delay = 0, pending = 0, turns = 0;
+  const apply = (dy: number) => list.evaluate((el, y) => { el.scrollTop += y; }, dy);
+  t.mock.method(Date, 'now', () => clock);
+  t.mock.method(page, 'viewportSize', () => ({ width: 1280, height: 720 }));
+  t.mock.method(page.mouse, 'wheel', async (_x, y) => {
+    if (++turns === 2 && delay) pending = y;
+    else await apply(y);
+  });
+  t.mock.method(page, 'waitForTimeout', async ms => {
+    clock += ms;
+    if (pending && (delay -= ms) <= 0) { await apply(pending); pending = 0; }
+  });
+  const move = async (y: number, lag: number) => {
+    const start = clock;
+    turns = pending = 0;
+    delay = lag;
+    const result = await scrollPage(page, { x: 0, y }, { pointer: { x: 100, y: 100 } }, 3000, async () => {});
+    assert.equal(turns, 2, 'no extra wheel input');
+    return [result.scrolled?.dy, clock - start];
+  };
+  assert.deepEqual(await move(300, 150), [300, 200]);
+  assert.deepEqual(await move(-300, 150), [-300, 200]);
+  assert.deepEqual(await move(300, 0), [300, 50], 'a complete burst needs only one confirmation');
+  assert.deepEqual(await move(-300, Infinity), [-150, 200], 'the page kept the second turn');
+  assert.deepEqual(await move(300, 0), [150, 200], 'clamped at the end');
+});
 
 test('#163: a container at its end is still halted', async () => {
   assert.deepEqual(await scrolls('/short', [300, 300, 300, 300, 300, 300]), [300, 0, 0, 0, 0, 'LOOP_DETECTED:no_progress']);
