@@ -336,7 +336,9 @@ export class Scheduler {
       }
       const capture = this.capture(job, signal);
       // The site is free once the visit ends; what follows, such as the analysis, does not touch it.
-      capturing = capture.catch(() => undefined).then(() => leave(this.now()));
+      // Analysis may still be running when the ledger write fails. Handle the rejection here, before cleanup awaits it.
+      capturing = capture.catch(() => undefined).then(() => leave(this.now()))
+        .catch(() => console.warn('Could not record schedule visit. Check schedule storage.'));
       const sample = await Promise.race([capture, aborted]);
       const observed = this.now();
       if (!sample.text.trim()) throw new Error('Empty page');

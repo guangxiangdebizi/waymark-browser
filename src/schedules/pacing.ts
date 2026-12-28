@@ -60,8 +60,8 @@ export class SitePacer {
     const mine = keys.map(key => { const held = { by, call: true }; this.held.set(key, held); return { key, held }; });
     return now => {
       if (this.held.get(mine[0].key) !== mine[0].held) return;
-      if (now !== undefined) this.ledger.left(place, at, now, profile);
-      for (const { key, held } of mine) this.free(key, held);
+      try { if (now !== undefined) this.ledger.left(place, at, now, profile); }
+      finally { for (const { key, held } of mine) this.free(key, held); }
     };
   }
 
@@ -78,8 +78,8 @@ export class SitePacer {
     const at = now();
     return left => {
       if (this.held.get(key) !== held) return;
-      if (left !== undefined) this.ledger.left(place, at, left);
-      this.free(key, held);
+      try { if (left !== undefined) this.ledger.left(place, at, left); }
+      finally { this.free(key, held); }
     };
   }
 

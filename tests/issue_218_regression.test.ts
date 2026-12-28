@@ -13,7 +13,7 @@ import { planSchema, type ModuleJob, type Plan, type Sample } from '../src/sched
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { NO_MODULES, scheduleService } from '../src/schedules/service.js';
 import { ScheduleStore } from '../src/schedules/store.js';
-import type { RunVisits } from '../src/schedules/visits.js';
+import { RunVisits } from '../src/schedules/visits.js';
 import { accessServer } from './fixtures/accessServer.js';
 import { removeDir } from './fixtures/removeDir.js';
 
@@ -176,6 +176,34 @@ test('#218: who waits for a site gets it in the order of arrival, with the gap b
   await Promise.all(ids.map(ended));
   assert.deepEqual(got.map(({ name }) => name), ['w1', 'w2', 'w3', 'w4']);
   for (const [index, { at }] of got.entries()) if (index) assert.ok(at - got[index - 1].left >= 115, `${got[index].name} came ${at - got[index - 1].left} ms after ${got[index - 1].name} was done`);
+});
+
+test('a failed visit write releases the site and profile and hands the site to the next visitor', async t => {
+  const { store, place } = setup(t), pacer = new SitePacer(store.visits), site = place(A);
+  const error = new Error('visit write failed'), signal = new AbortController().signal;
+  t.mock.method(store.visits, 'left', () => { throw error; });
+  const leave = pacer.enter(site, Date.now(), 'p'), waiting = pacer.take(site, Date.now, signal, {}, false);
+  assert.throws(() => leave(Date.now()), error);
+  assert.equal(pacer.isOpen('p'), false);
+  const next = await waiting;
+  leave(Date.now()); // a late second release cannot disturb the new holder
+  assert.equal(pacer.isBusy(site), true);
+  assert.throws(() => next(Date.now()), error);
+  assert.equal(pacer.isBusy(site), false);
+});
+
+test('a run still leaves its other sites when the first visit write fails', async t => {
+  const { store, place } = setup(t), pacer = new SitePacer(store.visits), left: string[] = [];
+  const visits = new RunVisits({ pacer, ledger: store.visits, signal: new AbortController().signal, now: Date.now,
+    manual: true, placeOf: place, pause: () => assert.fail() });
+  for (const url of [A, B]) await visits.enter(url, 'p');
+  t.mock.method(store.visits, 'left', (site: ReturnType<typeof place>) => {
+    left.push(site.site);
+    if (left.length === 1) throw new Error('visit write failed');
+  });
+  await assert.rejects(visits.leave(), /visit write failed/);
+  assert.deepEqual(left, [place(A).site, place(B).site]);
+  for (const url of [A, B]) assert.equal(pacer.isBusy(place(url)), false);
 });
 
 test('#218: a profile is had for one call to the browser, and is part of a circle only when that call waits for a site', async t => {
