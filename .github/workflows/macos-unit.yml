@@ -1,0 +1,34 @@
+name: macOS unit tests
+
+# The unit tests on a Mac, on their own: a few still expect Windows or Linux (the open ones are listed in an issue), and
+# GitHub has few macOS machines. Every push already checks the app, the command line and a new user's install on macOS.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+jobs:
+  unit:
+    name: Unit tests (macos-latest, ${{ matrix.part }} of 2)
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run build
+      - name: A folder without a link in its path, and a name that is found at once
+        run: |
+          echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
+          echo "127.0.0.1 $(hostname)" | sudo tee -a /etc/hosts
+      - run: node scripts/ci-unit.mjs ${{ matrix.part }}/2

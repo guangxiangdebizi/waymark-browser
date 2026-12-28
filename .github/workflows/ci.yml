@@ -2,15 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "try/**"]
   pull_request:
 
 jobs:
   unit:
     name: Unit tests (${{ matrix.os }}, ${{ matrix.part }} of ${{ matrix.parts }})
     runs-on: ${{ matrix.os }}
-    # Some unit tests still expect Windows or Linux; the open ones for the Mac are listed in an issue. The app itself is checked below.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    # Those on a Mac have a workflow of their own (macos-unit.yml). The app itself is checked on all three systems below.
     strategy:
       fail-fast: false
       matrix:
@@ -23,8 +22,6 @@ jobs:
           - { os: windows-latest, part: 2, parts: 4 }
           - { os: windows-latest, part: 3, parts: 4 }
           - { os: windows-latest, part: 4, parts: 4 }
-          - { os: macos-latest, part: 1, parts: 2 }
-          - { os: macos-latest, part: 2, parts: 2 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,11 +33,6 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: npm run build
-      - name: "macOS: a folder without a link in its path, and a name that is found at once"
-        if: runner.os == 'macOS'
-        run: |
-          echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
-          echo "127.0.0.1 $(hostname)" | sudo tee -a /etc/hosts
       - run: node scripts/ci-unit.mjs ${{ matrix.part }}/${{ matrix.parts }}
 
   app:

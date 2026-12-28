@@ -298,7 +298,7 @@ Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep
 <details>
 <summary><b>Which platforms are checked?</b></summary>
 
-[CI](.github/workflows/ci.yml) defines app unit tests and Chrome checks on Linux, macOS and Windows. Linux also runs Electron under a virtual display and replays the demo. macOS includes desktop startup, shutdown, downloads and agent history. A few unit tests still fail on macOS. They are [listed openly](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22). The Windows Electron checks cover startup and external protocols.
+[CI](.github/workflows/ci.yml) runs the app's unit tests on Linux and Windows and Chrome checks on Linux, macOS and Windows. Linux also runs Electron under a virtual display and replays the demo. macOS includes desktop startup, shutdown, downloads and agent history. On macOS the unit tests run [once a week](.github/workflows/macos-unit.yml). A few still fail there and are [listed openly](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22). The Windows Electron checks cover startup and external protocols.
 
 The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.40.2/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
 

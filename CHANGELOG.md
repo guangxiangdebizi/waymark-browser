@@ -2,6 +2,16 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## Unreleased
+
+The first four are by [@kadou111](https://github.com/kadou111), each with tests that fail on 0.40.2.
+
+- **A reply that ends early is an error, not a result** ([#41](https://github.com/guangxiangdebizi/waymark-browser/pull/41)). When the connection broke off in the middle, an export of the Python client could be a part of the file and look complete, and the MCP bridge could end. Both now say `CONNECTION_LOST` and whether the command may have run. Nothing is sent twice.
+- **Stopping a scheduled list is not a failure of the page it was at** ([#42](https://github.com/guangxiangdebizi/waymark-browser/pull/42)). The visit that was cut off counted as a timeout and moved the page back in the queue. Finished visits are kept, and the run says who stopped it.
+- **Reading a whole page leaves nothing behind in the tab** ([#43](https://github.com/guangxiangdebizi/waymark-browser/pull/43)). Each whole read or extraction left four listeners on the page, and on a tab that stays open they added up.
+- **A call that has given up no longer takes its turn** ([#44](https://github.com/guangxiangdebizi/waymark-browser/pull/44)). A task that waited for another one on the same form could get the turn after its call was over, and the next submission was refused with `CLAIMED_BY_OTHER_TASK` although nobody was submitting.
+- The unit tests on macOS have a workflow of their own that runs once a week. A push no longer waits for a Mac to run tests that are known to fail there.
+
 ## v0.40.2 - Watch receipts, scrolling and large replies
 
 Found while this version was made ready for the public:
