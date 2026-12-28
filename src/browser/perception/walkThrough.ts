@@ -113,8 +113,9 @@ export class Walk {
       if (await this.gone()) { still = false; return 'moved'; }
       throw error;
     } finally {
-      this.asked?.stop();
+      // Restoring the position can start a new SetOff of its own in move().
       if (still) await this.back(start).catch(() => undefined);
+      this.asked?.stop();
     }
   }
 
