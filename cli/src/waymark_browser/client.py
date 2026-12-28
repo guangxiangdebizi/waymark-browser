@@ -295,15 +295,26 @@ class Client:
         self.timeout = max(usual, asked_seconds(message)) if usual >= USUAL_TIMEOUT else usual
         try:
             status, content_type, body = self._request("POST", "/mcp", message, headers)
+            replies = [] if status == 202 else parse_messages(body, content_type)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise self._unreachable("POST", http.client.HTTPException("invalid MCP reply")) from None
         finally:
             self.timeout = usual
-        return [] if status == 202 else parse_messages(body, content_type)
+        if isinstance(message, dict) and "method" in message and "id" in message:
+            # A complete HTTP body may contain only progress or a late answer to another call. The stdio
+            # caller needs an answer with its own id even then, and the command must not be sent again.
+            replies = [item for item in replies if isinstance(item, dict) and
+                       ("method" in item or (item.get("id") == message["id"] and
+                        ("result" in item or isinstance(item.get("error"), dict))))]
+            if not any("method" not in item for item in replies):
+                raise self._unreachable("POST", http.client.HTTPException("missing MCP reply"))
+        return replies
 
     def rpc(self, method: str, params: dict | None = None) -> Any:
         message_id = self._next_id
         self._next_id += 1
         replies = self.post_rpc({"jsonrpc": "2.0", "id": message_id, "method": method, "params": params or {}})
-        reply = next((item for item in replies if item.get("id") == message_id), None)
+        reply = next((item for item in replies if "method" not in item and item.get("id") == message_id), None)
         if reply is None:
             raise WaymarkError(f"No response to {method}")
         if "error" in reply:
