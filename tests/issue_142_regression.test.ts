@@ -49,6 +49,30 @@ test('#142 (a): an update keeps the typed text, the running script, the page ids
   await until('the browser has ended', () => !browsersOf(waymark.root).length);
 });
 
+test('a named job keeps its task and tabs across an update without an open MCP session', live, async t => {
+  const { url } = await site(t, () => DRAFT), waymark = await Instance.create(t);
+  const call = async (job: string, name: string, args: Record<string, unknown> = {}) => {
+    const response = await fetch(`http://127.0.0.1:${waymark.port}/mcp`, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-job': job, connection: 'close' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    });
+    const raw = await response.text(), reply = JSON.parse(/^data: (.*)$/m.exec(raw)?.[1] ?? raw);
+    const text = reply.result.content[0].text;
+    assert.ok(!reply.result.isError, text);
+    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  };
+  await waymark.start();
+  const { id } = await call('Nightly', 'tabs', { action: 'new', url });
+  const { taskId } = await call('Nightly', 'whoami');
+  assert.ok(taskId && id);
+  assert.ok((await waymark.leave()).ok);
+  await waymark.start();
+  assert.equal((await call('Nightly', 'whoami')).taskId, taskId);
+  assert.deepEqual((await call('Nightly', 'tabs', { action: 'list' })).mine.map((tab: { id: number }) => tab.id), [id]);
+  assert.notEqual((await call('Other', 'whoami')).taskId, taskId);
+  await waymark.stop();
+});
+
 /** Two tabs, left for the next Waymark. */
 async function twoTabsLeft(t: test.TestContext, options: Record<string, unknown> = {}, settings: Record<string, any> = {}) {
   const { url } = await site(t, () => DRAFT), waymark = await Instance.create(t, settings);
