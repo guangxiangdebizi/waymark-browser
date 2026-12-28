@@ -183,6 +183,40 @@ test('insights: per-agent work, automation counts, savings estimates, repetition
   assert.equal(buildProvenance(events, { days: 7, now, q: 'login.test' }).agents.map(a => a.agent).join(), 'claude-code');
 });
 
+test('the same short call ID in another run neither hides a failure nor replaces the first call in the timeline', () => {
+  const now = Date.parse('2025-03-01T10:00:00.000Z');
+  const actor: Actor = { agent: 'codex', source: 'declared', transport: 'cli', session: 'daily', call: 'dada5678' };
+  const rows = [
+    ev({ actor, timestamp: new Date(now - 3000).toISOString(), run: 'first', action: 'navigate', status: 'success' }),
+    ev({ actor, timestamp: new Date(now - 2000).toISOString(), run: 'first', action: 'mcp.call', status: 'info', detail: { tool: 'navigate', ok: true, responseChars: 80 } }),
+    ev({ actor, timestamp: new Date(now - 1000).toISOString(), run: 'second', action: 'mcp.call', status: 'info', detail: { tool: 'act', ok: false, args: { kind: 'click' }, error: 'Stale or unknown ref', responseChars: 24 } })
+  ];
+  const report = computeInsights(rows, { now });
+  assert.deepEqual(['calls', 'actions', 'failures', 'successRate'].map(report.metric), [2, 2, 1, 50]);
+  assert.equal(report.failures.recent[0].eventId, rows[2].id);
+  const detail = sessionDetail(rows, 's:daily')!;
+  assert.deepEqual(detail.timeline.map(step => [step.run, step.action, step.tool, step.responseChars]), [
+    ['first', 'navigate', 'navigate', 80], ['second', 'click', 'act', 24]
+  ]);
+  // If the browser itself recorded the failure, do not add a second one.
+  rows.splice(2, 0, ev({ actor, timestamp: rows[2].timestamp, run: 'second', action: 'click', status: 'failure' }));
+  assert.equal(computeInsights(rows, { now }).metric('failures'), 1);
+});
+
+test('drags count once per action, including a failed drag before any browser input', () => {
+  const now = Date.parse('2025-06-01T12:00:00.000Z'), timestamp = new Date(now).toISOString();
+  const actor: Actor = { agent: 'codex', source: 'declared', transport: 'cli', session: 'artboard', call: 'move' };
+  const rows = [
+    ev({ actor, timestamp, action: 'drag', status: 'started' }),
+    ev({ actor, timestamp, action: 'drag', status: 'success', after: { url: 'https://canvas.example/', title: 'Canvas' } }),
+    ev({ actor, timestamp, action: 'mcp.call', status: 'info', detail: { tool: 'act', ok: true } }),
+    ev({ actor: { ...actor, call: 'miss' }, timestamp, action: 'mcp.call', status: 'info', detail: { tool: 'act', ok: false, args: { kind: 'drag' } } })
+  ];
+  const report = computeInsights(rows, { now });
+  assert.deepEqual(['actions', 'failures', 'successRate'].map(report.metric), [2, 1, 50]);
+  assert.deepEqual([report.agents[0].actions, report.sites[0].actions, report.failures.byAction], [2, 1, [{ action: 'drag', count: 1 }]]);
+});
+
 test('inferred sessions split on idle gaps and tool-call summaries never carry values', () => {
   const base = Date.parse('2026-11-23T00:00:00Z');
   const actor: Actor = { agent: 'codex', source: 'declared', transport: 'mcp-http' };
