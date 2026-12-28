@@ -2,6 +2,24 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## Unreleased
+
+All of these are by [@kadou111](https://github.com/kadou111).
+
+- **A file you already have is not lost to a failed save** ([#56](https://github.com/guangxiangdebizi/waymark-browser/pull/56)). The command line writes downloads, exports and screenshots to a temporary file first. A save that breaks off leaves the old file as it was, and one that ran at the same time is not overwritten without `--force`.
+- **The MCP bridge answers every request** ([#55](https://github.com/guangxiangdebizi/waymark-browser/pull/55)). When a stream ended after a progress message or in the middle of a reply, the client waited for an answer that never came. It is now told that the call may or may not have run.
+- **`deadlineAt` counts for the Python client too** ([#54](https://github.com/guangxiangdebizi/waymark-browser/pull/54)). It waited 120 s whatever the call asked for.
+- **A named job keeps its tabs across an upgrade** ([#57](https://github.com/guangxiangdebizi/waymark-browser/pull/57)), also when it has no open connection at that moment.
+- **What a page still loaded is counted on the visit it belongs to** ([#61](https://github.com/guangxiangdebizi/waymark-browser/pull/61)). An answer that came after the page had moved on was counted on the next visit or not at all.
+- **Insights: days and hours follow the time zone of the console** ([#64](https://github.com/guangxiangdebizi/waymark-browser/pull/64)), also in the export, and days with a clock change are whole.
+- **Insights: drags count as actions, and two runs are kept apart** ([#65](https://github.com/guangxiangdebizi/waymark-browser/pull/65)). A call of one run could hide a failure of another that had the same short id.
+- **A list inside a mixed table stays in one cell** ([#53](https://github.com/guangxiangdebizi/waymark-browser/pull/53)). Its values were spread over columns of other rows.
+- **Search shows the newest list** ([#59](https://github.com/guangxiangdebizi/waymark-browser/pull/59)). A slow answer from an earlier opening could replace it.
+- **Home on a narrow screen** ([#60](https://github.com/guangxiangdebizi/waymark-browser/pull/60)): a long greeting no longer pushes the tasks that wait for you out of view, and the number of running tasks is said in fewer words.
+- **A console that has fallen behind is let go at once** ([#58](https://github.com/guangxiangdebizi/waymark-browser/pull/58)). Events were still written to it until its connection had closed.
+- **`waymark run` collects its process also when the process list cannot be read** ([#63](https://github.com/guangxiangdebizi/waymark-browser/pull/63)).
+- The command line tests no longer read the settings of the computer they run on ([#62](https://github.com/guangxiangdebizi/waymark-browser/pull/62)).
+
 ## v0.40.3 - Sites that did not open again
 
 - **A site with a service worker opens again after you have left it.** Waymark ends a worker that no tab needs. Chrome starts it with the next visit and lets it wait for a word from Waymark, which never came, so the page stayed empty. Found by [@kadou111](https://github.com/kadou111) ([#47](https://github.com/guangxiangdebizi/waymark-browser/pull/47)).
