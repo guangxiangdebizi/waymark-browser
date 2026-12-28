@@ -40,6 +40,8 @@ export function searchJobs({ open, fits, say, out }: Stage): Record<string, (bro
     await page.locator('.wl-pane [data-do=open]').focus();
     await page.keyboard.press('Control+K');
     await page.keyboard.type('order export');
+    // Older matches are appended after a pause. Exercise wraparound with a stable last row.
+    await page.locator('.fd-kind[data-kind=history-more]').waitFor();
     const first = await chosen(page);
     await page.keyboard.press('ArrowDown');
     assert.notEqual(await page.locator('.fd-row[aria-selected=true]').getAttribute('data-key'), await rows(page).first().getAttribute('data-key'));
@@ -131,6 +133,27 @@ export function searchJobs({ open, fits, say, out }: Stage): Record<string, (bro
     assert.deepEqual([now.length, now[0], now.includes('Creator metrics, every channel on the list 1')], [5, 'Service 13', false]);
     await rows(page).nth(1).click();
     await page.locator('.wl-pane h2', { hasText: 'Sign-in check of all accounts 7' }).waitFor();
+    await context.close();
+  };
+
+  for (const form of ['desktop', 'phone'] as const) jobs[`search: reopening ignores stale lists on ${form}`] = async browser => {
+    const { page, context } = await open(browser, form, 1, 'home');
+    // Complete the first list load after the next opening has already shown newer rows.
+    await page.evaluate(`window.pending = [];
+      const kind = { route: 'tabs', title: 'Tabs', columns: [], name: row => row.label, text: () => '' };
+      WaymarkList.findable.splice(0, WaymarkList.findable.length, {
+        route: 'tabs', icon: 'tabs', daily: true,
+        load: () => new Promise(done => pending.push(label => done({ kind, rows: [{ id: label, label }] })))
+      });`);
+    const openSearch = () => form === 'desktop' ? page.keyboard.press('Control+K') : page.locator('.hm-find').click();
+    await openSearch();
+    await page.locator('.fd [data-shut]').click();
+    await openSearch();
+    await page.locator('.fd input').fill('Fixture');
+    await page.evaluate("pending[1]('Fixture new')");
+    assert.equal(await chosen(page), 'Fixture new');
+    await page.evaluate("pending[0]('Fixture old')");
+    assert.equal(await chosen(page), 'Fixture new');
     await context.close();
   };
 

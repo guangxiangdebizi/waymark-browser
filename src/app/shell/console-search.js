@@ -46,7 +46,7 @@
    * what is switched on. `context` is what a list gets from the console.
    */
   window.WaymarkSearch = ({ api, ic, context, acts, pages, failed }) => {
-    let layer, box, results, before, sections = [], shown = [], active = '', timer, asked = 0;
+    let layer, box, results, before, sections = [], shown = [], active = '', timer, asked = 0, opening = 0;
     const isOpen = () => Boolean(layer) && !layer.hidden;
     /** What a kind brought, kept from one opening to the next so that the first letter finds something. */
     const known = new Map();
@@ -126,13 +126,16 @@
     }
 
     function load() {
+      const mine = ++opening;
       for (const one of window.WaymarkList.findable) one.load(context()).then(({ kind, rows }) => {
+        // A slow list from a previous opening must not replace the current results or selection.
+        if (mine !== opening || !isOpen()) return;
         known.set(kind.route, { ...ofList(one, kind, rows), daily: one.daily });
         // In the order they are declared in, whoever answered first.
         const order = window.WaymarkList.findable.map(({ route }) => route), sorted = [...known].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
         known.clear();
         for (const [route, section] of sorted) known.set(route, section);
-        if (isOpen()) look(false);
+        look(false);
       }).catch(error => console.warn('Search: one kind of list is missing', error)); // the others are found all the same
     }
 
