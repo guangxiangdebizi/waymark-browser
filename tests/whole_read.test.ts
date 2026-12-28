@@ -103,6 +103,18 @@ test('a feed without an end stops where the caller says', async () => {
   assert.deepEqual([wholeMs({}), wholeMs({ scrolls: 100 }), wholeMs({ timeoutMs: 5 })], [90_000, 400_000, 5]);
 });
 
+test('whole reads and extractions leave no network listeners on the restored tab', async () => {
+  const { id, page } = await h.open('/list-short');
+  const events = ['request', 'requestfinished', 'requestfailed', 'framenavigated'];
+  const count = () => events.map(name => (page as unknown as { listenerCount(name: string): number }).listenerCount(name));
+  const before = count();
+  assert.equal((await whole(id, { scrolls: 1 })).stopped, 'scrolls');
+  assert.deepEqual(count(), before);
+  const items = await h.runtime.extract(id, { each: '.row', fields: { text: '.' }, whole: true, maxItems: 2 });
+  assert.equal(items.stopped, 'maxItems');
+  assert.deepEqual(count(), before);
+});
+
 test('the page stands where it stood, with the same line at the top', { timeout: 120_000 }, async () => {
   for (const [path, box, x] of [['/list', '#list', 0], ['/list-measured', '#list', 0], ['/document', '#scroll', 0], ['/grid', '#body', 700]] as const) {
     const { id, page } = await h.open(path), at = path === '/document' ? page.frames()[1] : page;
