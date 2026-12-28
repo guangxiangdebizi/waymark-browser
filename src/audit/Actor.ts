@@ -1,3 +1,4 @@
+import { additionalClients, clientKinds } from '../core/clientKinds.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { currentAccess, withAccess } from '../core/auth/access.js';
@@ -64,6 +65,8 @@ export const KNOWN_AGENTS: KnownAgent[] = [
   { id: 'workbuddy', label: 'WorkBuddy', pattern: /work[\s_-]*buddy/i },
   { id: 'codebuddy', label: 'CodeBuddy', pattern: /code[\s_-]*buddy/i },
   { id: 'cursor', label: 'Cursor', pattern: /cursor/i },
+  ...clientKinds.filter(id => !['gemini-cli', 'qwen-code', 'opencode', 'windsurf', 'trae', 'codebuddy', 'cline'].includes(id))
+    .map(id => ({ id, label: additionalClients[id].label, pattern: additionalClients[id].name })),
   { id: 'gemini-cli', label: 'Gemini CLI', pattern: /gemini/i },
   { id: 'windsurf', label: 'Windsurf', pattern: /windsurf|codeium/i },
   { id: 'cline', label: 'Cline', pattern: /\bcline\b|roo[\s_-]*code/i },

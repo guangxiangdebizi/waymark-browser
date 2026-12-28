@@ -4,19 +4,37 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { applyEdits, modify, parse as parseJsonc, type ParseError } from 'jsonc-parser';
-import { activeTask, type TaskStore } from './TaskStore.js';
+import { taskClientName, type TaskClientKind } from '../core/taskPorts.js';
+import { installLink, importOptions, serverEntry, setupConfig } from './clientSetup.js';
+import { activeTask, type Task, type TaskStore } from './TaskStore.js';
 import { bridgeArguments, movedTo, sameWaymark, shellWord } from './clientAddress.js';
 
 export function clientTargets(home = homedir(), env = process.env, platform = process.platform) {
-  const appData = env.APPDATA ?? join(home, 'AppData', 'Roaming');
-  const userConfig = platform === 'win32' ? appData : platform === 'darwin' ? join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME ?? join(home, '.config');
+  const appData = env.APPDATA || join(home, 'AppData', 'Roaming');
+  const userConfig = platform === 'win32' ? appData : platform === 'darwin' ? join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || join(home, '.config');
+  const xdg = env.XDG_CONFIG_HOME || join(home, '.config');
+  const zed = platform === 'win32' ? join(appData, 'Zed') : join(xdg, 'zed');
+  const copilot = env.COPILOT_HOME || join(home, '.copilot');
+  const openCode = join(xdg, 'opencode');
+  const openCodeFile = existsSync(join(openCode, 'opencode.jsonc')) ? 'opencode.jsonc' : 'opencode.json';
   return [
     { kind: 'claude-code', path: join(home, '.claude.json'), root: join(home, '.claude'), field: 'mcpServers' },
-    { kind: 'codex', path: join(env.CODEX_HOME ?? join(home, '.codex'), 'config.toml'), root: env.CODEX_HOME ?? join(home, '.codex'), field: 'toml' },
+    { kind: 'codex', path: join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'), root: env.CODEX_HOME || join(home, '.codex'), field: 'toml' },
     { kind: 'cursor', path: join(home, '.cursor', 'mcp.json'), root: join(home, '.cursor'), field: 'mcpServers' },
     { kind: 'vscode', path: join(userConfig, 'Code', 'User', 'mcp.json'), root: join(userConfig, 'Code'), field: 'servers' },
     { kind: 'workbuddy', path: join(home, '.workbuddy', 'mcp.json'), root: join(home, '.workbuddy'), field: 'mcpServers' },
-    { kind: 'claude-desktop', path: join(userConfig, 'Claude', 'claude_desktop_config.json'), root: join(userConfig, 'Claude'), field: 'mcpServers' }
+    { kind: 'claude-desktop', path: join(userConfig, 'Claude', 'claude_desktop_config.json'), root: join(userConfig, 'Claude'), field: 'mcpServers' },
+    { kind: 'qwen-code', path: join(home, '.qwen', 'settings.json'), root: join(home, '.qwen'), field: 'mcpServers' },
+    { kind: 'gemini-cli', path: join(home, '.gemini', 'settings.json'), root: join(home, '.gemini'), field: 'mcpServers' },
+    { kind: 'kiro', path: join(home, '.kiro', 'settings', 'mcp.json'), root: join(home, '.kiro'), field: 'mcpServers' },
+    { kind: 'antigravity', path: join(home, '.gemini', 'config', 'mcp_config.json'), root: join(home, '.gemini', 'config'), field: 'mcpServers' },
+    { kind: 'zed', path: join(zed, 'settings.json'), root: zed, field: 'context_servers' },
+    { kind: 'copilot-cli', path: join(copilot, 'mcp-config.json'), root: copilot, field: 'mcpServers' },
+    { kind: 'opencode', path: join(openCode, openCodeFile), root: openCode, field: 'mcp' },
+    { kind: 'windsurf', path: join(home, '.codeium', 'windsurf', 'mcp_config.json'), root: join(home, '.codeium', 'windsurf'), field: 'mcpServers' },
+    { kind: 'kimi-cli', path: join(home, '.kimi', 'mcp.json'), root: join(home, '.kimi'), field: 'mcpServers' },
+    { kind: 'qoder', path: join(home, '.qoder', 'settings.json'), root: join(home, '.qoder'), field: 'mcpServers' },
+    { kind: 'lm-studio', path: join(home, '.lmstudio', 'mcp.json'), root: join(home, '.lmstudio'), field: 'mcpServers' }
   ];
 }
 
@@ -28,14 +46,14 @@ interface Registration { entry?: Entry; issue?: 'invalid' | 'disabled'; needsBri
 // ~/.claude.json alone can be megabytes and /api/summary asks on every poll: re-parse only when the file changes (#21).
 const entryCache = new Map<string, { stamp: string; registration: Registration }>();
 
-function readEntry(path: string, field: string): Registration {
+function readEntry(path: string, field: string, kind: string): Registration {
   let stamp: string;
   try { const info = statSync(path); stamp = `${info.ino}:${info.ctimeMs}:${info.mtimeMs}:${info.size}`; }
   catch (error) { entryCache.delete(path); return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { issue: 'invalid' }; }
   const cached = entryCache.get(path);
   if (cached?.stamp === stamp) return cached.registration;
   let registration: Registration;
-  try { registration = parseEntry(readFileSync(path, 'utf8'), field); } catch { registration = { issue: 'invalid' }; }
+  try { registration = parseEntry(readFileSync(path, 'utf8'), field, kind); } catch { registration = { issue: 'invalid' }; }
   entryCache.set(path, { stamp, registration });
   return registration;
 }
@@ -52,7 +70,8 @@ function codexEntry(text: string): Registration {
   if (/^[ \t]*enabled\s*=\s*false\b/m.test(body)) return { issue: 'disabled' };
   const url = /^[ \t]*url\s*=\s*["']([^"'\n]+)["']/m.exec(body);
   if (url?.[1].trim()) {
-    const address = url[1], hasHeaders = /http_headers|bearer_token/.test(text);
+    const address = url[1], hasHeaders = /^[ \t]*(?:(?:env_)?http_headers|bearer_token(?:_env_var)?)\s*=/m.test(body)
+      || /^[ \t]*\[\s*mcp_servers\s*\.\s*(?:waymark|"waymark"|'waymark')\s*\.\s*(?:env_)?http_headers\s*\]/m.test(text);
     return { entry: { address, said: address, at: ['url'], start: start + url.index + url[0].indexOf(address) }, needsBridge: !hasHeaders };
   }
   if (!/^[ \t]*command\s*=\s*["'][^"'\s]/m.test(body)) return { issue: 'invalid' };
@@ -62,7 +81,7 @@ function codexEntry(text: string): Registration {
   return { entry: { address, said: address, at: ['args'], start: start + arg.index + arg[0].indexOf(address) } };
 }
 
-function parseEntry(text: string, field: string): Registration {
+function parseEntry(text: string, field: string, kind: string): Registration {
   if (field === 'toml') return codexEntry(text);
   const errors: ParseError[] = [];
   const parsed = parseJsonc(text.replace(/^\uFEFF/, '') || '{}', errors, { allowTrailingComma: true }) as Record<string, Record<string, unknown> | undefined> | undefined;
@@ -73,47 +92,101 @@ function parseEntry(text: string, field: string): Registration {
   if (!Object.hasOwn(servers, 'waymark')) return {};
   const value = servers.waymark;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { issue: 'invalid' };
-  const { url, args, command, enabled, disabled } = value as Record<string, unknown>;
+  const settings = value as Record<string, unknown>;
+  const { args, command, enabled, disabled } = settings;
   if (enabled === false || disabled === true) return { issue: 'disabled' };
-  if (typeof url === 'string' && url.trim()) return { entry: { address: url, said: url, at: ['url'] }, needsBridge: lacksToken(value) };
-  if (typeof command !== 'string' || !command.trim()) return { issue: 'invalid' };
-  const words = Array.isArray(args) ? args.map(String) : [], next = words.indexOf('--url') + 1, joined = words.findIndex(word => word.startsWith('--url='));
+  const urls = ['url', 'httpUrl', 'serverUrl'].filter(key => Object.hasOwn(settings, key));
+  if (urls.length) {
+    const [key] = urls, address = settings[key];
+    if (urls.length !== 1 || typeof address !== 'string' || !address.trim() || command !== undefined) return { issue: 'invalid' };
+    // Qwen Code and Gemini CLI use url for legacy SSE. Waymark serves Streamable HTTP.
+    const keys = kind === 'qwen-code' || kind === 'gemini-cli' ? ['httpUrl']
+      : kind === 'antigravity' || kind === 'windsurf' ? ['serverUrl', 'url'] : ['url'];
+    if (!keys.includes(key) || ['stdio', 'local', 'sse'].includes(String(settings.type))) return { issue: 'invalid' };
+    if (kind === 'opencode' && settings.type !== 'remote') return { issue: 'invalid' };
+    if (!address.includes('${') && (!URL.canParse(address) || !/^https?:\/\//i.test(address))) return { issue: 'invalid' };
+    return { entry: { address, said: address, at: [key] }, needsBridge: lacksToken(settings) };
+  }
+  const list = field === 'mcp' && Array.isArray(command);
+  if (field === 'mcp' && (!list || settings.type !== 'local')) return { issue: 'invalid' };
+  const executable = list ? command[0] : command;
+  if (typeof executable !== 'string' || !executable.trim()) return { issue: 'invalid' };
+  const argKey = list ? 'command' : 'args', parameters = list ? command : args;
+  const words = Array.isArray(parameters) ? parameters.map(String) : [], next = words.indexOf('--url') + 1, joined = words.findIndex(word => word.startsWith('--url='));
   if (next && !words[next]?.trim() || joined >= 0 && !words[joined].slice('--url='.length).trim()) return { issue: 'invalid' };
-  if (next) return { entry: { address: words[next], said: words[next], at: ['args', next] } };
-  return { entry: joined < 0 ? null : { address: words[joined].slice('--url='.length), said: words[joined], at: ['args', joined] } };
+  if (next) return { entry: { address: words[next], said: words[next], at: [argKey, next] } };
+  return { entry: joined < 0 ? null : { address: words[joined].slice('--url='.length), said: words[joined], at: [argKey, joined] } };
 }
 
 /** Clients that only start programs; with tokens required, the others get the bridge too: it finds the token, and none is copied into their files (#112). */
 const usesBridge = (kind: string, token: boolean) => token || kind === 'claude-desktop' || kind === 'workbuddy';
 
+// Older desktop tasks predate their own kind. Keep the directory and the history link in agreement.
+export const clientMatches = (client: Task['client'], kind: string) => client.kind === kind ||
+  kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(client.label);
+
+type Target = ReturnType<typeof clientTargets>[number];
+const labelOf = (kind: string) => kind === 'claude-desktop' ? 'Claude Desktop' : taskClientName(kind as TaskClientKind);
+
+function registration({ path, field, kind }: Target, mcp: string, token: boolean) {
+  const { entry, issue, needsBridge } = readEntry(path, field, kind);
+  const elsewhere = entry && !sameWaymark(entry.address, mcp) ? entry.address.replace(/[?#].*$/, '') : undefined;
+  const setupIssue = issue ?? (token && needsBridge && !elsewhere ? 'update' : undefined);
+  return { configured: entry !== undefined && !elsewhere && !setupIssue,
+    ...(elsewhere ? { elsewhere } : {}), ...(setupIssue ? { setupIssue } : {}) };
+}
+
+/** Summary polls need no install payloads and no extra pass over task history. */
+export function configuredClients(mcp: string, token: boolean) {
+  return clientTargets().filter(target => registration(target, mcp, token).configured).map(({ kind }) => ({ kind, label: labelOf(kind) }));
+}
+
+function activityOf(tasks: TaskStore) {
+  const seen = new Map<string, { active: boolean; lastSeen: string | null }>();
+  for (const task of tasks.ordered()) {
+    const kind = clientMatches(task.client, 'claude-desktop') ? 'claude-desktop' : task.client.kind;
+    const item = seen.get(kind) ?? { active: false, lastSeen: null };
+    if (activeTask(task)) item.active = true;
+    if (!item.lastSeen || task.lastActivityAt > item.lastSeen) item.lastSeen = task.lastActivityAt;
+    seen.set(kind, item);
+  }
+  return (kind: string) => seen.get(kind) ?? { active: false, lastSeen: null };
+}
+
 /** `mcp` is the address as a client should have it, its tool profile included (src/tasks/clientAddress.ts). */
-export function clients(tasks: TaskStore, mcp: string, targets = clientTargets(), token = false) {
-  const latest = tasks.ordered();
-  return targets.map(({ kind, path, root, field }) => {
-    const seen = latest.filter(task => task.client.kind === kind || kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(task.client.label));
-    const bridge = ['waymark', ...bridgeArguments(mcp)].map(shellWord).join(' '), address = shellWord(mcp);
+export function clients(tasks: TaskStore, mcp: string, targets = clientTargets(), token = false, activity = activityOf(tasks)) {
+  const bridge = ['waymark', ...bridgeArguments(mcp)].map(shellWord).join(' '), address = shellWord(mcp);
+  return targets.map(target => {
+    const { kind, path, root, field } = target, state = registration(target, mcp, token), { active, lastSeen } = activity(kind);
+    const snippet = setupConfig(kind, field, mcp, token);
     const command = kind === 'codex' ? `codex mcp add waymark ${token ? `-- ${bridge}` : `--url ${address}`}`
       : kind === 'claude-code' ? `claude mcp add ${token ? `--scope user waymark -- ${bridge}` : `--transport http --scope user waymark ${address}`}`
-        : usesBridge(kind, token) ? bridge : path;
-    const label = ({ 'claude-code': 'Claude Code', codex: 'Codex', cursor: 'Cursor', vscode: 'VS Code', workbuddy: 'WorkBuddy', 'claude-desktop': 'Claude Desktop' } as Record<string, string>)[kind];
-    // An entry for another Waymark is no connection to this one: it may be gone, and then the client reaches nobody (#49).
-    const { entry, issue, needsBridge } = readEntry(path, field), elsewhere = entry && !sameWaymark(entry.address, mcp) ? entry.address.replace(/[?#].*$/, '') : undefined;
-    const setupIssue = issue ?? (token && needsBridge && !elsewhere ? 'update' : undefined);
-    const configured = entry !== undefined && !elsewhere && !setupIssue;
-    const active = seen.some(activeTask);
-    return { kind, label, configPath: path, installed: seen.length > 0 || existsSync(path) || existsSync(root), configured, active, connected: configured || active,
-      ...(elsewhere ? { elsewhere } : {}), ...(setupIssue ? { setupIssue } : {}), lastSeen: seen.map(task => task.lastActivityAt).sort().at(-1) ?? null, setupCommand: command };
+        : usesBridge(kind, token) ? bridge : snippet;
+    return { kind, label: labelOf(kind), configPath: path, installed: Boolean(lastSeen) || existsSync(path) || existsSync(root),
+      ...state, active, connected: state.configured || active, lastSeen, setupCommand: command, setupConfig: snippet };
   });
+}
+
+export function clientDirectory(tasks: TaskStore, mcp: string, token: boolean) {
+  const activity = activityOf(tasks);
+  const imports = importOptions(mcp, token).map(option => {
+    const { active, lastSeen } = activity(option.kind);
+    return { ...option, installed: false, active, connected: active, lastSeen };
+  });
+  const local = clients(tasks, mcp, undefined, token, activity).map(client => ({
+    ...client, installUrl: installLink(client.kind, mcp, token)
+  }));
+  return { mcp, clients: local, imports, manual: setupConfig('other', 'mcpServers', mcp, token) };
 }
 
 /** An entry made before tokens were required: an address and nothing that could carry a token. */
 const lacksToken = (entry: unknown): boolean => {
-  const { url, headers } = (entry ?? {}) as { url?: unknown; headers?: Record<string, unknown> };
-  return typeof url === 'string' && !Object.keys(headers ?? {}).some(name => name.toLowerCase() === 'authorization');
+  const { headers } = entry as { headers?: Record<string, unknown> };
+  return !Object.keys(headers ?? {}).some(name => name.toLowerCase() === 'authorization');
 };
 
 /** The file with Waymark's entry at another address: its host and port change, every other character stays. */
-function moveEntry(text: string, field: string, { said, at, address, start }: NonNullable<Entry>, mcp: string): string {
+function moveEntry(text: string, field: string, kind: string, { said, at, address, start }: NonNullable<Entry>, mcp: string): string {
   const moved = movedTo(said, mcp);
   let content: string;
   if (field === 'toml') {
@@ -122,7 +195,7 @@ function moveEntry(text: string, field: string, { said, at, address, start }: No
     const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '', plain = text.slice(bom.length);
     content = bom + applyEdits(plain, modify(plain, [field, 'waymark', ...at], moved, {}));
   }
-  if (parseEntry(content, field).entry?.address !== movedTo(address, mcp)) throw new Error('Could not preserve a valid configuration; no file changed.');
+  if (parseEntry(content, field, kind).entry?.address !== movedTo(address, mcp)) throw new Error('Could not preserve a valid configuration; no file changed.');
   return content;
 }
 
@@ -132,14 +205,14 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
   if (!target) throw new Error('Unknown client');
   const { path, field } = target;
   const original = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-  const { entry, issue, needsBridge } = original === undefined ? {} : parseEntry(original, field);
+  const { entry, issue, needsBridge } = original === undefined ? {} : parseEntry(original, field, kind);
   if (issue === 'disabled') throw new Error('Waymark is disabled in this client. Enable it in the client settings; no file changed.');
   if (issue) throw new Error('Invalid client configuration or missing Waymark address or command; no file changed.');
   const away = entry && !sameWaymark(entry.address, mcp) ? entry : undefined;
   if (away && !move) return { ok: true, changed: false, path, backup: null, elsewhere: away.address.replace(/[?#].*$/, '') };
   let content: string;
   // An address with a token of the other Waymark is of no use at one that asks for its own: that entry is written anew below.
-  if (away && !(token && away.at[0] === 'url')) content = moveEntry(original!, field, away, mcp);
+  if (away && !(token && ['url', 'httpUrl', 'serverUrl'].includes(String(away.at[0])))) content = moveEntry(original!, field, kind, away, mcp);
   else if (field === 'toml') {
     const text = original ?? '';
     if (entry !== undefined) {
@@ -158,9 +231,7 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error(`Expected ${field} to be an object; no file changed.`);
     if (entry !== undefined && !away && !(token && needsBridge)) return { ok: true, changed: false, path, backup: null };
     // An entry that is only brought up to date for tokens keeps the tools it had: no profile in its address is every tool.
-    const before = (servers.waymark as { url?: string } | undefined)?.url;
-    const waymark = usesBridge(kind, token) ? { command: 'waymark', args: bridgeArguments(mcp, before) }
-      : { ...(kind === 'vscode' || kind === 'claude-code' ? { type: 'http' } : {}), url: mcp };
+    const waymark = serverEntry(kind, mcp, token, entry?.address);
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     content = applyEdits(text, modify(text, [field, 'waymark'], waymark, { formattingOptions: { insertSpaces: true, tabSize: 2, eol } }));
     const verify: ParseError[] = [];

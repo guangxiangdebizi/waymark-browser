@@ -24,7 +24,9 @@ recreate an expired MCP transport. Direct HTTP registrations are unchanged.
 An MCP client keeps the address it was registered with. When no Waymark answers there any more, the client says no more
 than `ECONNREFUSED`. `waymark doctor` finds these registrations by itself, one row per port:
 
-- the user's files of Claude Code, Codex, Cursor, VS Code, WorkBuddy and Claude Desktop, and `.mcp.json`,
+- the user's files of Claude Code, Codex, Cursor, VS Code, WorkBuddy, Claude Desktop, Qwen Code, Gemini CLI, Kiro,
+  Antigravity, Zed, Copilot CLI, OpenCode, Windsurf, Kimi Code CLI, Qoder CLI and LM Studio. For OpenCode, `opencode.jsonc` takes precedence over `opencode.json`.
+  Waymark also checks `.mcp.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json` and `.codex/config.toml` in the current folder, the folders above it and every
   folder Claude Code has worked in;
 - of these files only Waymark's entries: those named after it, those that start `waymark mcp --url`, and those whose

@@ -4,7 +4,7 @@ A client keeps the address it was registered with. When the Waymark behind it mo
 client reaches nobody and says no more than ECONNREFUSED. Here the clients' files are read, and only `move` changes one,
 on the word of whoever runs `waymark clients repair`.
 
-Of these files only Waymark's own entries are looked at, and of an entry only its name and its address: `url`, or what
+Of these files only Waymark's own entries are looked at, and of an entry only its name and its HTTP address, or what
 follows `--url` for one that starts `waymark mcp`. Headers, tokens and everything else are neither kept nor printed.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ from . import config_text, instances
 from .client import is_loopback
 
 PROGRAMS = {"waymark", "waymark-browser", "waymark_browser"}
+ADDRESS_FIELDS = ("url", "httpUrl", "serverUrl")
 ADDRESS = re.compile(r"(https?://(?:\[[0-9A-Fa-f:]+\]|[^/:?#\s\[\]]+))(:\d+)?((?:/[^?#\s]*)?)([?#]\S*)?$")
 FILE_LIMIT = 64 * 1024 * 1024  # ~/.claude.json grows with its history; nothing larger is a settings file
 # In a project's folder, beside the user's own files below.
@@ -62,7 +63,11 @@ class Found:
 def user_files(home: Path, platform: str, env: Mapping[str, str]) -> list[tuple[str, Path, str]]:
     """The files Waymark itself registers in (src/tasks/clients.ts)."""
     app_data = Path(env.get("APPDATA") or home / "AppData" / "Roaming")
-    settings = app_data if platform == "win32" else home / "Library" / "Application Support" if platform == "darwin" else Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+    config = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+    settings = app_data if platform == "win32" else home / "Library" / "Application Support" if platform == "darwin" else config
+    zed = app_data / "Zed" if platform == "win32" else config / "zed"
+    copilot = Path(env.get("COPILOT_HOME") or home / ".copilot")
+    opencode = config / "opencode" / "opencode.jsonc"
     return [
         ("claude-code", home / ".claude.json", "mcpServers"),
         ("codex", Path(env.get("CODEX_HOME") or home / ".codex") / "config.toml", "mcp_servers"),
@@ -70,6 +75,17 @@ def user_files(home: Path, platform: str, env: Mapping[str, str]) -> list[tuple[
         ("vscode", settings / "Code" / "User" / "mcp.json", "servers"),
         ("workbuddy", home / ".workbuddy" / "mcp.json", "mcpServers"),
         ("claude-desktop", settings / "Claude" / "claude_desktop_config.json", "mcpServers"),
+        ("qwen-code", home / ".qwen" / "settings.json", "mcpServers"),
+        ("gemini-cli", home / ".gemini" / "settings.json", "mcpServers"),
+        ("kiro", home / ".kiro" / "settings" / "mcp.json", "mcpServers"),
+        ("antigravity", home / ".gemini" / "config" / "mcp_config.json", "mcpServers"),
+        ("zed", zed / "settings.json", "context_servers"),
+        ("copilot-cli", copilot / "mcp-config.json", "mcpServers"),
+        ("opencode", opencode if opencode.exists() else opencode.with_suffix(".json"), "mcp"),
+        ("windsurf", home / ".codeium" / "windsurf" / "mcp_config.json", "mcpServers"),
+        ("kimi-cli", home / ".kimi" / "mcp.json", "mcpServers"),
+        ("qoder", home / ".qoder" / "settings.json", "mcpServers"),
+        ("lm-studio", home / ".lmstudio" / "mcp.json", "mcpServers"),
     ]
 
 
@@ -93,9 +109,16 @@ def _is_mcp(address: str) -> bool:
 
 def _address(entry: Mapping[tuple, str]) -> tuple[tuple, str, bool, bool] | None:
     """(where it stands, the address, whether the entry starts Waymark's bridge, whether that starts Waymark)."""
-    if ("url",) in entry:
-        return (("url",), entry[("url",)], False, False) if _is_mcp(entry[("url",)]) else None
-    words = [(key, entry[key]) for key in [("command",), *sorted(key for key in entry if key[0] == "args")] if key in entry]
+    addresses = [key for key in ADDRESS_FIELDS if (key,) in entry]
+    if addresses:
+        if len(addresses) != 1 or ("command",) in entry:
+            return None
+        key = (addresses[0],)
+        value = entry[key]
+        return (key, value, False, False) if _is_mcp(value) else None
+    # OpenCode stores the bridge and its arguments together. Keep the actual array index for repair.
+    words = sorted((key, value) for key, value in entry.items() if key[0] == "command")
+    words.extend(sorted((key, value) for key, value in entry.items() if key[0] == "args"))
     if not any(PurePath(word.replace("\\", "/")).stem.lower() in PROGRAMS for _, word in words) or "mcp" not in [word for _, word in words]:
         # Another program that is given the address, such as a proxy between stdio and HTTP.
         return next(((key, word, False, False) for key, word in words[1:] if local_port(word) and _is_mcp(word)), None)
@@ -110,16 +133,26 @@ def _address(entry: Mapping[tuple, str]) -> tuple[tuple, str, bool, bool] | None
     return (key, entry[key], True, starts) if key in entry else None  # none given: it goes where the CLI goes
 
 
-def _flat(entry: dict) -> dict[tuple, str]:
+def _flat(entry: dict, client: str) -> dict[tuple, str]:
     """What `_address` needs of a JSON entry."""
-    args, env = entry.get("args"), entry.get("env")
-    found = {("url",): entry.get("url"), ("command",): entry.get("command"),
+    addresses = [key for key in ADDRESS_FIELDS if key in entry]
+    if addresses:
+        if len(addresses) != 1 or "command" in entry:
+            return {}
+        key = addresses[0]
+        return {(key,): entry[key]} if isinstance(entry[key], str) else {}
+    command, args, env = entry.get("command"), entry.get("args"), entry.get("env")
+    if client == "opencode" and isinstance(command, list):
+        if not all(isinstance(word, str) for word in command):
+            return {}
+        return {("command", index): word for index, word in enumerate(command)}
+    found = {("command",): command,
              **{("args", index): word for index, word in enumerate(args if isinstance(args, list) else [])},
              ("env", "WAYMARK_URL"): env.get("WAYMARK_URL") if isinstance(env, dict) else None}
     return {key: value for key, value in found.items() if isinstance(value, str)}
 
 
-def _entries(text: str, field: str) -> Iterator[tuple[tuple, dict[tuple, str]]]:
+def _entries(text: str, field: str, client: str) -> Iterator[tuple[tuple, dict[tuple, str]]]:
     """(path of the entry, its strings) of every MCP server the file names. ValueError: the file is not valid."""
     if field == "mcp_servers":
         servers: dict[tuple, dict] = {}
@@ -131,12 +164,12 @@ def _entries(text: str, field: str) -> Iterator[tuple[tuple, dict[tuple, str]]]:
     data, _ = config_text.load_json(text)
     if not isinstance(data, dict):
         raise ValueError("not an object")
-    projects = data.get("projects")
+    projects = data.get("projects") if client == "claude-code" else None
     for prefix, holder in [((), data), *((("projects", name), item) for name, item in (projects if isinstance(projects, dict) else {}).items())]:
         servers = holder.get(field) if isinstance(holder, dict) else None
         for name, entry in (servers if isinstance(servers, dict) else {}).items():
-            if isinstance(entry, dict):
-                yield (*prefix, field, name), _flat(entry)
+            if isinstance(entry, dict) and entry.get("disabled") is not True and entry.get("enabled") is not False:
+                yield (*prefix, field, name), _flat(entry, client)
 
 
 def _read(path: Path) -> str | None:
@@ -179,7 +212,7 @@ def find(home: Path | None = None, cwd: Path | None = None, *, waymark_home: Pat
         if text is None:
             continue
         try:
-            entries = list(_entries(text, field))
+            entries = list(_entries(text, field, client))
         except (ValueError, RecursionError):
             if "waymark" in text.lower():
                 unreadable.append((client, path))
