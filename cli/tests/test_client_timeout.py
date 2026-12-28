@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from waymark_browser.client import Client, NotRunningError, WaymarkError, asked_seconds
 
@@ -102,7 +103,14 @@ class ClientTimeoutTests(unittest.TestCase):
         for client in (usual, short):
             client.post_rpc(call("batch", budgetMs=600_000))
         usual.post_rpc(call("evaluate", timeoutMs=1000))
-        self.assertEqual(Noting.seen, [630, 5, 120], "a shorter limit is the caller's own word")
+        with patch.object(time, "time", return_value=1_800_000_000):
+            future = 1_800_000_000_000 + 300_000
+            self.assertEqual(asked_seconds(call("act", deadlineAt=future)), asked_seconds(call("act", deadlineMs=300_000)))
+            self.assertEqual(asked_seconds(call("batch", deadlineAt=future, budgetMs=600_000)), 630)
+            self.assertEqual(asked_seconds(call("act", deadlineAt=1_799_999_999_999)), 0)
+            for client in (usual, short):
+                client.post_rpc(call("batch", deadlineAt=future))
+        self.assertEqual(Noting.seen, [630, 5, 120, 330, 5], "a shorter limit is the caller's own word")
         self.assertEqual(usual.timeout, 120)
 
     def test_a_quick_reply_is_read_whole(self):
