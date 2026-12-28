@@ -6,6 +6,8 @@ Versions 0.11 through 0.40.2 were developed in private and are published togethe
 
 - **A site with a service worker opens again after you have left it.** Waymark ends a worker that no tab needs. Chrome starts it with the next visit and lets it wait for a word from Waymark, which never came, so the page stayed empty. Found by [@kadou111](https://github.com/kadou111) ([#47](https://github.com/guangxiangdebizi/waymark-browser/pull/47)).
 - **A service worker has the time zone of the profile's device** when it starts before a page of its site is there. It had the one of your computer, and a site could compare the two. While a page of the same site is just going away this can still happen for a moment.
+- **What a page sends as its tab closes is in the network record on a busy computer too.** The last request reached the site, but on a loaded machine about half of them were missing from the record. The tab now waits as long as the browser needs at that moment, and at most a quarter of a second. In 95 closings on a busy computer one request was still missed.
+- **A wait that its deadline cut short says so.** When the clock of the browser was a few milliseconds ahead, `wait` and `navigate` could answer `ok` at the very end of the time they were given, and a batch could still start a step.
 
 The next eleven are by [@kadou111](https://github.com/kadou111), each with tests that fail on 0.40.2.
 

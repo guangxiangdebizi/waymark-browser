@@ -6,8 +6,10 @@ import type { UpCall } from '../engine/stealthWorlds.js';
  * requests, although they reach the site (measured on Chrome 159 for a closed tab, a new address and a reload).
  *
  * The browser process does see them, and the Fetch domain announces them. For a tab that closes, everything a script can
- * send is announced, and a listener in a world of its own holds the closing for 3 ms: without it the tab was gone before
- * two of three beacons had been announced, with it none was missed in 36 closings.
+ * send is announced, and a listener in a world of its own holds the closing until that has happened: without it the tab
+ * was gone before two of three beacons had been announced. How long that takes depends on how busy the computer is. With
+ * a fixed 3 ms none was missed in 36 closings on a quiet one, but 12 of 25 on a busy one (Linux, two processors). So the
+ * hold is twice the time the browser has just taken to answer this very tab.
  *
  * On the way to another address the same would send every request of the new page through one more step: ten tabs at once
  * took about an eighth longer. There it is done only while the reads of the profile are recorded, which is for research.
@@ -15,7 +17,7 @@ import type { UpCall } from '../engine/stealthWorlds.js';
 const PINGS = [{ resourceType: 'Ping' }];
 const ALL = [{ resourceType: 'Ping' }, { resourceType: 'Fetch' }, { resourceType: 'XHR' }];
 const HOLD_MS = 3;
-const HOLD = `document.addEventListener('visibilitychange', () => { const t = performance.now(); while (performance.now() - t < ${HOLD_MS}); })`;
+const hold = (ms: number) => `document.addEventListener('visibilitychange', () => { const t = performance.now(); while (performance.now() - t < ${ms}); })`;
 const WORLD = 'wm-leaving';
 /** Longer than this a closing tab is not kept waiting. */
 const CLOSING_MS = 250;
@@ -58,8 +60,10 @@ export class LeavingWatch {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<void>(resolve => { timer = setTimeout(resolve, CLOSING_MS); });
     const ready = (async () => {
+      const asked = performance.now();
       const [, world] = await Promise.all([this.call('Fetch.enable', { patterns: ALL }, sid), this.call('Page.createIsolatedWorld', { frameId, worldName: WORLD }, sid)]);
-      await this.call('Runtime.evaluate', { contextId: world.executionContextId, expression: HOLD }, sid);
+      const ms = Math.min(CLOSING_MS, Math.max(HOLD_MS, Math.ceil(2 * (performance.now() - asked))));
+      await this.call('Runtime.evaluate', { contextId: world.executionContextId, expression: hold(ms) }, sid);
     })().catch(() => undefined);
     try { await Promise.race([ready, late]); } finally { clearTimeout(timer); }
   }
