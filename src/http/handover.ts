@@ -12,7 +12,7 @@ import { HANDOVER_VERSION, INSTANCE_RECORD, INSTANCE_RECORD_TTL_MS, takeRecord, 
 import type { HelpRequest } from '../core/taskPorts.js';
 import type { SavedSession } from '../mcp/sessions.js';
 import type { HumanHelp } from '../tasks/HumanHelp.js';
-import type { TaskMemory, TaskStore } from '../tasks/TaskStore.js';
+import { returnsByName, type TaskMemory, type TaskStore } from '../tasks/TaskStore.js';
 import type { AppConfig } from '../types.js';
 
 /** What belongs to the instance and not to one browser. Written once, read once (#142). */
@@ -83,7 +83,7 @@ export async function leaveForNext(parts: HandoverParts, seconds = HANDOVER_SECO
   const { profiles, memory } = await handOver(stateOf(parts.runtime), deadlineMs);
   const record: InstanceRecord = {
     version: HANDOVER_VERSION, id: randomUUID(), app: runtimeBuildInfo().version, createdAt: new Date().toISOString(), runtime: memory,
-    tasks: parts.tasks.remember(session => known.has(session) || session.startsWith('cli:')), help: parts.help.remember(), challenges: parts.challenges.remember(),
+    tasks: parts.tasks.remember(session => known.has(session) || returnsByName(session)), help: parts.help.remember(), challenges: parts.challenges.remember(),
     callers: parts.identities.remember(), sessions, browsers: profiles
   };
   writeRecord(fromRoot(parts.config.browser.userDataDir), INSTANCE_RECORD, record);

@@ -31,6 +31,9 @@ const taskFile = /^[a-f0-9]{8}\.json$/;
 const strayTemporary = /^\.[a-f0-9]{8}\.json\.(\d+)\.[a-f0-9]{12}\.tmp$/;
 type Stored = { task: Task; named: boolean };
 
+// A named job or CLI session can come back on another connection, including after a planned restart.
+export const returnsByName = (session: string): boolean => /^(?:job|cli):/.test(session);
+
 /** Tasks that go on in the next process after a planned restart (#142). */
 export interface TaskMemory { active: string[]; bindings: Array<[string, string]>; stateless: string[]; recentPage: Array<[string, number]> }
 
@@ -130,7 +133,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     const sessions = [...this.bindings].filter(([, task]) => task === id).map(([session]) => session);
     if (!sessions.length) return undefined;
     if (sessions.some(session => session.startsWith('cdp:') || this.get(id)?.mcpSession === session)) return 'session';
-    return sessions.some(session => /^(?:job|cli):/.test(session)) ? 'name' : 'connection';
+    return sessions.some(returnsByName) ? 'name' : 'connection';
   }
 
   /** Forgets tasks that ended before `cutoff`, some at a time, so that thousands of files hold up nobody. */
