@@ -293,9 +293,11 @@ class RunTest(unittest.TestCase):
         self.assertIn('it needs "url" or "module"', said.getvalue())
 
     def test_the_receipt_is_written_even_when_closing_fails(self):
-        with mock.patch.object(processes.RunProcesses, "left", side_effect=RuntimeError("the process list hangs")):
+        with mock.patch.object(processes.RunProcesses, "left", autospec=True, side_effect=RuntimeError("the process list hangs")) as left:
             code, receipt = self.run_job()
         self.assertEqual((code, receipt["outcome"], receipt["closed"]), (1, "done", False))
+        owned = left.call_args.args[0]
+        self.assertIsNotNone(owned.process.returncode, "the child was reaped even though its descendants could not be listed")
         self.assertIn("the process list hangs", self.receipts()[0]["closing"])
         self.assertIn("ended", self.receipts()[0])
         self.until("the browser", lambda: not any(running(int(pid)) for pid, _ in self.starts()))
