@@ -201,7 +201,7 @@ test('#346: refusals that nobody ran into, as ledgers up to 0.38 are full of, ar
   const refused = (s: number, actor?: Actor) => ({ id: `r${s}`, sequence: s, timestamp: at(s), pageId: 1, session: 'default', run: 'r', action: 'challenge.automation_blocked', status: 'failure', detail: { state: 'human_required' }, ...(actor ? { actor } : {}) }) as AuditEvent;
   const codex = { agent: 'codex', source: 'declared', session: 'work', transport: 'mcp-http' } as Actor;
   const events = [...Array.from({ length: 200 }, (_, i) => refused(i * 2)), refused(401, codex)];
-  const report = computeInsights(events, { days: 7, now: Date.parse(at(500)) });
+  const span = { days: 7, now: Date.parse(at(500)) }, report = computeInsights(events, span);
   assert.equal(report.metrics.find(metric => metric.id === 'blockedByChallenge')!.value, 1);
-  assert.deepEqual(buildProvenance(events, { days: 7 }).agents.map(agent => agent.agent), ['codex']);
+  assert.deepEqual(buildProvenance(events, span).agents.map(agent => agent.agent), ['codex']);
 });
