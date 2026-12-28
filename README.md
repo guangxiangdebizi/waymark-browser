@@ -110,7 +110,7 @@ waymark recipes data --out overview.xlsx
 
 **Run several agents at once.** Connect each client to the same Waymark. Give each task its own tabs and use `waymark tabs --mine` to list yours. Tasks using the same profile still share the site's session and shopping cart. [Shared control](docs/shared-control.md) explains when a second task must wait or check again.
 
-**Check what each step was based on.** Open **Agent manager** with `waymark manager`. Choose an agent, session, tab and step. For a click or fill, inspect the target and the page snapshot the agent used, including its SHA-256 hash. [Insights](docs/provenance.md) shows failures, repeated work and estimated token counts.
+**Check what each step was based on.** Open **Agent manager** with `waymark manager`. Choose an agent, session, tab and step. For a click or fill, inspect the target and the page snapshot the agent used, including its SHA-256 hash. [Insights](docs/provenance.md) shows failures, repeated work and estimated token counts. Select an agent in the console chart legend to filter the report, then open a recent failure to inspect its step.
 
 **Use it from a program.** The [Python SDK and CLI](cli/README.md) come with the package. You can also use MCP or the local HTTP API.
 

@@ -30,7 +30,6 @@
       tokens: t('浏览器往返 Token'),
       tokensNote: t('Agent 上报真实用量：{0}'),
       saved: t('Waymark 帮省的 Token'),
-      savedNote: t('另省人工时间约 {0}'),
       estimate: t('估算'),
       autoTitle: t('Waymark 替 AI 做了什么（本地零 Token）'),
       ocr: t('本地 OCR 识别'),
@@ -99,39 +98,66 @@
     const f = (txt, ...vals) => String(txt).replace(/\{(\d+)\}/g, (_, i) => vals[i] ?? '');
     const dur = s => s >= 3600 ? f(D.hour, (s / 3600).toFixed(1)) : s >= 90 ? f(D.min, Math.round(s / 60)) : f(D.sec, Math.round(s));
     const m = Object.fromEntries((r.metrics || []).map(x => [x.id, x.value]));
-    const savedTokens = (m.tokensSavedCaptcha || 0) + (m.tokensSavedDiffs || 0) + (m.tokensSavedTruncation || 0) + (m.tokensSavedVsScreenshots || 0) + (m.tokensSavedBatch || 0);
-    const savedSecs = (m.secondsSavedCaptcha || 0) + Math.round((m.actions || 0) * 6);
-    const colorSlots = new Map();
-    const colorOf = a => { if (!colorSlots.has(a)) colorSlots.set(a, SERIES(colorSlots.size)); return colorSlots.get(a); };
-    for (const a of [...(r.agents || [])].sort((x, y) => x.agent.localeCompare(y.agent))) colorOf(a.agent);
-
+    const savedTokens = C.savedTokens(m);
+    const query = new URLSearchParams({ days: String(state.days), ...(state.agent ? { agent: state.agent } : {}) });
+    const daily = r.daily || [], agents = r.agents || [], recent = r.failures?.recent || [];
+    const colors = new Map();
+    const colorOf = id => {
+      if (!colors.has(id)) colors.set(id, SERIES(colors.size));
+      return colors.get(id);
+    };
+    const series = C.dailySeries(daily, agents, colorOf, t('其他'), D.steps);
+    const scope = r.range?.from && r.range?.to ? [ctx.dateTime(r.range.from), ctx.dateTime(r.range.to)].join(' – ') : '';
+    const entry = (id, name, color) => {
+      const text = `<i class="swatch" style="background:${color}"></i>${esc(name)}`;
+      return id && id !== state.agent ? `<button type="button" data-agent="${esc(id)}" title="${th('按 AI 筛选')}">${text}</button>` : `<span>${text}</span>`;
+    };
+    const trace = x => `/legacy/agents?${esc(new URLSearchParams({ session: x.sessionKey, event: x.eventId }))}`;
+    const empty = th('这段时间没有记录。');
+    const reported = C.reportedUsage(r, m.tokensReported, num);
+    C.hideTip();
     const auto = (ic, val, k, n) => `<div class="card ins-auto"><div class="ic"><svg viewBox="0 0 16 16">${AUTO_ICONS[ic]}</svg></div><div class="v">${esc(val)}</div><div class="k">${esc(k)}</div><div class="n">${esc(n)}</div></div>`;
     const saveRow = id => {
       const item = (r.metrics || []).find(x => x.id === id);
       if (!item) return '';
-      return `<div class="ins-save"><span>${esc(D.saveLabels[id] || id)}${item.estimate ? `<span class="est">${esc(D.estimate)}</span>` : ''}</span><b>${num(item.value)}</b></div>`;
+      return `<div class="ins-save"><span>${esc(D.saveLabels[id] || id)}${item.estimate ? `<span class="est">${esc(D.estimate)}</span>` : ''}</span><b>${id === 'tokensReported' ? reported : num(item.value)}</b></div>`;
     };
 
     const agentOpts = `<option value="">${esc(D.allAgents)}</option>` + (state.agentsSeen || []).map(a => `<option value="${esc(a.agent)}"${a.agent === state.agent ? ' selected' : ''}>${esc(a.label)}</option>`).join('');
     container.innerHTML = `
       <div class="ins-head">
-        <div><h1 class="page">${esc(D.title)}</h1><p class="lede" style="margin-bottom:0">${esc(D.subtitle)}</p></div>
+        <div><h1 class="page">${esc(D.title)}</h1><p class="ins-period">${esc(scope || D.subtitle)}</p></div>
         <div class="ins-ctrls">
-          <div class="seg" id="ins-range">${[1, 7, 30, 90].map(d => `<button data-days="${d}" class="${state.days === d ? 'on' : ''}">${d === 1 ? '24h' : d + 'd'}</button>`).join('')}</div>
+          <div class="seg" id="ins-range">${[1, 7, 30, 90].map(d => `<button data-days="${d}" aria-pressed="${state.days === d}" class="${state.days === d ? 'on' : ''}">${d === 1 ? '24h' : d + 'd'}</button>`).join('')}</div>
           <select class="select" id="ins-agent" aria-label="${esc(D.allAgents)}">${agentOpts}</select>
-          <button class="btn sm" id="ins-export">${ctx.ic('download')}${th('导出')}</button>
-          <a class="btn sm" href="/legacy/insights?classic=1" target="_blank" rel="noopener">${th('全屏视图')}</a>
+          ${state.agent ? `<button class="btn sm" id="ins-clear" aria-label="${th('清除筛选')}" title="${th('清除筛选')}">${ctx.ic('x')}<span>${th('清除筛选')}</span></button>` : ''}
+          <button class="btn sm" id="ins-refresh">${th('刷新')}</button>
+          <button class="btn sm" id="ins-export" aria-label="${th('导出')}" title="${th('导出')}">${ctx.ic('download')}<span>${th('导出')}</span></button>
+          <a class="btn sm" href="/legacy/insights?classic=1&amp;${esc(query)}" target="_blank" rel="noopener" aria-label="${th('全屏视图')}" title="${th('全屏视图')}">${ctx.ic('external')}<span>${th('全屏视图')}</span></a>
         </div>
       </div>
+      <div id="ins-report">
       <section class="ins-hero">
         <div class="card ins-kpi"><span class="k">${esc(D.steps)}</span><span class="v">${num(m.calls || m.actions)}</span><span class="n">${esc(f(D.stepsNote, m.agents || 0, m.sessions || 0, m.tabs || 0))}</span></div>
-        <div class="card ins-kpi ins-ring">${C.ring(m.successRate || 0, (m.successRate || 0) >= 90 ? 'var(--ok)' : (m.successRate || 0) >= 70 ? 'var(--warn)' : 'var(--bad)')}<div><span class="k">${esc(D.success)}</span><span class="v">${m.actions ? m.successRate + '%' : '—'}</span><span class="n">${esc(f(D.successNote, num(m.actions || 0), num(m.failures || 0)))}</span></div></div>
-        <div class="card ins-kpi"><span class="k">${esc(D.tokens)} <span class="est">${esc(D.estimate)}</span></span><span class="v">${num(m.tokensBrowserIo || 0)}</span><span class="n">${esc(f(D.tokensNote, m.tokensReported ? num(m.tokensReported) : '—'))}</span></div>
-        <div class="card ins-kpi accent"><span class="k">${esc(D.saved)} <span class="est">${esc(D.estimate)}</span></span><span class="v">${num(savedTokens)}</span><span class="n">${esc(f(D.savedNote, dur(savedSecs)))}</span></div>
+        <div class="card ins-kpi ins-ring">${m.actions ? C.ring(m.successRate, m.successRate >= 90 ? 'var(--ok)' : m.successRate >= 70 ? 'var(--warn)' : 'var(--bad)') : ''}<div><span class="k">${esc(D.success)}</span><span class="v">${m.actions ? m.successRate + '%' : '—'}</span><span class="n">${esc(f(D.successNote, num(m.actions || 0), num(m.failures || 0)))}</span></div></div>
+        <div class="card ins-kpi"><span class="k">${esc(D.tokens)} <span class="est">${esc(D.estimate)}</span></span><span class="v">${num(m.tokensBrowserIo || 0)}</span><span class="n">${esc(f(D.tokensNote, reported))}</span></div>
+        <button type="button" class="card ins-kpi accent" aria-controls="ins-savings"><span class="k">${esc(D.saved)} <span class="est">${esc(D.estimate)}</span></span><span class="v">${num(savedTokens)}</span><span class="n">${th('节省与消耗')} ${ctx.ic('arrow')}</span></button>
       </section>
-      <h2 class="sec">${esc(D.autoTitle)}</h2>
+      <section class="ins-grid2">
+        <div class="card ins-box"><h3>${esc(D.trendTitle)}</h3><div class="ins-chart-wrap" id="ins-trend"></div><div class="ins-legend" id="ins-legend"></div></div>
+        <div class="card ins-box"><h3>${esc(D.failTitle)}</h3><div id="ins-fails"></div>
+          ${recent.length ? `<h3 class="ins-sub">${th('最近失败')}</h3>${recent.slice(0, 3).map(x => `<a class="ins-event" href="${trace(x)}" target="_blank" rel="noopener">
+            <span><b>${esc(x.action)}</b> · ${esc(ctx.dateTime(x.at))}<small title="${esc(x.error)}">${esc(x.error)}</small></span>${ctx.ic('external')}</a>`).join('')}` : ''}
+        </div>
+      </section>
+      <section class="ins-grid3">
+        <div class="card ins-box" id="ins-savings" tabindex="-1"><h3>${esc(D.savingsTitle)}</h3>${['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedVsScreenshots', 'tokensSavedBatch', 'tokensSavedTruncation', 'tokensWastedRedundantSnapshots', 'tokensBrowserIo', 'tokensReported'].map(saveRow).join('')}</div>
+        <div class="card ins-box"><h3>${esc(D.timeTitle)}</h3><div id="ins-time"></div><h3 style="margin-top:18px">${esc(D.toolsTitle)}</h3><div id="ins-tools"></div></div>
+        <div class="card ins-box"><h3>${esc(D.heatTitle)}</h3><div class="ins-chart-wrap" id="ins-heat"></div></div>
+      </section>
+      <details class="ins-more"><summary>${esc(D.autoTitle)}</summary>
       <section class="ins-autos">
-        ${auto('ocr', num(m.ocrRuns || 0), D.ocr, f(D.ocrNote, num(m.ocrSolved || 0), m.ocrSuccessRate || 0))}
+        ${auto('ocr', num(m.ocrRuns || 0), D.ocr, m.ocrRuns ? f(D.ocrNote, num(m.ocrSolved || 0), m.ocrSuccessRate || 0) : '—')}
         ${auto('pointer', num(m.pointerPaths || 0), D.pointer, f(D.pointerNote, num(m.pointerClicks || 0)))}
         ${auto('keys', num(m.humanKeystrokes || 0), D.keys, D.keysNote)}
         ${auto('idle', num(m.idleMoves || 0), D.idle, f(D.idleNote, num(m.idleScrolls || 0), num(m.idleVisits || 0), num(m.idleBehaviours || 0)))}
@@ -139,41 +165,54 @@
         ${auto('shield', num(m.challengesDetected || 0), D.challenges, f(D.challengesNote, num(m.humanHandoffs || 0), num(m.blockedByChallenge || 0)))}
         ${auto('clip', num(m.isolatedPastes || 0), D.paste, D.pasteNote)}
         ${auto('camera', num(m.screenshots || 0), D.screens, f(D.screensNote, num(m.snapshots || 0), num(m.reads || 0)))}
-      </section>
-      <section class="ins-grid2">
-        <div class="card ins-box"><h3>${esc(D.trendTitle)}</h3><div class="ins-legend" id="ins-legend"></div><div class="ins-chart-wrap" id="ins-trend"></div></div>
-        <div class="card ins-box"><h3>${esc(D.heatTitle)}</h3><div class="ins-chart-wrap" id="ins-heat"></div></div>
-      </section>
-      <section class="ins-grid3">
-        <div class="card ins-box"><h3>${esc(D.savingsTitle)}</h3>${['tokensSavedCaptcha', 'tokensSavedDiffs', 'tokensSavedVsScreenshots', 'tokensSavedBatch', 'tokensSavedTruncation', 'tokensWastedRedundantSnapshots', 'tokensBrowserIo', 'tokensReported'].map(saveRow).join('')}</div>
-        <div class="card ins-box"><h3>${esc(D.timeTitle)}</h3><div id="ins-time"></div><h3 style="margin-top:18px">${esc(D.toolsTitle)}</h3><div id="ins-tools"></div></div>
-        <div class="card ins-box"><h3>${esc(D.failTitle)}</h3><div id="ins-fails"></div></div>
-      </section>
+      </section></details>
       <h2 class="sec">${esc(D.agentsTitle)}</h2>
-      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>Agent</th><th class="num">${t('会话')}</th><th class="num">${t('动作')}</th><th class="num">${t('成功率')}</th><th class="num">${t('Token/会话')}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span style="display:inline-flex;align-items:center;gap:8px"><i class="swatch" style="background:${colorOf(a.agent)}"></i>${esc(a.label)}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
+      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>Agent</th><th class="num">${t('会话')}</th><th class="num">${t('动作')}</th><th class="num">${t('成功率')}</th><th class="num">${th('token/会话（估）')}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span class="ins-who">${entry(a.agent, a.label, colorOf(a.agent))}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
       <h2 class="sec">${esc(D.sitesTitle)}</h2>
-      <div class="card ins-box" style="overflow:auto">${(r.sites || []).length ? `<table class="t"><thead><tr><th>${t('站点')}</th><th class="num">${t('打开')}</th><th class="num">${t('动作')}</th><th class="num">${t('失败')}</th><th class="num">p50</th><th class="num">p90</th><th class="num">${t('验证')}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.challenges}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>`;
+      <div class="card ins-box" style="overflow:auto">${(r.sites || []).length ? `<table class="t"><thead><tr><th>${t('站点')}</th><th class="num">${t('打开')}</th><th class="num">${t('动作')}</th><th class="num">${t('失败')}</th><th class="num">p50</th><th class="num">p90</th><th class="num">${t('验证')}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.challenges}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div></div>`;
 
-    container.querySelectorAll('#ins-range button').forEach(btn => btn.addEventListener('click', () => onChange({ days: Number(btn.dataset.days) })));
-    container.querySelector('#ins-export')?.addEventListener('click', ev => root.WaymarkExport(ctx, ev.currentTarget, '/api/insights?' + new URLSearchParams({ days: String(state.days), ...(state.agent ? { agent: state.agent } : {}) })));
-    container.querySelector('#ins-agent')?.addEventListener('change', ev => onChange({ agent: ev.target.value }));
-
-    const daily = r.daily || [];
-    const agentIds = [...new Set(daily.flatMap(d => Object.keys(d.agents || {})))];
-    const totals = Object.fromEntries(agentIds.map(id => [id, daily.reduce((s, d) => s + (d.agents[id] || 0), 0)]));
-    agentIds.sort((a, b) => totals[b] - totals[a]);
-    const labelOf = id => (r.agents || []).find(a => a.agent === id)?.label || id;
-    const series = agentIds.length
-      ? agentIds.slice(0, 7).map(id => ({ name: labelOf(id), color: colorOf(id), values: daily.map(d => d.agents[id] || 0) }))
-      : [{ name: D.steps, color: 'var(--series-1)', values: daily.map(d => d.actions || 0) }];
-    container.querySelector('#ins-legend').innerHTML = series.length > 1 ? series.map(s => `<span><i class="swatch" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('') : '';
-    C.columns(container.querySelector('#ins-trend'), { labels: daily.map(d => d.day.slice(5).replace('-', '/')), series, format: num, emptyText: '—' });
+    const change = patch => {
+      // Keep the controls available during a slow query, but never export or link to stale results.
+      C.hideTip();
+      container.querySelector('#ins-export').disabled = true;
+      container.querySelector('.ins-head a').hidden = true;
+      container.querySelector('#ins-report').innerHTML = `<p role="status">${th('读取中…')}</p>`;
+      onChange({ days: Number(container.querySelector('#ins-range .on').dataset.days), agent: container.querySelector('#ins-agent').value, ...patch });
+    };
+    container.querySelectorAll('#ins-range button').forEach(btn => btn.addEventListener('click', () => {
+      for (const item of container.querySelectorAll('#ins-range button')) {
+        item.classList.toggle('on', item === btn);
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+      change({});
+    }));
+    container.querySelector('#ins-export').onclick = ev => root.WaymarkExport(ctx, ev.currentTarget, '/api/insights?' + query);
+    container.querySelector('#ins-agent').onchange = () => change({});
+    container.querySelector('#ins-refresh').onclick = () => change({});
+    const filter = agent => {
+      container.querySelector('#ins-agent').value = agent;
+      container.querySelector('.ins-head').scrollIntoView({ block: 'start' });
+      change({ agent });
+    };
+    container.querySelector('#ins-clear')?.addEventListener('click', () => filter(''));
+    if (!(r.metrics || []).some(item => item.value > 0) && !agents.length && !r.tools?.length && !r.sites?.length) {
+      container.querySelector('#ins-report').innerHTML = `<div class="card empty">${empty}</div>`;
+      return;
+    }
+    container.querySelector('[aria-controls="ins-savings"]').onclick = () => {
+      const details = container.querySelector('#ins-savings');
+      details.focus({ preventScroll: true });
+      details.scrollIntoView({ block: 'start' });
+    };
+    container.querySelector('#ins-legend').innerHTML = series.length > 1 ? series.map(s => entry(s.id, s.name, s.color)).join('') : '';
+    container.querySelectorAll('[data-agent]').forEach(btn => btn.addEventListener('click', () => filter(btn.dataset.agent)));
+    C.columns(container.querySelector('#ins-trend'), { labels: daily.map(d => d.day.slice(5).replace('-', '/')), series, format: num, emptyText: empty });
     const order = [1, 2, 3, 4, 5, 6, 0];
     if (r.heatmap?.length === 7) C.heatmap(container.querySelector('#ins-heat'), { matrix: order.map(i => r.heatmap[i]), rows: order.map(i => D.days[i]), format: num, unit: D.steps });
     C.hbars(container.querySelector('#ins-time'), { rows: ['thinkSeconds', 'browserSeconds', 'waitSeconds', 'pacingSeconds'].map((id, i) => ({ label: D.timeLabels[id], value: m[id] || 0, color: SERIES(i) })), format: dur });
     C.hbars(container.querySelector('#ins-tools'), { rows: (r.tools || []).slice(0, 8).map(x => ({ label: x.tool, value: x.calls, title: `${x.tool}: ${x.calls} · ${x.avgMs} ms` })), format: num });
     if (r.failures?.byCategory?.length) C.hbars(container.querySelector('#ins-fails'), { rows: r.failures.byCategory.map(c => ({ label: D.catLabels[c.category] || c.category, value: c.count, title: c.example })), format: num, color: 'var(--bad)' });
-    else container.querySelector('#ins-fails').innerHTML = `<div class="muted">${esc(D.noFail)}</div>`;
+    else container.querySelector('#ins-fails').innerHTML = `<div class="muted">${m.actions ? esc(D.noFail) : empty}</div>`;
   }
 
   root.WaymarkConsoleInsights = { render };
