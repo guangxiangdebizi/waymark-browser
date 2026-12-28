@@ -47,6 +47,8 @@ export function fixDeadline<T extends DeadlineArgs>(args: T): T {
 
 export const timeLeft = (): number => (storage.getStore()?.at ?? Infinity) - Date.now();
 export const deadlinePassed = (): boolean => timeLeft() <= 0;
+/** Whether something that was cut to the time left (`limitMs`) has used it up. The browser keeps that time with a clock of its own, which can be a few milliseconds ahead. */
+export const usedUp = (): boolean => timeLeft() <= 10;
 /** `ms`, or what is left of the call when that is less. Never 0, which Playwright takes for "no limit". */
 export const limitMs = (ms: number): number => Math.max(1, timerMs(Math.min(ms, timeLeft())));
 
@@ -88,8 +90,7 @@ export async function untilDeadline<T>(work: () => Promise<T>, report: () => Dis
   try {
     return await Promise.race([running, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(deadlineError(report())), timerMs(Math.max(0, timeLeft()) + GRACE_MS)); })]);
   } catch (error) {
-    // A Playwright timeout cut to the time left can fire a few milliseconds before it.
-    const ranOut = timeLeft() <= 10 && !(error instanceof WaymarkError && error.code !== 'TIMEOUT');
+    const ranOut = usedUp() && !(error instanceof WaymarkError && error.code !== 'TIMEOUT');
     throw ranOut && !(isDeadlineError(error) && (error as WaymarkError).data.dispatched !== 'none') ? deadlineError(report()) : error;
   } finally { clearTimeout(timer); }
 }

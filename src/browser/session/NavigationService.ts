@@ -5,7 +5,7 @@ import { redactUrl } from '../../audit/AuditLog.js';
 import { hygieneSettings, type ChallengeSummary, type PageSummary, type ReadyWhenSpec } from '../../core/options.js';
 import { assertProfileAccess } from '../../core/auth/access.js';
 import { LOCAL_PREVIEW } from '../../core/safetyTypes.js';
-import { deadlineError, deadlinePassed, limitMs, timeLeft, untilDeadline, withDeadline, type DeadlineArgs } from '../../core/deadline.js';
+import { deadlineError, usedUp, limitMs, timeLeft, untilDeadline, withDeadline, type DeadlineArgs } from '../../core/deadline.js';
 import type { WaitSpec } from '../../core/ports.js';
 import { activeTask, describeTab, matchesCloseFilter, partitionTabs, type CloseFilter } from '../../core/taskPorts.js';
 import { errorPayload, usage, WaymarkError } from '../../errors.js';
@@ -338,7 +338,7 @@ export class NavigationService {
     const target = await this.resolveNavigationTarget(pageRef, action, url, options);
     try {
       const result = await this.navigateTab(target, action, url, options, binding) as { outcome?: string; readyState?: string };
-      if (result.outcome === 'partial' && deadlinePassed()) throw deadlineError({ dispatched: 'all', page: target.id, committed: true, url: this.s.pages.get(target.id)?.url(), readyState: result.readyState });
+      if (result.outcome === 'partial' && usedUp()) throw deadlineError({ dispatched: 'all', page: target.id, committed: true, url: this.s.pages.get(target.id)?.url(), readyState: result.readyState });
       return result;
     } finally { this.s.reusing.delete(target.id); }
   }
@@ -482,7 +482,7 @@ export class NavigationService {
     const target = await this.s.ops.enter(pageRef, 'read'), started = Date.now();
     return await this.waitOn(target.id, page => noticing(this.s, target.id, async () => {
       const matched = await this.waitFrom(page, spec, limitMs(spec.timeout ?? 10000));
-      if (!matched && deadlinePassed()) throw deadlineError({ dispatched: 'none', page: target.id });
+      if (!matched && usedUp()) throw deadlineError({ dispatched: 'none', page: target.id });
       const now = this.s.page(target.id), state = await this.s.ops.pageState(now).catch(() => ({ url: now.url(), title: '' }));
       if (spec.kind !== 'time') this.s.audit.record({ pageId: target.id, action: 'wait', target: { for: spec.kind, value: spec.kind === 'url' ? redactUrl(String(spec.value)) : String(spec.value).slice(0, 200) }, status: matched ? 'success' : 'failure', detail: { matched } });
       return { matched, ...this.s.echo(target), waitedMs: Date.now() - started, ...state };

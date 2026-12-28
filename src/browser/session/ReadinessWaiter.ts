@@ -1,7 +1,7 @@
 import type { Page, Request, Response } from 'playwright-core';
 import { redactUrl } from '../../audit/AuditLog.js';
 import type { ReadyWhenSpec, SlowResource } from '../../core/options.js';
-import { deadlineError, deadlinePassed, limitMs } from '../../core/deadline.js';
+import { deadlineError, usedUp, limitMs } from '../../core/deadline.js';
 import type { DownloadRecord } from '../Downloads.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
 import { noteSending, noteSent } from './dispatchLog.js';
@@ -183,7 +183,7 @@ export async function commitWithReadiness(
     catch (error) {
       const download = await downloads.from(error);
       if (download) return download;
-      if (!deadlinePassed()) throw error;
+      if (!usedUp()) throw error;
       // The caller's time is up, which says nothing about the site or the network. What has not arrived stays out of the tab.
       void page.evaluate('window.stop()').catch(() => undefined);
       throw deadlineError({ dispatched: 'part', committed: false });

@@ -153,6 +153,16 @@ test('#154: a batch ends at its deadline, names the step and starts no other', a
   assert.equal(await read('clicks'), 1);
 });
 
+test('#154: a wait that the deadline cut short is no wait that is over, also when the browser counts a little faster', async t => {
+  const { id, page } = await form(), real = page.waitForTimeout.bind(page);
+  t.mock.method(page, 'waitForTimeout', (ms: number) => real(Math.max(1, ms - 6)));
+  for (let round = 0; round < 3; round++) {
+    const end = await timed(() => h.runtime.wait(id, { kind: 'time', value: 5000, deadlineMs: 200 }));
+    assert.deepEqual([end.code, end.data.dispatched], ['TIMEOUT', 'none']);
+  }
+  assert.equal((await h.runtime.wait(id, { kind: 'time', value: 50, deadlineMs: 2000 })).matched, true, 'one that ends in time is over');
+});
+
 test('#154: wait and navigate keep to the deadline', async () => {
   const { id, page } = await form();
   for (const spec of [{ kind: 'text', value: 'never there' }, { kind: 'time', value: 5000 }] as const) {
