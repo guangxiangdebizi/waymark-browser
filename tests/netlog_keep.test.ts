@@ -15,8 +15,11 @@ for (const engine of installed) test(`the JSON a page loads is kept on request a
 
   const without = await open(site.url);
   await loaded();
-  await new Promise(done => setTimeout(done, 300));
-  const before = await runtime.record({ action: 'requests', page: without, url: '/data/' }) as Listed;
+  // The server seeing a request is earlier than the recorder getting the answer.
+  const before = await until(async () => {
+    const found = await runtime.record({ action: 'requests', page: without, url: '/data/' }) as Listed;
+    return found.total >= 3 && found;
+  });
   assert.deepEqual([before.total, before.requests.filter(row => row.kept).length], [3, 0], 'nothing is kept that nobody asked for');
 
   await assert.rejects(runtime.record({ action: 'keep', profile: 'person', url: site.host }), /may be signed in.*Nothing was changed/s);
@@ -27,7 +30,8 @@ for (const engine of installed) test(`the JSON a page loads is kept on request a
   site.seen.length = 0;
   const page = await open(site.url);
   await loaded();
-  const list = await until(async () => { const found = await runtime.record({ action: 'requests', page, url: '.json' }) as Listed; return found.total === 4 && found; });
+  const list = await until(async () => { const found = await runtime.record({ action: 'requests', page, url: '.json' }) as Listed; return found.total >= 4 && found.requests.every(item => item.kept !== undefined || item.notKept) && found; });
+  assert.equal(list.total, 4);
   const row = (part: string) => list.requests.find(item => item.url.includes(part))!;
   assert.ok(row('items').kept && row('detail').kept && row('counts').kept);
   assert.equal(row('/login/').notKept, 'sign_in_address', 'an address of a sign-in is never kept');
@@ -46,7 +50,9 @@ for (const engine of installed) test(`the JSON a page loads is kept on request a
   await runtime.tabs('close', page);
   const ledger = await until(() => audit.list(50, event => event.action === 'network.kept')[0]);
   const all = await runtime.record({ action: 'requests', profile: 'anon', limit: 500 }) as Listed;
-  assert.deepEqual([(ledger.detail as any).answers, (ledger.detail as any).notKept, ledger.profile], [all.requests.filter(item => item.kept && item.status! < 400 && item.visit === (ledger.detail as any).visit).length, 1, 'anon'], 'of the visit that is over, not of the other tab');
+  const { answers, notKept, visit } = ledger.detail as { answers: number; notKept: number; visit: string };
+  assert.equal(visit, row('items').visit);
+  assert.deepEqual([answers, notKept, ledger.profile], [all.requests.filter(item => item.kept !== undefined && item.status! < 400 && item.visit === visit).length, 1, 'anon']);
   assert.ok(!JSON.stringify(ledger).includes('first item'), 'the ledger has numbers, not content');
 
   const ended = await runtime.record({ action: 'keep', profile: 'anon', days: 0 }) as { ended: number; keeping: unknown[] };
