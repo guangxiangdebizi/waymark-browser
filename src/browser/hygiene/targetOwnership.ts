@@ -6,7 +6,6 @@ export interface CdpTarget { targetId: string; type: string; url: string }
 const BROWSER_URL = /^(?:devtools|chrome|chrome-extension|chrome-untrusted|edge):\/\//i;
 /** Targets that each hold a renderer or worker process of their own (iframes share their page's or are counted apart). */
 const RENDERERS = new Set(['page', 'background_page', 'service_worker', 'shared_worker', 'app', 'webview']);
-const WORKERS = new Set(['service_worker', 'shared_worker']);
 
 export const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
 
@@ -20,13 +19,14 @@ export async function liveTargets(pages: Page[], targetIdOf: (page: Page) => Pro
 }
 
 /**
- * Whose a target is (#171). `browser`: its own surface, never ours to count or close. `live`: a tab, or a worker of a
- * document some tab shows. `unowned`: a renderer of web content that nothing uses. Frames belong to their page.
+ * Whose a target is (#171). `browser`: its own surface, never ours to count or close. `live`: a tab, a service worker,
+ * or a shared worker of a document some tab shows. `unowned`: a renderer that nothing uses. Frames belong to their page.
  */
 export function ownership(target: CdpTarget, live: LiveTargets): 'browser' | 'live' | 'unowned' {
   if (BROWSER_URL.test(target.url)) return 'browser';
-  if (!RENDERERS.has(target.type)) return 'live';
-  return (WORKERS.has(target.type) ? live.origins.has(originOf(target.url)) : live.pages.has(target.targetId)) ? 'live' : 'unowned';
+  // A service worker outlives its clients. Closing its target can stall the next navigation in its scope.
+  if (target.type === 'service_worker' || !RENDERERS.has(target.type)) return 'live';
+  return (target.type === 'shared_worker' ? live.origins.has(originOf(target.url)) : live.pages.has(target.targetId)) ? 'live' : 'unowned';
 }
 
 export interface TargetCensus {

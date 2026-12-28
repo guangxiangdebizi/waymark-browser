@@ -271,7 +271,7 @@ waymark doctor
 
 ### 配置
 
-桌面版的设置在 `data/electron-settings.json`。任务闲置时默认保留标签页。想沿用原来的清理方式，把 `taskSettings.tidyOnIdle` 设为 `true`。本地测试站点需要和普通网页一样的输入节奏时，在 `browser.inputRules` 里指定站点来源，档位选 `standard_web`。另见[设置项](src/core/settingsSchema.ts)和[安装包校验](docs/release-verification.md)。
+桌面版的设置在 `data/electron-settings.json`。任务闲置时默认保留标签页。想沿用原来的清理方式，把 `taskSettings.tidyOnIdle` 设为 `true`。[清理标签页](docs/memory.md)时，Service Worker 由浏览器管理，方便下次访问时继续响应。本地测试站点需要和普通网页一样的输入节奏时，在 `browser.inputRules` 里指定站点来源，档位选 `standard_web`。另见[设置项](src/core/settingsSchema.ts)和[安装包校验](docs/release-verification.md)。
 
 </details>
 

@@ -271,7 +271,7 @@ For a custom directory, start with `waymark start --app-dir DIR`.
 
 ### Configuration
 
-Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep their tabs by default. Set `taskSettings.tidyOnIdle` to `true` for the previous cleanup behavior. For local test sites that need normal web input timing, use `browser.inputRules` with the site's origin and the `standard_web` tier. See [settings](src/core/settingsSchema.ts) and [verified installs](docs/release-verification.md).
+Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep their tabs by default. Set `taskSettings.tidyOnIdle` to `true` for the previous cleanup behavior. [Cleanup](docs/memory.md) leaves service workers to the browser so they can handle return visits. For local test sites that need normal web input timing, use `browser.inputRules` with the site's origin and the `standard_web` tier. See [settings](src/core/settingsSchema.ts) and [verified installs](docs/release-verification.md).
 
 </details>
 

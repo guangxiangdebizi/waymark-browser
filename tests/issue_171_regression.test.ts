@@ -77,6 +77,16 @@ test('#171: a fresh profile with one tab is not recycled for the surfaces the br
   assert.ok((await f.runtime.health()).processCounts.Tab <= 2, 'health and the shard budget count tabs, not surfaces');
 });
 
+test('service workers without open tabs still count towards health but cannot trigger a profile recycle', async t => {
+  const f = await oneTab(t);
+  const workers = Array.from({ length: 7 }, (_, n) => target('service_worker', `https://idle-${n}.test/sw.js`, n));
+  f.list(workers);
+  const report = await f.runtime.reconcile('on-demand');
+  assert.equal(report.census.serviceWorkers, workers.length);
+  assert.deepEqual(report.census.unowned, {});
+  assert.equal(report.recycled, undefined);
+});
+
 test('#171: renderers of web content that nothing uses and that do not close still get the profile recycled', { timeout: 60000 }, async t => {
   const f = await oneTab(t);
   const orphans = Array.from({ length: 7 }, (_, n) => target(n < 5 ? 'page' : 'shared_worker', n === 0 ? '' : `https://gone-${n}.test/`, n));

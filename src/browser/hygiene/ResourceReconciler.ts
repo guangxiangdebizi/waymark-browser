@@ -203,10 +203,9 @@ export class ResourceReconciler {
   private async settleTarget(target: CdpTarget, profile: string, live: LiveTargets, now: number, close: (id: string) => Promise<boolean>, trigger: ReconcileTrigger, report: ReconcileReport): Promise<void> {
     countTarget(report.census, profile, target);
     if (ownership(target, live) !== 'unowned' || this.s.creatingTabs > 0 || !this.aged(target.targetId, now)) return;
-    const closable = target.type === 'page' || target.type === 'service_worker';
-    if (!closable || !await close(target.targetId)) { countUnowned(report.census, profile, target); return; }
+    if (target.type !== 'page' || !await close(target.targetId)) { countUnowned(report.census, profile, target); return; }
     countTarget(report.census, profile, target, -1);
-    const kind = target.type !== 'page' ? target.type : target.url === '' ? 'zombie_target' : 'target';
+    const kind = target.url === '' ? 'zombie_target' : 'target';
     this.closedOrphan(report, { kind, targetId: target.targetId, url: target.url, profile }, trigger);
   }
 
