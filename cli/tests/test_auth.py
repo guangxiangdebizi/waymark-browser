@@ -74,6 +74,7 @@ class AuthTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def run_cli(self, *argv):
         out = io.StringIO()

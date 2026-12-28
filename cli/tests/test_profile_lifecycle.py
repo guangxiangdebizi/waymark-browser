@@ -50,10 +50,12 @@ class ProfileLifecycleTests(unittest.TestCase):
             run(["--create", "a", "--configure", "b", "--geo", "US"])
 
     def test_export_to_a_file_and_import_says_when_a_row_failed(self):
-        folder = tempfile.mkdtemp()
-        path = os.path.join(folder, "p.json")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "p.json")
         _, emit, code = run(["--export", path], {"formatVersion": 1, "profiles": [{"name": "a", "options": {}}]})
-        self.assertEqual((code, json.load(open(path, encoding="utf-8"))["formatVersion"]), (0, 1))
+        with open(path, encoding="utf-8") as saved:
+            self.assertEqual((code, json.load(saved)["formatVersion"]), (0, 1))
         emit.assert_called_once_with({"exported": 1, "file": path}, True)
         client, _, code = run(["--import", path], {"created": [], "updated": [], "unchanged": [], "failed": [{"row": 0, "error": "x"}]})
         self.assertEqual(client.call.call_args[0][1]["data"]["profiles"][0]["name"], "a")

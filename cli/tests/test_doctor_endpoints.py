@@ -114,7 +114,7 @@ class DoctorEndpointTests(unittest.TestCase):
         with patch.object(Path, "home", return_value=home), patch.object(Path, "cwd", return_value=home / "project"), \
              patch.object(app, "find_app_dir", return_value=self.app_dir), patch.object(app, "node_version", return_value=(22, 13, 0)), \
              patch.object(app, "tool", return_value="npm"), patch.object(app, "has_ddddocr", return_value=True), \
-             patch.dict("os.environ", {"DISPLAY": ":99", "WAYMARK_HOME": ""}), contextlib.redirect_stdout(out):
+             patch.dict("os.environ", {"DISPLAY": ":99"}, clear=True), contextlib.redirect_stdout(out):
             code = cli.run(cli.build_parser().parse_args(["--url", self.cli_url, "doctor"]))
         text = out.getvalue()
         self.assertEqual(code, 1, text)
