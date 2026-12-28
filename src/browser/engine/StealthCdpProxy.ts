@@ -190,12 +190,12 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, given: Stea
   };
 }
 
-const overrideTarget = (type: string) => WORKER_TYPES.has(type) ? 'worker' : type === 'page' ? 'page' : 'iframe';
+const overrideTarget = (type: string) => type === 'service_worker' || type === 'page' ? type : WORKER_TYPES.has(type) ? 'worker' : 'iframe';
 
 /** The persona on one target session, before its first script runs: DevTools overrides, then the init script if it has one. */
 async function injectPersona(persona: DevicePersona, type: string, sid: string | undefined, upCall: UpCall): Promise<boolean> {
   const worker = WORKER_TYPES.has(type), target = overrideTarget(type);
-  const source = buildEngineInitScript(persona, target) + (worker ? '' : leavingPageScript(persona)), applied = applyPersonaCdpOverrides((method, params) => upCall(method, params, sid), persona, target);
+  const source = buildEngineInitScript(persona, target === 'service_worker' ? 'worker' : target) + (worker ? '' : leavingPageScript(persona)), applied = applyPersonaCdpOverrides((method, params) => upCall(method, params, sid), persona, target);
   if (source) {
     await (worker ? upCall('Runtime.evaluate', { expression: source, silent: true }, sid) : upCall('Page.addScriptToEvaluateOnNewDocument', { source }, sid)).catch(() => undefined);
   }
@@ -396,6 +396,17 @@ function keepSharedWorker(msg: any, ctx: BridgeContext): boolean {
   return true;
 }
 
+/**
+ * Chrome stops a service worker that is not needed and starts it with the next visit, in the session it had. It waits there as
+ * a new one does, in a new world without the persona: let go only by the client's next Runtime.runIfWaitingForDebugger. A
+ * page of its site does not open before that.
+ */
+function startsAgain(sess: SessionState): void {
+  sess.waitingForDebugger = true;
+  sess.stealthInjected = sess.workerContextSeen = false;
+  sess.stealth = undefined;
+}
+
 function handleRunIfWaiting(raw: string, sid: string | undefined, sess: SessionState, ctx: BridgeContext): void {
   // Queue stealth/persona overrides onto upWs synchronously before resuming the paused target (#15, #42).
   const waited = sess.waitingForDebugger;
@@ -511,6 +522,8 @@ function handleUpstreamMessage(raw: string, ctx: BridgeContext): void {
   if (ctx.tap && sid && !sess.guestOf && isTapped(msg.method) && ctx.tap.event(sid, msg.method, msg.params)) return;
   if (sess.kept) return;
   if (WORKER_TYPES.has(sess.type)) {
+    if (msg.method === 'Inspector.targetCrashed') restoreAfter(sess, ctx);
+    if (msg.method === 'Inspector.targetReloadedAfterCrash') startsAgain(sess);
     ctx.sendRawClient(raw);
     if (msg.method === 'Runtime.executionContextCreated') {
       sess.workerContextSeen = true;

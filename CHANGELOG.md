@@ -17,6 +17,8 @@ The first eleven are by [@kadou111](https://github.com/kadou111), each with test
 - **The distance of a scroll is the one the page made** ([#50](https://github.com/guangxiangdebizi/waymark-browser/pull/50)). When the last turn of the wheel came late, half of it was reported.
 - **A failed write of the visit record no longer keeps a site and a profile busy** ([#46](https://github.com/guangxiangdebizi/waymark-browser/pull/46)). They stayed so until Waymark was started again.
 - **Two watched folders do not start each other's checks without end** ([#45](https://github.com/guangxiangdebizi/waymark-browser/pull/45)) while all places for modules are taken.
+- **A site with a service worker opens again after you have left it.** Waymark ends a worker that no tab needs. Chrome starts it with the next visit and lets it wait for a word from Waymark, which never came, so the page stayed empty. Found by [@kadou111](https://github.com/kadou111) ([#47](https://github.com/guangxiangdebizi/waymark-browser/pull/47)).
+- **A service worker has the time zone of the profile's device** when it starts before a page of its site is there. It had the one of your computer, and a site could compare the two. While a page of the same site is just going away this can still happen for a moment.
 - The unit tests on macOS have a workflow of their own that runs once a week. A push no longer waits for a Mac to run tests that are known to fail there.
 
 ## v0.40.2 - Watch receipts, scrolling and large replies

@@ -35,7 +35,11 @@ function chromiumConfig(root: string): AppConfig {
 
 async function fixture(): Promise<{ server: Server; site: string }> {
   const server = createServer((req, res) => {
-    if (req.url === '/sw.js') { res.setHeader('content-type', 'text/javascript'); res.end("self.addEventListener('fetch', () => undefined);"); return; }
+    if (req.url === '/sw.js') {
+      res.setHeader('content-type', 'text/javascript');
+      res.end("self.addEventListener('fetch', e => { if (new URL(e.request.url).pathname === '/return') e.respondWith(new Response('from worker')); });");
+      return;
+    }
     res.setHeader('content-type', 'text/html');
     const worker = req.url === '/with-worker' ? "<script>navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => { document.title = 'worker ready'; });</script>" : '';
     res.end(`<title>H ${req.url}</title><p>Hygiene ${req.url}</p>${worker}`);
@@ -44,7 +48,7 @@ async function fixture(): Promise<{ server: Server; site: string }> {
   return { server, site: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
 }
 
-test('the reconciler closes orphan pages and DevTools targets, keeps every owned tab, and records each remedy', { timeout: 60000 }, async () => {
+test('the reconciler closes orphan pages and DevTools targets, keeps every owned tab, records each remedy, and a site whose worker it closed opens again', { timeout: 60000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'waymark-hygiene-'));
   const { server, site } = await fixture();
   const config = chromiumConfig(root);
@@ -60,19 +64,27 @@ test('the reconciler closes orphan pages and DevTools targets, keeps every owned
     await aborted.goto(`${site}/aborted`);
     s.ops.unregister(s.ids.get(aborted), null);
     s.ids.delete(aborted);
-    // 2. A DevTools target nothing owns: the service worker of a site no tab shows any more (it idles on for a while).
-    await runAs(codex, () => runtime.navigateAction(a.id, 'url', `${site.replace('127.0.0.1', 'localhost')}/with-worker`));
-    await (await runtime.getPage(a.id)).waitForFunction(() => document.title === 'worker ready', undefined, { timeout: 10000 });
+    // 2. A DevTools target nothing owns: the service worker of a site no tab shows any more. The next visit starts it again.
+    const workerSite = site.replace('127.0.0.1', 'localhost'), page = await runtime.getPage(a.id);
+    const revisit = async () => {
+      const reply = await page.goto(workerSite + '/return', { timeout: 10000 });
+      assert.ok(reply?.fromServiceWorker());
+      assert.equal(await reply.text(), 'from worker');
+    };
+    await runAs(codex, () => runtime.navigateAction(a.id, 'url', workerSite + '/with-worker'));
+    await page.waitForFunction(() => document.title === 'worker ready', undefined, { timeout: 10000 });
+    await revisit();
     await runAs(codex, () => runtime.navigateAction(a.id, 'url', `${site}/elsewhere`));
     const live = (await runtime.tabs('list') as PageSummary[]).map(tab => tab.id);
 
     const report = await runtime.reconcile('on-demand');
-    assert.deepEqual(report.orphans.map(orphan => orphan.kind).sort(), ['page', 'service_worker'], JSON.stringify(report.orphans));
-    assert.ok(report.orphans.find(orphan => orphan.kind === 'service_worker')?.targetId);
     assert.ok(aborted.isClosed(), 'the half-opened page is closed');
     assert.deepEqual((await runtime.tabs('list') as PageSummary[]).map(tab => tab.id), live, 'owned tabs are untouched');
     assert.match(JSON.stringify(await runtime.read(b.id)), /Hygiene \/b/);
     assert.match(JSON.stringify(await runtime.read(a.id)), /Hygiene \/elsewhere/);
+    assert.deepEqual(report.orphans.map(orphan => orphan.kind).sort(), ['page', 'service_worker'], JSON.stringify(report.orphans));
+    assert.ok(report.orphans.find(orphan => orphan.kind === 'service_worker')?.targetId);
+    await revisit();
     const census = (await runtime.health()).processCounts;
     assert.ok(census.Tab <= live.length + 1, `renderers ${census.Tab} for ${live.length} live tabs`);
     const entries = runtime.audit.list(100, event => event.action === 'system/reconcile');
