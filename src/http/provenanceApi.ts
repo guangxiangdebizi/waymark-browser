@@ -22,6 +22,8 @@ export function attachProvenanceApi(app: Express, config: AppConfig, runtime: Br
     if (!detail) res.status(404).json({ error: 'Unknown session' }); else res.json(detail);
   });
   app.get('/api/insights', async (req, res) => {
-    sendInsights(res, computeInsights(await runtime.audit.read(since(days(req.query.days))), { days: days(req.query.days), agent: text(req.query.agent), session: text(req.query.session), assumptions: config.insights }), req.query.format, config.uiLanguage);
+    const count = days(req.query.days), now = Date.now();
+    const events = await runtime.audit.read(new Date(now - count * 86400000).toISOString());
+    sendInsights(res, computeInsights(events, { days: count, now, agent: text(req.query.agent), session: text(req.query.session), timezone: config.uiTimezone, assumptions: config.insights }), req.query.format, config.uiLanguage);
   });
 }

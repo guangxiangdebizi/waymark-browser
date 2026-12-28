@@ -49,7 +49,8 @@ export function registerSessionTools(ctx: ToolContext, identities: IdentityRegis
     description: 'Waymark activity: work per agent, success rates, CAPTCHA and input counts, token estimates (labelled) and suggestions; with format, saved as a file.',
     inputSchema: { days: z.number().int().min(1).max(3650).optional(), agent: z.string().optional(), mine: z.boolean().optional(), format: tableFormat }
   }, wrap('stats', async ({ days, agent, mine, format }, actor) => {
-    const report = computeInsights(await runtime.audit.read(new Date(Date.now() - (days ?? 30) * 86400000).toISOString()), { days, agent: mine ? actor.agent : agent, assumptions });
+    const now = Date.now(), events = await runtime.audit.read(new Date(now - (days ?? 30) * 86400000).toISOString());
+    const report = computeInsights(events, { days, now, agent: mine ? actor.agent : agent, timezone: runtime.getConfig?.().uiTimezone, assumptions });
     if (format) return await saveTable(runtime, exportTable(format, insightsTable(report, createTranslator(format === 'json' ? 'en' : runtime.getConfig().uiLanguage).t)), 'insights');
     const json = serializeReport(report);
     return { range: json.range, metrics: json.metrics, agents: json.agents, tools: json.tools, failures: json.failures.byCategory, recommendations: json.recommendations, assumptions: json.assumptions };
