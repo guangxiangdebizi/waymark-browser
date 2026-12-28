@@ -213,7 +213,7 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 #ins-report [data-agent]{border:0;background:var(--surface-2);color:var(--accent-text);cursor:pointer;min-height:30px;padding:4px 8px;border-radius:var(--r-s);text-align:left}
 #ins-report [data-agent]:hover{background:var(--accent-soft);text-decoration:underline}
 #ins-report .ins-who>*{white-space:nowrap}
-#ins-report .heat{min-width:296px}
+#ins-report .heat{gap:3px clamp(1px,.2vw,3px)}#ins-report .heat .hc{min-height:5px;align-self:center}
 @media(pointer:coarse){#ins-report [data-agent]{min-height:44px;min-width:44px}}
 @media(max-width:1180px){
   .ins-kpi.ins-ring{gap:6px}.ins-kpi.ins-ring svg.ring{width:38px;height:38px}

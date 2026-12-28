@@ -1,4 +1,4 @@
-# Waymark 0.40.2 功能速查
+# Waymark 0.41.0 功能速查
 
 按要做的事查找界面入口、命令、工具，以及哪些条件下不能用。
 
@@ -21,6 +21,7 @@
 | [接手演示](../quickstart/README.zh-CN.md) | 在本机试填工单，练习暂停和接手，不用模型账号。 | CLI `demo` | 0.7.5 |
 | [本机自检](../security.md) | 重放接手过程，检查访问限制和账号隔离，列出跳过的项目。 | CLI `verify` | 0.33.0 |
 | [已连接的 AI](../tool-profiles.md) | 接入客户端，检查或修复已登记的连接地址。 | 已连接的 AI<br>CLI `clients` | 0.33.0 |
+| [连接更多 AI 应用](../client-setup.zh-CN.md) | 按名字找到应用，一键连接或复制配置导入，再核对它是不是真的在用 Waymark。 | 已连接的 AI | 0.41.0 |
 | [MCP 的两种接入方式](../tool-profiles.md) | 通过 HTTP 或标准输入输出接入，列出工具或传入 JSON 调用工具。 | `/mcp`<br>CLI `mcp` `tools` `call` | 0.2.0 |
 | [Python 客户端](../../cli/README.md) | 用 `WaymarkClient` 在同一会话里连续调用。 | Python SDK | 0.10.0 |
 | [JavaScript 客户端](../../npm/README.md) | 从源码目录使用 Node.js 或 TypeScript 版 SDK。 | SDK 源码 | 0.33.0 |

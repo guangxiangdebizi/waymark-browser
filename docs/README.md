@@ -22,6 +22,7 @@ Choose a job to find the instructions, screenshots and source behind it.
 - [Connect Codex on macOS](quickstart/macos-codex.md)
 - [Connect Claude Code on Windows](quickstart/windows-claude-code.md)
 - [Connect Codex on Windows](quickstart/windows-codex.md)
+- [Connect an AI application](client-setup.md)
 - [Choose the tools a client sees and request more as needed](tool-profiles.md)
 - [Follow a tab in the console and arrange windows](live-view.md)
 

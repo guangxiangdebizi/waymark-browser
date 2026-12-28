@@ -1,4 +1,4 @@
-# Waymark 0.40.2 feature reference
+# Waymark 0.41.0 feature reference
 
 Find a job, the control or tool that does it, and the conditions that can stop it.
 
@@ -21,6 +21,7 @@ Each feature links to a guide. Expand a section for more options. **CLI** entrie
 | [Handoff demo](../quickstart/README.md) | Fill a local ticket and test pausing without an AI account. | CLI `demo` | 0.7.5 |
 | [Local verification](../security.md) | Replay the handoff and check local access and profile isolation. Skips are listed. | CLI `verify` | 0.33.0 |
 | [Connected agents](../tool-profiles.md) | Connect a client, check its saved address or repair a registration. | Connected agents<br>CLI `clients` | 0.33.0 |
+| [Connect more AI apps](../client-setup.md) | Find an app by name, connect it or copy an import for it, then check whether it really uses Waymark. | Connected agents | 0.41.0 |
 | [MCP over HTTP and stdio](../tool-profiles.md) | Connect over HTTP or use the standard input and output bridge. List tools or call one with JSON. | `/mcp`<br>CLI `mcp` `tools` `call` | 0.2.0 |
 | [Python client](../../cli/README.md) | Keep related calls in one session using `WaymarkClient`. | Python SDK | 0.10.0 |
 | [JavaScript client](../../npm/README.md) | Use the SDK in a checkout with Node.js or TypeScript. | SDK source | 0.33.0 |

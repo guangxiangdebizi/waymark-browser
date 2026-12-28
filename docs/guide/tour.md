@@ -7,7 +7,7 @@ See where to answer an agent, check the account it used and find a scheduled res
 - [Home and tasks](#home-and-tasks) · [Schedules and automations](#schedules-and-automations) · [Accounts and network](#accounts-and-network)
 - [Agents and results](#agents-and-results) · [Settings and approvals](#settings-and-approvals) · [Dark and narrow layouts](#dark-and-narrow-layouts)
 
-Start Waymark and open **Home** in the console. The screenshots use demo data from different 0.40.2 sessions. Replace `ID` with the relevant identifier. HTTP examples require the appropriate [local access](../access.md).
+Start Waymark and open **Home** in the console. The screenshots use demo data from different sessions of 0.40.2 and 0.41.0. Replace `ID` with the relevant identifier. HTTP examples require the appropriate [local access](../access.md).
 
 ## Home and tasks
 
@@ -164,18 +164,18 @@ Find a paused or refused entry by site. Check which account it belongs to. Use *
 
 ### Connected agents
 
-<img src="../images/v040/en/agents.png" width="940" alt="Local MCP address and the connected and available clients">
+<img src="../images/v040/en/agents.png" width="940" alt="Local MCP address, a search field, and AI apps grouped by whether they use Waymark, are configured or can be connected">
 
-Connect a client and restart it. Use the address shown on **your** computer. The demo uses its own port. Reconnect through the console after enabling tokens.
+Find your AI app by name. **Connect** writes its settings and keeps a backup. For apps under **Import in app**, copy the configuration and add it there. Restart the app, then use **Check connection** to see whether it really uses Waymark. The [setup guide](../client-setup.md) lists every app. Use the address shown on **your** computer, and reconnect after enabling tokens.
 
 **Related controls** · `waymark clients` checks registrations.
 
 <details>
 <summary><b>Insights</b></summary>
 
-<img src="../images/v040/en/insights.png" width="940" alt="Agent filter, time range, success rate, estimated tokens and work handled locally">
+<img src="../images/v040/en/insights.png" width="940" alt="Success rate and estimated tokens on top, then the steps of each day by agent beside the latest failures">
 
-Choose an interval and agent. Check failed actions before using **Export**. Token and time savings are estimates. Reported usage is shown separately.
+Choose an interval. Select an agent under the chart to see only its work, and open a recent failure to see that step. Check the failures before using **Export**. Token and time savings are estimates. Reported usage is shown separately.
 
 **Related controls** · `waymark dashboard` opens this view. `waymark stats` gives a summary.
 

@@ -2,7 +2,7 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.41.0 - Connect more AI apps
 
 All of these are by [@kadou111](https://github.com/kadou111).
 

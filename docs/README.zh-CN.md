@@ -22,6 +22,7 @@
 - [在 macOS 上接入 Codex](quickstart/macos-codex.zh-CN.md)
 - [在 Windows 上接入 Claude Code](quickstart/windows-claude-code.zh-CN.md)
 - [在 Windows 上接入 Codex](quickstart/windows-codex.zh-CN.md)
+- [连接 AI 应用](client-setup.zh-CN.md)
 - [选择 AI 默认看到的工具，按需调用其余工具](tool-profiles.md)（英文）
 - [在控制台查看实时画面、排列窗口](live-view.md)（英文）
 
