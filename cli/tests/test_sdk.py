@@ -34,6 +34,14 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append((self.client_address, self.path, self.headers, req))
         name = req["params"]["name"]
+        if name in getattr(self.server, "replies", {}):
+            content_type, data = self.server.replies[name]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if name == "lost":
             self.close_connection = True
             return
@@ -113,6 +121,44 @@ class ClientTests(unittest.TestCase):
             self.assertIn("may or may not have run", reply["error"]["message"])
         self.assertIn("result", replies[2])
         self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], names)
+
+    def test_bridge_answers_even_when_the_stream_ends_after_progress(self):
+        sse = "text/event-stream"
+        progress = b'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n'
+        self.server.replies = {
+            "progress": (sse, progress + b'data: {"id":0,"result":'),
+            "empty": (sse, b": heartbeat\n\n"),
+            "late": (sse, b'data: {"id":1,"result":{}}\n\n'),
+            "complete": (sse, progress + b'data: {"id":3,"result":{}}\n\n'),
+        }
+        names = [*self.server.replies, "evaluate"]
+        lines = [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name}})
+                 for i, name in enumerate(names)]
+        out = io.StringIO()
+        bridge.serve(Client(self.url), io.StringIO("\n".join(lines)), out, on_down=lambda: self.fail("unexpected restart"))
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([r.get("id") for r in replies], [0, 1, 2, None, 3, 4])
+        self.assertEqual(replies[3]["method"], "notifications/progress")
+        for reply in replies[:3]:
+            self.assertIn("may or may not have run", reply["error"]["message"])
+        self.assertIn("result", replies[-1])
+        self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], names)
+
+    def test_complete_http_body_can_still_lack_a_usable_rpc_reply(self):
+        self.server.replies = {
+            "json": ("application/json", b'{"id":'),
+            "utf8": ("text/event-stream", b'data: "\xe4'),
+            "partial": ("text/event-stream", b'data: {"id":3}\n\n'),
+        }
+        with WaymarkClient(self.url) as client:
+            for name in self.server.replies:
+                with self.subTest(name=name):
+                    with self.assertRaises(AnswerLostError) as caught:
+                        client.call(name)
+                    self.assertEqual(caught.exception.code, "CONNECTION_LOST")
+                    self.assertTrue(caught.exception.data["mayHaveTakenEffect"])
+            self.assertEqual(client.call("evaluate"), 2)
+        self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], [*self.server.replies, "evaluate"])
 
     def test_two_real_listeners_remain_isolated_across_promotion_and_rollback(self):
         other = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
