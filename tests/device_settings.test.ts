@@ -120,6 +120,24 @@ test('device: a seed gives the same devices in the same order on another install
   } finally { roots.forEach(clean); }
 });
 
+test('site data cleanup covers both Chromium storage layouts and respects keepSiteData', async () => {
+  const root = temp('storage'), engine = join(root, 'profiles', 'p', 'engine-chrome'), dir = join(engine, 'Default');
+  const config = (keepSiteData: boolean) => configAt(root, { p: { ...anon, device: { keepSiteData } } });
+  try {
+    await presented(config(true), 'p');
+    const names = ['LocalStorage', 'SessionStorage', 'LocalStorage-wal', 'SessionStorage-journal', 'LocalStorage-shm'];
+    const folders = ['Local Storage', 'Session Storage'];
+    for (const name of folders) mkdirSync(join(dir, name), { recursive: true });
+    for (const name of [...names, 'LocalStorage-backup']) writeFileSync(join(dir, name), 'fixture');
+    const present = () => [...names, ...folders].filter(name => existsSync(join(dir, name)));
+    await changeDevice(config(true), 'p', engine);
+    assert.deepEqual(present(), [...names, ...folders]);
+    await changeDevice(config(false), 'p', engine);
+    assert.deepEqual(present(), []);
+    assert.equal(readFileSync(join(dir, 'LocalStorage-backup'), 'utf8'), 'fixture');
+  } finally { clean(root); }
+});
+
 test('device: it changes with the exit or the clock, starts empty, and stays otherwise', async () => {
   const root = temp('due');
   try {

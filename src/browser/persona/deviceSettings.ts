@@ -78,7 +78,9 @@ export function routeName(server: { scheme: string; host: string; port: number; 
   return `${server.scheme}://${server.host}:${server.port}${user}`;
 }
 
-const SITE_DATA = ['Network', 'Cookies', 'Cookies-journal', 'Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker', 'File System', 'WebStorage', 'Storage', 'blob_storage', 'Cache', 'Code Cache', 'Login Data', 'Login Data-journal', 'History', 'History-journal', 'Sessions'];
+// Chromium can use SQLite files instead of the older, space-separated Web Storage folders.
+const STORAGE_FILES = ['LocalStorage', 'SessionStorage'].flatMap(name => [name, name + '-wal', name + '-shm', name + '-journal']);
+const SITE_DATA = [...STORAGE_FILES, 'Network', 'Cookies', 'Cookies-journal', 'Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker', 'File System', 'WebStorage', 'Storage', 'blob_storage', 'Cache', 'Code Cache', 'Login Data', 'Login Data-journal', 'History', 'History-journal', 'Sessions'];
 
 /** What sites stored in an anonymous profile's browser, which would tie the new device to the old one. The browser must be closed. */
 export async function clearSiteData(engineDir: string): Promise<void> {
