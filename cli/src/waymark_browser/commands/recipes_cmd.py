@@ -11,7 +11,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlencode
 
-from ..cli_format import TABLE_FORMATS
+from ..cli_format import TABLE_FORMATS, write_output
 from ..cli_input import json_source
 from .watch_receipt import MANUAL, saved_schedule
 
@@ -94,7 +94,7 @@ def sent(content: bytes, out: str | None) -> str:
         return content.decode("utf-8")
     path = Path(out).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
+    write_output(str(path), [content])
     return f"Written: {path.resolve()}"
 
 

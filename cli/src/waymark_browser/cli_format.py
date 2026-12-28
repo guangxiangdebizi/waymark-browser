@@ -4,11 +4,14 @@ from __future__ import annotations
 from .ext_commands import show_session as _show_session
 
 import argparse
+import errno
 import json
 import os
 import re
 import sys
-from typing import Any
+import tempfile
+from pathlib import Path
+from typing import Any, Iterable
 
 from .cli_input import read_text
 from .client import Client, WaymarkError
@@ -37,6 +40,39 @@ def read_script(args: argparse.Namespace) -> str:
     return read_text(args.file) if args.file else args.expression
 
 
+def write_output(target: str, parts: Iterable[bytes], *, replace: bool = True) -> None:
+    """Publish only a complete file, without clobbering a concurrent save unless allowed."""
+    path = Path(target)
+    if replace:
+        # Follow a chosen symlink as a normal write would. Pipes and devices cannot be replaced.
+        path = path.resolve()
+        if path.exists() and not path.is_file():
+            with path.open("wb") as stream:
+                stream.writelines(parts)
+            return
+        if path.exists() and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), target)
+
+    handle, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.writelines(parts)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            if os.name == "posix" and path.exists():
+                os.chmod(temporary, path.stat().st_mode & 0o777)
+            os.replace(temporary, path)
+        elif os.name == "nt":
+            os.rename(temporary, path)  # On Windows rename refuses an existing destination.
+        else:
+            os.link(temporary, path)  # POSIX rename would overwrite the other writer.
+    except FileExistsError:
+        raise WaymarkError(f"{target} already exists; pass --force to overwrite it") from None
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def save_download(client: Client, record: dict, output: str, force: bool) -> str:
     """Bring a saved download to this machine in parts, check its SHA-256, then write it (never run it)."""
     import base64
@@ -60,12 +96,8 @@ def save_download(client: Client, record: dict, output: str, force: bool) -> str
         sys.stdout.buffer.flush()
         return "stdout"
     target = os.path.join(output, os.path.basename(record["name"])) if os.path.isdir(output) or output.endswith(("/", "\\")) else output
-    if os.path.exists(target) and not force:
-        raise WaymarkError(f"{target} already exists; pass --force to overwrite it")
     os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-    with open(target, "wb") as handle:
-        for data in parts:
-            handle.write(data)
+    write_output(target, parts, replace=force)
     return target
 
 
