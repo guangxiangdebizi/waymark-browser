@@ -38,10 +38,13 @@ export const homeCss = `
 .hm-quiet{max-width:none;display:flex;align-items:center;gap:10px;margin:20px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-l);background:var(--surface);color:var(--text-2)}
 @media(max-width:860px){
   .hm-parts>.half{grid-column:1/-1}
-  .hm .wl-top{row-gap:2px}
+  .hm .wl-top{gap:2px 8px}
   .hm h1.page{font-size:var(--fs-xl)}
-  .hm .wl-top>.pg-top{flex:none;max-width:100%}
-  .hm-ask{flex:1 1 178px}.hm #go{flex:1;width:auto}
+  /* Keep room for the field beside the 44px search button. If the greeting still needs its own line,
+     it has no controls to reserve height for. */
+  .hm .wl-top>.pg-top{flex:none;max-width:100%;min-height:0}
+  .hm-part.need:first-child h2{margin-top:max(12px,var(--gap))}
+  .hm-ask{flex:1 1 170px;gap:8px}.hm #go{flex:1;width:auto}
   .hm-lede{order:3;flex-basis:100%;font-size:var(--fs-s)}
   .hm-row{min-height:var(--row-2);gap:10px;padding:calc(var(--cell) - 7px) 10px}
 }

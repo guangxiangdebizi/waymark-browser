@@ -111,7 +111,11 @@
       }
       for (const node of view.querySelectorAll('[data-elapsed]')) node.textContent = elapsed(node.dataset.elapsed);
       patch(view.querySelector('.hm-end'), extras.end(summary).filter(Boolean));
-      const lede = view.querySelector('.hm-lede'), said = live.length === 1 ? t('你的 AI 正在做 1 件事。') : live.length ? t('你的 AI 正在做 {0} 件事。', [live.length]) : t('现在没有 AI 在工作。');
+      // Use the short count at the same breakpoint as the compact navigation (tokensCss.ts).
+      const lede = view.querySelector('.hm-lede'), narrow = document.documentElement.clientWidth <= 1060;
+      const said = !live.length ? t('现在没有 AI 在工作。')
+        : narrow ? (live.length === 1 ? t('1 个任务进行中') : t('{0} 个任务进行中', [live.length]))
+        : live.length === 1 ? t('你的 AI 正在做 1 件事。') : t('你的 AI 正在做 {0} 件事。', [live.length]);
       if (lede.textContent !== said) lede.textContent = said;
     }
 
