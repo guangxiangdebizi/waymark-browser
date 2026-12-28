@@ -550,6 +550,11 @@ jobs['list: keyboard alone'] = async browser => {
 for (const form of ['desktop', 'phone'] as const) {
   jobs[`home ${form}: what waits comes first, nothing hides behind it`] = async browser => {
     const { page, served, context, load } = await open(browser, form, 4, 'home');
+    // At a fixed hour: beside a long greeting the search field takes a line of its own on a phone (every greeting has its own check above).
+    await page.evaluate(() => { Date.prototype.getHours = () => 8; location.hash = '#/tasks'; });
+    await page.waitForFunction(() => !document.querySelector('.hm'));
+    await page.evaluate(() => { location.hash = '#/'; });
+    await page.locator('.need .hm-row').first().waitFor();
     const floor = form === 'phone' ? 844 : 900, needs = page.locator('.need .hm-row');
     const top = (await needs.first().boundingBox())!.y;
     assert.ok(top <= (form === 'phone' ? 160 : 130), `the first thing that waits starts at ${top}`);

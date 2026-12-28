@@ -13,7 +13,7 @@ import { planSchema, type ModuleJob, type Plan, type Sample } from '../src/sched
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { NO_MODULES, scheduleService } from '../src/schedules/service.js';
 import { ScheduleStore } from '../src/schedules/store.js';
-import type { RunVisits } from '../src/schedules/visits.js';
+import { RunVisits } from '../src/schedules/visits.js';
 import { accessServer } from './fixtures/accessServer.js';
 import { removeDir } from './fixtures/removeDir.js';
 
@@ -75,6 +75,33 @@ test('#218: modules that are due together overlap, page plans run beside them, a
   two.go();
   await ended(ids[1]);
   assert.equal(store.history(ids[2]).length, 1);
+});
+
+test('two watched folders do not keep scanning each other while the module lane is full', async t => {
+  const { dir, store, scheduler, works, due, ended } = setup(t, { modules: { atOnce: () => 1 } });
+  const busy = staying(), scans: Array<(changed: boolean) => void> = [];
+  works.set('busy', busy.work);
+  due(jobPlan('busy'));
+  const ids = ['one', 'two'].map(name => {
+    works.set(name, async () => []);
+    const id = due(jobPlan(name, { watch: join(dir, name) })), start = Date.now() - 1000;
+    const prior = store.claim(id, start, true, 60_000)!;
+    store.complete(id, prior.run, { status: 'succeeded', message: 'previous run' }, start);
+    return id;
+  });
+  scheduler.folders.look = () => new Promise(resolve => scans.push(resolve));
+  try {
+    scheduler.tick();
+    scheduler.tick();
+    assert.equal(scans.length, 2);
+    for (const finish of scans) finish(true);
+    await Promise.resolve();
+    assert.deepEqual(ids.map(id => scheduler.waiting.get(id)?.code), ['MODULES_FULL', 'MODULES_FULL']);
+    assert.equal(scans.length, 2, 'each completed check leaves the other folder alone');
+  } finally { busy.go(); }
+  await until('both watched modules to start', () => ids.every(id => store.history(id).length === 2));
+  for (const id of ids) assert.equal((await ended(id)).status, 'succeeded');
+  assert.equal(scans.length, 2, 'the freed worker can use the checks already made');
 });
 
 test('#218: three run at once by default; another number holds from the next start on and ends nothing', async t => {
@@ -176,6 +203,34 @@ test('#218: who waits for a site gets it in the order of arrival, with the gap b
   await Promise.all(ids.map(ended));
   assert.deepEqual(got.map(({ name }) => name), ['w1', 'w2', 'w3', 'w4']);
   for (const [index, { at }] of got.entries()) if (index) assert.ok(at - got[index - 1].left >= 115, `${got[index].name} came ${at - got[index - 1].left} ms after ${got[index - 1].name} was done`);
+});
+
+test('a failed visit write releases the site and profile and hands the site to the next visitor', async t => {
+  const { store, place } = setup(t), pacer = new SitePacer(store.visits), site = place(A);
+  const error = new Error('visit write failed'), signal = new AbortController().signal;
+  t.mock.method(store.visits, 'left', () => { throw error; });
+  const leave = pacer.enter(site, Date.now(), 'p'), waiting = pacer.take(site, Date.now, signal, {}, false);
+  assert.throws(() => leave(Date.now()), error);
+  assert.equal(pacer.isOpen('p'), false);
+  const next = await waiting;
+  leave(Date.now()); // a late second release cannot disturb the new holder
+  assert.equal(pacer.isBusy(site), true);
+  assert.throws(() => next(Date.now()), error);
+  assert.equal(pacer.isBusy(site), false);
+});
+
+test('a run still leaves its other sites when the first visit write fails', async t => {
+  const { store, place } = setup(t), pacer = new SitePacer(store.visits), left: string[] = [];
+  const visits = new RunVisits({ pacer, ledger: store.visits, signal: new AbortController().signal, now: Date.now,
+    manual: true, placeOf: place, pause: () => assert.fail() });
+  for (const url of [A, B]) await visits.enter(url, 'p');
+  t.mock.method(store.visits, 'left', (site: ReturnType<typeof place>) => {
+    left.push(site.site);
+    if (left.length === 1) throw new Error('visit write failed');
+  });
+  await assert.rejects(visits.leave(), /visit write failed/);
+  assert.deepEqual(left, [place(A).site, place(B).site]);
+  for (const url of [A, B]) assert.equal(pacer.isBusy(place(url)), false);
 });
 
 test('#218: a profile is had for one call to the browser, and is part of a circle only when that call waits for a site', async t => {

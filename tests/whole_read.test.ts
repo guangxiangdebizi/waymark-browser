@@ -51,6 +51,25 @@ for (const [path, what, truth] of PAGES) {
   });
 }
 
+test('whole waits for a reverse list that defers loading older rows until scrolling stops', async () => {
+  const { id, page } = await h.open('/still');
+  const rows = Array.from({ length: 20 }, (_, i) => 'Message ' + (20 - i));
+  await page.evaluate(texts => {
+    const box = document.createElement('div');
+    box.id = 'chat';
+    box.style.cssText = 'display:flex;flex-direction:column-reverse;overflow:auto;height:200px';
+    for (const textContent of texts) box.append(Object.assign(document.createElement('div'), { textContent }));
+    document.body.replaceChildren(box);
+    box.addEventListener('scroll', () => setTimeout(() => {
+      if (box.scrollTop + box.scrollHeight - box.clientHeight <= 1) box.insertAdjacentHTML('beforeend', '<div>First</div>');
+    }, 400), { once: true });
+  }, rows);
+  const reply = await whole(id, { whole: '#chat' });
+  assert.deepEqual(lines(reply.text), ['First', ...rows.reverse()]);
+  assert.equal(reply.whole, true);
+  assert.equal(await page.evaluate('document.querySelector("#chat").scrollTop'), 0);
+});
+
 test('a plain read or grep says that the page holds only what is in view, and only then', async () => {
   const notes: Array<string | undefined> = [];
   for (const path of ['/list', '/document', '/grid', '/unlaid', '/article', '/still']) {

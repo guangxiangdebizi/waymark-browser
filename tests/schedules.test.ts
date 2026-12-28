@@ -54,6 +54,19 @@ test('two workers, duplicate tick, restart and expired leases cannot replay a co
   b.close();
 });
 
+test('a failed visit write is handled even while the page is still being analyzed', { timeout: 5000 }, async t => {
+  const store = new ScheduleStore(':memory:'), id = store.save({ ...plan, enabled: false, instruction: 'Summarize' }, at - 1);
+  const warn = t.mock.method(console, 'warn', () => {});
+  t.mock.method(store.visits, 'left', () => { throw new Error('visit write failed'); });
+  const scheduler = new Scheduler(store, async () => sample, async () => { await wait(10); return 'Summary'; }, () => true, () => at);
+  t.after(() => scheduler.stop());
+  scheduler.run(id);
+  while (scheduler.running()) await wait(5);
+  assert.equal(store.history(id)[0].status, 'succeeded');
+  assert.equal(scheduler.pacer.isBusy(store.placeOf(plan)), false);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments[0]), ['Could not record schedule visit. Check schedule storage.']);
+});
+
 test('automatic tick, evidence retention and human-reviewed reference scoped to source', async () => {
   const file = database();
   const store = new ScheduleStore(file);

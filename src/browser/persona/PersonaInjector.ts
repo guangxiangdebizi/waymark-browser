@@ -72,13 +72,21 @@ export function personaCdpOverrides(persona: DevicePersona): PersonaCdpOverrides
   };
 }
 
+/** Where the persona is. Chrome keeps these for a whole renderer process, as long as the document whose session set them first is there. */
+function placeOverrides(persona: DevicePersona): Array<[method: string, params: Record<string, unknown>]> {
+  const { timezoneId, locale } = personaCdpOverrides(persona);
+  return [
+    ...(timezoneId && layer('persona.timezone') ? [['Emulation.setTimezoneOverride', { timezoneId }] as [string, Record<string, unknown>]] : []),
+    ...(locale && layer('persona.locale') ? [['Emulation.setLocaleOverride', { locale }] as [string, Record<string, unknown>]] : [])
+  ];
+}
+
 /** The overrides Chrome keeps for more than the session that sets them (targetOwners.ts). `whole`: those of a renderer process too. */
 export function sharedOverrides(persona: DevicePersona, whole: boolean): Array<[method: string, params: Record<string, unknown>]> {
-  const { userAgentOverride, timezoneId, locale } = personaCdpOverrides(persona);
+  const { userAgentOverride } = personaCdpOverrides(persona);
   return [
     ...(layer('persona.user-agent') ? [['Emulation.setUserAgentOverride', { ...userAgentOverride }] as [string, Record<string, unknown>]] : []),
-    ...(whole && timezoneId && layer('persona.timezone') ? [['Emulation.setTimezoneOverride', { timezoneId }] as [string, Record<string, unknown>]] : []),
-    ...(whole && locale && layer('persona.locale') ? [['Emulation.setLocaleOverride', { locale }] as [string, Record<string, unknown>]] : []),
+    ...(whole ? placeOverrides(persona) : []),
     ...(persona.phone ? [PHONE_NETWORK] : [])
   ];
 }
@@ -88,19 +96,21 @@ type Send = (method: string, params: Record<string, unknown>) => Promise<unknown
 /**
  * The persona on one DevTools target, below JavaScript (#144): everything Chrome has a control for is set there, so a
  * page finds no replaced getter and frames, workers and request headers get the same values. Workers take the same
- * User-Agent, languages and core count as pages; time zone and locale reach them from the page. Resolves to whether the
+ * User-Agent, languages and core count as pages; time zone and locale reach them from the page. A service worker can run in
+ * a process without a page of ours, and has to be told. Resolves to whether the
  * User-Agent override, the one every target needs, was accepted.
  */
-export async function applyPersonaCdpOverrides(send: Send, persona: DevicePersona, targetType: 'page' | 'iframe' | 'worker' = 'page'): Promise<boolean> {
+export async function applyPersonaCdpOverrides(send: Send, persona: DevicePersona, targetType: 'page' | 'iframe' | 'worker' | 'service_worker' = 'page'): Promise<boolean> {
   const cdp = personaCdpOverrides(persona);
   const optional = (method: string, params: object) => send(method, { ...params }).catch(() => undefined);
   const identity = !layer('persona.user-agent') ? Promise.resolve(true) : send('Emulation.setUserAgentOverride', { ...cdp.userAgentOverride }).then(() => true, () => false);
   const cores = !layer('persona.cores') ? undefined : optional('Emulation.setHardwareConcurrencyOverride', { hardwareConcurrency: cdp.hardwareConcurrency });
   if (targetType === 'worker') { await cores; return identity; }
+  const place = placeOverrides(persona).map(([method, params]) => optional(method, params));
+  if (targetType === 'service_worker') { await Promise.all([cores, ...place]); return identity; }
   await Promise.all([
     cores,
-    ...(cdp.timezoneId && layer('persona.timezone') ? [optional('Emulation.setTimezoneOverride', { timezoneId: cdp.timezoneId })] : []),
-    ...(cdp.locale && layer('persona.locale') ? [optional('Emulation.setLocaleOverride', { locale: cdp.locale })] : []),
+    ...place,
     ...(cdp.geolocationOverride && layer('persona.geolocation') ? [optional('Emulation.setGeolocationOverride', cdp.geolocationOverride)] : []),
     ...(!layer('persona.screen') ? [] : persona.phone ? phoneCommands(persona.phone, targetType).map(([method, params]) => optional(method, params))
       : targetType === 'page' ? [optional('Emulation.setDeviceMetricsOverride', cdp.deviceMetrics)] : [])

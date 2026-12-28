@@ -137,6 +137,25 @@ test('PersonaValidator and launchIdentity reject illegal personas before launch 
   }
 });
 
+test('macOS accepts an external display at 1x as well as a 2x display', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wm-display-'));
+  const launch = (screen: string) => launchIdentity({
+    config: configAt(root, { profiles: { monitor: { device: { screen } } } }),
+    profile: 'monitor', engine: 'chrome', host: HOST_GEO, hostPlatform: 'darwin'
+  });
+  try {
+    for (const [screen, expected] of [['1920x1080', 1], ['2560x1440', 1], ['1920x1080@2', 2]] as const) {
+      const { identity } = await launch(screen);
+      assert.ok(identity.mode === 'persona');
+      assert.equal(identity.persona.os, 'macOS');
+      const { width, height, dpr } = identity.persona.screen;
+      assert.deepEqual([`${width}x${height}`, dpr], [screen.split('@')[0], expected]);
+    }
+    await assert.rejects(launch('1536x864@1.25'), error =>
+      error instanceof PersonaValidationError && error.issues.some(issue => issue.field === 'screen.dpr'));
+  } finally { removeDir(root); }
+});
+
 test('real browser local page: zero __wm* globals, idempotent canvas.toDataURL(), and rect API agreement (default & compat noise)', async t => {
   const exe = findEngineExecutable('chrome') ?? findEngineExecutable('edge') ?? findEngineExecutable('chromium');
   if (!exe) { t.skip('No Chrome/Edge/Chromium binary installed'); return; }
