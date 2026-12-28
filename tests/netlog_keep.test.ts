@@ -46,7 +46,7 @@ for (const engine of installed) test(`the JSON a page loads is kept on request a
   await runtime.tabs('close', page);
   const ledger = await until(() => audit.list(50, event => event.action === 'network.kept')[0]);
   const all = await runtime.record({ action: 'requests', profile: 'anon', limit: 500 }) as Listed;
-  assert.deepEqual([(ledger.detail as any).answers, (ledger.detail as any).notKept, ledger.profile], [all.requests.filter(item => item.kept && item.status! < 400 && item.visit).length, 1, 'anon']);
+  assert.deepEqual([(ledger.detail as any).answers, (ledger.detail as any).notKept, ledger.profile], [all.requests.filter(item => item.kept && item.status! < 400 && item.visit === (ledger.detail as any).visit).length, 1, 'anon'], 'of the visit that is over, not of the other tab');
   assert.ok(!JSON.stringify(ledger).includes('first item'), 'the ledger has numbers, not content');
 
   const ended = await runtime.record({ action: 'keep', profile: 'anon', days: 0 }) as { ended: number; keeping: unknown[] };

@@ -4,12 +4,19 @@ Versions 0.11 through 0.40.2 were developed in private and are published togethe
 
 ## Unreleased
 
-The first four are by [@kadou111](https://github.com/kadou111), each with tests that fail on 0.40.2.
+The first eleven are by [@kadou111](https://github.com/kadou111), each with tests that fail on 0.40.2.
 
 - **A reply that ends early is an error, not a result** ([#41](https://github.com/guangxiangdebizi/waymark-browser/pull/41)). When the connection broke off in the middle, an export of the Python client could be a part of the file and look complete, and the MCP bridge could end. Both now say `CONNECTION_LOST` and whether the command may have run. Nothing is sent twice.
 - **Stopping a scheduled list is not a failure of the page it was at** ([#42](https://github.com/guangxiangdebizi/waymark-browser/pull/42)). The visit that was cut off counted as a timeout and moved the page back in the queue. Finished visits are kept, and the run says who stopped it.
 - **Reading a whole page leaves nothing behind in the tab** ([#43](https://github.com/guangxiangdebizi/waymark-browser/pull/43)). Each whole read or extraction left four listeners on the page, and on a tab that stays open they added up.
 - **A call that has given up no longer takes its turn** ([#44](https://github.com/guangxiangdebizi/waymark-browser/pull/44)). A task that waited for another one on the same form could get the turn after its call was over, and the next submission was refused with `CLAIMED_BY_OTHER_TASK` although nobody was submitting.
+- **A new device takes no site data along on a newer Chromium** ([#51](https://github.com/guangxiangdebizi/waymark-browser/pull/51)). It keeps local and session storage in single files now, and changing the device of a profile left them there. A site could tie the new device to the old one.
+- **Take over says so only when it happened** ([#48](https://github.com/guangxiangdebizi/waymark-browser/pull/48)). When the task had ended in between, the window still said that the AI was paused.
+- **A Mac with an ordinary external monitor can use a chosen screen size** ([#52](https://github.com/guangxiangdebizi/waymark-browser/pull/52)). A scale of 1 was refused there. Three tests that took a Mac for another computer are corrected.
+- **A conversation is read from its real beginning** ([#49](https://github.com/guangxiangdebizi/waymark-browser/pull/49)). A list that loads older messages only once scrolling has stopped was taken for complete too early.
+- **The distance of a scroll is the one the page made** ([#50](https://github.com/guangxiangdebizi/waymark-browser/pull/50)). When the last turn of the wheel came late, half of it was reported.
+- **A failed write of the visit record no longer keeps a site and a profile busy** ([#46](https://github.com/guangxiangdebizi/waymark-browser/pull/46)). They stayed so until Waymark was started again.
+- **Two watched folders do not start each other's checks without end** ([#45](https://github.com/guangxiangdebizi/waymark-browser/pull/45)) while all places for modules are taken.
 - The unit tests on macOS have a workflow of their own that runs once a week. A push no longer waits for a Mac to run tests that are known to fail there.
 
 ## v0.40.2 - Watch receipts, scrolling and large replies
