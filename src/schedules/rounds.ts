@@ -101,12 +101,18 @@ export async function visitRound(job: ItemsJob, { store, pacer, capture, now, si
     }
     if (at + LAST_START_MS > deadline) { more = true; break; }
     done.add(choice.candidate);
-    const visit = await visitItem(job, choice, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs }).catch(error => { last = error; return failed(choice, now(), error); });
+    const visit = await visitItem(job, choice, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs }).catch(error => {
+      // A stop interrupts the round. Only the page's own failure or timeout should move it back in the queue.
+      if (signal.aborted) return;
+      last = error;
+      return failed(choice, now(), error);
+    });
+    if (!visit) break;
     choice.candidate.known = visit.known;
     store.items.keep(job.id, choice.candidate.item.url, visit.known);
     visits.push(visit.row);
   }
-  if (visits.length && visits.every(({ outcome }) => outcome !== 'content')) throw last;
+  if (!signal.aborted && visits.length && visits.every(({ outcome }) => outcome !== 'content')) throw last;
   return { visits, more: more || signal.aborted, places: [...new Map([...done].map(({ place }) => [place.site + place.type, place])).values()] };
 }
 

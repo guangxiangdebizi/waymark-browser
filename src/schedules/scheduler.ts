@@ -313,7 +313,7 @@ export class Scheduler {
       const fresh = visits.filter(visit => visit.new).length, failed = visits.filter(({ outcome }) => outcome !== 'content').length;
       const ended = this.stopping ? 'Worker stopped.' : signal.reason === STOPPED ? STOPPED : '';
       complete({ status: ended ? 'interrupted' : 'succeeded', ...(ended && !this.stopping ? { code: 'STOPPED' } : {}), result: { rows: visits }, rows: visits.length, pages: visits.length, round: { pages: visits.length, fresh, failed }, places, ...(more ? { more: true } : {}),
-        message: [ended, visits.length ? `${visits.length} pages, ${fresh} with something new${failed ? `, ${failed} without content` : ''}.` : 'Nothing new can be there yet.', more && !ended ? 'The time was over before all visits were made.' : ''].filter(Boolean).join(' ') });
+        message: [ended, visits.length ? `${visits.length} pages, ${fresh} with something new${failed ? `, ${failed} without content` : ''}.` : ended ? '' : 'Nothing new can be there yet.', more && !ended ? 'The time was over before all visits were made.' : ''].filter(Boolean).join(' ') });
     } catch (error) {
       complete(this.stopping ? { status: 'interrupted', message: 'Worker stopped.' } : { status: 'failed', ...moduleFailure(error), ...(error instanceof SitePushback ? { code: 'SITE_PUSHBACK' } : {}) });
     }

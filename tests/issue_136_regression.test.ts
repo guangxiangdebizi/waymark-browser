@@ -205,6 +205,29 @@ test('#136: a round in which every page fails is a failed run', async t => {
   assert.deepEqual([last(id).status, last(id).message], ['failed', 'no network']);
 });
 
+test('stopping a round keeps completed visits without teaching it that the interrupted page failed', async t => {
+  for (const prior of ['none', 'content', 'failed']) await t.test(prior, { timeout: 5000 }, async t => {
+    const reading = Promise.withResolvers<string>(), by = { by: 'person', via: 'console' } as const;
+    const { store, scheduler, at, rows, last } = setup(t, async ({ url }) => {
+      if (prior === 'none' || url.endsWith('/@b')) {
+        reading.resolve(url);
+        return new Promise<never>(() => {});
+      }
+      if (prior === 'failed') throw new Error('no network');
+      return { title: 't', text: 'x', url };
+    });
+    const id = store.save(list(), START - 1), round = at(START);
+    const interrupted = await reading.promise;
+    assert.equal(scheduler.stopRun(id, by), true);
+    await round;
+    const run = last(id);
+    assert.deepEqual([run.status, run.code, run.stoppedBy, run.more], ['interrupted', 'STOPPED', by, true]);
+    if (prior === 'none') assert.equal(run.message, 'Stopped by hand.');
+    assert.deepEqual(rows(id).map(row => row.outcome), prior === 'none' ? [] : [prior]);
+    assert.equal(store.items.known(id).has(interrupted), false);
+  });
+});
+
 test('#136: a round is left out without a browser when nothing new can be there', async t => {
   const { store, at, last, clock } = setup(t, async plan => ({ title: 't', text: 'x', url: plan.url, listing: { published: [new Date(START - 7 * DAY).toISOString()], total: 1 } }));
   const id = store.save(list({ visits: 3, maxAgeDays: 30 }), START - 1);
