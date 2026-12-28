@@ -86,7 +86,7 @@ for (const name of Object.keys(BUDGET)) for (const form of Object.keys(FORMS) as
   jobs[`${name} ${form} x${scale} ${language}`] = async browser => { const it = await open(browser, form, scale, name, language); const line = await fits(it, name, form, scale); await it.context.close(); return line; };
 }
 
-// The title of home is a greeting that changes with the hour, and "working late" is the longest: a check by day would never see it in two lines.
+// The greeting changes with the hour and language. A wide one can wrap the search field onto its own row.
 for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'zh-CN', 'zh-TW']) jobs[`home phone: every greeting of the day in one line, ${language}`] = async browser => {
   const { page, context, where } = await open(browser, 'phone', 1, 'home', language), greetings = new Set<string>();
   for (const width of [390, 320]) for (const hour of [2, 8, 12, 15, 20]) {
@@ -95,8 +95,15 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'zh-CN', 'zh-T
     await page.waitForFunction(() => !document.querySelector('.hm'));
     await page.evaluate(() => { location.hash = '#/'; });
     await page.locator('.hm-row').first().waitFor();
-    const seen = await page.evaluate(() => { const range = document.createRange(), title = document.querySelector('.hm h1.page')!; range.selectNodeContents(title); return { said: title.textContent!, lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size, over: document.documentElement.scrollWidth > innerWidth + 1, field: document.querySelector('.hm #go')!.getBoundingClientRect().width }; });
+    const seen = await page.evaluate(() => {
+      const range = document.createRange(), title = document.querySelector('.hm h1.page')!;
+      range.selectNodeContents(title);
+      return { said: title.textContent!, lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size,
+        over: document.documentElement.scrollWidth > innerWidth + 1, field: document.querySelector('.hm #go')!.getBoundingClientRect().width,
+        top: document.querySelector('.need .hm-row')!.getBoundingClientRect().top };
+    });
     greetings.add(seen.said);
+    say(`${where} ${width}`, seen.top <= 160, `after "${seen.said}" the first thing that waits starts at ${seen.top}`);
     say(`${where} ${width}`, seen.lines === 1 && !seen.over && seen.field >= 110, `"${seen.said}" stands in ${seen.lines} lines beside a field of ${Math.round(seen.field)} px`);
   }
   assert.ok(greetings.size >= 4, [...greetings].join(', '));
