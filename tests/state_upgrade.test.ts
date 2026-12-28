@@ -148,7 +148,7 @@ const ELSEWHERE: Record<string, string> = {
   'app.json': 'which app `waymark start` runs, written by the command line', 'instance-names.json': 'names of the instances of a computer, beside them and not in one',
   'window.json': 'where the window is that the instances of a computer share, beside them and not in one',
   'default.json': 'configuration in the release', 'electron.json': 'configuration in the release', 'development.json': 'configuration in the release', 'local.json': 'configuration in the release', 'package.json': 'the release', 'waymark.json': 'configuration that `waymark run --data` writes anew at every start',
-  'mcp.json': "an AI client's configuration", 'claude_desktop_config.json': "an AI client's configuration", '.claude.json': "an AI client's configuration", 'extensions.json': 'another program',
+  'mcp.json': "an AI client's configuration", 'claude_desktop_config.json': "an AI client's configuration", 'mcp_config.json': "an AI client's configuration", 'mcp-config.json': "an AI client's configuration", 'opencode.json': "an AI client's configuration", '.claude.json': "an AI client's configuration", 'extensions.json': 'another program',
   'config.json': "another program's configuration (~/.browseros, #87), or that of one run of an experiment, removed with it", 'me.json': "a site's address in an auth recipe (#87)",
   'meta.json': 'inside a skill', 'manifest.json': 'inside secrets, during a key change', 'keyring.json': 'inside secrets, which has one entry as a whole', 'settings.enc': 'inside secrets, which has one entry as a whole',
   'result.json': 'inside the files of schedule runs, which have one entry as a whole (#220)',
