@@ -120,7 +120,8 @@ test('#370 what an account published stands in two lists: both are read, the exa
     ] } }
   });
   const films = { owner: { name: 'Tube', id: 'UC7' }, list: [{ id: 'a', title: 'A', ago: '3 days ago', views: '1.2K', length: '4:01' }, { id: 'b', title: 'B', ago: '2 months ago', views: '9K', length: '7:30' }] };
-  const feed = { list: [{ id: 's', title: 'Short', at: '2026-12-25T08:00:00Z', views: 700, kind: 'shorts' }, { id: 'a', title: 'A', at: '2026-12-23T10:00:00Z', views: 1234 }] };
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString(), at = ago(3);
+  const feed = { list: [{ id: 's', title: 'Short', at: ago(1), views: 700, kind: 'shorts' }, { id: 'a', title: 'A', at, views: 1234 }] };
   const read = async (second: unknown, first: unknown = films) => {
     const lab = collectLab({ packs: [tube], shows: url => url.includes('/feed/') ? second as { json?: unknown } : { json: first } }), [found] = await lab.run('https://tube.example/@nasa');
     return { found, urls: lab.visits.map(({ url }) => url) };
@@ -128,7 +129,7 @@ test('#370 what an account published stands in two lists: both are read, the exa
   const both = await read({ json: feed });
   assert.deepEqual(both.urls, ['https://tube.example/@nasa/films', 'https://tube.example/feed/UC7'], 'the page says what the address of the other list needs');
   assert.deepEqual(both.found.rows.map(({ id, views, length, kind, publishedTo }) => [id, views, length, kind, publishedTo]), [['s', 700, null, 'shorts', undefined], ['a', 1234, '4:01', undefined, undefined], ['b', 9000, '7:30', undefined, 'month']], 'the newest first');
-  assert.deepEqual([both.found.rows[1].published, both.found.partly, both.found.kind], ['2026-12-23T10:00:00.000Z', undefined, 'read']);
+  assert.deepEqual([both.found.rows[1].published, both.found.partly, both.found.kind], [at, undefined, 'read']);
   const half = await read({ status: 429 });
   assert.deepEqual([half.found.kind, half.found.rows.length, half.found.partly], ['read', 2, 'HTTP 429'], 'what the first list showed stands');
   const shorts = await read({ json: feed }, { owner: films.owner, list: [] });
