@@ -20,12 +20,25 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def short_reply(self, status, data):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data) + 10))
+        self.end_headers()
+        self.wfile.write(data)
+        self.close_connection = True
+
+    def do_GET(self):
+        self.short_reply(200, b"item,count\napples,1")
+
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append((self.client_address, self.path, self.headers, req))
         name = req["params"]["name"]
         if name == "lost":
             self.close_connection = True
+            return
+        if name in ("short", "short_error"):
+            self.short_reply(200 if name == "short" else 503, b'{"id":')
             return
         result = {"id": req["id"], "result": {"content": [{"type": "text", "text": "2"}]}}
         failed = name == "blocked"
@@ -73,6 +86,33 @@ class ClientTests(unittest.TestCase):
                 client.call("blocked")
             self.assertEqual(client.call("evaluate"), 2)
         self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], ["lost", "blocked", "evaluate"])
+
+    def test_partial_file_is_not_returned_as_a_complete_export(self):
+        with self.assertRaises(AnswerLostError) as caught:
+            Client(self.url).file("recipes/runs/example?format=csv")
+        self.assertEqual(caught.exception.data, {"mayHaveTakenEffect": False})
+
+    def test_short_reply_does_not_repeat_or_poison_the_next_call(self):
+        with WaymarkClient(self.url) as client:
+            with self.assertRaises(AnswerLostError) as caught:
+                client.call("short")
+            self.assertEqual(caught.exception.code, "CONNECTION_LOST")
+            self.assertEqual(caught.exception.data, {"mayHaveTakenEffect": True})
+            self.assertEqual(client.call("evaluate"), 2)
+        self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], ["short", "evaluate"])
+
+    def test_bridge_survives_short_success_and_error_bodies_without_replaying(self):
+        names = ["short", "short_error", "evaluate"]
+        lines = [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name}})
+                 for i, name in enumerate(names)]
+        out = io.StringIO()
+        bridge.serve(Client(self.url), io.StringIO("\n".join(lines)), out, on_down=lambda: self.fail("unexpected restart"))
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([r["id"] for r in replies], [0, 1, 2])
+        for reply in replies[:2]:
+            self.assertIn("may or may not have run", reply["error"]["message"])
+        self.assertIn("result", replies[2])
+        self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], names)
 
     def test_two_real_listeners_remain_isolated_across_promotion_and_rollback(self):
         other = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

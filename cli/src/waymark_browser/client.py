@@ -102,6 +102,9 @@ def read_until(response, deadline: float) -> bytes:
         if not chunk:
             break
         chunks.append(chunk)
+    # read1() accepts an early EOF even when Content-Length promised more. Never return a partial file or RPC.
+    if response.length:
+        raise http.client.HTTPException(f"response ended with {response.length} bytes missing")
     return b"".join(chunks)
 
 
@@ -245,7 +248,13 @@ class Client:
         # that kept trickling in could hold a call (and the thread making it) for hours.
         deadline = time.monotonic() + self.timeout
         try:
-            with self._open(request) as response:
+            try:
+                response = self._open(request)
+            except urllib.error.HTTPError as error:
+                # urllib raises for an error status. Its body still has the same deadline and can end early too.
+                with error:
+                    raise http_error(error.code, read_until(error.fp, deadline)) from None
+            with response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session and not self.stateless:
                     self.session_id = session
@@ -253,9 +262,6 @@ class Client:
                 if response.status >= 300:
                     raise http_error(response.status, data)
                 return response.status, response.headers.get("Content-Type", ""), data if raw else data.decode("utf-8")
-        except urllib.error.HTTPError as error:
-            with error:
-                raise http_error(error.code, error.read()) from None
         except (urllib.error.URLError, ConnectionError, http.client.HTTPException, TimeoutError, socket.timeout) as error:
             if isinstance(error, (TimeoutError, socket.timeout)) or isinstance(getattr(error, "reason", None), (TimeoutError, socket.timeout)):
                 raise WaymarkError(f"No complete answer from Waymark within {self.timeout:g} s ({path}).", code="TIMEOUT",
