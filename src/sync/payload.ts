@@ -61,7 +61,7 @@ export async function buildTree(sources: Source[], content: ContentStore, keyId:
     const { size, mtimeMs } = await stat(source.file), known = before[source.path];
     if (size <= INLINE_BYTES) { files[at] = await fromBytes(source.path, await readFile(source.file), content); return; }
     const same = known && known[0] === size && known[1] === mtimeMs && !(await content.missing(known[2])).length;
-    const pieces = same ? known[2] : await inPieces(source.file, content, signal);
+    const pieces = same ? known[2] : await inPieces(source.file, size, content, signal);
     files[at] = { path: source.path, size, pieces };
     next[source.path] = [size, mtimeMs, pieces];
   });
@@ -76,12 +76,14 @@ async function fromBytes(path: string, data: Buffer, content: ContentStore): Pro
   return { path, size: data.length, pieces };
 }
 
-async function inPieces(file: string, content: ContentStore, signal?: AbortSignal): Promise<string[]> {
+async function inPieces(file: string, size: number, content: ContentStore, signal?: AbortSignal): Promise<string[]> {
   const handle = await open(file, 'r'), pieces: string[] = [];
   try {
+    // One buffer for this file, including the EOF probe. Wait for put before reusing its bytes.
+    const buffer = Buffer.alloc(Math.min(size, PIECE_BYTES));
     for (let at = 0; ;) {
       signal?.throwIfAborted();
-      const { bytesRead, buffer } = await handle.read(Buffer.alloc(PIECE_BYTES), 0, PIECE_BYTES, at);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, at);
       if (!bytesRead) return pieces;
       pieces.push(await content.put(buffer.subarray(0, bytesRead)));
       at += bytesRead;

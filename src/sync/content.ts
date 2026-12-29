@@ -15,32 +15,51 @@ export async function eachOf<T>(items: readonly T[], work: (item: T, at: number)
   }));
 }
 
+type ContentNames = Map<string, string[]>;
+
 /** The sealed pieces of one profile's versions, each kept once under the name of what is in it. */
 export class ContentStore {
-  private there?: Map<string, string[]>;
+  private there?: Promise<ContentNames>;
+  private readonly uploading = new Map<string, Promise<string>>();
   sent = { pieces: 0, bytes: 0 };
 
   constructor(private readonly space: Space, private readonly storage: SyncStorage) {}
 
   /** What the storage has now: content id → the names it has it under. */
-  async listing(): Promise<Map<string, string[]>> {
-    if (this.there) return this.there;
+  listing(): Promise<ContentNames> {
+    // All file workers need the same view, even when the first scan is still under way.
+    return this.there ??= this.scan().catch(error => { this.there = undefined; throw error; });
+  }
+
+  private async scan(): Promise<ContentNames> {
     const found = new Map<string, string[]>();
     for (const file of await this.storage.list(contentFolder(this.space.tag))) {
       const id = parseContent(file);
-      if (id) found.set(id, [...found.get(id) ?? [], file]);
+      if (!id) continue;
+      const names = found.get(id);
+      if (names) names.push(file); else found.set(id, [file]);
     }
-    return this.there = found;
+    return found;
   }
 
   private key(file: string): string { return `${contentFolder(this.space.tag)}/${file}`; }
 
+  /** The caller may reuse the input buffer as soon as this settles. */
   async put(data: Buffer): Promise<string> {
     const id = contentId(this.space.keys, data), there = await this.listing();
     if (there.has(id)) return id;
-    there.set(id, [contentName(id)]);
+    const pending = this.uploading.get(id);
+    if (pending) return pending;
+    const upload = this.upload(id, data, there).finally(() => this.uploading.delete(id));
+    this.uploading.set(id, upload);
+    return upload;
+  }
+
+  private async upload(id: string, data: Buffer, there: ContentNames): Promise<string> {
     const sealed = await sealObject(this.space.keys, `content ${this.space.tag} ${id}`, data);
     if (await this.storage.create(this.key(contentName(id)), sealed)) { this.sent.pieces++; this.sent.bytes += sealed.length; }
+    // A successful create or an existing key both confirm the piece. A failed upload stays retryable.
+    there.set(id, [contentName(id)]);
     return id;
   }
 
@@ -64,9 +83,10 @@ export class ContentStore {
 
   /** Removes the pieces that `kept` does not name and `loose` does, and tells which others nobody needs. */
   async sweep(kept: ReadonlySet<string>, loose: ReadonlySet<string>): Promise<string[]> {
-    const unneeded = [...await this.listing()].filter(([id]) => !kept.has(id)), gone = unneeded.filter(([id]) => loose.has(id));
+    const there = await this.listing();
+    const unneeded = [...there].filter(([id]) => !kept.has(id)), gone = unneeded.filter(([id]) => loose.has(id));
     await eachOf(gone.flatMap(([, files]) => files), file => this.storage.remove(this.key(file)));
-    for (const [id] of gone) this.there!.delete(id);
+    for (const [id] of gone) there.delete(id);
     return unneeded.filter(([id]) => !loose.has(id)).map(([id]) => id);
   }
 }
