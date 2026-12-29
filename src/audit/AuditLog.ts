@@ -18,8 +18,9 @@ const SWEEP = new URL('./ledgerSweep.js', import.meta.url).href;
 const SECRET_PARAM = /pass|pwd|token|secret|api[-_]?key|apikey|access[-_]?key|auth|sig(nature)?$|session|sid$|ticket|otp|code$|credential/i;
 const COMPACT_SKIP_ACTIONS = new Set(['tabs.list', 'wait', 'mouse.ambient', 'history.visit']);
 
-/** Process-wide pending async snapshots/screenshots so synchronous re-reads or new AuditLog instances see them immediately. */
-const pendingSnapshots = new Map<string, SnapshotResult>();
+// All AuditLog instances and the exit hook see the exact JSON queued for storage.
+// The wrapper distinguishes consecutive saves of identical content to the same path.
+const pendingSnapshots = new Map<string, { json: string }>();
 const pendingScreenshots = new Map<string, Buffer>();
 let mediaExitHook = false;
 function registerMediaExitFlush(): void {
@@ -27,7 +28,7 @@ function registerMediaExitFlush(): void {
   mediaExitHook = true;
   process.once('exit', () => {
     for (const [filePath, snap] of pendingSnapshots) {
-      try { atomicWriteFileSync(filePath, JSON.stringify(snap, null, 2)); } catch { /* exiting */ }
+      try { atomicWriteFileSync(filePath, snap.json); } catch { /* exiting */ }
     }
     for (const [filePath, bytes] of pendingScreenshots) {
       try { writeFileSync(filePath, bytes); } catch { /* exiting */ }
@@ -175,9 +176,10 @@ export class AuditLog {
     const complete: SnapshotResult = { ...snapshot, hash };
     if (this.mode !== 'full') return complete;
     const filePath = resolve(this.directory, 'snapshots', `${snapshot.id}.json`);
-    pendingSnapshots.set(filePath, complete);
-    this.writer.writeSnapshotAsync(filePath, JSON.stringify(complete, null, 2), () => {
-      if (pendingSnapshots.get(filePath) === complete) pendingSnapshots.delete(filePath);
+    const pending = { json: JSON.stringify(complete) };
+    pendingSnapshots.set(filePath, pending);
+    this.writer.writeSnapshotAsync(filePath, pending.json, () => {
+      if (pendingSnapshots.get(filePath) === pending) pendingSnapshots.delete(filePath);
     });
     return complete;
   }
@@ -372,7 +374,8 @@ export class AuditLog {
 
   storedSnapshot(id: string): SnapshotResult | undefined {
     const path = resolve(this.directory, 'snapshots', `${id}.json`);
-    return pendingSnapshots.get(path) ?? (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as SnapshotResult : undefined);
+    const json = pendingSnapshots.get(path)?.json ?? (existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+    return json === undefined ? undefined : JSON.parse(json) as SnapshotResult;
   }
 
   private async stored(id: string): Promise<AuditEvent | undefined> {
