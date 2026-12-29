@@ -1,7 +1,8 @@
 import type { WebContentsView } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright-core';
-import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
+import { currentActor, LOCAL_UI_ACTOR, runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
+import { WaymarkError } from '../errors.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { autoExternalEngine, findEngineExecutable } from '../browser/engine/ExternalEngines.js';
 import { runtimeStateOf } from '../browser/session/profileCookieJar.js';
@@ -20,6 +21,7 @@ import {
 import type { AppConfig } from '../types.js';
 import type { HistoryStep } from './menus.js';
 import { isCoPilotTitle } from './windowText.js';
+import { MirrorRecovery } from './mirrorRecovery.js';
 
 export interface ProfileSessionPort {
   effectiveEngine(profile: string): ConcreteEngine;
@@ -88,6 +90,15 @@ export interface RoutedTabState {
   canGoForward: boolean;
   loading: boolean;
   zoom: number;
+  addressFailure?: AddressFailure;
+}
+
+export interface AddressFailure { address: string; code?: string }
+
+/** Only the submitted address and known categories go to the shell, never engine errors or profile paths. */
+export function addressFailure(address: string, error: unknown): AddressFailure {
+  if (!(error instanceof WaymarkError)) return { address };
+  return { address, code: error.data.reason === 'external_browser_exited' ? 'ENGINE_EXITED' : error.code };
 }
 
 export interface ShellProfileSummary {
@@ -102,6 +113,8 @@ export interface ShellProfileSummary {
 }
 
 export interface ProfileRouterDeps<T extends RoutedTabState> {
+  quitting?: () => boolean;
+  offerMirrorRetry?: (id: number) => void;
   config: AppConfig;
   apiBase: string;
   homeUrl: string;
@@ -110,6 +123,7 @@ export interface ProfileRouterDeps<T extends RoutedTabState> {
   sessionMgr: ProfileSessionPort;
   focusFollowsAgent: () => boolean;
   hasActiveTab: () => boolean;
+  isActive?: (id: number) => boolean;
   createNativeTab: (token: string, url: string, owner: 'agent' | 'user', background: boolean, profile: string, forceUi?: boolean) => number;
   loadDirect: (state: T, url: string) => Promise<void>;
   activate: (id: number) => void;
@@ -126,6 +140,7 @@ export interface ProfileRouterDeps<T extends RoutedTabState> {
  */
 export class ProfileTabRouter<T extends RoutedTabState> {
   private readonly boundMirrors = new WeakSet<Page>();
+  private readonly recovery = new WeakMap<T, MirrorRecovery>();
 
   constructor(private readonly d: ProfileRouterDeps<T>) {}
 
@@ -191,15 +206,31 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     return this.d.createNativeTab(randomUUID(), url, 'user', background, profile, false);
   }
 
-  private async openInExternal(runtime: BrowserRuntime, profile: string, url: string, background: boolean): Promise<number> {
-    const created = await runAs(LOCAL_UI_ACTOR, () => runtime.tabs('new', undefined, url, { profile })) as { id: number };
+  private async openInExternal(runtime: BrowserRuntime, profile: string, url: string, background: boolean, mayActivate?: () => boolean): Promise<number> {
+    // A failed first load can already have a live error mirror. Only adopt this request's page (#426).
+    const created = await runAs({ ...LOCAL_UI_ACTOR, pageUsed: undefined }, async () => {
+      try {
+        const tab = await runtime.tabs('new', undefined, url, { profile }) as { id: number };
+        return { id: tab.id };
+      } catch (error) {
+        const id = currentActor()?.pageUsed;
+        if (id === undefined || !(error instanceof WaymarkError) || error.data.page !== id || error.data.closed ||
+          (error.code !== 'NAVIGATION_FAILED' && error.code !== 'TIMEOUT')) throw error;
+        const shellId = runtime.shellTabOf(id);
+        const state = shellId === undefined ? undefined : this.d.tabs.get(shellId);
+        if (!state || state.mirrorPageId !== id || state.profile !== profile || state.view.webContents.isDestroyed()) throw error;
+        state.addressFailure = addressFailure(url, error);
+        return { id };
+      }
+    });
     const existingShellId = runtime.shellTabOf(created.id);
+    const stayBehind = background || mayActivate?.() === false;
     if (existingShellId !== undefined) {
       this.d.setOwner(existingShellId, 'user');
-      if (!background) this.d.activate(existingShellId);
+      if (!stayBehind) this.d.activate(existingShellId);
       return existingShellId;
     }
-    const id = await this.createMirrorTab(created.id, profile, background, 'user');
+    const id = await this.createMirrorTab(created.id, profile, stayBehind, 'user');
     runtime.bindMirror(created.id, id);
     return id;
   }
@@ -207,7 +238,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
   async createMirrorTab(
     pageId: number,
     profile = DEFAULT_PROFILE,
-    background = Boolean(this.d.hasActiveTab() && !this.d.focusFollowsAgent()),
+    background = this.d.hasActiveTab() && (currentActor()?.source === 'local-ui' || !this.d.focusFollowsAgent()),
     owner: 'agent' | 'user' = 'agent'
   ): Promise<number> {
     const mirrorUrl = `${this.d.apiBase}/copilot/${pageId}?waymark-mirror=1`;
@@ -217,11 +248,25 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       state.profile = profile;
       state.mirrorPageId = pageId;
       state.isUiSession = true;
+      this.recovery.set(state, new MirrorRecovery({
+        current: () => !this.d.quitting?.() && this.d.tabs.get(id) === state && state.mirrorPageId === pageId &&
+          !state.view.webContents.isDestroyed() && this.d.runtime()?.shellTabOf(pageId) === id,
+        reloadView: () => state.view.webContents.loadURL(mirrorUrl),
+        record: (action, loss) => this.d.runtime()?.audit.record({
+          action, pageId, actor: SYSTEM_ACTOR, status: action === 'mirror.reloaded' ? 'info' : 'warning',
+          detail: { source: 'electron', shellId: id, ...(loss && { reason: loss.reason, exitCode: loss.exitCode }) }
+        }),
+        offerRetry: () => { state.loading = false; this.d.publish(); this.d.offerMirrorRetry?.(id); }
+      }));
       this.attachMirrorEvents(id, pageId);
       this.syncTabCache(state);
       this.d.publish();
     }
     return id;
+  }
+
+  mirrorGone(state: T, loss: Electron.RenderProcessGoneDetails): void {
+    this.recovery.get(state)?.gone(loss);
   }
 
   private mirrorPageOf(pageId: number): Page | undefined {
@@ -238,7 +283,15 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       if (!state || state.mirrorPageId !== pageId) return;
       void this.refreshMirrorNavState(state).then(() => this.d.publish());
     };
-    page.on('framenavigated', frame => { if (frame === page.mainFrame()) refresh(); });
+    page.on('framenavigated', frame => {
+      if (frame !== page.mainFrame()) return;
+      const state = this.d.tabs.get(id);
+      if (state?.mirrorPageId === pageId) {
+        this.recovery.get(state)?.navigated();
+        if (/^https?:/i.test(frame.url())) delete state.addressFailure;
+      }
+      refresh();
+    });
     page.on('load', refresh);
   }
 
@@ -282,11 +335,31 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     state.canGoForward = contents.navigationHistory.canGoForward();
   }
 
+  private readonly pending = new WeakMap<T, { address: string; done: Promise<void> }>();
+
   async navigateTab(id: number, rawUrl: string): Promise<void> {
     const state = this.d.tabs.get(id);
     const trimmed = rawUrl.trim();
     if (!state || !trimmed) return;
     const url = normalizeUrlInput(trimmed);
+    const current = this.pending.get(state);
+    if (current?.address === url) return current.done;
+    delete state.addressFailure;
+    this.d.publish();
+    // A repeated address can be a new request (A, B, A). Only this exact completion may change the source tab.
+    const isCurrent = (): boolean => this.pending.get(state)?.done === done && this.d.tabs.get(id) === state;
+    const done = this.navigate(id, state, url, isCurrent).catch(error => {
+      if (!isCurrent()) return;
+      state.addressFailure = addressFailure(url, error);
+      this.d.publish();
+    }).finally(() => {
+      if (this.pending.get(state)?.done === done) this.pending.delete(state);
+    });
+    this.pending.set(state, { address: url, done });
+    return done;
+  }
+
+  private async navigate(id: number, state: T, url: string, isCurrent: () => boolean): Promise<void> {
     const runtime = this.d.runtime();
     const isUiUrl = isWaymarkLocalUiUrl(url, this.d.config.server);
 
@@ -297,7 +370,6 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       state.cachedUrl = url;
       this.d.publish();
       try { await runAs(LOCAL_UI_ACTOR, () => runtime.navigateAction(state.mirrorPageId!, 'url', url)); }
-      catch { /* network errors are surfaced by the page and audit log */ }
       finally {
         state.loading = false;
         await this.refreshMirrorNavState(state);
@@ -306,13 +378,14 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       return;
     }
 
+    const mayActivate = () => isCurrent() && this.d.isActive?.(id) !== false;
     if (state.isUiSession) {
       if (isUiUrl) { await this.d.loadDirect(state, url); return; }
       const wasHome = state.cachedUrl.startsWith(this.d.homeUrl);
       const external = this.chooseExternal(state.profile, url);
       if (external && runtime) {
-        await this.openInExternal(runtime, state.profile, url, false);
-        if (wasHome) this.d.closeTab(id);
+        await this.openInExternal(runtime, state.profile, url, false, mayActivate);
+        if (wasHome && isCurrent() && state.cachedUrl.startsWith(this.d.homeUrl)) this.d.closeTab(id);
         return;
       }
       const nextId = this.d.createNativeTab(randomUUID(), url, 'user', false, state.profile, false);
@@ -321,7 +394,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     }
 
     if (!isUiUrl && runtime && this.chooseExternal(state.profile, url)) {
-      await this.openInExternal(runtime, state.profile, url, false);
+      await this.openInExternal(runtime, state.profile, url, false, mayActivate);
       return;
     }
     await this.d.sessionMgr.profileSession(state.profile).ready;
@@ -331,6 +404,9 @@ export class ProfileTabRouter<T extends RoutedTabState> {
   async historyTab(id: number, action: HistoryStep): Promise<void> {
     const state = this.d.tabs.get(id);
     if (!state) return;
+    if (action === 'reload' && this.recovery.get(state)?.retry()) return;
+    if (action === 'reload' && state.addressFailure) return this.navigateTab(id, state.addressFailure.address);
+    delete state.addressFailure;
     if (state.mirrorPageId !== undefined) {
       const runtime = this.d.runtime();
       if (action === 'home') { await this.openUserTab(this.d.homeUrl, DEFAULT_PROFILE, false); return; }
@@ -360,7 +436,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     else if (action === 'stop') contents.stop();
     else if (action === 'home') {
       if (state.isUiSession) void contents.loadURL(this.d.homeUrl).catch(() => undefined);
-      else void this.openUserTab(this.d.homeUrl, DEFAULT_PROFILE, false);
+      else await this.openUserTab(this.d.homeUrl, DEFAULT_PROFILE, false);
     }
   }
 }

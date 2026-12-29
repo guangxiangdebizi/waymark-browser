@@ -94,6 +94,15 @@ jobs:
       - name: A desktop start that fails, and a second one, in Electron
         if: runner.os == 'Windows'
         run: npm run test:start
+      - name: Recover the desktop view without losing a live Edge tab
+        if: runner.os == 'Windows'
+        run: npx tsx tests/mirror_recovery_e2e.ts edge
+      - name: Recover the desktop view without losing a live Chrome tab
+        if: runner.os == 'Windows'
+        run: npx tsx tests/mirror_recovery_e2e.ts chrome
+      - name: Retry a failed desktop address without duplicating tabs
+        if: runner.os == 'Windows'
+        run: npx tsx tests/address_bar_e2e.ts
       - name: End-to-end against the real Electron app
         if: runner.os == 'Linux'
         run: |

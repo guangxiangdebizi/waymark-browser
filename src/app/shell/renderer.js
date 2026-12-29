@@ -189,8 +189,20 @@
     $('#reload').title = tab?.loading ? t("停止加载") : t("重新加载 (Ctrl+R)");
     $('#zoom-tag').hidden = !tab || tab.zoom === 100;
     $('#zoom-tag').textContent = (tab?.zoom ?? 100) + '%';
+    const failure = tab?.addressFailure;
+    const retry = $('#address-retry');
+    retry.hidden = !failure;
+    if (failure) {
+      const reason = failure.code === 'ENGINE_EXITED' ? t('浏览器启动后立即退出。请检查该配置是否已在使用。')
+        : failure.code ? t('网页没有打开（{0}）。', [failure.code]) : t('页面打开失败');
+      retry.querySelector('span').textContent = t('重试');
+      retry.title = reason;
+      retry.setAttribute('aria-label', reason + ' ' + t('重试'));
+    }
     if (!state.editing) {
-      $('#address').value = !tab || tab.isHome || tab.url.startsWith('about:blank') ? '' : prettyUrl(tab.url);
+      // Do not put a failed destination above an unrelated, still live document.
+      const empty = !tab || tab.isHome || tab.url.startsWith('about:blank');
+      $('#address').value = failure && (empty || /^(chrome|edge)-error:/.test(tab.url)) ? failure.address : empty ? '' : prettyUrl(tab.url);
       setSiteKind(tab);
     }
     renderPill();
@@ -198,6 +210,7 @@
   function prettyUrl(url) { try { return decodeURI(url); } catch { return url; } }
   function setSiteKind(tab) {
     const site = $('#site-icon');
+    if (!state.editing && tab?.addressFailure) { site.dataset.kind = 'info'; site.title = $('#address-retry').title; return; }
     if (state.editing || !tab || tab.isHome || !tab.url || tab.url.startsWith('about:')) { site.dataset.kind = 'search'; site.title = ''; return; }
     const secure = tab.url.startsWith('https://');
     site.dataset.kind = secure ? 'secure' : 'info';
@@ -295,6 +308,10 @@
   $('#home').addEventListener('click', () => active() ? shell.history(active().id, 'home') : shell.newTab());
   $('#zoom-tag').addEventListener('click', () => active() && shell.zoom(active().id, 0));
   const address = $('#address');
+  $('#address-retry').addEventListener('click', () => {
+    const tab = active();
+    if (tab?.addressFailure) shell.navigate(tab.id, tab.addressFailure.address);
+  });
   function focusAddress() { address.focus(); address.select(); }
   address.addEventListener('focus', () => { state.editing = true; $('#omnibox').classList.add('focus'); setSiteKind(active()); setTimeout(() => address.select(), 0); });
   address.addEventListener('blur', () => { state.editing = false; $('#omnibox').classList.remove('focus'); renderToolbar(); });

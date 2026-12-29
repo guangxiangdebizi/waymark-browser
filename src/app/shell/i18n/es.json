@@ -1,4 +1,5 @@
 {
+ "浏览器启动后立即退出。请检查该配置是否已在使用。": "El navegador se cerró al iniciarse. Comprueba si el perfil ya está en uso.",
  "网络出口": "Salida de red",
  "出口不一致": "Salidas distintas",
  "国内：{0} · 国外：{1}": "China: {0} · Internacional: {1}",

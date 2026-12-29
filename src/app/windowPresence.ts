@@ -59,6 +59,7 @@ export class WindowPresence {
   private next: StartWindow | undefined;
   private away = false;
   private quitting = false;
+  get isQuitting(): boolean { return this.quitting; }
   private returning = false;
   private explained = false;
 

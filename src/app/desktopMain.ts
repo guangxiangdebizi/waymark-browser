@@ -10,7 +10,7 @@ import { ExternalNavigation, externalTarget } from './external-protocol.js';
 import { isWaymarkLocalUiUrl, keepAutoEngineInWindow } from '../core/engineState.js';
 import { ownHeaders } from './accessHooks.js';
 import { uiSession } from './personaApplier.js';
-import { ProfileTabRouter } from './profileRouter.js';
+import { addressFailure, ProfileTabRouter, type AddressFailure } from './profileRouter.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
 import { occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
 import { DEFAULT_PROFILE, profileSettings, usesProxy } from '../profiles.js';
@@ -69,6 +69,7 @@ const t = (key: string, values?: unknown[]) => createTranslator(config.uiLanguag
 type Owner = 'agent' | 'user';
 type TabMetadata = Parameters<NonNullable<ShellBridge['publishGroup']>>[1];
 interface TabState {
+  addressFailure?: AddressFailure;
   view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean;
   agent?: string; profile: string; mirrorPageId?: number; isUiSession?: boolean; opener?: number; group?: TabMetadata;
   cachedUrl: string; cachedTitle: string; canGoBack: boolean; canGoForward: boolean; zoom: number;
@@ -181,6 +182,7 @@ function summary(id: number, state: TabState) {
   const url = state.cachedUrl;
   return {
     id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId, error: null, ...state.group,
+    ...(state.addressFailure ? { addressFailure: state.addressFailure } : {}),
     title: !url || url.startsWith('about:blank') ? t("新标签页") : state.cachedTitle || (url.startsWith(HOME_URL) ? t("新标签页") : url),
     canGoBack: state.canGoBack, canGoForward: state.canGoForward,
     isHome: url.startsWith(HOME_URL), zoom: state.zoom,
@@ -283,7 +285,7 @@ const menuCallbacks: MenuCallbacks = {
   tabProfile: id => tabs.get(id)?.profile,
   tabUrl: id => tabs.get(id)?.cachedUrl,
   profiles: () => profileRouter.listProfiles(),
-  createUserTab: (_token, url, bg = false, profile = DEFAULT_PROFILE) => { void profileRouter.openUserTab(url, profile, bg); },
+  createUserTab: (_token, url, bg = false, profile = DEFAULT_PROFILE) => { void openUserTab(url, profile, bg); },
   history: (id, action) => history(id, action),
   closeByUser,
 };
@@ -308,7 +310,11 @@ function attachTabEvents(id: number, state: TabState, owner: Owner): void {
     if (input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'w') { event.preventDefault(); closeByUser(id); }
   });
   contents.on('context-menu', (_event, params) => { if (!pageMenuHeld(id)) showPageContextMenu(id, contents, params, menuCallbacks); });
-  contents.on('render-process-gone', (_event, details) => { if (details.reason !== 'clean-exit') reportShellTabEnd(id, 'crash'); });
+  contents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit' || tabs.get(id) !== state) return;
+    if (state.mirrorPageId !== undefined) profileRouter.mirrorGone(state, details);
+    else reportShellTabEnd(id, 'crash');
+  });
   contents.on('destroyed', () => {
     if (!tabs.delete(id)) return;
     shellBounds.delete(id);
@@ -322,7 +328,7 @@ function attachTabEvents(id: number, state: TabState, owner: Owner): void {
     contents.on('will-navigate', (event, target) => {
       if (/^https?:/i.test(target) && !isWaymarkLocalUiUrl(target, config.server)) {
         event.preventDefault();
-        void profileRouter.navigateTab(id, target);
+        navigate(id, target);
       }
     });
   }
@@ -333,7 +339,7 @@ function attachTabEvents(id: number, state: TabState, owner: Owner): void {
     const hidden = owner === 'agent' && id !== activeId && Boolean(activeId) && currentUiConfig.focusPolicy !== 'follow-agent';
     const bg = hidden || disposition === 'background-tab';
     if (state.isUiSession && /^https?:/i.test(target) && !isWaymarkLocalUiUrl(target, config.server)) {
-      void profileRouter.openUserTab(target, state.profile, bg);
+      void openUserTab(target, state.profile, bg);
       return { action: 'deny' };
     }
     tabs.get(createTab(randomUUID(), target, owner, bg, state.profile, false, popupRequest(details)))!.opener = id;
@@ -398,8 +404,22 @@ async function openDirectExternal(tab: number | string, url: string): Promise<vo
   }
 }
 
-const navigate = (id: number, url: string): void => { void profileRouter.navigateTab(id, url); };
-const history = (id: number, action: HistoryStep): void => { void profileRouter.historyTab(id, action); };
+function showOpenFailure(): void { aux.notify('Waymark', t('页面打开失败')); }
+async function openUserTab(url?: string, profile?: string, background = false): Promise<number> {
+  try { return await profileRouter.openUserTab(url, profile, background); }
+  catch (error) {
+    if (!activeId && url && !background && !profile) {
+      const id = createTab(randomUUID(), HOME_URL, 'user');
+      tabs.get(id)!.addressFailure = addressFailure(url, error);
+      publish();
+      return id;
+    }
+    showOpenFailure();
+    return 0;
+  }
+}
+const navigate = (id: number, url: string): void => { void profileRouter.navigateTab(id, url).catch(showOpenFailure); };
+const history = (id: number, action: HistoryStep): void => { void profileRouter.historyTab(id, action).catch(showOpenFailure); };
 
 function zoom(id: number, step: number): void {
   const state = tabs.get(id);
@@ -447,10 +467,13 @@ async function api(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, bo
 }
 
 const profileRouter = new ProfileTabRouter<TabState>({
+  quitting: () => presence.isQuitting,
+  offerMirrorRetry: id => aux.notify('Waymark', t('连接已断开，请重新连接后核对页面。') + ' ' + t('重新加载 (Ctrl+R)'), id),
   config, apiBase: API, homeUrl: HOME_URL, tabs, sessionMgr,
   runtime: () => runtimeHandle?.runtime,
   focusFollowsAgent: () => currentUiConfig.focusPolicy === 'follow-agent',
   hasActiveTab: () => Boolean(activeId),
+  isActive: id => activeId === id,
   createNativeTab: createTab, loadDirect, activate, closeTab: close,
   setOwner: (id, owner) => setOwner(id, owner), publish,
 });
@@ -535,7 +558,7 @@ registerShellIpcHandlers({
   setPageInsets: next => { pageInsets = next; layout(); },
   setOverlayOpen: open => { overlayOpen = open; },
   getPanel: () => panelOpen, setPanel,
-  createUserTab: (_token, url, profile) => profileRouter.openUserTab(url, profile),
+  createUserTab: (_token, url, profile) => openUserTab(url, profile),
   listProfiles: () => profileRouter.listProfiles(),
   activate, selectByUser, closeByUser, navigate, history, historyByUser, zoom,
   tabMenu: id => showTabContextMenu(id, menuCallbacks),

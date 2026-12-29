@@ -113,6 +113,9 @@ export async function waitForCdpReady(port: number, proc: Pick<ChildProcess, 'ex
     if (proc.exitCode === 21) throw new WaymarkError('ENGINE_BUSY',
       `RESULT_CODE_PROFILE_IN_USE (21): browser folder "${userDir}" is locked. Close the browser using that folder before reopening.`,
       { userDir, exitCode: 21, reason: 'RESULT_CODE_PROFILE_IN_USE' });
+    // A launch can be handed to an existing browser. Exit 0 alone does not prove who owns the profile.
+    if (proc.exitCode === 0) throw new WaymarkError('BROWSER_DEGRADED', 'External browser exited immediately (code 0)',
+      { reason: 'external_browser_exited', exitCode: 0 });
     if (proc.exitCode !== null || proc.signalCode) throw new Error(`External browser exited immediately (${proc.signalCode ? `signal ${proc.signalCode}` : `code ${proc.exitCode}`})`);
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) });

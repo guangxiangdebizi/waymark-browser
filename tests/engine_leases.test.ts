@@ -138,6 +138,13 @@ test('closing a waiting reopen cannot discard the previous process barrier even 
   await pool.closeProfile();
 });
 
+test('an early exit 0 is a failed launch, not proof of a locked profile', async () => {
+  const folder = 'private/engine-edge';
+  await assert.rejects(waitForCdpReady(0, { exitCode: 0 }, 5000, folder), error =>
+    error instanceof WaymarkError && error.code === 'BROWSER_DEGRADED' && error.data.reason === 'external_browser_exited' &&
+    error.data.exitCode === 0 && !JSON.stringify(error).includes(folder));
+});
+
 test('Chromium exit 21 carries the exact locked folder and a stable reason', async () => {
   const userDir = 'locked folder/engine-edge';
   await assert.rejects(waitForCdpReady(0, { exitCode: 21 }, 5000, userDir), error =>
