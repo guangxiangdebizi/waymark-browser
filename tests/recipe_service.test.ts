@@ -31,6 +31,7 @@ import { createModuleRunner } from '../src/schedules/module.js';
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { NO_MODULES, scheduleService } from '../src/schedules/service.js';
 import { ScheduleStore } from '../src/schedules/store.js';
+import { RunVisits } from '../src/schedules/visits.js';
 import { mountRecipes } from '../src/web/recipeRoutes.js';
 import { CreatorSites, TEN } from './fixtures/recipes/creatorSites.js';
 import { StudioBackOffice } from './fixtures/recipes/studioBackOffice.js';
@@ -131,6 +132,28 @@ test('a run from the console stops at the draft; a person grants publish for tha
   assert.equal(done.grantedBy, 'console');
   assert.deepEqual(done.fields, { moderation: 'approved' });
   assert.deepEqual([env.office.uploads, env.office.publishes], [1, 1]);
+  // A final receipt can precede releasing the site and writing to the visit ledger.
+  await until(() => env.recipes.runningUnscheduled() === 0);
+  assert.equal(env.recipes.runningUnscheduled(), 0);
+});
+
+test('a manual run holds the restart guard until the visit ledger is released', async t => {
+  const { recipes } = lab(t);
+  recipes.install(RECIPE, person);
+  const leaving = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const leave = RunVisits.prototype.leave;
+  t.mock.method(RunVisits.prototype, 'leave', async function (this: RunVisits) {
+    leaving.resolve();
+    await resume.promise;
+    await leave.call(this);
+  });
+  const { done } = await recipes.start(RECIPE, { inputs: INPUTS }, person);
+  await leaving.promise;
+  const busy = recipes.runningUnscheduled();
+  resume.resolve();
+  await done;
+  assert.equal(busy, 1);
+  assert.equal(recipes.runningUnscheduled(), 0);
 });
 
 test('a publish recipe is scheduled only with a person\'s grant, which is visible, revocable and used by the scheduled run', async t => {

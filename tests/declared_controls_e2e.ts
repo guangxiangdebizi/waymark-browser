@@ -58,10 +58,11 @@ const config: AppConfig = {
 const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), createLocalCapabilities(config));
 const SAME: ControlCounts['controls'] = { slider: 2, checkbox: 1, button: 1, textbox: 1 };
 
-async function read(path: string, settle = 300) {
+async function read(path: string) {
   const { id } = await runtime.tabs('new', undefined, `http://127.0.0.1:${site.port}${path}`) as { id: number };
   const tab = await runtime.getPage(id);
-  await tab.waitForTimeout(settle);
+  // DOMContentLoaded can leave a nested frame on its initial empty document. These static fixtures load all frames eagerly.
+  await tab.waitForLoadState('load');
   const before = await tab.evaluate(() => ({ html: document.documentElement.outerHTML, active: document.activeElement?.tagName, scroll: [scrollX, scrollY] }));
   const result = await readDeclaredControls(tab);
   // Passive: the document, focus and scroll position are as they were (no refs stamped, nothing focused or scrolled).
@@ -90,7 +91,7 @@ try {
 
   // The same controls in frames are read by the same standard: same-site frame, other-site frame (own process), and
   // a frame inside that one. The document itself declares nothing.
-  const framed = await read('/framed', 800);
+  const framed = await read('/framed');
   assert.deepEqual(framed.main.controls, {});
   assert.deepEqual([framed.subdocuments.found, framed.subdocuments.read, framed.subdocuments.unreadable], [3, 3, 0]);
   assert.deepEqual(framed.subdocuments.controls, { slider: 6, checkbox: 3, button: 3, textbox: 3 });

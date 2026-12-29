@@ -16,7 +16,7 @@ In **Schedules**, **Automations** or a script form, enter a sentence in Chinese 
 | `after "Prices" succeeds` | Wait for a success. Replace `succeeds` with `ends` to include unsuccessful runs. |
 | `when a file matching *.csv arrives in "D:/inbox"` | Start with an existing local folder. The initial files do not count. New or changed files wait for the write to settle. |
 
-Preview with `waymark schedules when "every weekday at 8:30"` or `POST /api/schedules/when` with `{"text":"工作日 8:30","timezone":"Asia/Shanghai"}`. Supply the same sentence as `--when` in the CLI, or as `when` on a plan over HTTP or MCP. Use `{{before.summary}}`, `{{before.rows|map:link}}` or `{{files}}` in recipe inputs. A script can read the JSON file named by `WAYMARK_BEFORE`. The scheduler records the next pending trigger in the transaction that closes the previous run. Several triggers pending at the same time coalesce; a chain forwards the latest result, not a queue of all past results.
+Preview with `waymark schedules when "every weekday at 8:30"` or `POST /api/schedules/when` with `{"text":"every weekday at 8:30","timezone":"Asia/Shanghai"}`. Supply the same sentence as `--when` in the CLI, or as `when` on a plan over HTTP or MCP. Use `{{before.summary}}`, `{{before.rows|map:link}}` or `{{files}}` in recipe inputs. A script can read the JSON file named by `WAYMARK_BEFORE`. The scheduler records the next pending trigger in the transaction that closes the previous run. Several triggers pending at the same time coalesce; a chain forwards the latest result, not a queue of all past results.
 
 ## Check a result over time
 

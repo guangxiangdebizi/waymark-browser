@@ -10,6 +10,7 @@ import { ExitBook } from '../src/browser/network/exits.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
 import { loadConfig } from '../src/config.js';
+import { useSecretStore } from '../src/core/secrets/instance.js';
 import { pluginsOf } from '../src/ecosystem/PluginRuntime.js';
 import { recipesOf } from '../src/ecosystem/recipes/service.js';
 import { createTranslator } from '../src/i18n.js';
@@ -19,6 +20,7 @@ import { planSchema, type Plan } from '../src/schedules/plan.js';
 import { Scheduler } from '../src/schedules/scheduler.js';
 import { NO_MODULES, scheduleService } from '../src/schedules/service.js';
 import { ScheduleStore } from '../src/schedules/store.js';
+import { fakeSecretStore } from './fixtures/secretStores.js';
 
 // What a run was made with, and where the history of a schedule falls into parts that may be compared.
 
@@ -118,6 +120,8 @@ test('a plan whose pages leave from two countries has no exit, and a skipped tim
 
 function lab(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'wm-context-')), config = { ...loadConfig('server', { quiet: true }) };
+  config.settingsFile = join(dir, 'settings.json');
+  useSecretStore(fakeSecretStore(dir, join(dir, 'test-keys')).store);
   Object.assign(config.browser, { headless: true, userDataDir: join(dir, 'profile'), restoreWorkspace: false });
   Object.assign(config.audit, { directory: join(dir, 'audit'), captureScreenshots: false });
   Object.assign(config.challenge, { ocrPrewarm: 'off', maxOcrAttempts: 0 });

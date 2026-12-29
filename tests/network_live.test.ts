@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { host } from '../src/platform.js';
 import { connectionOptions } from '../src/audit/Actor.js';
 import { networkSettings } from '../src/core/networkSettings.js';
 import type { LaunchCore } from '../src/browser/network/mihomo.js';
@@ -153,7 +154,9 @@ test('an own node with the name of a feed\'s node does not take its place', asyn
   } finally { await s.done(); }
 });
 
-test('between reads of the feeds only nodes in use are checked, and others when one of those fails', async () => {
+test('between reads of the feeds only nodes in use are checked, and others when one of those fails', async t => {
+  // Multiple checks may finish during the same tick of the host clock.
+  t.mock.method(host, 'uptimeMs', () => 12_345);
   const delays: Record<string, number | undefined> = { 'US A': 10, 'US B': 20, 'JP A': 30 };
   const s = await lab({ subscriptions: [ONE] }, [['p', 'region:US']], delays);
   try {

@@ -24,6 +24,12 @@ export class NodeHealth {
   /** `delay` is null after a check the node did not answer. `at` is of the clock that nobody sets (uptimeMs in platform.ts). */
   of(id: string): { delay: number | null; at: number } | undefined { return this.delays.get(id); }
 
+  // A host clock can return the same value across two rounds. Order answers by completion, not by age.
+  checkpoint(): number { return this.turns; }
+  answeredAfter(nodes: PoolNode[], turn: number): PoolNode[] {
+    return nodes.filter(node => (this.delays.get(node.id)?.turn ?? 0) > turn);
+  }
+
   /** The nodes that answered their last check, fastest first; with `since`, only of checks from then on. */
   fastest(nodes: PoolNode[], since = 0): PoolNode[] {
     const delay = (node: PoolNode) => { const seen = this.delays.get(node.id); return seen && seen.at >= since ? seen.delay ?? Infinity : Infinity; };

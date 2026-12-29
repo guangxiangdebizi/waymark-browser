@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { unitsOf } from '../src/browser/backup/archiveSpec.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
 import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
+import { runtimeBuildInfo } from '../src/core/buildInfo.js';
 import { takeInventory } from '../src/core/state/inventory.js';
 import type { StatePlaces } from '../src/core/state/registry.js';
 import { breakerFor } from '../src/ecosystem/CircuitBreaker.js';
@@ -109,7 +110,9 @@ test('#211: summary, blocks and files are kept as the module gave them; a missin
   assert.deepEqual(['result' in lean.last, 'files' in lean.last, lean.last.summary], [false, false, '3 of 17 are cheaper.'], 'agents and scripts get a short list');
 
   const exported = JSON.parse(service.exported(id, 'json', one).file.bytes.toString());
-  assert.deepEqual([exported.rows, exported.more[0]], [[{ a: 1 }, { a: 2 }], { name: 'Shops', rows: [{ b: 1 }] }]);
+  const source = { 'waymark.epoch': 1, 'waymark.waymark': runtimeBuildInfo().version, 'waymark.module': { id: 'job' } };
+  assert.deepEqual(exported.rows, [{ a: 1, ...source }, { a: 2, ...source }]);
+  assert.deepEqual(exported.more[0], { name: 'Shops', rows: [{ b: 1, ...source }] });
 
   // While it runs again, and after a failure, the card still has what the last good run found; what a failed run wrote is kept.
   const failed = await run(folder => { writeFileSync(join(folder(), 'half.csv'), 'a'); throw new Error('The shop is closed.'); }, id);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fromRoot } from '../../core/paths.js';
 import { interpreterFor, onPath, readerFor, THIS_COMPUTER, type Computer } from './interpreter.js';
@@ -20,16 +20,20 @@ function ask(python: string, before: string[], text: Buffer, folder: string): Pr
   });
 }
 
-const under = (folder: string, name: RegExp): string[] => { try { return readdirSync(folder).filter(item => name.test(item)).map(item => join(folder, item)); } catch { return []; } };
+async function under(folder: string, name: RegExp): Promise<string[]> {
+  try { return (await readdir(folder)).filter(item => name.test(item)).map(item => join(folder, item)); }
+  catch { return []; }
+}
 
 /** The Pythons of this computer besides the usual one: installed for the person or for everybody, and those of conda. */
-export function pythonsOf(computer: Computer = THIS_COMPUTER): string[] {
+export async function pythonsOf(computer: Computer = THIS_COMPUTER): Promise<string[]> {
   const { platform, env, home, exists, read } = computer, windows = platform === 'win32', name = windows ? 'python.exe' : join('bin', 'python');
   const conda = ['miniconda3', 'anaconda3', 'miniforge3', 'mambaforge'].map(folder => join(home, folder));
   let listed: string[] = [];
   try { listed = read(join(home, '.conda', 'environments.txt')).split(/\r?\n/).map(line => line.trim()).filter(Boolean); } catch { /* no conda */ }
-  const installed = windows ? [...under(join(env.LOCALAPPDATA ?? home, 'Programs', 'Python'), /^Python3/), ...under(env.ProgramFiles ?? 'C:\\Program Files', /^Python3/), ...under('C:\\', /^Python3/)] : ['/usr/local', '/opt/homebrew', '/usr'];
-  const found = [onPath(windows ? ['python', 'python3'] : ['python3', 'python'], computer), ...[...installed, ...conda, ...conda.flatMap(folder => under(join(folder, 'envs'), /./)), ...listed].map(folder => join(folder, name))];
+  const installed = windows ? (await Promise.all([join(env.LOCALAPPDATA ?? home, 'Programs', 'Python'), env.ProgramFiles ?? 'C:\\Program Files', 'C:\\'].map(folder => under(folder, /^Python3/)))).flat() : ['/usr/local', '/opt/homebrew', '/usr'];
+  const environments = (await Promise.all(conda.map(folder => under(join(folder, 'envs'), /./)))).flat();
+  const found = [onPath(windows ? ['python', 'python3'] : ['python3', 'python'], computer), ...[...installed, ...conda, ...environments, ...listed].map(folder => join(folder, name))];
   return [...new Set(found.filter((path): path is string => Boolean(path) && exists(path!)))];
 }
 
@@ -43,7 +47,7 @@ export async function pythonSays(text: Buffer, script: string, trusted: boolean,
   // Only the one that will run it knows what it lacks. uv brings what the script names, so nothing of that is missing.
   if (reader !== program) return { says: says && { ...says, missing: [] }, usual: program };
   if (chosen || !says?.missing?.length) return { says, usual: program };
-  const others = pythonsOf().filter(path => path.toLowerCase() !== program.toLowerCase());
+  const others = (await pythonsOf()).filter(path => path.toLowerCase() !== program.toLowerCase());
   const answers = await Promise.all(others.map(async path => ({ path, says: await ask(path, [], text, folder) })));
   const complete = answers.find(answer => answer.says && !answer.says.wrong && !answer.says.missing?.length);
   return complete ? { says: complete.says, interpreter: complete.path, usual: program } : { says, usual: program };

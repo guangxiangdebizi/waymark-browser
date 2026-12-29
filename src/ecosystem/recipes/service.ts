@@ -265,11 +265,14 @@ export class RecipeService {
     const request = this.request(id, body, by), controller = new AbortController(), visits = this.visits(id, controller.signal, by.person);
     let first: (record: RunRecord) => void = () => undefined;
     const written = new Promise<RunRecord>(resolve => { first = resolve; });
-    // A script may run without claiming a page. Count it from admission to the final receipt.
+    // A script may run without claiming a page. Keep its restart guard through the last ledger write.
     this.manualRuns++;
     const done = this.runner.run({ ...request, attended: true, visits: visits && this.paced(visits), signal: controller.signal, onChange: record => { first(record); this.onChange?.(record); } })
       .then(record => record.programs ? this.receiptIn(record) : receiptOf(record, request.manifest.automation!.recipe))
-      .finally(() => { this.manualRuns--; visits?.leave(); });
+      .finally(async () => {
+        try { await visits?.leave(); }
+        finally { this.manualRuns--; }
+      });
     done.catch(() => undefined);
     const record = await Promise.race([written, done]);
     return { run: 'run' in record ? record : receiptOf(record, request.manifest.automation!.recipe), done };

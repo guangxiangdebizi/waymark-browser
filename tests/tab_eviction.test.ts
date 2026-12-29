@@ -5,7 +5,7 @@ import { findReusableTabForProfile, isEvictableAgentTab, parkSingleTab, enforceP
 import { shellTabs } from '../src/app/shellTabs.js';
 
 function fixture() {
-  const page = { isClosed: () => false, url: () => 'https://example.test/article', title: async () => 'title', close: async () => {}, context: () => ({ pages: () => [page, page, { isClosed: () => false }] }) };
+  const page = { isClosed: () => false, url: () => 'https://example.test/article', title: async () => 'title', evaluate: async () => false, close: async () => {}, context: () => ({ pages: () => [page, page, { isClosed: () => false }] }) };
   const state = Object.assign(Object.create(RuntimeState.prototype), {
     config: { server: { host: '127.0.0.1', port: 9999 } },
     pages: new Map([[1, page], [2, page]]), claims: new Map(), reusing: new Set(), busyPages: new Set(),
@@ -42,6 +42,15 @@ test('automatic eviction excludes leased, captured, visible, windowed, protected
   }
 });
 
+test('the cap keeps an idle tab whose unsaved input cannot be checked', async () => {
+  const { s, page } = fixture();
+  Reflect.deleteProperty(page, 'evaluate');
+  let attempted = false;
+  s.ops.closeTab = async () => { attempted = true; return { closed: 0 }; };
+  assert.deepEqual(await enforceProfileTabCap(s, 'a', 1), []);
+  assert.equal(attempted, false);
+});
+
 test('a lease acquired while title or close state is being read wins; cap never trims parked records', async () => {
   const { s, page } = fixture();
   page.title = async () => { (s as any).claims.set(1, 1); return 'raced'; };
@@ -49,15 +58,14 @@ test('a lease acquired while title or close state is being read wins; cap never 
   assert.equal(s.parked.size, 0);
   (s as any).claims.clear();
   for (const id of [7, 8]) s.parked.set(id, { id, title: '', profile: 'a', url: page.url() });
-  let attempted = false;
+  let allowedAfterClaim: boolean | undefined;
   s.ops.closeTab = async (id, guard) => {
-    attempted = true;
     (s as any).claims.set(id, 1);
-    assert.equal(guard!(), false);
+    allowedAfterClaim = guard!();
     return { closed: 0 };
   };
   assert.deepEqual(await enforceProfileTabCap(s, 'a', 1), []);
-  assert.ok(attempted);
+  assert.equal(allowedAfterClaim, false, 'close was attempted and refused after the lease was acquired');
   assert.equal(s.parked.size, 2);
 });
 

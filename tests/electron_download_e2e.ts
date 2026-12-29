@@ -133,10 +133,15 @@ try {
   assert.match(await cli('downloads'), new RegExp(record.id));
 
   // 5. The ledger knows who downloaded what, never the cookie, the link token or the content.
-  const events = await (await fetch(`${base}/api/audit/events?limit=200`)).json() as Array<{ action: string; status: string; actor?: { agent: string }; detail?: { sha256?: string } }>;
+  const events = await (await fetch(`${base}/api/audit/events?limit=200`)).json() as Array<{ action: string; status: string; actor?: { agent: string }; detail?: { id?: string; sha256?: string } }>;
   const downloads = events.filter(e => e.action === 'download' && e.status === 'success');
   assert.equal(downloads.length, 2);
-  assert.ok(downloads.every(e => e.actor?.agent === 'codex' && e.detail?.sha256 === record.sha256));
+  // The first request only names its CLI transport. Only the second declares --agent codex.
+  const byId = new Map(downloads.map(e => [e.detail?.id, e.actor?.agent]));
+  assert.equal(byId.size, 2);
+  assert.equal(byId.get(record.id), 'waymark-cli');
+  assert.equal(byId.get(secondRecord.id), 'codex');
+  assert.ok(downloads.every(e => e.detail?.sha256 === record.sha256));
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   for (const secret of ['electron-s3ss10n', 'link-token-9', payload.subarray(0, 300).toString('base64')]) assert.equal(ledger.includes(secret), false, `${secret} in the ledger`);
   // One local forward proxy serves two distinct hosts. The header arrives a second before the results.

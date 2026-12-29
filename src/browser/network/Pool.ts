@@ -351,9 +351,10 @@ export class NetworkPool {
   async reroute(profile: string, selector: string, leave = false): Promise<{ node: string; region?: string; delay: number } | undefined> {
     const core = this.core, current = this.active.get(profile), asked = this.selectors.get(profile);
     if (!core || !this.serves(profile)) return undefined;
-    const nodes = this.matching(selector, this.loose(profile)).filter(node => !leave || node.id !== current), since = computer.uptimeMs();
-    await this.routes.health(profile).until(this.routes.health(profile).likely(nodes), core, () => this.enough(nodes, since, profile));
-    const free = this.routes.health(profile).fastest(nodes, since), taken = this.occupied(profile);
+    const nodes = this.matching(selector, this.loose(profile)).filter(node => !leave || node.id !== current);
+    const health = this.routes.health(profile), since = health.checkpoint();
+    await health.until(health.likely(nodes), core, () => this.enough(nodes, since, profile));
+    const free = health.fastest(health.answeredAfter(nodes, since)), taken = this.occupied(profile);
     const chosen = free.find(node => !taken.has(node)) ?? free[0] ?? await fallbackNode(this.routes, core, profile, nodes);
     if (chosen) {
       const full = this.full(profile, chosen.id);
@@ -755,7 +756,7 @@ export class NetworkPool {
 
   /** Whether there is something to choose from among nodes that are being checked, or nothing left to wait for. */
   private enough(nodes: PoolNode[], since: number, profile: string): boolean {
-    const checked = nodes.filter(node => (this.routes.health(profile).of(node.id)?.at ?? -1) >= since), taken = this.occupied(profile);
+    const checked = this.routes.health(profile).answeredAfter(nodes, since), taken = this.occupied(profile);
     return checked.length === nodes.length || this.routes.health(profile).fastest(checked).filter(node => !taken.has(node)).length >= CHOICE;
   }
 
@@ -818,7 +819,7 @@ export class NetworkPool {
   private async giveSeat(profile: string): Promise<void> {
     for (let done = false; !done;) {
       await this.evict(profile);
-      const core = this.core, listener = this.ports.of(profile), since = computer.uptimeMs();
+      const core = this.core, listener = this.ports.of(profile);
       if (!core || !listener) return;
       if (listener.selector === 'none') {
         await this.point(profile, ownLine.id, core);
@@ -826,13 +827,13 @@ export class NetworkPool {
         return;
       }
       const { selector } = listener, loose = this.loose(profile), { preferred, others } = this.seat(listener);
-      const health = this.routes.health(profile);
+      const health = this.routes.health(profile), since = health.checkpoint();
       if (this.routes.road(profile).unavailable && !this.routes.alternatives(profile).length) { await this.shut(profile, core); return; }
       if (preferred) await health.measure([preferred], core);
       if (!preferred || !health.fastest([preferred]).length) {
         await health.until(health.likely(others), core, () => this.enough(others, since, profile));
         // Others answer and its own did not: the node is gone, or the line of the computer was until just now. An account's exit is worth a second question.
-        if (preferred && !loose && health.fastest(others, since).length) await health.measure([preferred], core);
+        if (preferred && !loose && health.fastest(health.answeredAfter(others, since)).length) await health.measure([preferred], core);
       }
       if (core !== this.core || this.controller.signal.aborted || !this.serves(profile) || !this.listeners.includes(listener)) return;
       // It was given another choice while its nodes were asked, or keeps sign-ins by now: others are to be asked then.
@@ -845,7 +846,7 @@ export class NetworkPool {
   /** Puts a profile on its node, or on the best of those that have answered since. One failed check must not unpin the present exit: without another one it keeps that route, or a closed port where the node is gone. */
   private async settle(listener: Listener, core: Core, since: number): Promise<void> {
     const health = this.routes.health(listener.profile);
-    const { profile, selector } = listener, { old, named, preferred, region, others } = this.seat(listener), taken = this.occupied(), usable = health.fastest(others, since);
+    const { profile, selector } = listener, { old, named, preferred, region, others } = this.seat(listener), taken = this.occupied(), usable = health.fastest(health.answeredAfter(others, since));
     let chosen = preferred && health.fastest([preferred]).length ? preferred : old && !this.loose(profile) && !this.routes.legacy ? undefined : usable.find(node => !taken.has(node)) ?? usable[0];
     if (!chosen && this.settings.rules?.length) {
       chosen = await fallbackNode(this.routes, core, profile, preferred ? [preferred] : old && !this.loose(profile) ? [] : others);

@@ -18,7 +18,7 @@ const BEFORE = ['grep', 'upload', 'diff', 'tab_groups', 'save_skill', 'list_skil
   'name_session', 'whoami', 'report_usage', 'stats', 'screenshot', 'navigate', 'snapshot', 'read', 'download', 'evaluate', 'act', 'wait', 'cookies', 'auth_status', 'request_human_help',
   'await_human_help', 'challenge', 'capabilities', 'plugins', 'traces'];
 /** Tools made since: at the end, so that what clients had keeps its place. */
-const FULL = [...BEFORE, 'network', 'schedules', 'instance'];
+const FULL = [...BEFORE, 'network', 'schedules', 'automations', 'instance'];
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
 
 async function connected(options: McpOptions, work: (client: Client) => Promise<void>) {

@@ -436,17 +436,23 @@ test('a console that stays open for days gathers nothing from visit to visit', a
 
 test('a task that is slow to answer does not come up under the address of the next one', async t => {
   const steps = (name: string) => Array.from({ length: 160 }, (_, i) => ({ id: name + i, at: now(), action: 'click', text: `${name} step ${i}`, status: 'success' }));
+  const first = Promise.withResolvers<void>();
   const { page, go } = await open(t, 'history', { change: (load, page) => page.route('**/api/tasks/working*', async route => {
-    const id = new URL(route.request().url()).pathname.split('/').pop()!;
-    if (id === 'working0') await new Promise(done => setTimeout(done, 700));
-    await route.fulfill({ json: { task: load.running.find(task => task.id === id), steps: steps(id), tabs: [] } }).catch(() => undefined);
+    const url = new URL(route.request().url()), id = url.pathname.split('/').pop()!;
+    if (id === 'working0') await first.promise;
+    const all = steps(id), newest = Number(url.searchParams.get('steps'));
+    await route.fulfill({ json: { task: load.running.find(task => task.id === id), steps: newest ? all.slice(0, newest) : all, stepsTotal: all.length, tabs: [] } });
   }) });
+  const opened = page.waitForRequest(url => url.url().includes('/api/tasks/working0?'));
   await go('history/working0');
-  await page.waitForTimeout(100);
+  const stale = await opened;
   await go('history/working1');
   await page.getByText('working1 step 0').waitFor();
-  await page.waitForTimeout(900);
+  first.resolve();
+  await (await stale.response())!.finished();
+  assert.equal(await page.locator('.step').count(), 150);
   await page.getByRole('button', { name: /earlier/i }).click();
+  await page.getByText('working1 step 159', { exact: true }).waitFor();
   assert.equal(await page.locator('.step .what', { hasText: 'working0' }).count(), 0);
   assert.equal(await page.locator('.step').count(), 160);
 });

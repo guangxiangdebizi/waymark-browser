@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { isFullPath, type ProgramArg, type ProgramRunner, type RecipeInputs } from '../../core/plaza/recipe.js';
 import { WaymarkError } from '../../errors.js';
@@ -147,16 +148,16 @@ export function prefilled({ inputs, args }: { inputs: RecipeInputs; args: Progra
 }
 
 /** Finds the file, whatever way it was named. A folder answers with the scripts in it. */
-function located(pasted: string): CommandLine & { bytes: Buffer } {
+async function located(pasted: string): Promise<CommandLine & { bytes: Buffer }> {
   const found = commandIn(pasted) ?? { path: pasted.trim().replace(/^["']|["']$/g, ''), words: [] }, { path } = found;
   if (!isFullPath(path)) throw new WaymarkError('USAGE', `Give the full path of the script, such as C:\\work\\check.py. In "${pasted.trim().slice(0, 120)}" there is none.`, { reason: 'SCRIPT_PATH' });
   const info = statSync(path, { throwIfNoEntry: false });
   if (!info) throw new WaymarkError('USAGE', `${path} is not there. Check the path; on Windows, Shift and a right click on the file offers "Copy as path".`, { reason: 'SCRIPT_GONE', path });
   if (info.isDirectory()) {
-    const scripts = readdirSync(path).filter(name => SCRIPT_ENDINGS.includes(extname(name).slice(1).toLowerCase())).map(name => join(path, name));
+    const scripts = (await readdir(path)).filter(name => SCRIPT_ENDINGS.includes(extname(name).slice(1).toLowerCase())).map(name => join(path, name));
     throw new WaymarkError('USAGE', `${path} is a folder. ${scripts.length ? 'Choose the script in it.' : 'There is no script in it.'}`, { reason: 'SCRIPT_FOLDER', path, scripts });
   }
-  return { ...found, bytes: readFileSync(path) };
+  return { ...found, bytes: await readFile(path) };
 }
 
 const titled = (file: string): string => basename(file, extname(file)).replace(/[_-]+/g, ' ').trim() || basename(file);
@@ -172,7 +173,7 @@ export async function describeScript({ path, file, content }: ScriptSource, trus
   // Somebody who has one box puts a path where a text may stand.
   const line = content !== undefined && !file && !content.trim().includes('\n') ? commandIn(content) : undefined, given = path ?? line?.path;
   if (given === undefined && !content?.trim()) throw new WaymarkError('USAGE', 'Give the path of a script, or its text.', { reason: 'SCRIPT_PATH' });
-  const there = given === undefined ? undefined : located(path ?? content!), guessed = there ? undefined : file && runnerOf(file) ? { runner: runnerOf(file)!, file: basename(file) } : guessRunner(content!);
+  const there = given === undefined ? undefined : await located(path ?? content!), guessed = there ? undefined : file && runnerOf(file) ? { runner: runnerOf(file)!, file: basename(file) } : guessRunner(content!);
   const runner = there ? runnerOf(there.path) ?? guessRunner(decoded(there.bytes))?.runner : guessed?.runner, name = there ? basename(there.path) : file ? basename(file) : guessed?.file;
   if (!runner || !name) throw new WaymarkError('USAGE', `${name ?? 'This text'} is no script Waymark knows how to start. It starts ${SCRIPT_ENDINGS.map(ending => `.${ending}`).join(', ')} files.${/\.ipynb$/i.test(name ?? '') ? ' A notebook becomes a script with: jupyter nbconvert --to script.' : ''}`, { reason: 'SCRIPT_KIND' });
   const bytes = there?.bytes ?? Buffer.from(content!), text = runner === 'command' ? '' : decoded(bytes), header = headerOf(text);

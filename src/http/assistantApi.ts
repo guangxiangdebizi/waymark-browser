@@ -41,8 +41,8 @@ const publicOf = ({ id, state, title, model, connection, createdAt, updatedAt, u
   ({ id, state, title, model, connection, createdAt, updatedAt, usage, room, pause, seq, unread: seq > seen });
 const notFound = () => new AssistantError(404, 'Unknown conversation or part.');
 const noConnection = () => new AssistantError(409, 'No provider is connected.', 'NO_CONNECTION');
-const number = (name: string, fallback: number) => {
-  const value = Number(process.env['WAYMARK_ASSISTANT_' + name]);
+const number = (raw: string | undefined, fallback: number) => {
+  const value = Number(raw);
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 };
 
@@ -77,7 +77,7 @@ export async function attachAssistantApi(app: Express, deps: Dependencies) {
   const assistant: Assistant = new Assistant(store, {
     fetch: fetchModel, scrub,
     // A cost checkpoint between unattended steps. Use the provider's actual context window wherever available.
-    settings: () => ({ steps: number('STEPS', 25), repeats: number('REPEATS', 6), contextTokens: number('CONTEXT_TOKENS', 64_000), resultChars: number('RESULT_CHARS', 24_000) }),
+    settings: () => ({ steps: number(process.env.WAYMARK_ASSISTANT_STEPS, 25), repeats: number(process.env.WAYMARK_ASSISTANT_REPEATS, 6), contextTokens: number(process.env.WAYMARK_ASSISTANT_CONTEXT_TOKENS, 64_000), resultChars: number(process.env.WAYMARK_ASSISTANT_RESULT_CHARS, 24_000) }),
     ready: (which, model) => connections.ready(which, model),
     system: () => systemPrompt({ language, version: runtimeBuildInfo().version }), around: place => around(new Date(), zone, language, place),
     waiting: (value, one) => decisions.waiting(value, one),

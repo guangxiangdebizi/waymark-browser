@@ -75,7 +75,8 @@ async function instance(t: TestContext) {
   for (const [name, folder] of Object.entries(folders)) writeFileSync(join(folder, 'waymark-session-cookies.json'), JSON.stringify(snapshot(`${SECRETS.cookie}-${name}`)));
   const before = safeStorage();
   const vaultFile = join(profile, 'waymark-login.bin');
-  await cipherStorage(before).write(vaultFile, JSON.stringify({ version: 1, groups: [{ scope, accounts: [{ id: '3f1f6a0e-5b0c-4c6e-9a51-0d5c2f1f0a01', label: 'Editorial', user: 'ada', secret: SECRETS.vault }] }] }));
+  const original = JSON.stringify({ version: 1, groups: [{ scope, accounts: [{ id: '3f1f6a0e-5b0c-4c6e-9a51-0d5c2f1f0a01', label: 'Editorial', user: 'ada', secret: SECRETS.vault }] }] });
+  assert.equal(await cipherStorage(before).write(vaultFile, original, () => !existsSync(vaultFile)), true);
 
   const open = () => {
     const { store, backend } = fakeSecretStore(data, keys);

@@ -324,11 +324,11 @@ test('Real browser E2E: dryRun, ifSnapshot, recycled-DOM TARGET_DRIFT, guide+scr
       (err: any) => err.code === 'SNAPSHOT_STALE'
     );
 
-    // 7. The full list has a budget: every tool costs each client tokens. 36 until 0.30; `network`, `schedules` and `instance` since,
-    // in the full list only (src/mcp/toolProfiles.ts).
+    // 7. The full list previously had 39 slots. The only new entry in 0.42 is the script and schedule tool.
     const mcp = createMcpServer(runtime, challenges);
     const registered = Object.keys((mcp as any)._registeredTools ?? {});
-    assert.ok(registered.length <= 39, `Expected <= 39 MCP tools, got ${registered.length}`);
+    assert.ok(registered.includes('automations'));
+    assert.ok(registered.filter(name => name !== 'automations').length <= 39, 'Only automations extends the 0.41 full list');
   } finally {
     await runtime.close().catch(() => undefined);
     srv.closeAllConnections?.();

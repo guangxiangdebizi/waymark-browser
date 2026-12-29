@@ -51,7 +51,7 @@ function ledger(dir: string, count = 6000): string[] {
 }
 
 test('lines come out whole wherever a chunk ends, and a word picks those that have it', async t => {
-  const file = join(temp(t), 'events.jsonl'), long = `{"long":"${'长 line '.repeat(60_000)}","taskId":"mine"}`;
+  const dir = temp(t), file = join(dir, 'events.jsonl'), long = `{"long":"${'长 line '.repeat(60_000)}","taskId":"mine"}`;
   // Two chunks and more of text whose characters take one to four bytes, with both kinds of line end, empty lines and a torn end.
   const text = Array.from({ length: 9000 }, (_, n) => n === 4000 ? long : n % 97 ? `{"n":${n},"taskId":"${n % 31 ? 'other' : 'mine'}","t":"${'é汉🛒x'.repeat(n % 13)}"}` : '').map((line, n) => line + (n % 5 ? '\n' : '\r\n')).join('') + '{"taskId":"mine","torn';
   writeFileSync(file, text);
@@ -66,7 +66,7 @@ test('lines come out whole wherever a chunk ends, and a word picks those that ha
     for (const [how, found] of Object.entries({ later, now, opened, shared })) assert.deepEqual(found, expected, `${how}, ${having}`);
   }
   assert.ok(lines.length > 8000 && text.length > 600_000);
-  forEachLine(join(file, 'nothing'), () => assert.fail());
+  forEachLine(join(dir, 'missing.jsonl'), () => assert.fail());
 });
 
 test('to find the visits of one task, the entries of the others are not taken apart', async t => {

@@ -34,7 +34,7 @@
   "tab_groups": ["action", "collapsed", "color", "groupId", "name", "page"],
   "tabs": ["action", "all", "covers", "exceptPage", "filter", "groupId", "keepOnError", "mine", "object", "page", "profile", "temporary", "url"],
   "traces": ["action", "days", "format", "onlySuccess", "outputPath", "redact", "session"],
-  "ui_config": ["action", "applySuggestion", "autoCollapseThreshold", "autoOpenPanel", "behaviorEnabled", "consoleWidth", "decision", "density", "focusPolicy", "modules", "preset", "suggestionId", "thumbnailPolicy", "toolbarActions"],
+  "ui_config": ["action", "applySuggestion", "autoCollapseThreshold", "autoOpenPanel", "behaviorEnabled", "consoleWidth", "decision", "density", "focusPolicy", "guidance", "modules", "preset", "suggestionId", "thumbnailPolicy", "toolbarActions"],
   "upload": ["exact", "files", "find", "frame", "name", "nth", "page", "ref", "role", "selector", "target", "text"],
   "wait": ["challenge", "deadlineAt", "deadlineMs", "for", "ms", "noText", "page", "selector", "text", "timeout", "url", "value"],
   "whoami": [],

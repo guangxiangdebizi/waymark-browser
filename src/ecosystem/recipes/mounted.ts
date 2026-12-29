@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { atomicRenameSync, atomicWriteFileSync } from '../../core/atomicWrite.js';
 import { compareVersions, parseManifest, requiredPermissions, type PackageManifest } from '../../core/plaza/manifest.js';
@@ -126,7 +127,12 @@ export class MountedScripts {
     let found: ReturnType<MountedScripts['there']>;
     try { found = this.there(id); } catch { /* its copy is damaged */ }
     if (found) this.write(id, found.manifest, found.files);
-    else rmSync(join(this.own, id), { recursive: true, force: true });
+    else if (existsSync(join(this.own, id))) {
+      // Vacate the name before another proposal can reuse it. Only the detached copy is disposable.
+      mkdirSync(this.removed, { recursive: true });
+      atomicRenameSync(join(this.own, id), join(this.removed, 'declined-' + randomUUID()));
+      void this.clearOut();
+    }
   }
 
   /** A person has decided about this automation themselves, so what agents want of it waits no longer. */
@@ -148,9 +154,9 @@ export class MountedScripts {
     const own = registry.entry(id)?.source.own && existsSync(join(this.own, id));
     const removed = own ? `${Date.now()}-${id}` : null;
     if (removed) {
-      this.clearOut();
       mkdirSync(this.removed, { recursive: true });
       atomicRenameSync(join(this.own, id), join(this.removed, removed));
+      void this.clearOut();
     }
     registry.remove(id, by);
     return { id, removed, schedules };
@@ -170,9 +176,13 @@ export class MountedScripts {
     return { id };
   }
 
-  private clearOut(now = Date.now()): void {
-    if (!existsSync(this.removed)) return;
-    for (const name of readdirSync(this.removed)) if (now - Number(name.slice(0, 13)) > REMOVED_DAYS * 86_400_000) rmSync(join(this.removed, name), { recursive: true, force: true });
+  private async clearOut(now = Date.now()): Promise<void> {
+    try {
+      for (const name of await readdir(this.removed)) {
+        const expired = /^\d{13}-mine\./.test(name) && now - Number(name.slice(0, 13)) > REMOVED_DAYS * 86_400_000;
+        if (expired || /^declined-[a-f0-9-]{36}$/.test(name)) await rm(join(this.removed, name), { recursive: true, force: true });
+      }
+    } catch (error) { console.warn('[waymark] Could not finish cleaning retired scripts:', error); }
   }
 
   /**

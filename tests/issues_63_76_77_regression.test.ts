@@ -518,7 +518,7 @@ test('#76 ResourceReconciler cleans external zombie url="" targets in Desktop mo
     assert.equal(p2.openTabs, 0);
 
     // Also verify default profile running in externalEngines can be parked cleanly.
-    const defPage = Object.assign(new EventEmitter(), { isClosed: () => false, url: () => 'https://default-ext.test/' }) as unknown as Page;
+    const defPage = Object.assign(new EventEmitter(), { isClosed: () => false, url: () => 'https://default-ext.test/', evaluate: async () => false }) as unknown as Page;
     const defId = s.ops.register(defPage);
     s.openers.set(defId, agent);
     let closedDefaultExternal = false;
