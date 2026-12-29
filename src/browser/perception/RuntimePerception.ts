@@ -22,6 +22,7 @@ import { childFrames, frameTexts, joinTexts, PAGE_TEXT_SCRIPT, type FrameText } 
 import { inParts, placeResult, resultTooLarge, runHeld, shapeEvaluateResult, type Evaluated, type EvaluateOptions } from './evaluateResult.js';
 import { keepNumber, keptNumber } from './refRegistry.js';
 import { captureInRefWorld, refLocator } from './refWorld.js';
+import { matchingLines } from './searchLines.js';
 import { classifyScript } from './scriptClass.js';
 import { fullText, markFresh, partsOf, restOf, storedText, viewOf, type LeftOut, type SnapshotParts, type ViewLimits } from './snapshotView.js';
 import { buildIncrementalSnapshotReply, compareSnapshotLines, type SnapshotLines } from './snapshotDiff.js';
@@ -431,11 +432,7 @@ export class RuntimePerception {
       ]);
       this.s.titles.set(pageId, title);
       let source = await this.s.signIns.hide(page, text), matches: number | undefined;
-      if (match) {
-        const lines = source.split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => line.trim() && match(line));
-        matches = lines.length;
-        source = lines.map(({ line, number }) => `${number}: ${line.length > 500 ? line.slice(0, 500) + '…' : line}`).join('\n');
-      }
+      if (match) ({ text: source, matches } = matchingLines(source, match));
       const file = options.save ? await saveText(this.s, pageId, { name: `page.${format === 'html' ? 'html' : marked ? 'md' : 'txt'}`, contentType: `text/${format === 'html' || marked ? format : 'plain'}; charset=utf-8`, source: 'read', bytes: Buffer.byteLength(source), parts: [source] }) : undefined;
       const end = offset + (limit ?? (file ? SAVED_PREVIEW : whole ? Infinity : this.s.config.browser.readLimit)), clipped = source.slice(offset, end), truncated = end < source.length;
       const checked = this.s.perceptionCache.checkRead(this.s.keyOf(currentActor()) ?? 'unidentified', pageId, `${page.url()}|${format}|${offset}|${limit ?? ''}|${options.grep ?? ''}${whole ? `|whole ${whole}` : ''}`, clipped, options.ifNoneMatch);
