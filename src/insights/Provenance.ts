@@ -1,6 +1,6 @@
 import type { AuditEvent } from '../audit/AuditLog.js';
 import { agentLabel } from '../audit/Actor.js';
-import { assignSessions, computeInsights, isIdle, ledgerCallKey, withFailedCalls, type SessionSummary, DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from './Insights.js';
+import { assignSessions, sessionReport, isIdle, ledgerCallKey, withFailedCalls, type SessionSummary, DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from './Insights.js';
 
 /** Agent → session → tab → step: the hierarchy the management window browses. */
 export interface ProvenanceTree {
@@ -8,7 +8,7 @@ export interface ProvenanceTree {
 }
 
 export function buildProvenance(events: AuditEvent[], options: { days?: number; agent?: string; q?: string; now?: number; assumptions?: Partial<EstimateAssumptions> } = {}): ProvenanceTree {
-  const report = computeInsights(events, { days: options.days ?? 30, agent: options.agent, now: options.now, assumptions: options.assumptions });
+  const report = sessionReport(events, { days: options.days ?? 30, agent: options.agent, now: options.now, assumptions: options.assumptions });
   const q = options.q?.toLowerCase().trim();
   let sessions = report.sessions;
   if (q) {
@@ -41,7 +41,7 @@ export function sessionDetail(rawEvents: AuditEvent[], key: string, options: { i
   const mine = steps.filter(step => step.sessionKey === key);
   if (!mine.length) return undefined;
   // The subset holds exactly this session's events, so it summarizes to one session (inferred keys are renumbered).
-  const report = computeInsights(mine.map(s => s.event).filter(e => !(e.detail as { fromCall?: boolean })?.fromCall), { days: 36500, assumptions: { sessionGapMinutes: options.gapMinutes ?? DEFAULT_ASSUMPTIONS.sessionGapMinutes } });
+  const report = sessionReport(mine.map(s => s.event).filter(e => !(e.detail as { fromCall?: boolean })?.fromCall), { days: 36500, assumptions: { sessionGapMinutes: options.gapMinutes ?? DEFAULT_ASSUMPTIONS.sessionGapMinutes } });
   const session = report.sessions.find(s => s.key === key) ?? report.sessions[0];
   if (!session) return undefined;
   session.key = key;
@@ -55,18 +55,38 @@ export function sessionDetail(rawEvents: AuditEvent[], key: string, options: { i
   const timeline = events.filter(event => (ids.has(event.id) && event.action !== 'mcp.call' && event.action !== 'tabs.list' && event.action !== 'trace.screenshot')
     || (options.idle && isIdle(event.action) && tabKeys.has(`${event.run}:${event.pageId}`) && event.timestamp >= session.start && event.timestamp <= session.end))
     .map(event => { const id = ledgerCallKey(event), call = id && calls.get(id); return call ? { ...event, tool: call.tool, responseChars: call.responseChars } : event; });
-  const tabs: SessionDetail['tabs'] = [];
+  return { session, tabs: sessionTabs(events, tabKeys, ids), timeline };
+}
+
+/** One ledger pass for all tabs. The opener may belong to another session, but its places and steps do not. */
+function sessionTabs(events: AuditEvent[], tabKeys: Set<string>, ids: Set<string>): SessionDetail['tabs'] {
+  const tabs = new Map<string, SessionDetail['tabs'][number]>();
   for (const tab of tabKeys) {
-    const [run, page] = tab.split(':');
-    const onTab = events.filter(event => event.run === run && String(event.pageId) === page && event.action !== 'trace.screenshot');
-    const opened = onTab.find(event => event.action === 'tabs.new');
-    const places = onTab.filter(event => ids.has(event.id)).map(event => event.after ?? event.before).filter(Boolean) as Array<{ url: string; title: string }>;
-    tabs.push({
-      tab, pageId: Number(page), openedBy: opened ? opened.actor ? agentLabel(opened.actor.agent) : undefined : undefined,
-      openedHere: Boolean(opened && ids.has(opened.id)), firstUrl: places[0]?.url, lastUrl: places.at(-1)?.url, lastTitle: places.at(-1)?.title,
-      steps: onTab.filter(event => ids.has(event.id) && event.action !== 'mcp.call').length,
-      screenshots: onTab.filter(event => ids.has(event.id) && event.screenshot).length
+    tabs.set(tab, {
+      tab, pageId: Number(tab.split(':')[1]), openedBy: undefined, openedHere: false,
+      firstUrl: undefined, lastUrl: undefined, lastTitle: undefined, steps: 0, screenshots: 0
     });
   }
-  return { session, tabs, timeline };
+  const opened = new Set<string>();
+  for (const event of events) {
+    if (event.action === 'trace.screenshot' || !event.run || event.pageId === undefined) continue;
+    const tab = tabs.get(`${event.run}:${event.pageId}`);
+    if (!tab) continue;
+    const mine = ids.has(event.id);
+    if (event.action === 'tabs.new' && !opened.has(tab.tab)) {
+      opened.add(tab.tab);
+      tab.openedBy = event.actor ? agentLabel(event.actor.agent) : undefined;
+      tab.openedHere = mine;
+    }
+    if (!mine) continue;
+    const place = event.after ?? event.before;
+    if (place) {
+      tab.firstUrl ??= place.url;
+      tab.lastUrl = place.url;
+      tab.lastTitle = place.title;
+    }
+    if (event.action !== 'mcp.call') tab.steps++;
+    if (event.screenshot) tab.screenshots++;
+  }
+  return [...tabs.values()];
 }

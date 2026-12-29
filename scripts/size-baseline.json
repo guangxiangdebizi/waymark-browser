@@ -1,6 +1,5 @@
 {
   "src/browser/IdleController.ts#IdleController::tick": 119,
-  "src/insights/Insights.ts#computeInsights": 153,
   "src/server.ts#startServer": 165,
   "src/web/dashboard.ts#dashboardHtml": 96
 }

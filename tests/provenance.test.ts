@@ -239,3 +239,50 @@ test('#346: refusals that nobody ran into, as ledgers up to 0.38 are full of, ar
   assert.equal(report.metrics.find(metric => metric.id === 'blockedByChallenge')!.value, 1);
   assert.deepEqual(buildProvenance(events, span).agents.map(agent => agent.agent), ['codex']);
 });
+
+test('session lookups share dashboard summaries without computing unrelated dashboard metrics', () => {
+  const now = Date.now(), timestamp = new Date(now - 1000).toISOString();
+  const actor: Actor = { agent: 'codex', source: 'declared', transport: 'cli', session: 'work' };
+  const rows = [
+    ev({ timestamp, pageId: 7, action: 'tabs.new', actor: { ...actor, session: 'other' } }),
+    ev({ timestamp, pageId: 7, action: 'read', actor, before: { url: 'https://a.test/', title: 'A' }, screenshot: 'a.jpg' }),
+    ev({ timestamp, pageId: 7, action: 'tabs.new', actor, run: 'second' }),
+    ev({ timestamp, pageId: 7, action: 'idle.move' }),
+    ev({ timestamp, pageId: 7, action: 'navigate', actor, after: { url: 'https://b.test/', title: 'B' } }),
+    ev({ timestamp, pageId: 7, action: 'click', actor: { ...actor, session: 'other' }, after: { url: 'https://other.test/', title: 'Other' } }),
+    ev({ timestamp, pageId: 7, action: 'mcp.call', actor, detail: { tool: 'navigate', ok: true } })
+  ];
+  const report = computeInsights(rows, { now, agent: 'codex' });
+  let calls = 0;
+  const id = 'countDashboardEvaluations';
+  registerMetric({ id, group: 'activity', unit: 'count', compute: () => ++calls });
+  try {
+    const tree = buildProvenance(rows, { now, agent: 'codex' });
+    assert.deepEqual(tree.agents[0].sessions, report.sessions);
+    const detail = sessionDetail(rows, 's:work', { idle: true })!;
+    assert.deepEqual(detail.session, report.sessions.find(s => s.key === 's:work'));
+    assert.deepEqual(detail.tabs.map(t => [t.tab, t.openedHere, t.firstUrl, t.lastTitle, t.steps, t.screenshots]), [
+      ['r1:7', false, 'https://a.test/', 'B', 2, 1], ['second:7', true, undefined, undefined, 1, 0]
+    ]);
+    assert.equal(detail.tabs[0].openedBy, detail.tabs[1].openedBy);
+    assert.deepEqual(detail.timeline.map(s => s.action), ['read', 'tabs.new', 'idle.move', 'navigate']);
+    assert.equal(calls, 0);
+    assert.equal(computeInsights(rows, { now }).metric(id), 1);
+  } finally { METRICS.splice(METRICS.findIndex(metric => metric.id === id), 1); }
+});
+
+test('repeated sequences retain session order and both navigation percentiles use all durations', () => {
+  const now = Date.now(), rows: AuditEvent[] = [];
+  for (const [index, durationMs] of [50, 20, 30, 40, 10].entries()) {
+    const timestamp = new Date(now - 5000 + index * 1000).toISOString();
+    for (const action of ['navigate', 'click', 'scroll', 'click']) {
+      rows.push(ev({ action, timestamp, session: String(index), after: { url: 'https://page.test/', title: 'Test' }, durationMs }));
+    }
+  }
+  const report = computeInsights(rows, { now });
+  assert.deepEqual(report.repetition.sequences, [{
+    steps: 'navigate@page.test > click@page.test > scroll@page.test > click@page.test',
+    count: 5, sessionKeys: [4, 3, 2, 1, 0].map(i => 'n:unknown:' + i)
+  }]);
+  assert.deepEqual(report.sites.map(s => [s.host, s.p50NavigateMs, s.p90NavigateMs]), [['page.test', 30, 50]]);
+});

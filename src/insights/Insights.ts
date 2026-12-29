@@ -129,11 +129,6 @@ function categorizeError(error = ''): string {
   return 'other';
 }
 
-const percentile = (values: number[], p: number) => {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
-};
 const round = (value: number, digits = 0) => { const f = 10 ** digits; return Math.round(value * f) / f; };
 
 interface CallDetail { tool?: string; ok?: boolean; durationMs?: number; requestChars?: number; responseChars?: number; args?: Record<string, unknown> }
@@ -315,43 +310,48 @@ export function redundantSnapshots(ctx: Context): Array<{ sessionKey: string; ta
   return result;
 }
 
-function summarizeSessions(steps: Step[], events: AuditEvent[], assumptions: EstimateAssumptions): Map<string, SessionSummary> {
-  const sessions = new Map<string, SessionSummary & { lastCallAt?: number; sequence: string[] }>();
+function summarizeSessions(steps: Step[], assumptions: EstimateAssumptions): Map<string, SessionSummary> {
+  // Separate the working state from the report. Sets keep first-seen order without a linear search per step.
+  const groups = new Map<string, {
+    summary: SessionSummary; lastCallAt?: number; sequence: string[]; tabs: Set<string>; hosts: Set<string>;
+  }>();
   const tokens = (chars: number) => Math.round(chars / assumptions.charsPerToken);
   for (const step of steps) {
     const { event } = step;
-    let session = sessions.get(step.sessionKey);
-    if (!session) {
+    let group = groups.get(step.sessionKey);
+    if (!group) {
       const actor = event.actor;
       const inferred = step.sessionKey.startsWith('i:');
-      session = {
+      const summary: SessionSummary = {
         key: step.sessionKey, agent: step.agent, agentLabel: agentLabel(step.agent),
         label: event.session && event.session !== 'default' ? event.session : actor?.session ?? (inferred ? `${agentLabel(step.agent)} · ${new Date(event.timestamp).toLocaleString()}` : step.sessionKey),
         inferred, identity: actor?.source ?? 'legacy', window: actor?.window, client: actor?.client ? `${actor.client.name}${actor.client.version ? ' ' + actor.client.version : ''}` : undefined,
         start: event.timestamp, end: event.timestamp, durationMs: 0, calls: 0, actions: 0, failures: 0, challenges: 0, tabs: [], hosts: [],
-        tokensEstimated: 0, thinkMs: 0, browserMs: 0, signature: '', sequence: []
+        tokensEstimated: 0, thinkMs: 0, browserMs: 0, signature: ''
       };
-      sessions.set(step.sessionKey, session);
+      group = { summary, sequence: [], tabs: new Set(), hosts: new Set() };
+      groups.set(step.sessionKey, group);
     }
+    const session = group.summary;
     if (event.session && event.session !== 'default') session.label = event.session;
     if (event.actor?.window && !session.window) session.window = event.actor.window;
     session.end = event.timestamp;
-    if (step.tab && !session.tabs.includes(step.tab)) session.tabs.push(step.tab);
-    if (step.host && !session.hosts.includes(step.host)) session.hosts.push(step.host);
+    if (step.tab) group.tabs.add(step.tab);
+    if (step.host) group.hosts.add(step.host);
     const call = callOf(event);
     if (call) {
       session.calls++;
       session.tokensEstimated += tokens((call.requestChars ?? 0) + (call.responseChars ?? 0));
       session.browserMs += call.durationMs ?? 0;
       const startedAt = Date.parse(event.timestamp) - (call.durationMs ?? 0);
-      if (session.lastCallAt !== undefined) session.thinkMs += Math.max(0, Math.min(assumptions.thinkCapSeconds * 1000, startedAt - session.lastCallAt));
-      session.lastCallAt = Date.parse(event.timestamp);
+      if (group.lastCallAt !== undefined) session.thinkMs += Math.max(0, Math.min(assumptions.thinkCapSeconds * 1000, startedAt - group.lastCallAt));
+      group.lastCallAt = Date.parse(event.timestamp);
     }
     if (isAction(event)) {
       session.actions++;
       if (event.status === 'failure') session.failures++;
       const token = `${event.action}@${step.host ?? '-'}`;
-      if (session.sequence.at(-1) !== token) session.sequence.push(token);
+      if (group.sequence.at(-1) !== token) group.sequence.push(token);
     }
     if (event.action === 'challenge.detected') session.challenges++;
     if (event.action === 'usage.reported') {
@@ -359,13 +359,14 @@ function summarizeSessions(steps: Step[], events: AuditEvent[], assumptions: Est
       session.tokensReported = (session.tokensReported ?? 0) + (d?.inputTokens ?? 0) + (d?.outputTokens ?? 0);
     }
   }
-  for (const session of sessions.values()) {
-    session.durationMs = Date.parse(session.end) - Date.parse(session.start);
-    session.signature = session.sequence.join(' > ');
-    delete (session as { lastCallAt?: number }).lastCallAt;
-    delete (session as { sequence?: string[] }).sequence;
+  const sessions = new Map<string, SessionSummary>();
+  for (const { summary, tabs, hosts, sequence } of groups.values()) {
+    summary.tabs = [...tabs];
+    summary.hosts = [...hosts];
+    summary.durationMs = Date.parse(summary.end) - Date.parse(summary.start);
+    summary.signature = sequence.join(' > ');
+    sessions.set(summary.key, summary);
   }
-  void events;
   return sessions;
 }
 
@@ -443,8 +444,8 @@ function activityByTime(events: AuditEvent[], tokens: Context['tokens'], from: s
   return { daily: [...daily.values()], heatmap };
 }
 
-/** Compute the full report. Pure: give it ledger events (oldest first) and options. */
-export function computeInsights(allEvents: AuditEvent[], options: InsightOptions = {}): InsightReport {
+/** Common input to the session browser and the dashboard, before any charts or metrics. */
+function sessionWindow(allEvents: AuditEvent[], options: InsightOptions) {
   const assumptions = { ...DEFAULT_ASSUMPTIONS, ...options.assumptions };
   const now = options.now ?? Date.now();
   const days = options.days && options.days > 0 ? options.days : 30;
@@ -463,13 +464,21 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
     const keep = new Set(steps.map(s => s.event.id));
     events = events.filter(e => keep.has(e.id));
   }
-  const sessions = summarizeSessions(steps, events, assumptions);
-  const tokens = (chars: number) => Math.round(chars / assumptions.charsPerToken);
-  const ctx: Context = { events, steps, sessions, assumptions, tokens };
-  const metrics = METRICS.map(m => ({ id: m.id, group: m.group, unit: m.unit, estimate: Boolean(m.estimate), formula: m.formula, value: safe(() => m.compute(ctx)) }));
-  const metric = (id: string) => metrics.find(m => m.id === id)?.value ?? 0;
-  const sessionList = [...sessions.values()].sort((a, b) => b.end.localeCompare(a.end));
+  const sessions = summarizeSessions(steps, assumptions);
+  return { assumptions, days, from, to, events, steps, sessions };
+}
 
+function newestFirst(sessions: Map<string, SessionSummary>): SessionSummary[] {
+  return [...sessions.values()].sort((a, b) => b.end.localeCompare(a.end));
+}
+
+/** Project just the sessions. In particular a historical lookup needs no calendar for every intervening day. */
+export function sessionReport(events: AuditEvent[], options: InsightOptions = {}) {
+  const { assumptions, sessions } = sessionWindow(events, options);
+  return { assumptions, sessions: newestFirst(sessions) };
+}
+
+function activityByAgent(sessionList: SessionSummary[]): InsightReport['agents'] {
   const agentMap = new Map<string, InsightReport['agents'][number]>();
   for (const session of sessionList) {
     const entry = agentMap.get(session.agent) ?? { agent: session.agent, label: agentLabel(session.agent), sessions: 0, calls: 0, actions: 0, failures: 0, successRate: 0, avgStepsPerSession: 0, avgSessionMinutes: 0, tokensEstimated: 0, tokensPerSession: 0, challenges: 0, identity: {}, lastSeen: session.end };
@@ -486,9 +495,10 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
     entry.avgSessionMinutes = round(entry.avgSessionMinutes / entry.sessions, 1);
     entry.tokensPerSession = Math.round(entry.tokensEstimated / entry.sessions);
   }
+  return [...agentMap.values()].sort((a, b) => b.calls + b.actions - a.calls - a.actions);
+}
 
-  const { daily, heatmap } = activityByTime(events, tokens, from, to, options.timezone);
-
+function activityBySite(steps: Step[]) {
   const siteMap = new Map<string, InsightReport['sites'][number] & { durations: number[]; agentSet: Set<string> }>();
   const site = (host: string) => { let s = siteMap.get(host); if (!s) { s = { host, navigations: 0, actions: 0, failures: 0, challenges: 0, humanHandoffs: 0, p50NavigateMs: 0, p90NavigateMs: 0, agents: [], durations: [], agentSet: new Set() }; siteMap.set(host, s); } return s; };
   for (const step of steps) {
@@ -500,10 +510,51 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
     if (event.action === 'challenge.detected') s.challenges++;
     if (event.action === 'challenge.human_required') s.humanHandoffs++;
   }
-  const sites = [...siteMap.values()].map(({ durations, agentSet, ...s }) => ({ ...s, p50NavigateMs: percentile(durations, 0.5), p90NavigateMs: percentile(durations, 0.9), agents: [...agentSet] })).sort((a, b) => b.actions - a.actions);
+  const sites = [...siteMap.values()].map(({ durations, agentSet, ...s }) => {
+    durations.sort((a, b) => a - b);
+    const percentile = (p: number) => durations[Math.floor(p * durations.length)] ?? 0;
+    return { ...s, p50NavigateMs: percentile(0.5), p90NavigateMs: percentile(0.9), agents: [...agentSet] };
+  }).sort((a, b) => b.actions - a.actions);
   const slowPages = steps.filter(s => s.event.action === 'navigate' && s.event.status === 'success' && (s.event.durationMs ?? 0) > 0)
     .sort((a, b) => (b.event.durationMs ?? 0) - (a.event.durationMs ?? 0)).slice(0, 10)
     .map(s => ({ url: s.event.after?.url ?? '', durationMs: s.event.durationMs ?? 0, at: s.event.timestamp, agent: s.agent, eventId: s.event.id }));
+  return { sites, slowPages };
+}
+
+function repeatedSequences(sessionList: SessionSummary[], threshold: number): InsightReport['repetition']['sequences'] {
+  const sequenceMap = new Map<string, string[]>();
+  // Also count recurring 4-step runs inside and across sessions: candidates for a script or a skill.
+  const grams = new Map<string, Set<string>>();
+  const gramCount = new Map<string, number>();
+  for (const session of sessionList) {
+    const parts = session.signature.split(' > ');
+    if (parts.length < 3) continue;
+    const keys = sequenceMap.get(session.signature);
+    if (keys) keys.push(session.key); else sequenceMap.set(session.signature, [session.key]);
+    for (let i = 0; i + 4 <= parts.length; i++) {
+      const gram = parts.slice(i, i + 4).join(' > ');
+      grams.set(gram, (grams.get(gram) ?? new Set()).add(session.key));
+      gramCount.set(gram, (gramCount.get(gram) ?? 0) + 1);
+    }
+  }
+  return [
+    ...[...sequenceMap.entries()].filter(([, keys]) => keys.length >= 2).map(([steps, keys]) => ({ steps, count: keys.length, sessionKeys: keys })),
+    ...[...gramCount.entries()].filter(([gram, count]) => count >= threshold && !sequenceMap.has(gram)).map(([steps, count]) => ({ steps, count, sessionKeys: [...grams.get(steps)!] }))
+  ].sort((a, b) => b.count * b.steps.length - a.count * a.steps.length).slice(0, 10);
+}
+
+/** Compute the full report. Pure: give it ledger events (oldest first) and options. */
+export function computeInsights(allEvents: AuditEvent[], options: InsightOptions = {}): InsightReport {
+  const { assumptions, days, from, to, events, steps, sessions } = sessionWindow(allEvents, options);
+  const tokens = (chars: number) => Math.round(chars / assumptions.charsPerToken);
+  const ctx: Context = { events, steps, sessions, assumptions, tokens };
+  const metrics = METRICS.map(m => ({ id: m.id, group: m.group, unit: m.unit, estimate: Boolean(m.estimate), formula: m.formula, value: safe(() => m.compute(ctx)) }));
+  const metric = (id: string) => metrics.find(m => m.id === id)?.value ?? 0;
+  const sessionList = newestFirst(sessions);
+
+  const { daily, heatmap } = activityByTime(events, tokens, from, to, options.timezone);
+
+  const { sites, slowPages } = activityBySite(steps);
 
   const categories = new Map<string, { count: number; example?: string }>();
   const byAction = new Map<string, number>();
@@ -533,26 +584,7 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
     entry.count++; entry.sessions.add(step.sessionKey); entry.agents.add(step.agent);
     urlMap.set(url, entry);
   }
-  const sequenceMap = new Map<string, string[]>();
-  for (const session of sessionList) {
-    if (session.signature.split(' > ').length < 3) continue;
-    sequenceMap.set(session.signature, [...(sequenceMap.get(session.signature) ?? []), session.key]);
-  }
-  // Also count recurring 4-step runs inside and across sessions: candidates for a script or a skill.
-  const grams = new Map<string, Set<string>>();
-  const gramCount = new Map<string, number>();
-  for (const session of sessionList) {
-    const parts = session.signature ? session.signature.split(' > ') : [];
-    for (let i = 0; i + 4 <= parts.length; i++) {
-      const gram = parts.slice(i, i + 4).join(' > ');
-      grams.set(gram, (grams.get(gram) ?? new Set()).add(session.key));
-      gramCount.set(gram, (gramCount.get(gram) ?? 0) + 1);
-    }
-  }
-  const sequences = [
-    ...[...sequenceMap.entries()].filter(([, keys]) => keys.length >= 2).map(([steps, keys]) => ({ steps, count: keys.length, sessionKeys: keys })),
-    ...[...gramCount.entries()].filter(([gram, count]) => count >= assumptions.repeatThreshold && !sequenceMap.has(gram)).map(([steps, count]) => ({ steps, count, sessionKeys: [...grams.get(steps)!] }))
-  ].sort((a, b) => b.count * b.steps.length - a.count * a.steps.length).slice(0, 10);
+  const sequences = repeatedSequences(sessionList, assumptions.repeatThreshold);
 
   const idleSteps: Record<string, number> = {};
   for (const event of events) if (idleRan(event)) for (const step of (event.detail as { steps?: string[] })?.steps ?? []) idleSteps[step] = (idleSteps[step] ?? 0) + 1;
@@ -560,7 +592,7 @@ export function computeInsights(allEvents: AuditEvent[], options: InsightOptions
   const report: InsightReport = {
     generatedAt: to, range: { from, to, days }, filter: { agent: options.agent, session: options.session },
     assumptions, metrics, metric,
-    agents: [...agentMap.values()].sort((a, b) => b.calls + b.actions - a.calls - a.actions),
+    agents: activityByAgent(sessionList),
     sessions: sessionList, daily, heatmap, sites, slowPages,
     failures: {
       byCategory: [...categories.entries()].map(([category, v]) => ({ category, ...v })).sort((a, b) => b.count - a.count),
