@@ -240,16 +240,13 @@ export class RuntimePerception {
       const { saved, refs, parts, storedText, frames, note: framesNote } = await this.capture(pageId, page, undefined, !options.since);
       const session = this.s.keyOf(currentActor()) ?? 'unidentified';
       const diff = this.s.perceptionCache.diffSnapshot(session, pageId, saved, this.s.lastCapture.get(pageId)!, options.since);
-      if (diff.mode === 'full' && diff.before?.document === this.s.lastCapture.get(pageId)!.document) {
-        const { added, changed } = compareSnapshotLines(diff.before, this.s.lastCapture.get(pageId)!);
-        markFresh(parts, [...added, ...changed]);
-      }
+      if (diff.mode === 'full' && diff.fresh) markFresh(parts, diff.fresh);
       this.s.perceptionCache.keepParts(session, pageId, saved, parts);
       // A difference is what changed, wherever it is; the limits are for the whole list.
       const view = diff.mode === 'full' ? limited(saved, parts, options) : undefined;
       look.shownLines = view?.leftOut ? view.leftOut.listed : diff.linesShown;
       this.s.fresh.delete(pageId);
-      const event = this.s.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: saved.text.split('\n').length, contentHash: contentHash(storedText), ...(view?.leftOut ? { listed: view.leftOut.listed, shownLength: view.text.length } : {}), ...(options.since ? { since: options.since, unchanged: diff.mode === 'unchanged', savedChars: diff.savedChars } : {}) } });
+      const event = this.s.audit.record({ pageId, action: 'snapshot', target: { snapshotId: saved.id, refCount: refs.size }, basisSnapshotId: saved.id, basisSnapshotHash: saved.hash, before: { url: saved.url, title: saved.title }, after: { url: saved.url, title: saved.title }, status: 'success', detail: { textLength: saved.text.length, lines: diff.fullLines, contentHash: contentHash(storedText), ...(view?.leftOut ? { listed: view.leftOut.listed, shownLength: view.text.length } : {}), ...(options.since ? { since: options.since, unchanged: diff.mode === 'unchanged', savedChars: diff.savedChars } : {}) } });
       if (saved.url && !saved.url.startsWith('about:blank') && this.s.lastShotUrl.get(pageId) !== saved.url) void this.s.capturePage(page, event);
       const echo = this.s.echo(target);
       const note = [echo.note, phoneNote(page), snapshotNote(refs, page.frames().length - 1), framesNote].filter(Boolean).join(' ');
