@@ -8,5 +8,5 @@
   "download": "ae65d372ea47", "evaluate": "1a46b3c2fc2d", "act": "0c3b5002c815", "wait": "497ea45796bd",
   "cookies": "c4c9e31c1d12", "auth_status": "0b2659ea370d", "request_human_help": "f5b17f4d7c4e", "await_human_help": "9ad981c9dfce",
   "challenge": "394671ef2afc", "capabilities": "5183c526b324", "plugins": "4aeb69df9b94", "traces": "3a434d81a83d",
-  "network": "fa69b76a9de8", "schedules": "c8373878bc1c", "automations": "d8bf9d0de7a9", "instance": "f90445cc5335"
+  "network": "fa69b76a9de8", "schedules": "c8373878bc1c", "automations": "a322a44dccd6", "instance": "f90445cc5335"
 }

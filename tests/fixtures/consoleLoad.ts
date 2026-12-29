@@ -1,4 +1,5 @@
 import type { Page, Route } from 'playwright-core';
+import { calledBy, nextTimes, parseWhen, sayWhen } from '../../src/schedules/when.js';
 import { BulkJobs, Kept, type BulkAct } from '../../src/tasks/BulkJobs.js';
 import { consoleHtml } from '../../src/web/console.js';
 import { settingsAnswers } from './consoleSettings.js';
@@ -152,6 +153,13 @@ export async function serveConsole(page: Page, load: ConsoleLoad, language = 'en
     const saw = method === 'POST' && /^schedules\/([^/]+)\/seen$/.exec(path);
     if (saw) Object.assign(load.schedules.find(({ id }) => id === saw[1])!, { seen: true });
     if (given) return await route.fulfill({ json: given(body) ?? null });
+    if (method === 'POST' && path === 'schedules/when') {
+      const { text, timezone } = body as { text: string; timezone: string }, now = Date.now();
+      const result = parseWhen(text, { now, zone: timezone, schedules: load.schedules });
+      return await route.fulfill({ json: 'problem' in result ? result : {
+        ...result, said: sayWhen(result.when, calledBy(load.schedules)), next: nextTimes(result.when, now)
+      } });
+    }
     const several = /^bulk(?:\/([^/]+)\/(undo|dismiss))?$/.exec(path);
     if (several) {
       const { jobs } = served.bulk, [, id, verb] = several, asked = body as { kind: string; act: string; items: unknown; options?: Record<string, unknown>; look?: boolean };

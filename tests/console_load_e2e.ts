@@ -567,9 +567,11 @@ for (const form of ['desktop', 'phone'] as const) {
     const floor = form === 'phone' ? 844 : 900, needs = page.locator('.need .hm-row');
     const top = (await needs.first().boundingBox())!.y;
     assert.ok(top <= (form === 'phone' ? 160 : 130), `the first thing that waits starts at ${top}`);
-    const failures = needs.filter({ hasText: 'schedules failed' }), box = (await failures.boundingBox())!;
+    const failures = needs.filter({ has: page.locator('[data-act=plans-why]') }), box = (await failures.boundingBox())!;
+    assert.equal(await failures.locator('b').innerText(), `${load.schedules.filter(broken).length} schedules need attention`);
     assert.ok(box.y + box.height <= floor, `many requests push the failed schedules down to ${box.y}`);
-assert.equal(await page.locator('#nav .badge').first().innerText(), String(await needs.count() ? 8 + load.schedules.filter(broken).length : 0), 'the number in the navigation');
+    assert.equal(await page.locator('#nav .badge').first().innerText(), String(load.requests.length + load.schedules.filter(broken).length), 'the number in the navigation');
+    await page.screenshot({ path: join(out, `home-attention-${form}.png`) });
     // A step of a running task writes its own line and leaves the focus alone.
     await needs.first().locator('[data-f=help-more]').focus();
     await page.waitForTimeout(1200);
@@ -588,6 +590,7 @@ assert.equal(await page.locator('#nav .badge').first().innerText(), String(await
     await failures.locator('[data-act=plans-why]').click();
     await page.locator('.wl-table [data-row]').first().waitFor();
     assert.match(page.url(), /schedules\?show=failed/);
+    await page.screenshot({ path: join(out, `home-failures-${form}.png`) });
     assert.equal(served.sent.filter(({ path }) => path.endsWith('/seen')).length, load.schedules.filter(broken).length);
     await page.goBack();
     await needs.first().waitFor();
