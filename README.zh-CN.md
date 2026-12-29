@@ -13,7 +13,7 @@
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.41.0 有哪些变化](docs/releases/v0.41.0.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
+[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.41.1 有哪些变化](docs/releases/v0.41.1.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
 
 </div>
 
@@ -238,6 +238,7 @@ flowchart TD
 | 0.40.2 | 2026-12-28 | 按运行编号查结果，滚动不再串到别的区域，大段回复可分页读取 |
 | 0.40.3 | 2026-12-28 | 离开带 Service Worker 的网站后能再次打开，另有一位贡献者的十一处修复 |
 | 0.41.0 | 2026-12-29 | 控制台能多连接十一个 AI 应用，数据面板更好读，还有同一位贡献者的十三处修复 |
+| 0.41.1 | 2026-12-29 | Windows：只是 Waymark 里的画面出错时，网页不再被关掉；打不开的地址可以重试；不再改动文件资源管理器的快捷方式 |
 
 </details>
 
@@ -304,7 +305,7 @@ waymark doctor
 
 [CI 配置](.github/workflows/ci.yml)在 Linux 和 Windows 上跑应用单元测试，在 Linux、macOS 和 Windows 上跑 Chrome 测试。Linux 还用虚拟显示器运行 Electron，重放接管演示。macOS 包含桌面应用的启停、下载和 AI 操作记录，macOS 的单元测试[每周单独跑一次](.github/workflows/macos-unit.yml)，其中少数还没通过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22)。Windows 上的 Electron 测试覆盖启动和外部协议。
 
-[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.41.0/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
+[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.41.1/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
 
 启动 Waymark，等 AI 空闲后，运行 `waymark verify --offline --report-dir ./verify`，可以重放接管过程，检查本机访问限制。检查账号隔离需要两份配置。没能验证的项目列在 `not_verified` 里。
 

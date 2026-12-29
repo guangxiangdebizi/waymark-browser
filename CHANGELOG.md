@@ -2,8 +2,10 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.41.1 - Pages stay open when their picture fails
 
+- **A page stays open when only its picture in Waymark fails.** With Edge or Chrome as the engine, the Waymark window shows each page through a view of its own. When that view crashed, Waymark took it for a crash of the page and closed it a few seconds later, with whatever had been typed. Now the view alone is started again, and the page, its tab and the text in it stay. If the view fails again there is a button to reconnect. The audit records the reason and the exit code.
+- **An address that does not open can be tried again.** When the browser ended before it could be reached, or the site did not answer, Home stays with the address and a retry button. Each retry used to leave another error tab in the background, and an older request could take the focus from a newer one.
 - **Windows shortcuts.** The installed app now verifies its own launch command before migrating shortcuts. It no longer treats File Explorer's empty target as the Waymark directory. [Check and restore affected Explorer shortcuts](docs/windows-installer.md#if-file-explorer-opens-waymark).
 
 ## v0.41.0 - Connect more AI apps
