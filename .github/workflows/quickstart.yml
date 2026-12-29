@@ -86,7 +86,8 @@ jobs:
       - name: The CLI on PATH is the wheel from this checkout
         run: |
           "$WM_VENV_BIN/python" - "$WM_VENV_BIN" <<'PY'
-          import os, shutil, sys
+          import json, os, shutil, sys, zipfile
+          from pathlib import Path
           import waymark_browser
           venv = os.path.normcase(os.path.abspath(os.path.join(sys.argv[1], "..")))
           installed = os.path.dirname(os.path.abspath(waymark_browser.__file__))
@@ -106,6 +107,16 @@ jobs:
           installed_files = files(installed)
           # The wheel also carries the committed desktop source (cli/hatch_build.py); `waymark setup` installs from it.
           assert installed_files.pop("app-source.tar.gz", None), "the wheel does not bundle app-source.tar.gz"
+          # The updater runs separately. Verify the installed archive before comparing the CLI source tree.
+          engine = "update-engine.zip"
+          paths = json.loads(Path("scripts/release-paths.json").read_bytes())["updateEngine"]
+          with zipfile.ZipFile(Path(installed) / engine) as bundle:
+              members = [entry.filename for entry in bundle.infolist() if not entry.is_dir()]
+              assert paths and sorted(members) == sorted(paths), f"unexpected updater contents: {members}"
+              for path in paths:
+                  actual = bundle.read(path).replace(b"\r\n", b"\n")
+                  assert actual == Path(path).read_bytes().replace(b"\r\n", b"\n"), f"updater differs: {path}"
+          installed_files.pop(engine)
           expected = files(source)
           expected.update({os.path.join("skills", name): data for name, data in files("skills").items()})
           assert installed_files == expected, "the installed CLI or its bundled skills differ from this checkout"
