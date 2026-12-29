@@ -1,13 +1,13 @@
 const { app, shell } = require('electron');
 const assert = require('node:assert/strict');
-const { constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, writeFileSync } = require('node:fs');
+const { constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { basename, dirname, join, relative } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 async function run() {
   const root = process.cwd();
-  assert.equal(dirname(root).toLowerCase(), tmpdir().toLowerCase());
+  assert.equal(dirname(root).toLowerCase(), realpathSync.native(tmpdir()).toLowerCase());
   assert.match(basename(root), /^waymark shortcuts-/);
   assert.deepEqual(readdirSync(root), []);
   const directory = path => { mkdirSync(path, { recursive: true }); return path; };
