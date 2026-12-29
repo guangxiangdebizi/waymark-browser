@@ -91,6 +91,18 @@ const devices = {
   desktop: { timezoneId: 'Pacific/Marquesas', offset: -570 }
 };
 
+async function accepted(page: Page, send: () => Promise<void>, action = '') {
+  const [reply] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && (action
+      ? response.url().endsWith('/' + action) : /\/api\/schedules(?:\/(?!when$)[^/]+)?$/.test(response.url()))),
+    send()
+  ]);
+  assert.ok(reply.ok(), `Schedule request failed: ${reply.status()}`);
+  await reply.finished();
+}
+
+const paused = (page: Page) => page.locator('.wl-table .wl-tag').filter({ hasText: '已暂停' });
+
 async function intervals(page: Page, label: keyof typeof devices) {
   const read = async () => {
     const response = await page.request.get(cockpit + '/api/schedules');
@@ -100,15 +112,23 @@ async function intervals(page: Page, label: keyof typeof devices) {
     return items[0];
   };
   const tap = (selector: string) => label === 'phone' ? page.locator(selector).tap() : page.locator(selector).click();
-  const edit = () => tap('[data-sc=edit]');
+  const edit = async () => {
+    await tap('[data-sc=edit]');
+    await page.locator('[data-when-kind][aria-pressed=true]').waitFor();
+  };
   const save = async () => {
-    await tap('.sc-form button[type=submit]');
+    await accepted(page, () => tap('.sc-form button[type=submit]'));
     await page.locator('[data-sc=edit]').waitFor();
   };
   const before = await read();
   assert.equal(before.interval, undefined);
+  assert.equal(before.timezone, 'UTC');
   const now = Math.floor(Date.now() / 60_000) * 60_000;
   const localMinute = (utc: number) => new Date(utc + devices[label].offset * 60_000).toISOString().slice(0, 16);
+  const mode = async (kind: 'days' | 'every') => {
+    await tap(`[data-when-kind="${kind}"]`);
+    await page.locator(`.wh-parts[data-kind="${kind}"]`).waitFor();
+  };
   const hour = 3_600_000;
   const cases = [
     { unit: 'hours', every: 6, start: now - 4 * hour, next: now + 2 * hour, cohort: 'Media / Short-form' },
@@ -116,18 +136,23 @@ async function intervals(page: Page, label: keyof typeof devices) {
   ];
   for (const { unit, every, start, next, cohort } of cases) {
     await edit();
-    await page.selectOption('[name=mode]', 'interval');
+    await mode('every');
     await page.fill('[name=cohort]', cohort);
-    await page.selectOption('[name=unit]', unit);
-    await page.fill('[name=every]', String(every));
-    await page.fill('[name=anchor]', localMinute(start));
+    await page.selectOption('[data-part=unit]', unit);
+    await page.fill('[data-part=every]', String(every));
+    await page.locator('[data-part=every]').blur();
+    // The fields use the plan's UTC clock; the preview also shows the reader's fractional-hour offset.
+    const anchor = new Date(start).toISOString().slice(0, 16);
+    await page.fill('[data-part=from]', anchor);
+    await page.locator('[data-part=from]').blur();
+    await page.locator('.wh-read').filter({ hasText: localMinute(next).slice(11) }).waitFor();
     if (unit === 'hours') {
-      await page.selectOption('[name=mode]', 'calendar');
-      assert.equal(await page.inputValue('[name=time]'), before.time);
-      assert.deepEqual(await page.locator('[name=days]:checked').evaluateAll(fields =>
+      await mode('days');
+      assert.equal(await page.inputValue('[data-part=time]'), before.time);
+      assert.deepEqual(await page.locator('[data-part=day]:checked').evaluateAll(fields =>
         fields.map(field => Number((field as HTMLInputElement).value))), before.days);
-      await page.selectOption('[name=mode]', 'interval');
-      assert.equal(await page.inputValue('[name=anchor]'), localMinute(start));
+      await mode('every');
+      assert.equal(await page.inputValue('[data-part=from]'), anchor);
     }
     await inspect(page, label + '-' + unit + '-form');
     await save();
@@ -147,27 +172,28 @@ async function intervals(page: Page, label: keyof typeof devices) {
     assert.equal(await page.locator('.sc-next').getAttribute('datetime'), expected);
     assert.ok((await page.locator('.sc-cohort').innerText()).includes(cohort));
     await inspect(page, label + '-' + unit + '-saved');
-    await tap('[data-sc=toggle]');
-    await page.locator('.wl-table .wl-tag').waitFor({ state: 'attached' });
+    await accepted(page, () => tap('[data-sc=toggle]'), 'enabled');
+    await paused(page).waitFor({ state: 'attached' });
     assert.equal((await read()).nextAt, undefined);
     await page.reload();
-    await page.locator('.wl-table .wl-tag').waitFor({ state: 'attached' });
-    await tap('[data-sc=toggle]');
-    await page.locator('.wl-table .wl-tag').waitFor({ state: 'detached' });
+    await paused(page).waitFor({ state: 'attached' });
+    await accepted(page, () => tap('[data-sc=toggle]'), 'enabled');
+    await paused(page).waitFor({ state: 'detached' });
     assert.equal((await read()).nextAt, expected);
     await edit();
-    assert.equal(await page.inputValue('[name=mode]'), 'interval');
-    assert.equal(await page.inputValue('[name=unit]'), unit);
-    assert.equal(await page.inputValue('[name=every]'), String(every));
-    assert.equal(await page.inputValue('[name=anchor]'), localMinute(start));
+    await page.locator('[data-when-kind=every][aria-pressed=true]').waitFor();
+    assert.equal(await page.inputValue('[data-part=unit]'), unit);
+    assert.equal(await page.inputValue('[data-part=every]'), String(every));
+    assert.equal(await page.inputValue('[data-part=from]'), anchor);
     assert.equal(await page.inputValue('[name=cohort]'), cohort);
     await tap('[data-sc=cancel]');
     console.log(label, every, unit, 'anchor', saved.interval.anchor, 'next', saved.nextAt);
   }
   await edit();
-  await page.selectOption('[name=mode]', 'calendar');
-  await page.fill('[name=time]', before.time);
-  if (!before.days.includes(7)) await page.locator('[name=days]').last().uncheck();
+  await mode('days');
+  await page.fill('[data-part=time]', before.time);
+  await page.locator('[data-part=time]').blur();
+  if (!before.days.includes(7)) await page.locator('[data-part=day]').last().uncheck();
   await page.fill('[name=cohort]', '');
   await save();
   const restored = await read();
@@ -188,7 +214,7 @@ async function exercise(page: Page, mobile: boolean) {
   page.setDefaultTimeout(12_000);
   const use = (selector: string) => mobile ? page.locator(selector).tap() : page.locator(selector).click();
   const act = (id: string) => use('[data-sc="' + id + '"]');
-  const submit = () => use('.sc-form button[type=submit]');
+  const submit = () => accepted(page, () => use('.sc-form button[type=submit]'));
   const items = async () => (await (await page.request.get(cockpit + '/api/schedules')).json()).items;
   await page.goto(cockpit + '/home#/schedules');
   await page.locator('.sc .empty').waitFor();
@@ -197,10 +223,12 @@ async function exercise(page: Page, mobile: boolean) {
   await act('add');
   await page.fill('[name=name]', 'Daily metadata');
   await page.fill('[name=url]', source + '/start');
-  await page.fill('[name=time]', new Date(Date.now() + 3600_000).toISOString().slice(11, 16));
-  await page.fill('[name=timezone]', 'UTC');
+  const time = new Date(Date.now() + 3600_000).toISOString().slice(11, 16);
+  await page.fill('[data-when]', `every day at ${time} (UTC)`);
+  await page.locator('.wh-read').filter({ hasText: 'UTC' }).waitFor();
+  assert.equal(await page.inputValue('[data-part=time]'), time);
   await page.selectOption('[name=script]', 'daily');
-  await page.locator('[name=days]').last().uncheck();
+  await page.locator('[data-part=day]').last().uncheck();
   await submit();
   await page.locator('[data-sc=edit]').waitFor();
   assert.deepEqual((await items())[0].days, [1, 2, 3, 4, 5, 6]);
@@ -209,8 +237,8 @@ async function exercise(page: Page, mobile: boolean) {
   const clock = mobile && process.argv.includes('--clock');
   const dueAt = new Date(Math.ceil((Date.now() + 12_000) / 60_000) * 60_000).toISOString();
   if (clock) {
-    await page.fill('[name=time]', dueAt.slice(11, 16));
-    await page.locator('[name=days]').last().check();
+    await page.fill('[data-part=time]', dueAt.slice(11, 16));
+    await page.locator('[data-part=day]').last().check();
   }
   await inspect(page, label + '-form');
   await submit();
@@ -223,7 +251,7 @@ async function exercise(page: Page, mobile: boolean) {
   if (clock) {
     assert.equal(plan.nextAt, dueAt);
     console.log('Waiting for automatic run at', dueAt);
-  } else await act('run');
+  } else await accepted(page, () => act('run'), 'run');
   await page.locator('.sc-recent .done').waitFor({ timeout: clock ? 145_000 : 45_000 });
   const history = await (await page.request.get(cockpit + '/api/schedules/' + plan.id + '/runs')).json();
   assert.equal(history.runs.length, 1);
@@ -252,11 +280,11 @@ async function exercise(page: Page, mobile: boolean) {
   assert.equal(await page.locator('.sc-log .sc-analysis').textContent(), 'Checked 72 rows. <b>Review</b>');
   assert.equal(await page.locator('.sc-log .sc-analysis b').count(), 0);
   await inspect(page, label + '-history');
-  await use('.dialog [data-decision=adopt]');
-  await page.locator('.dialog [data-decision=adopt]:disabled').waitFor();
+  await accepted(page, () => use('.dialog [data-decision=adopt]'), 'review');
+  await page.locator('.dialog [data-decision=adopt][aria-pressed=true]:disabled').waitFor();
   await use('.dialog [data-dlg]');
   views = 57;
-  await act('run');
+  await accepted(page, () => act('run'), 'run');
   await page.locator('.sc-recent .working').waitFor();
   // The run before is a done one too, so what tells the second from it is what was asked.
   for (const end = Date.now() + 45_000; requests.length < count + 2 && Date.now() < end;) await page.waitForTimeout(200);
@@ -272,11 +300,11 @@ async function exercise(page: Page, mobile: boolean) {
   assert.equal(await page.locator('.sc-log .sc-recent').count(), 2);
   await inspect(page, label + '-cycle');
   await use('.dialog [data-dlg]');
-  await act('toggle');
-  await page.locator('.wl-table .wl-tag').waitFor({ state: 'attached' });
+  await accepted(page, () => act('toggle'), 'enabled');
+  await paused(page).waitFor({ state: 'attached' });
   assert.equal((await items())[0].enabled, false);
-  await act('toggle');
-  await page.locator('.wl-table .wl-tag').waitFor({ state: 'detached' });
+  await accepted(page, () => act('toggle'), 'enabled');
+  await paused(page).waitFor({ state: 'detached' });
   assert.equal((await items())[0].enabled, true);
   await intervals(page, label);
   // Behind "more", and without a question: it goes to the trash (#238).
