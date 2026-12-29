@@ -103,6 +103,8 @@ test('a failure is told in the last words of the program, with what helps', () =
   assert.equal(ended(['EOFError: EOF when reading a line']).reason, 'ASKED_FOR_INPUT');
   assert.equal(ended([]).message, 'prices.py ended with exit code 1: half way');
   assert.equal(ended(['Get-Item : Cannot find path C:\\x', 'At C:\\jobs\\a.ps1:3 char:1', '+ Get-Item C:\\x', '    + CategoryInfo : ObjectNotFound'], 'powershell').message, 'prices.py ended with exit code 1: Get-Item : Cannot find path C:\\x');
+  assert.equal(ended(['Exception: a.ps1:2', 'Line |', '   2 | throw $reason', '     | ~~~~~~~~~~~~~', '     | the shop', '     | is closed'], 'powershell').about.said, 'the shop is closed');
+  assert.equal(ended(['| literal output'], 'powershell').about.said, '| literal output');
   assert.match(failureOf({ runner: 'node', program: 'node', file: '/a.mjs', exit: null, signal: 'SIGKILL', errors: [], last: [] }).message, /was ended from outside \(SIGKILL\) and said nothing/);
 });
 
@@ -172,15 +174,24 @@ test('Python writes in UTF-8, says what package it lacks, and never waits at a q
 });
 
 test('PowerShell gets lists, yes and no, and words of every kind as they were given, and writes every language', { skip: process.platform !== 'win32' && 'Windows only' }, async t => {
-  const { script, call } = place(t), file = script('take it.ps1', '\uFEFFparam([string]$Shop = "none", [string[]]$Tags, [int[]]$Ids, [bool]$Headless = $true, [switch]$Fast, [string]$Kind = "a")\n[Console]::Error.WriteLine("小心")\nWrite-Output "库存 é"\ncmd /c exit 7\nWrite-Output (ConvertTo-Json -Depth 5 -Compress @{ summary = "$Shop"; rows = @(@{ tags = @($Tags); ids = @($Ids); headless = $Headless; fast = [bool]$Fast; kind = $Kind }) })');
+  // Inspect the typed parameters directly. Wrapping an unbound list in @() can turn it into [null] on PowerShell 7.
+  const { script, call } = place(t), file = script('take it.ps1', `\uFEFFparam([string]$Shop = "none", [string[]]$Tags, [int[]]$Ids, [bool]$Headless = $true, [switch]$Fast, [string]$Kind = "a")
+[Console]::Error.WriteLine("小心")
+Write-Output "库存 é"
+cmd /c exit 7
+Write-Output (ConvertTo-Json -Depth 5 -Compress @{ summary = "$Shop"; rows = @(@{
+  tags = $Tags; ids = $Ids; headless = $Headless; fast = [bool]$Fast; kind = $Kind
+  tagsBound = $PSBoundParameters.ContainsKey("Tags"); idsBound = $PSBoundParameters.ContainsKey("Ids")
+}) })`);
   const args: ProgramStep['args'] = ['-Kind', "b's", { input: 'Shop', flag: '-Shop' }, { input: 'Tags', flag: '-Tags' }, { input: 'Ids', flag: '-Ids' }, { input: 'Headless', flag: '-Headless' }, { input: 'Fast', flag: '-Fast' }];
   const powershell = (path: string, inputs: ProgramCall['inputs']) => runProgram(call(path, { step: step({ run: path, with: 'powershell', args }), inputs }));
   const shop = `-5 "a" 'b' ‘c’ $x; exit 9 \`n 鞋`, { exit, result, last, failure } = await powershell(file, { Shop: shop, Tags: ['a b', 'c,d'], Ids: [1, 22], Headless: false, Fast: true });
   assert.equal(failure?.message, undefined);
   assert.equal(exit, 0, 'a tool it started may end with 7');
-  assert.deepEqual(result, { summary: shop, rows: [{ tags: ['a b', 'c,d'], ids: [1, 22], headless: false, fast: true, kind: "b's" }] });
+  assert.deepEqual(result, { summary: shop, rows: [{ tags: ['a b', 'c,d'], ids: [1, 22], tagsBound: true, idsBound: true, headless: false, fast: true, kind: "b's" }] });
   assert.deepEqual(last, ['库存 é']);
-  assert.deepEqual((await powershell(file, { Shop: '', Tags: [], Headless: true, Fast: false })).result, { summary: 'none', rows: [{ tags: null, ids: null, headless: true, fast: false, kind: "b's" }] });
+  assert.deepEqual((await powershell(file, { Shop: '', Tags: [], Headless: true, Fast: false })).result, { summary: 'none', rows: [{ tags: null, ids: null, tagsBound: false, idsBound: false, headless: true, fast: false, kind: "b's" }] });
+  assert.deepEqual((await powershell(file, { Tags: ['one'], Ids: [7] })).result, { summary: 'none', rows: [{ tags: ['one'], ids: [7], tagsBound: true, idsBound: true, headless: true, fast: false, kind: "b's" }] });
   const ends = script('ends.ps1', 'param([string]$Kind)\nWrite-Output "said"\nexit 3'), breaks = script('breaks.ps1', 'param([string]$Kind)\nthrow "the shop is closed"'), wrong = script('wrong.ps1', 'param([string]$Kind, [int]$Day)\n$Day');
   const only = async (path: string, more: ProgramStep['args'] = []) => (await runProgram(call(path, { step: step({ run: path, with: 'powershell', args: more }), inputs: { day: 'soon' } }))).failure;
   assert.equal((await only(ends))?.message, 'ends.ps1 ended with exit code 3: said');

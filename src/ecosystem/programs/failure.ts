@@ -19,6 +19,12 @@ const WHERE = /^\s*\+|^\s*\S.*:\d+\s\S+:\s?\d+\s*$/;
 /** The line that says what is wrong. PowerShell and Node say it first, and then for some lines where; Python says it last. */
 const WORDS: Partial<Record<ProgramRunner, (lines: string[]) => string | undefined>> = {
   powershell(lines) {
+    // PowerShell 7's concise view puts the message below the underlined source, in a gutter of its own.
+    const marker = lines.findLastIndex(line => /^\s*\|\s*~+\s*$/.test(line));
+    if (marker >= 0 && marker < lines.length - 1) {
+      const message = lines.slice(marker + 1);
+      if (message.every(line => /^\s*\| /.test(line))) return message.map(line => line.replace(/^\s*\| /, '')).join(' ').replace(/\s+/g, ' ');
+    }
     const at = lines.findLastIndex(line => !WHERE.test(line));
     let from = at;
     // As wide as a window that nobody sees: a sentence that goes on in the next line ends with a space.
