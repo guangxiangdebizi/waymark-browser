@@ -3,8 +3,9 @@
 (function () {
   'use strict';
 
-  const { locale, t, th } = window.WaymarkI18n;
+  const { t, th } = window.WaymarkI18n;
   const { esc } = window.AgentLabels;
+  const When = window.WaymarkWhen;
   const EFFECTS = ['read', 'draft', 'publish', 'delete', 'pay'];
   const needsGrant = effect => EFFECTS.indexOf(effect) > 1;
   const grantText = effect => ({ publish: t('发布'), delete: t('删除'), pay: t('付款') }[effect] ?? effect);
@@ -46,35 +47,6 @@
       <template>${row({}, 'new')}</template><button type="button" class="btn sm" data-rc-add>${th('加一行')}</button></fieldset>`;
   }
 
-  // ------------------------------------------------------------------------------------------------ when it runs
-  const dayNames = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(locale, { weekday: 'short' }));
-  const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7], hoursOf = ({ every, unit }) => every * (unit === 'days' ? 24 : 1);
-  /** The times as they stand in the form: at first those of the schedule that is changed, and then what somebody has typed, right or wrong. */
-  const oftenOf = ({ interval, time, days } = {}) => interval ? { mode: 'every', every: hoursOf(interval), time: '09:00', days: EVERY_DAY } : { mode: 'daily', every: 6, time: time ?? '09:00', days: days ?? EVERY_DAY };
-  const typedOften = box => ({ mode: box.querySelector('[name="rc-often"]:checked').value, every: box.querySelector('[data-every]').value, time: box.querySelector('[data-time]').value, days: [...box.querySelectorAll('[data-day]:checked')].map(day => Number(day.value)) });
-  /** `once`: also not at all by the clock. */
-  function oftenHtml({ mode, every, time, days }, once) {
-    const way = (id, label, more = '') => `<div class="rc-way"><label class="rc-check"><input type="radio" name="rc-often" value="${id}"${mode === id ? ' checked' : ''}> ${label}</label>${more}</div>`;
-    const days_ = `<details class="rc-days"${days.length < 7 ? ' open' : ''}><summary>${th('只在某几天')}</summary><div class="sc-days">${dayNames.map((day, i) => `<label><input type="checkbox" data-day value="${i + 1}"${days.includes(i + 1) ? ' checked' : ''}><span>${esc(day)}</span></label>`).join('')}</div></details>`;
-    return `<fieldset class="rc-often"><legend>${th('多久看一次')}</legend>
-      ${way('daily', th('每天'), `<input class="input" type="time" data-time value="${esc(time)}" aria-label="${th('时间')}">${days_}`)}
-      ${way('every', th('每隔几小时'), `<input class="input" type="number" min="1" inputmode="numeric" data-every value="${esc(every)}" aria-label="${th('每隔几小时')}">`)}
-      ${once ? way('once', th('只看这一次')) : ''}</fieldset>`;
-  }
-  /** What was chosen, for the schedule; `plan`: the one that is changed. Undefined: not by the clock. */
-  function whenOf({ mode, every, time, days }, plan, looked) {
-    const timezone = plan?.timezone ?? window.WaymarkI18n.zone(), hours = Number(every);
-    if (mode === 'once') return undefined;
-    if (mode === 'every') {
-      if (!Number.isInteger(hours) || hours < 1) throw new Error(t('请输入不小于 1 的整数。'));
-      // The same interval keeps the hours it has. Another one counts from now: from the first look, where one is made at once.
-      const same = plan?.interval && hoursOf(plan.interval) === hours, soon = Math.ceil(Date.now() / 60_000) * 60_000 + 60_000;
-      return { time: '00:00', days: EVERY_DAY, timezone, interval: same ? plan.interval : { unit: 'hours', every: hours, anchor: new Date(soon + (looked ? hours * 3_600_000 : 0)).toISOString() } };
-    }
-    if (!time) throw new Error(t('请填写“{0}”。', [t('时间')]));
-    if (!days.length) throw new Error(t('请至少选择一天。'));
-    return { time, days, timezone };
-  }
 
   // ------------------------------------------------------------------------------------------------ the whole form
   function formHtml(recipe, values = {}, profiles = [], extra = '') {
@@ -103,10 +75,10 @@
   /** What is missing or out of bounds, in the person's language. The server looks once more, and says it in English. */
   function gapIn(box, { inputs: { properties, required = [] } }, values) {
     const name = required.find(item => values[item] === undefined || Array.isArray(values[item]) && !values[item].length);
-    // What stands in a way that was not chosen does not count.
-    const wrong = [...box.querySelectorAll('.rc-form input:invalid')].find(input => input.closest('.rc-way')?.querySelector('[type=radio]').checked !== false);
+    // The time has a sentence of its own, which the server reads (console-when.js).
+    const wrong = [...box.querySelectorAll('.rc-form input:invalid')].find(input => !input.closest('.wh'));
     if (name) return t('请填写“{0}”。', [properties[name].title || name]);
-    return wrong ? [wrong.closest('.rc-field,.rc-way')?.querySelector('span,.rc-check')?.textContent.trim(), wrong.validationMessage].filter(Boolean).join(' · ') : '';
+    return wrong ? [wrong.closest('.rc-field')?.querySelector('span')?.textContent.trim(), wrong.validationMessage].filter(Boolean).join(' · ') : '';
   }
 
   function addRow(set) {
@@ -135,7 +107,7 @@
     }
   }
 
-  /** The list editor and the choice of times inside the open dialog. The layer outlives each dialog, so this is done once. */
+  /** The list editor inside the open dialog. The layer outlives each dialog, so this is done once. */
   function wireForm() {
     const layer = document.querySelector('#layer');
     if (!layer || layer.dataset.rcWired) return;
@@ -146,8 +118,6 @@
       if (add) { addRow(add.closest('.rc-list')); event.stopPropagation(); }
       if (del) { del.closest('.rc-row').remove(); event.stopPropagation(); }
     }, true);
-    // Who sets a time means that time.
-    layer.addEventListener('input', event => { const way = event.target.closest?.('.rc-way'); if (way && event.target.type !== 'radio') way.querySelector('[type=radio]').checked = true; });
   }
 
   /** To be told needs a place to be told at. */
@@ -160,36 +130,38 @@
   /**
    * Asks until it is right or given up. Answers with the run it started, or true once something was saved.
    * `mode`: `run` now, `schedule`, `setup` (a strategy: either, as the person says), `edit` (the schedule `plan`).
+   * `often`: `once`, to begin with the choice to look only this time.
    */
   async function ask(ctx, recipe, { mode, values: given = {}, plan, profiles = [], often }) {
     const { api, dialog, toast } = ctx, clocked = mode !== 'run', titles = { run: t('运行“{0}”', [recipe.name]), schedule: t('定时运行“{0}”', [recipe.name]), setup: recipe.name, edit: t('编辑“{0}”', [plan?.name ?? recipe.name]) };
     // All that stands in the form. After a mistake it is drawn again with it, so that nothing has to be typed twice.
-    let typed = { values: given, profile: plan?.profile, often: { ...oftenOf(plan), ...(often ? { mode: often } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant) }, error = '';
+    let typed = { values: given, profile: plan?.profile, often: { mode: often, ...(plan ? { text: When.sentence(plan) } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant) }, error = '';
     for (;;) {
       const grant = needsGrant(recipe.effects) ? `<label class="rc-check rc-grant"><input type="checkbox" data-grant${typed.allowed ? ' checked' : ''}> ${clocked ? th('允许这个定时任务{0}（错过的不会补跑）', [grantText(recipe.effects)]) : th('这次允许它{0}', [grantText(recipe.effects)])}</label>
         <p class="muted">${clocked ? th('不勾也能保存，但这个任务会是关着的，到点不会运行。') : th('不勾就停在草稿，读回检查做完后等你看。')}</p>` : '';
       const named = mode === 'edit' ? `<label class="rc-field"><span>${th('任务名称')}</span><input class="input" data-name maxlength="80" value="${esc(typed.name)}"></label>` : '';
-      const extra = (clocked ? oftenHtml(typed.often, mode === 'setup') : '') + named + grant;
+      const extra = (clocked ? When.html({ ...typed.often, once: mode === 'setup' ? t('只看这一次') : undefined, ...(recipe.strategy ? { legend: t('多久看一次') } : {}) }) : '') + named + grant;
       wireForm();
       const shown = dialog({ title: titles[mode], wide: true,
         body: `${mode === 'setup' ? `<p>${esc(recipe.description)}</p>` : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}${formHtml(recipe, { ...typed.values, __profile: typed.profile }, profiles, extra)}`,
         actions: [{ label: t('取消') }, { label: mode === 'setup' ? t('开始盯') : mode === 'run' ? t('运行') : mode === 'edit' ? t('保存') : t('保存定时'), primary: true, value: true }] });
       const place = document.querySelector('#layer .dialog');
       void sayWhere(ctx, place);
+      When.wire(place, { api, plan });
       // On a phone the first field would bring up the keyboard over a form nobody has read yet.
       if (!matchMedia('(pointer:coarse)').matches) place.querySelector('.rc-form :is(textarea,input:not([type=checkbox],[type=radio]))')?.focus();
       place.querySelector('h3').scrollIntoView({ block: 'nearest' });
       const { value, box } = await shown;
       if (!value) return false;
-      typed = { ...readForm(box, recipe), often: clocked ? typedOften(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked) };
+      typed = { ...readForm(box, recipe), often: clocked ? When.typed(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked) };
       try {
         const gap = gapIn(box, recipe, typed.values);
         if (gap) throw new Error(gap);
-        const when = clocked ? whenOf(typed.often, plan, mode !== 'schedule') : undefined, name = typed.name?.trim() || plan?.name;
+        const when = clocked ? await When.read(box) : undefined, name = typed.name?.trim() || plan?.name;
         const { said, run } = await send(api, recipe, { mode, plan, name, when, inputs: typed.values, profile: typed.profile, allowed: typed.allowed });
         toast(said);
         return run ?? true;
-      } catch (failure) { error = failure.message; }
+      } catch (failure) { error = When.reason({ ...failure.data, message: failure.message }); }
     }
   }
 
@@ -214,6 +186,8 @@
 
   window.WaymarkRecipeForm = {
     inWords, ask, statusName, grantText, needsGrant, EFFECTS,
+    /** Parts of the form, for the one of a script (console-mounted.js). */
+    fieldHtml, readForm, gapIn, wireForm,
     /** Opens the form of a schedule that runs an automation, with what it has. True: something was saved. */
     async edit(ctx, plan) {
       const [{ recipes }, { profiles = [] }] = await Promise.all([ctx.api.get(`/api/recipes?lang=${encodeURIComponent(document.documentElement.lang)}`), ctx.api.get('/api/schedules')]), found = recipes.find(item => item.id === plan.recipe.id);

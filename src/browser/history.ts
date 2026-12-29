@@ -1,5 +1,6 @@
 import { redactUrl, type AuditEvent, type AuditLog } from '../audit/AuditLog.js';
 import { SYSTEM_ACTOR } from '../audit/Actor.js';
+import { entryWith } from '../audit/ledgerRead.js';
 import { recordVisible } from '../core/auth/access.js';
 import { usage, WaymarkError } from '../errors.js';
 import type { Page } from 'playwright-core';
@@ -22,7 +23,8 @@ export function historyVisibleInAudit(event: AuditEvent, taskId: string | undefi
 
 type HistoryQuery = { query?: string; since?: string; until?: string; limit?: number; scope?: 'mine' | 'all' };
 
-export async function searchHistory(audit: AuditLog, options: HistoryQuery, taskId?: string, forbidCrossTask = false) {
+/** `began`: when the task did. */
+export async function searchHistory(audit: AuditLog, options: HistoryQuery, taskId?: string, forbidCrossTask = false, began?: string) {
   const { query = '', since, until, limit = 50, scope = 'mine' } = options;
   if (scope === 'all' && forbidCrossTask) {
     throw new WaymarkError('TAB_OWNED_BY_OTHER_TASK', 'Cross-task browsing history is disabled. Use history with scope "mine".');
@@ -32,9 +34,12 @@ export async function searchHistory(audit: AuditLog, options: HistoryQuery, task
   const end = until ? new Date(until).toISOString() : undefined;
   if (end && end < start) throw usage('until must be on or after since.');
   const needle = query.toLowerCase();
-  const visits = await audit.read(start, event => event.action === 'history.visit' && !!event.after &&
+  // A task has no visits from before it began. A day more, in case the clock was put back since.
+  const from = start || (scope === 'mine' && began ? new Date(Date.parse(began) - 86_400_000).toISOString() : '');
+  const visits = await audit.read(from, event => event.action === 'history.visit' && !!event.after &&
     (scope === 'all' ? recordVisible(event) : ownedVisit(event, taskId)) &&
-    (!end || event.timestamp <= end) && [event.after.title, event.after.url].some(value => value.toLowerCase().includes(needle)));
+    (!end || event.timestamp <= end) && [event.after.title, event.after.url].some(value => value.toLowerCase().includes(needle)),
+  scope === 'all' ? entryWith('action', 'history.visit') : entryWith('taskId', taskId!));
   return {
     total: visits.length,
     visits: visits.slice(-limit).reverse().map(event => ({

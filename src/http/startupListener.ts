@@ -9,8 +9,8 @@ export function listenDuringStartup({ host, port }: AppConfig['server'], fail: (
   const startup: RequestListener = (req, res) => {
     const live = req.method === 'GET' && req.url === '/healthz';
     const allowed = req.headers.host === expected || (live && req.headers.host === 'localhost:' + port);
-    // The shell can ask for its initial state before its did-finish-load starts the runtime.
-    if (allowed && waiting.size < 64 && ((req.method === 'GET' && req.url?.startsWith('/api/')) || req.url === '/mcp')) {
+    // The shell can ask for its initial state before its did-finish-load starts the runtime. An agent's address may name a tool profile.
+    if (allowed && waiting.size < 64 && ((req.method === 'GET' && req.url?.startsWith('/api/')) || req.url?.split('?', 1)[0] === '/mcp')) {
       const deliver = (handler: RequestListener) => { if (!res.destroyed) handler(req, res); };
       waiting.add(deliver);
       const timer = setTimeout(() => {

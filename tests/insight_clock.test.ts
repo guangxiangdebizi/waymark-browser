@@ -37,7 +37,7 @@ test('both occurrences of the repeated hour count towards the same day and hour'
 test('the console and downloaded daily breakdown use the configured reader clock', async t => {
   const app = express(), events = calls('2026-01-01T17:00:00.000Z');
   t.mock.method(Date, 'now', () => Date.parse('2026-01-02T12:00:00.000Z'));
-  attachProvenanceApi(app, { uiLanguage: 'en', uiTimezone: 'Asia/Shanghai' } as never, { audit: { read: async () => events } } as never);
+  attachProvenanceApi(app, { uiLanguage: 'en', uiTimezone: 'Asia/Shanghai' } as never, { audit: { read: async () => events, bytesSince: () => 0 } } as never);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');

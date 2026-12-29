@@ -5,9 +5,10 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .whole_file import new_beside
 
 KEPT = 50
 
@@ -65,13 +66,13 @@ class Receipt:
 
 def write_whole(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    stream, temporary = new_beside(path)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(data, file, ensure_ascii=False, indent=2)
+        with stream:
+            stream.write(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
         os.replace(temporary, path)
     except BaseException:
-        Path(temporary).unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
 
 

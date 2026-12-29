@@ -10,7 +10,7 @@ Each step carries an `actor`:
 
 | Field | Meaning |
 |---|---|
-| `agent` | `claude-code`, `codex`, `workbuddy`, `codebuddy`, `cursor`, `gemini-cli`, `human`, `waymark` (Waymark's own idle behaviour), a declared name, or `unknown` |
+| `agent` | `claude-code`, `codex`, `workbuddy`, `codebuddy`, `cursor`, `gemini-cli`, `human`, `waymark` (Waymark's own idle behaviour), a declared name, `waymark-cli` (a command line that did not say who runs it), or `unknown` |
 | `source` | How it was identified (below). Shown next to every agent and session in the manager |
 | `session` | The agent's own session: one conversation / terminal window |
 | `window` | A free label for the agent's window or worker, e.g. `codex #2` |
@@ -19,11 +19,11 @@ Each step carries an `actor`:
 
 Identification never guesses. In order of precedence:
 
-1. **`declared`**: the caller named itself: an `X-Waymark-Agent` header, `?agent=NAME` on the MCP URL, `name_session` with `agent`, or the CLI's `--agent` / `WAYMARK_AGENT`.
+1. **`declared`**: the caller named itself: an `X-Waymark-Agent` header, `?agent=NAME` on the MCP URL, `agent` in the Python and Node.js clients, or the CLI's `--agent` / `WAYMARK_AGENT`.
 2. **`mcp-client`**: the `clientInfo` an MCP client sends in `initialize`. Claude Code sends `claude-code`, Codex `codex-mcp-client`. Each client that initializes gets its own MCP session (`Mcp-Session-Id`), so two windows of the same agent stay apart.
 3. **`env`**: the Waymark CLI found the agent's own marker in its environment: `AI_AGENT`, `CLAUDECODE` / `CLAUDE_CODE_SESSION_ID`, `CODEX_*`, `WORKBUDDY_*`, `CODEBUDDY_*`, `CURSOR_AGENT`, `GEMINI_CLI`. The agent's own session id is used when it exports one.
 4. **`user-agent`**: the HTTP User-Agent names a known agent.
-5. **`tty`**: the CLI ran in an interactive terminal with no agent marker: a person.
+5. **`tty`**: the CLI ran in an interactive terminal with no agent marker: a person. What they do in tabs is listed under **Waymark CLI**.
 6. **`local-ui`**: a click in Waymark's own window or pages (pause, settings, challenge hand-off).
 7. **`unknown`**: nothing identified the caller. The manager shows how to fix it.
 
@@ -41,9 +41,10 @@ url = "http://127.0.0.1:9510/mcp?agent=codex"
 
 `&profile=extended` in the same address chooses which tools the client loads ([tool profiles](tool-profiles.md)).
 
-Or declare it once per session: `name_session { name: "Weekly report", agent: "workbuddy", window: "WB-2" }`.
+`name_session { name: "Weekly report", window: "WB-2" }` names the work and the window of a session that is already open. On the command
+line the window is `--window` or `WAYMARK_WINDOW`.
 
-The CLI declares itself with `--agent NAME` or `WAYMARK_AGENT=NAME`. Run over SSH, it is `unknown`: the agent's
+The CLI declares itself with `--agent NAME` or `WAYMARK_AGENT=NAME`. Run over SSH, it is only **Waymark CLI**: the agent's
 environment markers stay on the agent's machine and an SSH command has no terminal, so pass `--agent` in the remote
 command (`ssh pc "waymark --agent codex tabs"`). `waymark whoami` shows the same advice when it cannot tell.
 
@@ -131,4 +132,4 @@ Every metric appears in `/api/insights`, the MCP `stats` tool and `waymark stats
 | `POST /api/audit/prune {days, dryRun}` | Retention (dry run by default) |
 | `POST /api/windows {kind: "agents" | "insights"}` | Open the manager or dashboard window |
 
-MCP tools: `whoami`, `name_session` (with `agent`, `window`), `report_usage`, `stats`, `screenshot`, `audit`.
+MCP tools: `whoami`, `name_session` (with `window`), `report_usage`, `stats`, `screenshot`, `audit`.

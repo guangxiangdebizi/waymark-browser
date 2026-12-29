@@ -1,3 +1,5 @@
+import { below } from './tokensCss.js';
+
 /** The settings (#239, console-settings.js): the groups at the side, on a phone one after the other, and the rows. */
 export const settingsCss = `
 .set-page{display:grid;grid-template-columns:212px minmax(0,1fr);gap:var(--under) 28px;align-items:start;margin-top:var(--under)}
@@ -13,7 +15,7 @@ export const settingsCss = `
 .set-nav small{color:var(--accent-text);font-size:var(--fs-xs);font-weight:600;font-variant-numeric:tabular-nums}
 .set-nav a[data-none]{color:var(--text-3)}.set-nav a[data-none] svg{opacity:.5}
 #set-up{margin-inline:-10px -4px;color:var(--text-2)}
-.set-body{min-width:0;overflow-wrap:anywhere}
+.set-body{container:part/inline-size;min-width:0;overflow-wrap:anywhere}
 .set-body>*:first-child,.set-body>*:first-child .set{margin-top:0}
 h2.set,h3.set{display:flex;align-items:center;gap:10px;font-weight:700;margin:var(--sec) 0 var(--under)}
 h2.set{font-size:var(--fs-l)}h3.set{font-size:var(--fs-m);margin-top:calc(var(--sec)*.7)}
@@ -72,7 +74,7 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 .set-alone summary::before,.pz-slot summary::before{flex:none;content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg);transition:transform .12s}
 .set-alone[open] summary::before,.pz-slot[open] summary::before{transform:rotate(45deg)}
 .set-part+.set-part:not(:has(>div>.pz-slot)){margin-top:var(--gap)}.set-part+.set-part:empty{margin:0}
-@media(max-width:860px){
+${below('pair')}{
   .set-page{display:block;margin-top:0}
   .set-search{max-width:none;margin:var(--under) 0}
   .set-page[data-at=group] .set-search,.set-page[data-at=group] .set-nav,.set-page[data-at=found] .set-nav,.set-page[data-at=former] .set-nav,.set-page[data-at=start] .set-body,h2.set-own{display:none}
@@ -83,9 +85,9 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
   .set-nav svg{color:var(--text-2)}
   .set-nav b{font-weight:600}
   .set-nav i{display:block;line-height:1.4}
-  .preset-grid,.mod-grid{grid-template-columns:1fr}
 }
-@media(max-width:560px){
+${below('hand', 'part')}{
+  .preset-grid,.mod-grid{grid-template-columns:1fr}
   .setting{gap:12px;padding-inline:16px}
   .setting.child{padding-left:28px}
   .setting:not(.col):has(>.seg,>.select,>.btn,>.input){flex-wrap:wrap}.setting:not(.col):has(>.seg,>.select,>.btn,>.input) .txt{flex-basis:100%}

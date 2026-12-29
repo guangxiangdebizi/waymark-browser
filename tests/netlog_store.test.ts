@@ -16,6 +16,8 @@ import { statePlaces, takeInventory } from '../src/core/state/inventory.js';
 import { prepareState } from '../src/core/state/upgrade.js';
 import { removeDir } from './fixtures/removeDir.js';
 
+/** No process has this number. */
+const ENDED = 99_999_999;
 const folder = (t: TestContext) => { const root = mkdtempSync(join(tmpdir(), 'wm-netstore-')); t.after(() => removeDir(root)); return root; };
 const row = (url: string, at = Date.now()): Omit<ExchangeRow, 'id'> => ({ k: 'x', at, profile: 'anon', from: 'page', type: 'Fetch', method: 'GET', url });
 const clean = (text: string, type = 'application/json', scope?: 'sent' | 'answer' | 'content') => redactBody(Buffer.from(text), { type }, scope).body.toString();
@@ -37,13 +39,26 @@ test('rows and bodies come back, also from a finished segment, and a torn line c
 test('retention: old days go, then the oldest until all fits; young files stay', async t => {
   const root = join(folder(t), 'netlog'), day = (name: string, kb: number, hoursAgo: number) => {
     mkdirSync(join(root, name), { recursive: true });
-    for (const end of ['jsonl', 'pack']) { const file = join(root, name, `100000-1-1.${end}`); writeFileSync(file, Buffer.alloc(kb * 512, 65)); const at = Date.now() / 1000 - hoursAgo * 3600; utimesSync(file, at, at); }
+    for (const end of ['jsonl', 'pack']) { const file = join(root, name, `100000-${ENDED}-1.${end}`); writeFileSync(file, Buffer.alloc(kb * 512, 65)); const at = Date.now() / 1000 - hoursAgo * 3600; utimesSync(file, at, at); }
   };
   day('20261201', 100, 24 * 20); day('20261220', 600, 30); day('20261221', 600, 20); day('20261222', 600, 0);
   assert.equal(await pruneSegments(root, { retentionDays: 14, maxMb: 1.5 }), 2);
   assert.deepEqual(readdirSync(root).sort(), ['20261221', '20261222']);
-  assert.deepEqual(readdirSync(join(root, '20261221')).sort(), ['100000-1-1.jsonl.gz', '100000-1-1.pack'], 'lines of a finished segment are packed');
+  assert.deepEqual(readdirSync(join(root, '20261221')).sort(), [`100000-${ENDED}-1.jsonl.gz`, `100000-${ENDED}-1.pack`], 'lines of a finished segment are packed');
   assert.equal(await pruneSegments(root, { retentionDays: 14, maxMb: 0.0001 }), 1, 'the one still written to stays');
+});
+
+test('an engine process that was silent for an hour loses nothing when another one tidies up', async t => {
+  const root = join(folder(t), 'netlog'), silent = new NetStore(root, () => netlogSettings({})), other = new NetStore(root, () => netlogSettings({}));
+  silent.append(row('https://a.test/before'));
+  await silent.flush();
+  const [{ files }] = await segmentsOf(root), then = Date.now() / 1000 - 3600;
+  for (const file of files) utimesSync(file, then, then);
+  other.append(row('https://b.test/'));
+  await other.flush();
+  silent.append(row('https://a.test/after'));
+  await silent.flush();
+  assert.deepEqual((await readRows(root)).map(item => (item as ExchangeRow).url).sort(), ['https://a.test/after', 'https://a.test/before', 'https://b.test/']);
 });
 
 test('a record of a later form is left alone and named; an upgrade counts the days', async t => {

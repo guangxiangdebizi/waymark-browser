@@ -1,6 +1,6 @@
 import type { Express, Response } from 'express';
 import { unlink } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from '../types.js';
@@ -15,10 +15,10 @@ import { describeTab, type TaskTab } from './tabs.js';
 import { installSkills, skillLength } from './skillInstall.js';
 import { skillFields, type SkillStore } from './skills.js';
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
-import { listLedgerSegments } from '../audit/AuditWriter.js';
+import { entryWith } from '../audit/ledgerRead.js';
 import { eachInTurn, inventory } from '../core/files.js';
-import { LastCount } from '../core/lastCount.js';
 import { savedTokensInWindow } from '../insights/Insights.js';
+import { spaceOf, taskFolderOf } from './space.js';
 import { buildTaskSteps } from './stepFormat.js';
 import { createSseHub, type SseHub } from './sseHub.js';
 import { WaymarkError } from '../errors.js';
@@ -108,7 +108,7 @@ async function buildSummaryPayload(
   help: HumanHelp,
   runtime: BrowserRuntime,
   mcp: string,
-  saved: SavedTokens
+  saved: SavedTokens | undefined
 ) {
   const rawAll = tasks.ordered();
   const tabCounts = countTabsByTask(runtime);
@@ -118,7 +118,7 @@ async function buildSummaryPayload(
   const active = rawAll.filter(activeTask).map(task => decorateTaskSnapshot(task, runtime, undefined, tabCounts));
   const recent = rawAll.slice(0, 5).map(task => decorateTaskSnapshot(task, runtime, undefined, tabCounts));
   const savedSeconds = rawAll.reduce((total, task) => total + taskSecondsSaved(task), 0);
-  const savedTokens = await readSavedTokens(config, runtime, saved);
+  const savedTokens = saved && await readSavedTokens(config, runtime, saved);
   const connectedMap = new Map(active.map(task => [task.client.kind + ':' + task.client.label, task.client]));
   for (const client of configuredClients(mcp, config.access?.mode === 'token')) {
     connectedMap.set(client.kind + ':' + client.label, { kind: client.kind as Task['client']['kind'], label: client.label });
@@ -131,7 +131,7 @@ async function buildSummaryPayload(
   return {
     now: now.toISOString(), period, timePeriod: period,
     working,
-    savedSeconds, secondsSaved: savedSeconds, savedTokens, degraded: runtime.isDegraded(),
+    savedSeconds, secondsSaved: savedSeconds, ...(saved ? { savedTokens } : {}), degraded: runtime.isDegraded(),
     happeningNow: active,
     needsLook: help.list().filter(openHelp).map(item => {
       const task = tasks.get(item.taskId);
@@ -151,7 +151,6 @@ function attachHelpAndStorageRoutes(
   hooks: ServerHooks,
   decorateHelp: (item: HelpRequest) => unknown
 ) {
-  const taskRoot = resolve(config.taskDirectory ?? join(dirname(runtime.audit.root), 'tasks'));
   if (hooks.humanHelp && process.env.WAYMARK_INPROCESS === '1') attachHostLogin(app, tasks, help, runtime);
   app.get('/api/human-help', (_req, res) => res.json(help.list().filter(openHelp).map(decorateHelp)));
   app.post('/api/human-help', async (req, res) => {
@@ -188,26 +187,14 @@ function attachHelpAndStorageRoutes(
       res.json(decorateHelp(item));
     });
   }
-  const storage = async () => {
-    const total = async (...paths: string[]) => (await Promise.all(paths.map(inventory))).flat().reduce((sum, item) => sum + item.bytes, 0);
-    const root = runtime.audit.root;
-    const taskFiles = await inventory(taskRoot), isResult = ({ path }: { path: string }) => /^schedules-[^\\/]*-files[\\/]/.test(relative(taskRoot, path));
-    const bytesOf = (files: Array<{ bytes: number }>) => files.reduce((sum, item) => sum + item.bytes, 0);
-    const results = bytesOf(taskFiles.filter(isResult)), tasksBytes = bytesOf(taskFiles) - results;
-    const [screenshots, recordings, ledger, answers] = await Promise.all([
-      total(join(root, 'screens')), total(join(root, 'recordings')), total(...listLedgerSegments(root), join(root, 'snapshots')), total(join(dirname(root), 'collected', 'raw'))
-    ]), audit = ledger + tasksBytes, all = screenshots + recordings + audit + results + answers;
-    return { screenshots, screenshotsBytes: screenshots, recordings, recordingsBytes: recordings, audit, auditBytes: audit, resultsBytes: results, answersBytes: answers,
-      total: all, totalBytes: all, historyDays: runtime.taskSettings.historyDays };
-  };
-  const space = new LastCount(storage);
+  const space = spaceOf(runtime, taskFolderOf(runtime, config.taskDirectory));
   app.get('/api/storage', (_req, res) => { const { found, ...count } = space.ask(); res.json({ ...found, ...count }); });
   app.post('/api/storage/cleanup', async (req, res) => {
     const days = req.body?.olderThanDays ?? req.body?.days ?? runtime.taskSettings.historyDays;
     if (!Number.isInteger(days) || days < 0 || days > 3650) return error(res, 400, 'days must be an integer from 0 to 3650');
     const dryRun = req.body?.dryRun === true;
     if (!days) return res.json({ ok: true, dryRun, audit: null, recordingsRemoved: 0, freedBytes: 0 });
-    const before = dryRun ? 0 : (await storage()).totalBytes;
+    const before = dryRun ? 0 : (await space.now()).totalBytes;
     const audit = await runtime.audit.prune(days, dryRun);
     const expired = (await inventory(join(runtime.audit.root, 'recordings'))).filter(file => file.modifiedAt < Date.parse(audit.cutoff));
     if (!dryRun) await eachInTurn(expired, file => unlink(file.path).catch(() => undefined));
@@ -230,12 +217,12 @@ function attachTaskRoutes(
 ) {
   const { config, tasks, runtime, hooks, cleanup, decorateTask } = services;
   app.get('/api/tasks', (req, res) => {
-    const { status, client, q, before, limit, needsLook, profile } = req.query;
+    const { status, client, q, before, limit, needsLook, profile, ids } = req.query;
     const query = typeof q === 'string' ? q.toLowerCase() : '';
     const count = Math.max(1, Math.min(500, Math.trunc(Number(limit) || 50)));
-    const allowed = typeof status === 'string' ? new Set(status.split(',').map(item => item.trim())) : undefined;
+    const allowed = typeof status === 'string' ? new Set(status.split(',').map(item => item.trim())) : undefined, named = typeof ids === 'string' ? new Set(ids.split(',')) : undefined;
     const [beforeAt, beforeId] = typeof before === 'string' ? before.split('|') : [];
-    const matches = tasks.ordered().filter(task => (!allowed || allowed.has(task.status)) && (!client || typeof client === 'string' && clientMatches(task.client, client)) && (!profile || task.profile === profile) &&
+    const matches = tasks.ordered().filter(task => (!named || named.has(task.id)) && (!allowed || allowed.has(task.status)) && (!client || typeof client === 'string' && clientMatches(task.client, client)) && (!profile || task.profile === profile) &&
       (needsLook !== 'true' || !!task.needsLook) && (!beforeAt || task.startedAt < beforeAt || task.startedAt === beforeAt && !!beforeId && task.id < beforeId) &&
       (!query || [task.name, task.client.label, ...task.sites].some(field => field.toLowerCase().includes(query))));
     const last = matches[count - 1];
@@ -247,8 +234,9 @@ function attachTaskRoutes(
     const task = tasks.get(req.params.id);
     if (!task) return error(res, 404, 'Unknown task');
     const pinned = await runtime.taskTabs(task.id, undefined, true, { cachedTitles: true });
-    const timeline = await runtime.audit.read(task.startedAt, event => event.actor?.taskId === task.id &&
-      !event.action.startsWith('idle.') && event.action !== 'trace.screenshot' && event.action !== 'history.visit');
+    // Whoever looks at a task asks again after every step of any task, and other tasks fill most of the ledger.
+    const timeline = await runtime.audit.follow(task.id, task.startedAt, event => event.actor?.taskId === task.id &&
+      !event.action.startsWith('idle.') && event.action !== 'trace.screenshot' && event.action !== 'history.visit', entryWith('taskId', task.id));
     const live = new Set(pinned.mine.map(tab => tab.id));
     const historical = new Map<string, TaskTab & { closed: true; run?: string }>();
     for (const step of timeline) {
@@ -264,9 +252,11 @@ function attachTaskRoutes(
         historical.set(key, { ...tab, closed: true, run: step.run });
       }
     }
+    // A page shows the newest steps and has no use for the entries behind them: `timeline=0`, `steps=150`.
+    const steps = buildTaskSteps(timeline), newest = Math.trunc(Number(req.query.steps));
     res.json({
-      task: decorateTask(task, timeline), timeline,
-      steps: buildTaskSteps(timeline),
+      task: decorateTask(task, timeline), ...(req.query.timeline === '0' ? {} : { timeline }),
+      ...(newest > 0 ? { steps: steps.slice(0, newest), stepsTotal: steps.length } : { steps }),
       tabs: [...pinned.mine.map(tab => ({ ...tab, pageId: tab.id, open: true, state: runtime.tabState?.(tab.id) })),
         ...[...historical.values()].map(tab => ({ ...tab, pageId: tab.id, open: false }))]
     });
@@ -332,8 +322,9 @@ export function attachTaskApi(app: Express, services: { config: AppConfig; tasks
   });
 
   attachTaskRoutes(app, { config, tasks, runtime, hooks, cleanup, decorateTask });
-  app.get('/api/summary', async (_req, res) => {
-    const summary = await buildSummaryPayload(config, tasks, help, runtime, mcp, saved);
+  // `savings=0`: without the estimate, for whoever does not show it.
+  app.get('/api/summary', async (req, res) => {
+    const summary = await buildSummaryPayload(config, tasks, help, runtime, mcp, req.query.savings === '0' ? undefined : saved);
     res.json({ ...summary, needsLook: help.list().filter(openHelp).map(decorateHelp) });
   });
   const needsToken = () => config.access?.mode === 'token';

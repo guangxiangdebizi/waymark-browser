@@ -43,7 +43,7 @@ function limitsIn(text: string): string[] {
 }
 
 /** Everything a tool call, or its counterpart over HTTP, can reach, and the formats of recipes, site packs and schedules. */
-export const SCANNED = ['src/mcp', 'src/browser', 'src/challenge', 'src/tasks', 'src/http', 'src/audit', 'src/capabilities', 'src/core', 'src/ecosystem', 'src/schedules'];
+export const SCANNED = ['src/mcp', 'src/browser', 'src/challenge', 'src/tasks', 'src/http', 'src/audit', 'src/capabilities', 'src/core', 'src/ecosystem', 'src/schedules', 'src/assistant'];
 
 const nameOf = (path: string) => path.replaceAll('\\', '/').replace(/^src\//, '');
 const inFolder = (folder: string) => ([...sourceFiles(folder, isTypeScript)] as string[]).flatMap(path => limitsIn(readFileSync(path, 'utf8')).map(limit => `${nameOf(path)}: ${limit}`));
@@ -56,7 +56,7 @@ export const fixedLimits = Object.assign((): string[] => [...new Set(SCANNED.fla
  */
 export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> = [
   { why: 'HTTP framing: network.ingressHeaderBytes sets the parser size in both directions.', at: [
-    'browser/network/poolIngress.ts: DEFAULT_MAX_HEADER_BYTES = 64 * 1024'
+    'browser/network/localProxy.ts: DEFAULT_MAX_HEADER_BYTES = 64 * 1024'
   ] },
   { why: 'The settings raise it, and the refusal names the setting.', at: [
     'browser/Downloads.ts: DEFAULT_MAX_BYTES = 50 * 1024 * 1024'
@@ -89,6 +89,13 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
   { why: 'A default. The step of the recipe, or the plan, names another number.', at: [
     'schedules/rounds.ts: MAX_AGE_DAYS = 14'
   ] },
+  { why: 'How much one run gets at once. What is left goes to the next run, which starts right after it.', at: [
+    'schedules/arrivals.ts: MOST_AT_ONCE = 1000'
+  ] },
+  { why: 'A folder in which each look would take longer than the work it is for. The list says so, and a narrower pattern is the way out.', at: [
+    'schedules/folderLook.ts: MOST_FILES = 100_000',
+    'schedules/folderLook.ts: files.push([path, info.size, info.mtimeMs]) > MOST_FILES'
+  ] },
   { why: 'Where a result goes, not how large it may be: above this it is a file beside the record, whole, and the record has its beginning.', at: [
     'schedules/results.ts: RESULT_LIMIT = 256 * 1024'
   ] },
@@ -115,9 +122,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
   { why: 'The longest a timer of Node.js can wait, 24.8 days; a longer one fires at once.', at: [
     'core/deadline.ts: Math.min(ms, LONGEST_TIMER_MS)',
     'core/deadline.ts: deadlineMs <= LONGEST_TIMER_MS',
-    'http/accessControl.ts: MAX_TIMER_MS = 2 ** 31 - 1',
-    'schedules/scheduler.ts: Math.min(left, TIMER_MAX)',
-    'schedules/scheduler.ts: TIMER_MAX = 2 ** 31 - 1'
+    'http/accessControl.ts: MAX_TIMER_MS = 2 ** 31 - 1'
   ] },
   { why: 'What a spreadsheet can hold. A table that does not fit is refused, not cut, and goes in parts; a longer text says that it was cut.', at: [
     'core/tableExport.ts: MAX_COLUMNS = 16_384',
@@ -159,6 +164,14 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'core/archive/zip.ts: Math.min(size, 65_557)',
     'core/archive/zip.ts: sizeOf > 1_048_576',
     'browser/extensions/crxParser.ts: shift > 35'
+  ] },
+  { why: 'The ZIP format: its fields have 16 and 32 bits, and their largest value says that the true one is in the ZIP64 record.', at: [
+    'core/archive/zip.ts: Math.min(at, FULL32)',
+    'core/archive/zip.ts: Math.min(count, FULL16)',
+    'core/archive/zip.ts: Math.min(length, FULL32)',
+    'core/archive/zip.ts: Math.min(start, FULL32)',
+    'core/archive/zip.ts: body.length >= FULL32',
+    'core/archive/zip.ts: data.length >= FULL32'
   ] },
   { why: 'Security: how strong a key is, how long a proof holds, and how many redirects one request follows.', at: [
     'browser/Downloads.ts: MAX_REDIRECTS = 5',
@@ -224,6 +237,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'mcp/tools/uiConfig.ts: z.number().int().min(0).max(500)',
     'schedules/plan.ts: z.int().min(1).max(DAYS)',
     'schedules/plan.ts: z.int().min(1).max(HOURS)',
+    'schedules/plan.ts: z.int().min(LEAST_MINUTES).max(MINUTES)',
     'schedules/plan.ts: z.number().min(0.01).max(100)'
   ] },
   { why: 'Proxy nodes given by hand: 256 of them. More than that come from a subscription, which has no limit. Network settings, outside this part of #220.', at: [
@@ -264,6 +278,12 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
   { why: 'Lines of menus and footers, which the excerpt of a page leaves out (#233): more than any site has. The page itself is read whole.', at: [
     'browser/perception/pageFurniture.ts: { most: LINES, frame: FRAME, said: SAID, menu: MENU }'
   ] },
+  { why: 'A rolling statistical reference, not a limit on returned runs. Earlier epochs and counts remain in the history and exports.', at: [
+    'schedules/usual.ts: Math.min(usual.length, WINDOW)'
+  ] },
+  { why: 'The time-zone conversion cache is disposable. On eviction the same local clock is calculated again.', at: [
+    'schedules/usual.ts: KEPT = 20_000'
+  ] },
   { why: 'Upkeep of what Waymark writes down for itself: beyond it older entries go or new ones are left out. No call is refused for it.', at: [
     'audit/AuditWriter.ts: MAX_PENDING_BYTES = 8 * 1024 * 1024',
     'audit/netlog/NetStore.ts: LINES_MAX = 8 * 1024 * 1024',
@@ -287,6 +307,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'core/sharedWork.ts: KEPT_CHANGES = 400',
     'core/state/copies.ts: KEPT = 5',
     'ecosystem/TraceExporter.ts: SNAPSHOT_CACHE_LIMIT = 512',
+    'ecosystem/programs/log.ts: LOG_LIMIT = 64 * 1024 * 1024',
     'ecosystem/recipes/journal.ts: KEPT_EVENTS = 200',
     'ecosystem/recipes/journal.ts: KEPT_RUNS = 400',
     'http/accessControl.ts: REPEAT_LIMIT = 500',
@@ -304,7 +325,6 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'browser/idle/liveConsole.ts: FRAME_LIMIT = 20',
     'browser/perception/Extraction.ts: MOST_SCREENS = 4',
     'browser/perception/aimPoint.ts: MAX_JITTER_PX = 16',
-    'browser/perception/aimPoint.ts: Math.min(MAX_JITTER_PX, size * 0.2)',
     'browser/persona/personaCoords.ts: MAX_M = 550',
     'browser/engine/stealthChromium.ts: Math.min(1440, input.screen?.width ?? 1440)',
     'browser/engine/stealthChromium.ts: Math.min(900, input.screen?.height ?? 900)',
@@ -334,7 +354,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'core/manualInput.ts: z.array(sample).min(1).max(4096)'
   ] },
   { why: 'How long or how often Waymark itself waits, polls or tries again inside one step. The step has its own time, which the caller sets.', at: [
-    'browser/actions/comboboxSelect.ts: Math.min(OPEN_MS, Math.max(60, maxMs))',
+    'browser/actions/comboboxSelect.ts: Math.min(COMES_MS, timeoutMs)',
     'browser/actions/editableTarget.ts: Math.min(800, options.timeoutMs)',
     'browser/actions/scrollAction.ts: MAX_FRAME_DEPTH = 8',
     'browser/actions/scrollAction.ts: Math.min(LOOK_MS, left)',
@@ -347,6 +367,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'browser/media/uploadTarget.ts: Math.min(timeoutMs, 1200)',
     'browser/netlog/leaving.ts: Math.min(CLOSING_MS, Math.max(HOLD_MS, Math.ceil(2 * (performance.now() - asked))))',
     'browser/network/adaptiveResolvers.ts: MAX_HOSTS = 4',
+    'browser/perception/onShow.ts: Math.min(FRAMES_MS, withinMs / 2)',
     'browser/session/ConnectionManager.ts: MAX_ISOLATED_HUNG_TARGETS = 2',
     'browser/session/ConnectionManager.ts: Math.min(REATTACH_POLL_MS, recoveryRemainingMs(signal, REATTACH_POLL_MS))',
     'browser/session/ConnectionManager.ts: Math.min(REATTACH_POLL_STEP_MS, Math.max(1, pollUntil - Date.now()))',
@@ -357,6 +378,7 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'core/atomicWrite.ts: MAX_DELAY_MS = 250',
     'core/atomicWrite.ts: Math.min(MAX_DELAY_MS, Math.max(0, baseDelayMs) * 2 ** attempt)',
     'ecosystem/recipes/steps.ts: Math.min(POLL_MS, Math.max(0, until - Date.now()))',
+    'ecosystem/recipes/steps.ts: Math.min(STEP_TIMEOUT, ctx.deadline - Date.now())',
     'schedules/due.ts: Math.min(WEEK, usual * 2 ** (times - FAILING + 1))',
     'schedules/pacing.ts: Math.min(left, GAP_POLL_MS)',
     'schedules/rounds.ts: Math.min(next - at, 5000)',

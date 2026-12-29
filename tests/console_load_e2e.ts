@@ -91,7 +91,8 @@ for (const language of ['en', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'zh-CN', 'zh-T
   const { page, context, where } = await open(browser, 'phone', 1, 'home', language), greetings = new Set<string>();
   for (const width of [390, 320]) for (const hour of [2, 8, 12, 15, 20]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.evaluate(now => { Date.prototype.getHours = () => now; location.hash = '#/tasks'; }, hour);
+    await page.clock.setFixedTime(new Date().setHours(hour, 0, 0, 0));
+    await page.evaluate(() => { location.hash = '#/tasks'; });
     await page.waitForFunction(() => !document.querySelector('.hm'));
     await page.evaluate(() => { location.hash = '#/'; });
     await page.locator('.hm-row').first().waitFor();
@@ -558,7 +559,8 @@ for (const form of ['desktop', 'phone'] as const) {
   jobs[`home ${form}: what waits comes first, nothing hides behind it`] = async browser => {
     const { page, served, context, load } = await open(browser, form, 4, 'home');
     // At a fixed hour: beside a long greeting the search field takes a line of its own on a phone (every greeting has its own check above).
-    await page.evaluate(() => { Date.prototype.getHours = () => 8; location.hash = '#/tasks'; });
+    await page.clock.setFixedTime(new Date().setHours(8, 0, 0, 0));
+    await page.evaluate(() => { location.hash = '#/tasks'; });
     await page.waitForFunction(() => !document.querySelector('.hm'));
     await page.evaluate(() => { location.hash = '#/'; });
     await page.locator('.need .hm-row').first().waitFor();

@@ -25,6 +25,8 @@ const RESUME_PROBE_MS = 8000;
 const REATTACH_POLL_MS = 1500;
 const REATTACH_POLL_STEP_MS = 100;
 const MAX_ISOLATED_HUNG_TARGETS = 2;
+/** A browser tells its end once. One that ended while it was being started, before anybody listened, has told nobody. */
+const hasEnded = (context: BrowserContext): boolean => context.browser?.()?.isConnected?.() === false;
 /** What a caller with a deadline of its own needs to still be told the reason. */
 const ANSWER_MS = 300;
 
@@ -181,12 +183,14 @@ export class ConnectionManager {
     };
     context.browser?.()?.once('disconnected', cleanup);
     context.once?.('close', cleanup);
+    if (hasEnded(context)) cleanup();
   }
 
   watch(context: BrowserContext): void {
     context.on('page', page => this.s.ops.register(page));
     context.browser?.()?.once('disconnected', () => this.connectionLost(context));
     context.once?.('close', () => this.connectionLost(context));
+    if (hasEnded(context)) this.connectionLost(context);
   }
 
   /**
@@ -266,6 +270,8 @@ export class ConnectionManager {
     }).finally(() => {
       clearTimeout(shown);
       this.s.reconnecting = undefined;
+      // While one was being brought back, its end was taken for that of the one before.
+      if (this.s.context && !this.s.connectionFailed && hasEnded(this.s.context)) this.connectionLost(this.s.context);
     });
   }
 

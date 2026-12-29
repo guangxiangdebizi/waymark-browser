@@ -56,6 +56,8 @@ export const identityLedger = {
     return full;
   },
   latest(profile: string): IdentityApplication | undefined { return latest.get(profile); },
+  /** The browser a profile was last started in, with its version: "chrome 159.0.7321.12". */
+  browserOf(profile: string): string | undefined { const at = latest.get(profile); return at && [at.engine, at.engineChrome].filter(Boolean).join(' '); },
   /** Called with every new application (the runtime records them in the ledger). */
   onRecord(listener: (entry: IdentityApplication) => void): () => void { listeners.add(listener); return () => listeners.delete(listener); },
   noteVersion(name: string, stored?: string, engine?: string) {

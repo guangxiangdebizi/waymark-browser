@@ -129,8 +129,8 @@ const header = (headers: IdentityInput['headers'], name: string): string | undef
  * over SSH, where the agent's own environment markers do not reach the remote shell (issue #15).
  */
 export function identityHint(actor: Actor): string | undefined {
-  if (actor.agent !== 'unknown') return undefined;
-  const mcp = 'Send X-Waymark-Agent / X-Waymark-Session headers, add ?agent=NAME to the MCP URL, or call name_session with agent.';
+  if (actor.agent !== 'unknown' && actor.agent !== 'waymark-cli') return undefined;
+  const mcp = 'Add ?agent=NAME to the MCP URL or send the header X-Waymark-Agent.';
   const cli = 'Pass --agent NAME to the CLI (waymark --agent codex tabs) or set WAYMARK_AGENT=NAME; over SSH the agent\'s environment does not reach the remote shell, so add --agent NAME to the remote command.';
   return actor.transport === 'cli' ? `${cli} MCP clients: ${mcp}` : `${mcp} From the CLI: --agent NAME or WAYMARK_AGENT=NAME.`;
 }
@@ -153,7 +153,8 @@ export function identify(input: IdentityInput): Actor {
   const declaredAgent = header(headers, 'x-waymark-agent') ?? clean(query.agent) ?? input.declared?.agent;
   const declaredSource = header(headers, 'x-waymark-agent-source');
   const declaredSession = header(headers, 'x-waymark-session') ?? clean(query.session);
-  const window = header(headers, 'x-waymark-window') ?? clean(query.window) ?? input.declared?.window;
+  // The address says it once for good; name_session is said later, about this session.
+  const window = input.declared?.window ?? header(headers, 'x-waymark-window') ?? clean(query.window);
   const viaCli = /^cli(?:\/[^\s/]+)?$/i.test(header(headers, 'x-waymark-client') ?? '');
   const client = input.clientInfo?.name ? { name: clean(input.clientInfo.name)!, version: clean(input.clientInfo.version, 40) } : undefined;
   let agent: string | undefined;
@@ -174,6 +175,15 @@ export function identify(input: IdentityInput): Actor {
     agent, source, session, sessionSource, window, client, ...connectionOptions(headers, query),
     transport: viaCli ? 'cli' : input.mcpSession ? 'mcp-session' : 'mcp-http'
   };
+}
+
+/** `human` and `waymark` stand for rights in the browser that no tool call gets by a name; the command line's own name says nothing about who runs it. */
+const NOT_A_NAME = new Set(['human', 'waymark', 'waymark-cli', 'unknown']);
+
+/** The client of a connection under the name and the window its caller gives with a request (docs/provenance.md). */
+export function underItsName(actor: Actor, said: Actor): Actor {
+  const named = !NOT_A_NAME.has(said.agent) && (said.source === 'declared' || said.source === 'env' || actor.agent === 'unknown');
+  return { ...actor, ...(named ? { agent: said.agent, source: said.source } : {}), ...(said.window ? { window: said.window } : {}) };
 }
 
 export function fingerprint(parts: Array<string | undefined>): string {

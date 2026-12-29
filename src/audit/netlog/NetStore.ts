@@ -3,6 +3,7 @@ import { appendFile, mkdir, readdir, readFile, rm, stat, unlink, utimes, writeFi
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import { stillRuns } from '../../core/callers.js';
 import type { NetlogSettings } from '../../core/netlogOptions.js';
 import { NETLOG_FORMAT, type BodyRef, type NewRow, type NoBody } from './rows.js';
 
@@ -187,11 +188,11 @@ export async function pruneSegments(root: string, settings: Pick<NetlogSettings,
     for (const file of item.files) await rm(file, { force: true }).catch(() => undefined);
     total -= item.size;
     removed++;
-    // Left by a process that ended without closing its segment.
   }
   for (const item of await segmentsOf(root)) {
-    const lines = item.files.find(file => file.endsWith('.jsonl'));
-    if (lines && now - item.changed >= ACTIVE_MS) await compressLines(lines).catch(() => undefined);
+    // Left by a process that ended without closing its segment. One that runs adds to it again, however long it was silent.
+    const lines = item.files.find(file => file.endsWith('.jsonl')), writer = Number(item.name.split('-')[1]);
+    if (lines && now - item.changed >= ACTIVE_MS && !stillRuns(writer)) await compressLines(lines).catch(() => undefined);
   }
   for (const file of await readdir(join(root, 'exports')).catch(() => [])) {
     const path = join(root, 'exports', file), about = await stat(path).catch(() => undefined);

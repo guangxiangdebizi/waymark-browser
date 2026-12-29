@@ -40,6 +40,7 @@ Choose a job to find the instructions, screenshots and source behind it.
 ## Collect on a schedule
 
 - [Track prices, posts, keywords, rankings or page changes](strategies.md)
+- [Turn a script of your own into an automation](mounting.md)
 - [Fill in a job, schedule it and inspect the result](recipes.md)
 - [Create, pause and review recurring workflows](scheduled-workflows.md)
 - [Turn repeated steps into a reusable script](scripts.md)

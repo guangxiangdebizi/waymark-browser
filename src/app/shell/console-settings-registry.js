@@ -34,7 +34,8 @@
     .map(m => [m, m === 0 ? t(none) : long && m % 60 === 0 ? (m === 60 ? t('1 小时') : t('{0} 小时', [m / 60])) : t('{0} 分钟', [m])]);
   const days = value => [...new Set([1, 3, 7, 14, 30, 90, Number(value)])].filter(day => day > 0).sort((a, b) => a - b).map(day => [day, day === 1 ? t('1 天') : t('{0} 天', [day])]);
   /** The same for what stays until somebody says otherwise. */
-  const kept = value => [...new Set([0, 30, 90, 180, 365, Number(value)])].filter(day => day >= 0).sort((a, b) => a - b).map(day => [day, day === 0 ? t('一直保留') : day === 1 ? t('1 天') : t('{0} 天', [day])]);
+  const keptFrom = (...usual) => value => [...new Set([0, ...usual, Number(value)])].filter(day => day >= 0).sort((a, b) => a - b).map(day => [day, day === 0 ? t('一直保留') : day === 1 ? t('1 天') : t('{0} 天', [day])]);
+  const kept = keptFrom(30, 90, 180, 365);
   /** Every zone this browser knows, after "as this computer". One that it does not know but that is set stays in the list. */
   const zones = value => [['', t('跟随运行 Waymark 的电脑')], ...[...new Set([value, 'Asia/Shanghai', 'UTC', ...Intl.supportedValuesOf('timeZone')])].filter(Boolean).map(zone => [zone, zone])];
   const setting = key => ({ from: 'settings', key, usual: usual => usual[key] });
@@ -57,10 +58,12 @@
     { id: 'ui-preset', group: 'general', was: 'appearance', name: '界面样式', hint: '按你同时用多少 AI 来选，随时能换。也可以直接让 AI 帮你调。', words: 'preset style layout simple pro', from: 'ui', key: 'preset', usual: () => 'standard', control: 'cards',
       options: [['simple', '简洁', '只留网页和接管按钮。'], ['standard', '标准', '任务、数据和技能都在手边。'], ['pro', '多任务', '更宽更紧凑，后台标签自动折叠。']], acts: [{ act: 'ui-reset', label: '恢复默认界面' }] },
     { id: 'density', group: 'general', was: 'appearance', name: '间距', hint: '“紧凑”让每一行更矮，一屏多看五分之一。手指点的地方不会变小。', words: 'density compact comfortable rows spacing', ...look('density'), control: 'seg', options: [['comfortable', '宽松'], ['compact', '紧凑']] },
-    { id: 'console-width', group: 'general', was: 'appearance', name: '页面宽度', hint: '列表总是用满整个宽度，这里管其余的页面。', words: 'width wide console', ...look('consoleWidth'), control: 'seg', options: [['normal', '标准'], ['wide', '加宽']] },
+    { id: 'console-width', group: 'general', was: 'appearance', name: '页面宽度', hint: '“自动”按地方大小把卡片排成几栏，要读的字不拉长。列表总是用满整个宽度。', words: 'width wide narrow auto columns console', ...look('consoleWidth'), control: 'seg', options: [['auto', '自动'], ['normal', '收窄'], ['wide', '加宽']] },
     { id: 'toolbar-actions', group: 'general', was: 'appearance', name: '右上角按钮', words: 'toolbar buttons icons', ...look('toolbarActions'), control: 'seg', options: [['collapsed', '收成一个'], ['icons', '只显示图标'], ['labeled', '图标加文字']] },
     { id: 'ui-modules', group: 'general', was: 'appearance', name: '显示哪些内容', words: 'show hide modules pages panel', ...look('modules'), control: 'ticks',
-      options: [['insights', '数据面板'], ['skills', '技能'], ['agents', '已连接的 AI'], ['networkCard', '侧栏的网络出口'], ['ambientToggle', '侧栏的鼠标游走和筛选'], ['fleetHud', '主页的运行状态'], ['behaviorAdvisor', '主页的界面建议']] },
+      options: [['assistant', '助手'], ['insights', '数据面板'], ['skills', '技能'], ['agents', '已连接的 AI'], ['networkCard', '侧栏的网络出口'], ['ambientToggle', '侧栏的鼠标游走和筛选'], ['fleetHud', '主页的运行状态'], ['behaviorAdvisor', '主页的界面建议']] },
+    { id: 'assistant-models', group: 'general', was: 'ai', name: '助手用的模型', hint: '接上一个模型、换一个，或者换掉密钥。', words: 'assistant model provider api key deepseek openai claude gpt gemini kimi qwen glm ollama', control: 'none', acts: [{ act: 'assistant-models', label: '打开', icon: 'sliders' }] },
+    { id: 'guidance', group: 'general', was: 'appearance', name: '页面引导', hint: '自动模式根据本机近期使用天数和次数收起说明。点信息图标可展开。', words: 'guidance help automatic', from: 'ui', key: 'guidance', usual: () => 'auto', control: 'seg', options: [['auto', '自动'], ['always', '始终展开'], ['never', '始终收起']] },
     { id: 'ui-behavior-enabled', group: 'general', was: 'appearance', name: '界面建议', hint: '根据你在这台电脑上点按钮的次数给建议。不记录网址、标题和搜索词，也不上传。', words: 'suggestions statistics privacy usage', from: 'ui', read: data => data.behavior?.enabled !== false, write: enabled => ({ behavior: { enabled } }), usual: () => true, control: 'switch', acts: [{ act: 'ui-clear-behavior', label: '清空统计', icon: 'trash' }] },
 
     { id: 'notify-when-stuck', group: 'asking', was: 'ai', name: '卡住时叫我', hint: 'AI 需要你登录、输入验证码或确认时，它会停下来等你，并发一条系统通知。关掉后，只在 AI 自己的界面里提示。', words: 'notification notify alert stuck help toast', ...setting('notifyWhenStuck'), control: 'switch', acts: [{ act: 'test-notify', label: '发一条测试通知', icon: 'bell' }] },
@@ -98,6 +101,8 @@
 
     { id: 'history-days', group: 'storage', was: 'storage', name: '任务历史保留', hint: '更早的任务、截图和录像会被自动删除。', words: 'history retention days keep', ...setting('historyDays'), control: 'select', number: true, options: days, said: value => t('已保存：保留 {0} 天', [value]) },
     { id: 'result-days', group: 'storage', was: 'storage', name: '定时任务的结果文件', hint: '过大的结果和模块生成的文件保留多久。运行记录和结果开头一直都在，每个任务最近一次的文件也不会删。改动在一天后或下次启动时生效。', words: 'schedule result files retention days keep', ...ofSchedules('resultRetentionDays'), control: 'select', number: true, options: kept },
+    { id: 'finished-days', group: 'storage', name: '只跑一次的定时任务', hint: '跑完以后留在列表里多久，之后移到回收站，在那里随时可以还原。', words: 'one-time once finished schedules trash days', ...ofSchedules('finishedDays'), control: 'select', number: true, options: keptFrom(7, 14, 30, 90) },
+    { id: 'schedule-health', group: 'storage', name: '定时任务对比最近几次运行', hint: '用同一任务的近期结果判断是否变少、变慢或长期没有更新。填 0 关闭判断，不影响记录和导出。', words: 'schedule health history comparison trend', ...ofSchedules('healthHistoryRuns'), control: 'number', least: 0 },
     { id: 'collect-raw-days', group: 'storage', name: '采集的网站原文', hint: '网站当时返回的内容原样保留多久，从中读出来的数据一直都在。', words: 'collect collecting strategies raw answers retention days keep', ...ofCollecting('keepRawDays'), control: 'select', number: true, options: kept },
     { id: 'space', group: 'storage', was: 'storage', name: '已用空间', words: 'disk space used storage cleanup screenshots recordings', from: 'storage', html: (data, ctx) => window.WaymarkStored.space(data, ctx) },
     { id: 'sync', group: 'storage', was: 'storage', name: '多台电脑之间同步', words: 'sync synchronise computers onedrive webdav s3 backup', from: 'sync', control: 'mount', mount: (place, sync, ctx) => window.WaymarkSync.settings(ctx, place, sync) },
@@ -108,7 +113,7 @@
     { id: 'diagnostics', group: 'help', was: 'help', name: '诊断信息', hint: '版本、系统和运行状态，出问题时附在 issue 里。', words: 'diagnostics version bug report', control: 'none', acts: [{ act: 'diagnostics', label: '复制诊断信息', icon: 'copy' }] },
     { id: 'settings-file', group: 'help', was: 'help', name: '设置文件', words: 'settings file path json config', from: 'settings', control: 'none', also: data => data.settingsProvenance?.writeTarget || data.settingsFile || '', path: true },
     { id: 'keys', group: 'help', was: 'help', name: '快捷键', words: 'keyboard shortcuts hotkeys', col: true, control: 'keys',
-      options: [['Ctrl+K', '搜索一切'], ['Ctrl+T / Ctrl+W', '新建 / 关闭标签页'], ['Ctrl+L', '定位地址栏'], ['Ctrl+Tab', '切换标签页'], ['Ctrl+Shift+A', '搜索所有标签'], ['Ctrl+Shift+H', '打开控制台'], ['Ctrl+Shift+B', '显示 / 隐藏 AI 面板'], ['F12', '开发者工具']] }
+      options: [['Ctrl+K', '搜索一切'], ['Ctrl+J', '打开或关闭助手'], ['Ctrl+T / Ctrl+W', '新建 / 关闭标签页'], ['Ctrl+L', '定位地址栏'], ['Ctrl+Tab', '切换标签页'], ['Ctrl+Shift+A', '搜索所有标签'], ['Ctrl+Shift+H', '打开控制台'], ['Ctrl+Shift+B', '显示 / 隐藏 AI 面板'], ['F12', '开发者工具']] }
   ];
 
   /** What each is found by, in the language of the page and in the one the messages are written in. */

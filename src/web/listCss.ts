@@ -1,3 +1,5 @@
+import { below, windowBelow } from './tokensCss.js';
+
 /** How soon a column goes when it gets narrow: `data-fit` says up to which priority there is room (console-list.js). */
 const LEVELS = [0, 1, 2, 3, 4, 5];
 const hidden = LEVELS.flatMap(fit => LEVELS.filter(p => p > fit).map(p => `.wl:not([data-narrow]) .wl-table[data-fit="${fit}"] .wl-c[data-p="${p}"]`)).join(',');
@@ -7,7 +9,6 @@ const hidden = LEVELS.flatMap(fit => LEVELS.filter(p => p > fit).map(p => `.wl:n
  * longest word in any language.
  */
 export const listCss = `
-.view:has(>.wl){max-width:none}
 .wl-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .wl-top-acts{display:flex;gap:8px;margin-left:auto}
 .wl-alert,.wl-note{margin:0 0 12px;padding:10px 14px;border-radius:var(--r);font-size:var(--fs-s)}
@@ -62,8 +63,8 @@ export const listCss = `
 .wl-none{padding:28px;text-align:center;color:var(--text-2)}
 ${hidden}{display:none}
 
-/* the pane: beside the list where there is room, over it where there is not */
-.wl-pane{min-width:0;background:var(--surface);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+/* the pane: beside the list where the page has room for both (data-beside, set by the list), over it where it has not */
+.wl-pane{container:pane/inline-size;min-width:0;background:var(--surface);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .wl-pane-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;min-height:56px;padding:8px 12px 8px 20px;background:var(--surface);border-bottom:1px solid var(--line)}
 .wl-pane-head h2{flex:1;min-width:0;margin:0;font-size:var(--fs-l);font-weight:650}
 .wl-pane-body{padding:calc(var(--pad) - 4px) 20px 28px;font-size:var(--fs-s)}
@@ -73,18 +74,12 @@ ${hidden}{display:none}
 .wl-note{max-width:none}.wl-note>span{max-width:var(--read)}
 .wl-dl{display:grid;grid-template-columns:fit-content(38%) minmax(0,1fr);gap:8px 16px;margin:0}
 .wl-dl dt{color:var(--text-3)}.wl-dl dd{margin:0}
-@media(min-width:1200px){
-  .wl[data-open] .wl-body{grid-template-columns:minmax(0,1fr) clamp(380px,32vw,520px);gap:20px}
-  .wl-pane{position:sticky;top:12px;max-height:calc(100vh - 24px);border:1px solid var(--line);border-radius:var(--r-l)}
-}
-@media(max-width:1199px){
-  .wl-pane{position:fixed;inset:0 0 0 auto;z-index:12;width:min(460px,100%);box-shadow:var(--shadow-pop)}
-}
-@media(max-width:560px){
-  .wl-pane{width:100%}
-  .wl-top{gap:8px}
-  .btn.slim{width:44px;padding:0;justify-content:center}.btn.slim span{display:none}
-}
+.wl[data-beside][data-open] .wl-body{grid-template-columns:minmax(0,1fr) clamp(380px,40%,520px);gap:20px}
+.wl[data-beside] .wl-pane{position:sticky;top:12px;max-height:calc(100vh - 24px);border:1px solid var(--line);border-radius:var(--r-l)}
+.wl:not([data-beside]) .wl-pane{position:fixed;inset:0 var(--dock) 0 auto;z-index:12;width:min(460px,100%);box-shadow:var(--shadow-pop)}
+${windowBelow('sheet')}{.wl:not([data-beside]) .wl-pane{width:100%}}
+${below('hand')}{.wl-top{gap:8px}.btn.slim{width:44px;padding:0;justify-content:center}.btn.slim span{display:none}}
+.wl[data-narrow] .wl-bar .btn.slim{width:44px;padding:0;justify-content:center}.wl[data-narrow] .wl-bar .btn.slim span{display:none}
 
 /* two lines to a row: a phone, or a list that shares the window with the pane */
 .wl[data-narrow] .wl-table{grid-template-columns:fit-content(58%) minmax(0,1fr);column-gap:10px}
@@ -103,7 +98,7 @@ ${hidden}{display:none}
 .wl[data-tight] .wl-group{display:none}
 .wl[data-tight] .wl-arrange{display:inline-flex}
 @media(pointer:coarse){
-  .wl-chip,.wl-g button,.wl-h button{min-height:44px}
+  .wl-chip,.wl-g button,.wl-h button{min-height:44px;min-width:44px}
   .wl-acts{gap:6px}.wl-acts .btn{padding:0 10px}
 }
 `;

@@ -4,9 +4,56 @@
 
 > **2026-12-27 · 0.40.2** — The settings section previously called **History and storage** is now **Storage and sync**.
 
+## Set a trigger
+
+In **Schedules**, **Automations** or a script form, enter a sentence in Chinese or English. The controls below the sentence write it for you. Check the interpretation, time zone and next runs before saving. A new file or a predecessor has no predicted date. If the sentence is ambiguous, choose an example or clarify it. The parser runs locally and needs no model.
+
+| Example | What happens |
+| --- | --- |
+| `every weekday at 8:30` | Monday to Friday, not a public-holiday calendar. |
+| `tomorrow at 9 (Europe/Berlin)` | One run. A nonexistent local time is refused. |
+| `every 15 minutes` | First run one interval after the anchor. |
+| `after "Prices" succeeds` | Wait for a success. Replace `succeeds` with `ends` to include unsuccessful runs. |
+| `when a file matching *.csv arrives in "D:/inbox"` | Start with an existing local folder. The initial files do not count. New or changed files wait for the write to settle. |
+
+Preview with `waymark schedules when "every weekday at 8:30"` or `POST /api/schedules/when` with `{"text":"工作日 8:30","timezone":"Asia/Shanghai"}`. Supply the same sentence as `--when` in the CLI, or as `when` on a plan over HTTP or MCP. Use `{{before.summary}}`, `{{before.rows|map:link}}` or `{{files}}` in recipe inputs. A script can read the JSON file named by `WAYMARK_BEFORE`. The scheduler records the next pending trigger in the transaction that closes the previous run. Several triggers pending at the same time coalesce; a chain forwards the latest result, not a queue of all past results.
+
+## Check a result over time
+
+**Done** means the run completed. **Fewer results** means the amount is unexpectedly low for that schedule, even if the run completed. Open a schedule to see the amount and duration bars from oldest to newest. A red line marks a change of method. Check the change and the source before assuming that a script broke.
+
+The record only includes known values: Waymark and browser versions, recipe, script or module identity and hash, site packs, profile, exit country and an input fingerprint. The method excludes the Waymark and browser versions. New inputs or another account start a fresh comparison. A change of implementation can be flagged at the boundary when the question remains the same. In exports `waymark.epoch` numbers comparable stretches in the retained history. The other `waymark.*` fields record context. A name collision with a returned column adds an underscore before the prefix. Older records without context have no known epoch.
+
+**Tidy up** shows finished one-time schedules, schedules paused and untouched for 30 days, identical plans and repeated failures for two weeks. Inspect each reason, select only those you want, then **Move to trash**. Undo restores them. The list is advisory. Separately, `schedules.finishedDays` controls how long one-time schedules stay after completion before moving to trash (14 days by default, 0 to keep them).
+
+### Comparison settings and limits
+
+In **Storage and sync**, set **Recent runs to compare per schedule** (`schedules.healthHistoryRuns`). The default is 500. Set 0 to stop the comparison; the last outcome, history and exports stay available. To keep large results from blocking the console, the background reader stops after crossing 8 MiB of recent record text. Exports calculate method boundaries from the full retained history.
+
+At least five comparable runs are needed. The detector compares recent counts by median and median absolute deviation, taking weekday and time into account. A previously constant count falling to a tenth can trigger immediately when the same weekday was observed and the size of the loss exceeds ordinary count noise. A missing weekday, a manual repeat moments later, or a drop from two rows to zero is weaker evidence. For series that have previously been empty, a streak of zeros also has to be unlikely under the historical empty-run rate. This check assumes roughly independent emptiness at a stable rate. A change in the business calendar can break that assumption. A run without an alert does not prove that its result is complete.
+
+#### What the detector catches
+
+These are **simulations**, not field estimates. Reproduce with `npx tsx --test tests/schedule_health.test.ts`. Each seed generates 200 histories per pattern with 6–90 daily observations. A false alarm counts once per history if any healthy prefix is flagged. The test then reduces the underlying amount to a tenth and measures the share flagged **at** each subsequent run. It does not count an earlier flag that disappeared.
+
+The original detector flagged 11/1,200 healthy histories (seed 20261229). Adding the fixed-size rule kept 11/1,200 on this seed and raised first-run detection on nearly constant histories from 65.5% to 74.5%. The next seed (559777011) missed the <1% target: 17/1,200 false alarms, 15 on frequently empty histories. The current rule checks an all-zero streak separately. With a uniform prior on the empty-run probability, it requires the posterior predictive probability of the streak to be at most 0.001 if a zero was observed before. The two development seeds now give 6/1,200 and 9/1,200.
+
+The fresh seed 1182673265 gave 6/1,200 (0.50%; 6 false flags in 50,795 checks). A rough 95% Wilson interval for the history rate is 0.23–1.09%, so the point estimate meets the target but cannot establish a population rate below 1%. The same pseudorandom seed is reused across pattern generators. Pattern mix matters, especially for intermittent data.
+
+| Fresh simulation | Histories with a false flag | Detection on run 1 | Run 3 | Run 7 |
+| --- | ---: | ---: | ---: | ---: |
+| Random counts | 0/200 | 31% | 78% | 88.5% |
+| Nearly constant | 0/200 | 65% | 100% | 100% |
+| Growing | 0/200 | 35.5% | 76% | 87.5% |
+| Shrinking | 1/200 | 52.5% | 97.5% | 100% |
+| Quiet weekends | 0/200 | 42.5% | 72% | 80% |
+| Frequently empty | 5/200 | 1.5% | 11.5% | 40.5% |
+
+All 12 fixed-size cases (100, 180 or 1,000 rows after 7, 12, 28 or 45 daily runs) flagged a tenfold drop on the first eligible run. That guarantee does not transfer to the varying histories above. For sparse sources, compare against an independent count or expected file list before relying on the output.
+
 ## Compare groups over time
 
-In **Schedules**, calendar plans run at local times on selected weekdays. Fixed intervals run every 1–720 hours or 1–90 days from an anchor. A day is always 24 hours, even across daylight saving changes. Enter the anchor in the device's time zone. Waymark stores it as a whole UTC minute. Leave it blank to use the minute you save the plan and run first one interval later. Check the displayed time zone and next run when editing on another device.
+Calendar plans run at local times on selected weekdays. Comparison groups use fixed intervals in whole hours or days. A day is always 24 hours, even across daylight saving changes. Enter the anchor in the displayed time zone. Waymark stores it as a whole UTC minute. Leave it blank to use the minute you save the plan and run first one interval later. Check the displayed time zone and next run when editing on another device.
 
 Group similar items on the same platform with similar publication ages and the same metric definition. Waymark checks that origins and intervals match and that sampling times form a continuous sequence. You need to check subject, age, traffic sources and other conditions for a fair comparison. Separate tracking known items from exploring new ones. Keep low performers in the sample.
 
@@ -143,7 +190,7 @@ export async function run({ runtime, folder }) {
 
 While Waymark is open it checks at startup and every 15 seconds using `node:sqlite`. To avoid leaving it open, see [system timers](#start-from-a-system-timer). Neither method starts a powered-off computer.
 
-Calendar schedules use the chosen time zone. Skip nonexistent times at daylight saving changes and use the first occurrence of repeated times. After sleep, catch up at most one slot from the last six hours. Record expired work as interrupted (`MISSED`) without repeated catch-up runs. Both catch-up and interruption records include `missed`, `missedFrom` and `missedTo` for the count, first and last missed times. The console might show “Missed once, March 10 at 08:00”. Exported tables include a count of earlier missed runs. Calendar plans count only selected weekdays. Clock changes preserve the correct counts for calendar and interval plans.
+Calendar schedules use the chosen time zone. Skip nonexistent times at daylight saving changes and use the first occurrence of repeated times. After sleep, catch up at most one slot from the last six hours, once the network is back or after 90 seconds without one. Record expired work as interrupted (`MISSED`) without repeated catch-up runs. Both catch-up and interruption records include `missed`, `missedFrom` and `missedTo` for the count, first and last missed times. The console might show “Missed once, March 10 at 08:00”. Exported tables include a count of earlier missed runs. Calendar plans count only selected weekdays. Clock changes preserve the correct counts for calendar and interval plans. If the clock of the computer was ahead for a while and is put right, plans are back at their next time ten minutes later.
 
 Each instance defaults to two concurrent schedules for page reads, revisits or automations. Set a positive integer in **Settings → Tabs and memory** or `schedules.pagesAtOnce`. Modules have three separate slots by default. Collection strategies use their own browsers and queue beyond `collecting.atOnce` (default 3). A schedule never overlaps itself. Before dispatch a transaction claims the run and advances its next time.
 
@@ -295,7 +342,7 @@ waymark schedules installed
 waymark schedules uninstall "Daily price comparison"        # Or --all. Only timer entries are removed. Plans stay.
 ```
 
-Install an entry in Windows Task Scheduler, macOS launchd or a systemd user timer. It runs `waymark run <id> --if-due` hourly at the scheduled minute. The schedule decides whether work is due, keeping time zone, weekdays, intervals and edits in one place. A changed minute updates the entry on the next run. On macOS repeat `install`.
+Install an entry in Windows Task Scheduler, macOS launchd or a systemd user timer. It runs `waymark run <id> --if-due` hourly at the scheduled minute. The schedule decides whether work is due, keeping time zone, weekdays, intervals and edits in one place. A changed minute updates the entry on the next run. On macOS repeat `install`. An entry goes along with an upgrade to another folder, unless it was made with `--app-dir`.
 
 A check when nothing is due took about 0.2 seconds without opening the browser. Before launch, check in order for a paused or completed job, a future due time, a delay over six hours, backoff after repeated failures, an unchanged watched file and all target sites paused. Overwrite `last-check.json` each time. Run history and the console record skip counts and reasons.
 

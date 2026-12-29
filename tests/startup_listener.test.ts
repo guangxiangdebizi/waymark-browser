@@ -37,10 +37,13 @@ test('liveness precedes readiness without losing the first request or trusting a
     assert.equal((await fetch(base + '/healthz')).status, 200);
     assert.equal((await fetch(base + '/readyz')).status, 503);
     const request = fetch(base + '/api/status');
+    // The address that the README and the console register has a query.
+    const agent = fetch(base + '/mcp?profile=extended', { method: 'POST', body: '{}' });
     assert.equal((await fetch(base + '/health')).status, 503);
     const server = attach((_, res) => res.end('ready'), () => { ready = true; });
     t.after(() => { server.closeAllConnections(); server.close(); });
     assert.equal(await (await request).text(), 'ready');
+    assert.equal(await (await agent).text(), 'ready', 'an agent that connects during the start is not turned away');
     assert.ok(ready);
   } finally {
     if (!ready) attach((_, res) => res.end(), () => {}).close();

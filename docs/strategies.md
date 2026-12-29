@@ -53,7 +53,11 @@ only when there is one, never "nothing new".
 and alert preference. In JSON, `tell` is the preference and `alerts.status` describes the setup. `configured` lists the
 channel names. Delivery still depends on the channel. `unconfigured` means there are no destinations, `disabled` means
 alerts for findings are off, and `paused` means the schedule is off. `denied` and `unknown` mean the CLI could not
-verify the settings. Manual runs show `manual` and do not send scheduled alerts.
+verify the settings. Manual runs show `manual` and do not send scheduled alerts. A new watch also names the command that
+begins its first reading now (`firstRunCommand`).
+
+When a run finds nothing new, it says which reading it was compared with and gives the command for all readings
+(`comparedWith` and `dataCommand` in `--json`): `run` tells what changed, `waymark recipes data` what is there.
 
 **Price notifications**: `when=any` (default), `cheaper` (drops only), or `restock` (back in stock). With `below=80`, a first price under 80 or a fall below 80 sends a message. It takes a price above 80 to rearm. This replaces percentage and direction alerts, not stock alerts. Leave `below` empty or at 0 to turn it off. Every observation stays in the table.
 

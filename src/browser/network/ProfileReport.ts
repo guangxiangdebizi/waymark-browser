@@ -3,6 +3,7 @@ import { hostOsFamily, personaOsToFamily } from '../../core/personaSpec.js';
 import type { ProfileOptions } from '../../core/options.js';
 import { withDeviceShape } from '../persona/deviceSettings.js';
 import { checkProfile, describeProfiles, deviceSettingsOf, identitySettings, profileDataDir, resolveEnginePolicy, routeFor } from '../../profiles.js';
+import { host as computer } from '../../platform.js';
 import type { AppConfig } from '../../types.js';
 import { chromiumEcho } from '../ProbeEgress.js';
 import { engineFreshness, engineRegistry } from '../engine/EngineProviderRegistry.js';
@@ -138,7 +139,7 @@ export class ProfileReport {
     const inspect = async (item: (typeof list)[number]) => {
       const route = this.port.route(item.name), region = this.port.region?.(item.name);
       const eligibleForTun = GEO_PROBE_URLS.some(url => routeFor(this.config, item.name, url).server.kind === 'direct');
-      if (eligibleForTun && (!this.tunCache || this.tunCache.expires <= Date.now())) this.tunCache = { expires: Date.now() + 30000, result: systemTun() };
+      if (eligibleForTun && (!this.tunCache || this.tunCache.expires <= computer.uptimeMs())) this.tunCache = { expires: computer.uptimeMs() + 30000, result: systemTun() };
       const tabs = counts.get(item.name) ?? 0;
       const externalState = this.port.engineState?.(item.name);
       const running = Boolean(externalState?.running || this.port.openContext(item.name) || tabs > 0);
@@ -207,7 +208,7 @@ export class ProfileReport {
     // Its port in the pool is closed. Nothing would come back, and whoever asks for the port of a profile at rest wakes it.
     if (route === 'REJECT') return undefined;
     const existing = this.egressCache.get(profile);
-    if (existing && existing.route === route && existing.expires > Date.now()) return existing.result;
+    if (existing && existing.route === route && existing.expires > computer.uptimeMs()) return existing.result;
     const fetchFn = this.port.sessionFetch(profile);
     const context = fetchFn ? undefined : this.port.openContext(profile);
     if (!fetchFn && !context && !(ask && this.port.idleEcho)) return undefined;
@@ -215,7 +216,7 @@ export class ProfileReport {
       ? this.liveEgress(profile, async url => fetchFn ? await echoReader(fetchFn, 5000)(url) : await chromiumEcho(context!, url))
       : this.idleEgress(profile);
     void result.then(seen => exitsOf(this.config)?.note(profile, seen), () => undefined);
-    this.egressCache.set(profile, { expires: Date.now() + 600000, route, result });
+    this.egressCache.set(profile, { expires: computer.uptimeMs() + 600000, route, result });
     return result;
   }
 

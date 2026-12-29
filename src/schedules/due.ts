@@ -1,5 +1,5 @@
 import type { Place, Rest, Turn } from './ledger.js';
-import { isItems, isPage, periodMs, type ItemsJob, type Job } from './plan.js';
+import { isItems, isPage, periodMs, waits, type ItemsJob, type Job } from './plan.js';
 import { placesOf, worthARound } from './rounds.js';
 import { MAX_LATE, type ScheduleStore } from './store.js';
 import { SitePaced } from './visits.js';
@@ -8,11 +8,11 @@ import { changedSince } from './watched.js';
 /** Why a due schedule is not run: `skip` uses its time up and is recorded, `at` is when a site it needs is free again. */
 export type Hold = { skip: { message: string; code: string; retryAfterMs?: number } } | { at: number; place: Place };
 
-const DAY = 86_400_000, WEEK = 7 * DAY;
+const HOUR = 3600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 /** From this many failures in a row on, a schedule is tried less often. */
 const FAILING = 3;
 /** Failures of this computer, of the site's patience, or of two runs in each other's way; they say nothing about the schedule. */
-const NOT_ITS_FAULT = new Set(['ENGINE_BUSY', 'HOST_STARVED', 'OFFLINE', 'SITE_PACED', 'SITE_PUSHBACK', 'SITE_DEADLOCK']);
+const NOT_ITS_FAULT = new Set(['ENGINE_BUSY', 'HOST_STARVED', 'BROWSER_RESUMING', 'OFFLINE', 'SITE_PACED', 'SITE_PUSHBACK', 'SITE_DEADLOCK', 'RUN_ACTIVE']);
 const iso = (at: number) => new Date(at).toISOString();
 
 /**
@@ -71,13 +71,14 @@ function restingAll(store: ScheduleStore, places: Place[], now: number): Hold | 
 
 /**
  * Three failures in a row, and the time to the next try doubles with each further one, up to a week. A member of a
- * comparison keeps its times, or the comparison would lose its slots.
+ * comparison keeps its times, or the comparison would lose its slots, and what runs once has no other time. What waits
+ * for another schedule or for files has no time between two runs that could double: an hour stands for it.
  */
 export function failingOf(store: ScheduleStore, job: Job): { times: number; nextTry: number } | undefined {
-  if (job.cohort !== undefined) return undefined;
+  if (job.cohort !== undefined || job.once !== undefined) return undefined;
   const { times, last } = store.failures(job, NOT_ITS_FAULT);
   if (times < FAILING) return undefined;
-  const usual = periodMs(job) ?? DAY, wait = Math.max(usual, Math.min(WEEK, usual * 2 ** (times - FAILING + 1)));
+  const byClock = !waits(job), usual = periodMs(job) ?? (byClock ? DAY : HOUR), wait = Math.max(usual, Math.min(WEEK, usual * 2 ** (times - FAILING + 1)));
   // A daily time moves by an hour when the clocks change.
-  return { times, nextTry: last + wait - (job.interval ? 0 : 3600_000) };
+  return { times, nextTry: last + wait - (job.interval || !byClock ? 0 : HOUR) };
 }

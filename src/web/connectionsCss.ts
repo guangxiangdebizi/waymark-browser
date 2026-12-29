@@ -1,6 +1,7 @@
+import { below } from './tokensCss.js';
+
 /** Search and connect AI clients from the desktop or a narrow console. */
 export const connectionsCss = `
-.cx{max-width:1120px;margin:auto}
 .cx-heading,.cx-tools,.cx-actions,.cx-ready{display:flex;align-items:center;gap:var(--gap)}
 .cx-heading{justify-content:space-between}
 .cx .mcp-card{margin:var(--gap) 0 var(--pad);padding:var(--pad);display:grid;grid-template-columns:auto 1fr;gap:4px var(--pad);align-items:center}
@@ -15,7 +16,7 @@ export const connectionsCss = `
 .cx-section{margin-top:var(--pad-x)}
 .cx-section h2{display:flex;align-items:center;gap:8px;font-size:var(--fs-l);margin:0 0 10px}
 .cx-section small{font-size:var(--fs-xs);padding:1px 7px;border-radius:var(--round);background:var(--surface-3);color:var(--text-2);font-weight:550}
-.cx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr));gap:10px}
+.cx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card)),1fr));gap:10px}
 .cx .client{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;padding:12px 10px 12px var(--pad);gap:10px;min-width:0;border:1px solid var(--line)}
 .cx .client:hover,.cx .client:focus-within{border-color:var(--accent)}
 .cx .client .txt span{display:block;line-height:1.4;margin-top:2px}
@@ -26,7 +27,7 @@ export const connectionsCss = `
 .cx-path,.cx-actions,.cx-test{overflow-wrap:anywhere}
 .cx-test{margin-top:var(--pad);border-top:1px solid var(--line)}
 .cx-test .btn{margin-top:var(--gap)}
-@media(max-width:860px){
+${below('hand')}{
  .cx .mcp-card{display:flex;flex-direction:column;align-items:stretch;gap:8px}
  .cx .manual{flex-wrap:wrap;gap:10px}
  .cx .manual .txt{flex:1 1 65%}
@@ -35,6 +36,6 @@ export const connectionsCss = `
  .cx .client{padding:10px;gap:7px}
  .cx .client .btn{max-width:min(28vw,130px)}
 }
-@media(max-width:420px){.cx .client .txt span{font-size:var(--fs-xs)}.cx .client .btn{padding-inline:8px}.cx .client{padding-right:4px}}
-@media(pointer:coarse){.cx .client .btn,.cx-actions .btn{min-height:44px}}
+${below('line')}{.cx .client .txt span{font-size:var(--fs-xs)}.cx .client .btn{padding-inline:8px}.cx .client{padding-right:4px}}
+@media(pointer:coarse){.cx .client .btn,.cx-actions .btn,.cx .copyline .btn{min-height:44px}}
 `;

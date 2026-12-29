@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from .cli_input import json_source
-from .client import Client
+from .client import Client, UsageError
 from .commands.profiles_cmd import add_lifecycle_args, run_lifecycle, wants_lifecycle
 from .profile_output import show_profile_health, show_profiles
 
@@ -107,6 +107,8 @@ def add_ext_parsers(sub: Any, page_arg: Callable[[str], Any]) -> None:
     p.add_argument("--auto-save", choices=["on", "off"], help="keep a sign-in that worked")
     p.add_argument("--approval", choices=["auto", "ask"], help="ask: a person approves every use (default: auto)")
     p.add_argument("--list", action="store_true", dest="list_sign_ins", help="list the saved sign-ins, accounts shown in part")
+    p.add_argument("--rename", metavar="ID", help="correct the account name of one saved sign-in; asks for the whole name")
+    p.add_argument("--account", metavar="NAME", help="the whole account name for --rename, instead of being asked")
     p.add_argument("--remove", metavar="ID", help="remove one saved sign-in by the id from --list")
 
     p = sub.add_parser("secrets", help="show how stored passwords and sessions are protected, or change their key")
@@ -193,17 +195,17 @@ def run_profiles_cmd(client: Client, args: argparse.Namespace, as_json: bool, em
         patch["directHosts"] = [host.strip() for host in patch["directHosts"].split(",") if host.strip()]
     if wants_lifecycle(args):
         if patch or args.configure or args.park or args.health or args.benchmark or args.retire:
-            raise ValueError("a profile's create, copy, trash, group, template, export or import goes alone")
+            raise UsageError("a profile's create, copy, trash, group, template, export or import goes alone")
         return run_lifecycle(client, args, emit)
     if patch and not getattr(args, "configure", None):
-        raise ValueError("profile changes require --configure NAME")
+        raise UsageError("profile changes require --configure NAME")
     if getattr(args, "park", None):
         if args.configure or args.health or args.benchmark or args.retire or args.region or args.health_profile:
-            raise ValueError("--park cannot be combined with another profile action")
+            raise UsageError("--park cannot be combined with another profile action")
         emit(client.call("profiles", {"action": "park", "profile": args.park}), True)
     elif getattr(args, "configure", None):
         if not patch or args.health or args.benchmark or args.retire:
-            raise ValueError("--configure needs at least one setting and no other action")
+            raise UsageError("--configure needs at least one setting and no other action")
         emit(client.call("profiles", {"action": "configure", "profile": args.configure, **patch}), True)
     elif getattr(args, "benchmark", False):
         emit(client.call("profiles", {"action": "benchmark"}), True)

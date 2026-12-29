@@ -1,10 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
 import type { Express, Request, Response } from 'express';
 import { runAs, LOCAL_UI_ACTOR } from '../audit/Actor.js';
 import type { AuditLog } from '../audit/AuditLog.js';
-import { fromRoot } from '../config.js';
-import { saveSettings } from '../core/secrets/settingsSecrets.js';
-import { secretsOf } from '../core/secrets/instance.js';
+import { changeSettings } from '../core/settingsFile.js';
 import { ACCESS_MODES, isAccessMode, SCOPES } from '../core/auth/policy.js';
 import type { NewToken } from '../core/auth/tokenStore.js';
 import { errorPayload, usage, WaymarkError } from '../errors.js';
@@ -19,14 +16,6 @@ interface AccessApiServices {
   settingsChanged?: () => void;
   /** Close what a caller still holds: a token's id, or '' for the programs without one. */
   ended(owner: string): void;
-}
-
-/** Only `access` changes; whatever else the owner keeps in the file stays as it is. */
-function persistMode(config: AppConfig, mode: string): void {
-  const path = fromRoot(config.settingsFile);
-  const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) : {};
-  current.access = { ...current.access, mode };
-  saveSettings(secretsOf(config), path, current);
 }
 
 function newToken(config: AppConfig, body: Record<string, unknown>): NewToken {
@@ -57,7 +46,7 @@ export function attachAccessApi(app: Express, { config, access, audit, settingsC
     const mode: unknown = req.body?.mode;
     if (!isAccessMode(mode)) throw usage(`mode is ${ACCESS_MODES.join(' or ')}.`);
     if (mode !== access.mode) {
-      persistMode(config, mode);
+      changeSettings(config, settings => { settings.access = { ...settings.access, mode }; });
       access.setMode(mode, config.server.port || req.socket.localPort!);
       audit.record({ action: 'settings.access', status: 'info', detail: { mode } });
       // A session opened without a token would be refused from here on; closed, its client learns so at once.

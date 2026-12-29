@@ -1,3 +1,5 @@
+import { below } from './tokensCss.js';
+
 /** Sync of accounts between computers (#123): the line on an account, its window, and the card in the settings. */
 export const syncCss = `
 .wl-pane .sy-line,.nt-who .sy-line,.sy-now .sy-line{display:flex;align-items:flex-start;gap:7px;font-size:var(--fs-xs);line-height:1.5;color:var(--text-2);white-space:normal;overflow-wrap:anywhere}
@@ -14,6 +16,6 @@ export const syncCss = `
 .sy-places{margin:0;max-height:none}.sy-places .nw-opt{gap:10px}.sy-places input{width:17px;height:17px;accent-color:var(--accent);flex:none;margin:0}.sy-places .name{white-space:normal;overflow-wrap:anywhere}
 #sy-new,#sy-new [data-kind]{display:flex;flex-direction:column;gap:12px}#sy-new[hidden],#sy-new [data-kind][hidden],#sy-again-row[hidden]{display:none}
 #sy-new .input{width:100%}#sy-new small{color:var(--text-2);font-size:var(--fs-xs);line-height:1.5}#sy-choose{align-self:flex-start}
-@media(max-width:560px){#sync-card .setting,#sync-card .nt-row{flex-wrap:wrap}#sync-card .setting .btn{width:100%;justify-content:center}#sync-card .nt-row .btn{margin-left:auto}.sy-box>.btn{align-self:stretch;justify-content:center}}
+${below('hand', '')}{#sync-card .setting,#sync-card .nt-row{flex-wrap:wrap}#sync-card .setting .btn{width:100%;justify-content:center}#sync-card .nt-row .btn{margin-left:auto}.sy-box>.btn{align-self:stretch;justify-content:center}}
 @media(pointer:coarse){.sy-box .btn,.sy-version .btn,#sync-card .btn,#sy-on .btn,#sy-get .btn{min-height:44px}.sy-do{min-height:44px;min-width:44px;margin:-12px 0}.sy-box details summary{min-height:44px;line-height:44px}#sy-new :is(input,select){height:44px;font-size:var(--fs-l)}.sy-places .nw-opt{min-height:44px}}
 `;

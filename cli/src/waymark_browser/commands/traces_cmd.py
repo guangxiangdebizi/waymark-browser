@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 from typing import Any, Callable
 
+from ..whole_file import write_output
+
 
 def run_traces_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: Callable[[Any, bool], None]) -> None:
     payload: dict[str, Any] = {"action": args.action}
@@ -21,8 +23,7 @@ def run_traces_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: C
     res = client.call("traces", payload)
     if args.action == "export" and args.out:
         content = "\n".join(res.get("lines", [])) + ("\n" if res.get("lines") else "")
-        with open(args.out, "w", encoding="utf-8") as handle:
-            handle.write(content)
+        write_output(args.out, [content.encode("utf-8", "backslashreplace")])
         emit(res if as_json else f"Exported {res['count']} {res['format'].upper()} records to {args.out}", as_json)
         return
     emit(res, True)

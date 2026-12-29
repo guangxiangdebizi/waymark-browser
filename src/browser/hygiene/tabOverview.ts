@@ -1,12 +1,14 @@
-import { LOCAL_UI_ACTOR, runAs } from '../../audit/Actor.js';
+import { LOCAL_UI_ACTOR, runAs, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
 import { redactUrl } from '../../audit/AuditLog.js';
 import type { PageSummary } from '../../core/options.js';
 import { activeTask, type Task } from '../../core/taskPorts.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
+import type { CloseCause } from '../PageRef.js';
 import type { ParkedTab, RuntimeState } from '../session/RuntimeState.js';
 import { hasUnsavedInput, tabLease, type Lease } from './leases.js';
 import { mayReturn, RESUMES_MS } from './tabOwners.js';
 import { isWaymarkInternalUrl, lastActivityOfTab, parkSingleTab } from './TabEvictor.js';
+import { outlived } from './temporaryTabs.js';
 
 /**
  * What a tab costs now (#209). `loaded`: it has a live page. `suspended`: its page was closed to save memory, and its id,
@@ -52,7 +54,8 @@ function verdict(s: RuntimeState, id: number): { tidy: 'close' | 'suspend' } | {
   const task = taskOf(s, id, parked);
   if (!task) return { keep: 'unknown_task' };
   if (activeTask(task)) return { keep: 'active_task' };
-  if (task.status !== 'idle' || Date.now() - Date.parse(task.endedAt ?? task.lastActivityAt) >= RESUMES_MS && !mayReturn(s, task)) return { tidy: 'close' };
+  // A task that only went quiet may come back to its page, unless it had said that it will not.
+  if (outlived(s, id) || task.status !== 'idle' || Date.now() - Date.parse(task.endedAt ?? task.lastActivityAt) >= RESUMES_MS && !mayReturn(s, task)) return { tidy: 'close' };
   return parked || s.lazyTabs.has(id) ? { keep: 'may_resume' } : { tidy: 'suspend' };
 }
 
@@ -114,7 +117,7 @@ export interface TidyResult { closed: number[]; suspended: number[]; kept: Array
  * Tidies up exactly the tabs a person saw in the list and agreed to. Each is judged again first, and once more after the
  * page has answered: a tab that somebody uses by now stays.
  */
-export async function tidyTabs(s: RuntimeState, ids: number[]): Promise<TidyResult> {
+export async function tidyTabs(s: RuntimeState, ids: number[], actor: Actor = LOCAL_UI_ACTOR, cause: CloseCause = 'tidy_by_person'): Promise<TidyResult> {
   const result: TidyResult = { closed: [], suspended: [], kept: [] };
   for (const id of new Set(ids)) {
     const page = s.pages.get(id), first = page || s.parked.has(id) ? verdict(s, id) : undefined;
@@ -123,14 +126,29 @@ export async function tidyTabs(s: RuntimeState, ids: number[]): Promise<TidyResu
     if (page && await hasUnsavedInput(s, [id], ASK_MS)) { result.kept.push({ id, reason: 'unsaved_input' }); continue; }
     const still = () => { const now = verdict(s, id); return s.pages.get(id) === page && 'tidy' in now && now.tidy === first.tidy; };
     try {
-      const done = first.tidy === 'suspend' ? Boolean(await parkSingleTab(s, id, undefined, still)) : Boolean((await runAs(LOCAL_UI_ACTOR, () => s.ops.closeTab(id, still, 'tidy_by_person'))).closed);
+      const done = first.tidy === 'suspend' ? Boolean(await parkSingleTab(s, id, undefined, still)) : Boolean((await runAs(actor, () => s.ops.closeTab(id, still, cause))).closed);
       if (done) result[first.tidy === 'suspend' ? 'suspended' : 'closed'].push(id);
       else { const now = s.pages.has(id) || s.parked.has(id) ? verdict(s, id) : undefined; result.kept.push({ id, reason: now && 'keep' in now ? now.keep : 'gone' }); }
     } catch { result.kept.push({ id, reason: 'page_state' }); }
   }
   s.ops.persistWorkspace();
-  s.audit.record({ actor: LOCAL_UI_ACTOR, action: 'tabs.tidy', status: 'success', detail: { closed: result.closed, suspended: result.suspended, kept: result.kept.length } });
+  s.audit.record({ actor, action: 'tabs.tidy', status: 'success', detail: { ...(cause === 'temporary' ? { cause } : {}), closed: result.closed, suspended: result.suspended, kept: result.kept.length } });
   return result;
+}
+
+/**
+ * Closes the pages that were called temporary (#414) once their task is over or quiet and their time without use is up.
+ * Whatever keeps another tab of a finished task keeps these too. One that holds something is not asked at every run.
+ */
+export async function closeTemporaryTabs(s: RuntimeState): Promise<number[]> {
+  const due = [...s.tabOwnership.keys(), ...s.parked.keys()].filter(id => outlived(s, id) && 'tidy' in verdict(s, id));
+  if (!due.length) return [];
+  const { closed, kept } = await tidyTabs(s, due, SYSTEM_ACTOR, 'temporary');
+  for (const { id } of kept) {
+    const tab = s.tabOwnership.get(id) ?? s.parked.get(id)?.ownership;
+    if (tab?.temporary !== undefined) tab.askAgainAt = Date.now() + tab.temporary * 60_000;
+  }
+  return closed;
 }
 
 /** A person was busy with these tabs of a task that ends now. They are theirs from here on; the requests and takeovers that said so end with the task. */

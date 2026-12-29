@@ -11,12 +11,14 @@ import { sampleLogNormalMs, type PluginRuntime } from '../ecosystem/PluginRuntim
 import { DEFAULT_PROFILE } from '../profiles.js';
 import type { TaskStore } from '../tasks/TaskStore.js';
 import { asScheduledTask, pushbackReason } from './browser.js';
+import { offlineBy } from './failure.js';
 import { isRecipe, type ModuleJob } from './plan.js';
 import { RecipeFailure, recipePlans } from './recipePlans.js';
+import type { RunTrigger } from './trigger.js';
 import type { RunVisits } from './visits.js';
 
-/** Runs the module of a plan. What it returns and the hash of the code that ran. `folder`: where it may write files, made when asked for. */
-export type RunModule = (plan: ModuleJob, visits: RunVisits, signal: AbortSignal, deadline: number, folder: () => string) => Promise<{ value: unknown; moduleHash: string }>;
+/** Runs the module of a plan. What it returns and the hash of the code that ran. `folder`: where it may write files, made when asked for. `trigger`: what set it off, where that was no clock. */
+export type RunModule = (plan: ModuleJob, visits: RunVisits, signal: AbortSignal, deadline: number, folder: () => string, trigger: RunTrigger) => Promise<{ value: unknown; moduleHash: string }>;
 
 /**
  * What a module says about its next run, beside its rows: `done`, its work is finished for good; `next`, nothing new can
@@ -29,10 +31,10 @@ export function afterwards(value: unknown): { done?: true; more?: true; next?: s
 }
 
 /** Why a module run failed, for its record: the module's own words, and the code of an error Waymark made. */
-export function moduleFailure(error: unknown): { message: string; code?: string; recipeRun?: string } {
-  const text = error instanceof Error ? error.message || error.name : String(error);
-  const code = error instanceof WaymarkError ? error.data.reason ?? error.code : (error as { code?: unknown } | null | undefined)?.code;
-  return { message: text.slice(0, 1000), ...(typeof code === 'string' ? { code } : {}), ...(error instanceof RecipeFailure ? { recipeRun: error.recipeRun } : {}) };
+export function moduleFailure(error: unknown): { message: string; code?: string; netError?: string; recipeRun?: string } {
+  const text = error instanceof Error ? error.message || error.name : String(error), netError = offlineBy(error);
+  const code = netError ? 'OFFLINE' : error instanceof WaymarkError ? error.data.reason ?? error.code : (error as { code?: unknown } | null | undefined)?.code;
+  return { message: text.slice(0, 1000), ...(typeof code === 'string' ? { code } : {}), ...(netError ? { netError } : {}), ...(error instanceof RecipeFailure ? { recipeRun: error.recipeRun } : {}) };
 }
 
 type Reply = { page?: unknown; pageId?: unknown; id?: unknown; url?: unknown; final?: unknown; after?: { url?: string }; httpStatus?: unknown; outcome?: string; challenge?: unknown; evidence?: { httpStatus?: unknown }; steps?: Array<{ challenge?: unknown }> };
@@ -135,15 +137,16 @@ function standIn<T extends object>(target: T, calls: Calls<T>, before?: () => vo
 }
 
 export function createModuleRunner(runtime: BrowserRuntime, plugins: PluginRuntime, tasks?: TaskStore): RunModule {
-  return async (plan, visits, signal, deadline, folder) => {
+  return async (plan, visits, signal, deadline, folder, trigger) => {
     // A recipe is Waymark's own declarative work, run by the recipe runner as a task of its own (#94).
-    if (isRecipe(plan)) return await asScheduledTask(runtime, tasks, plan, signal, { transport: 'schedule', step: 'schedule.recipe' }, () => recipePlans().run(plan, visits, signal, deadline));
+    if (isRecipe(plan)) return await asScheduledTask(runtime, tasks, plan, signal, { transport: 'schedule', step: 'schedule.recipe' }, () => recipePlans().run(plan, visits, signal, deadline, folder, trigger));
     // Hashed and compared with the trusted hashes for every run: a file changed since then stops here.
     const workflow = await plugins.trustedModule(plan.module);
+    visits.made.module = { id: plan.module, sha256: workflow.module!.sha256 };
     const pause = () => sampleLogNormalMs(workflow.manifest.guardrails?.dwellMsRange);
     // The person's safety settings hold for the module as they do for an agent: it is code, not one of Waymark's own recipes.
     const value = await asScheduledTask(runtime, tasks, plan, signal, { transport: 'schedule', step: 'schedule.module' },
-      () => plugins.runModule(workflow, { runtime: pacedRuntime(runtime, visits, signal, pause), signal, deadline, folder }));
+      () => plugins.runModule(workflow, { runtime: pacedRuntime(runtime, visits, signal, pause), signal, deadline, folder, ...trigger }));
     return { value, moduleHash: workflow.module!.sha256 };
   };
 }

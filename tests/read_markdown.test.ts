@@ -74,10 +74,13 @@ M
 
 4.6 of 5`;
 const LAYOUT = '<title>Old</title><body><table><tr><td><table><tr><td>1.</td><td>First story</td></tr></table></td></tr></table><table><tr><td>One column</td></tr></table></body>';
+const MERGED = `<title>Rooms</title><body><table><tr><th rowspan="2">Room</th><th colspan="2">Price</th><th rowspan="2">Beds</th></tr><tr><th>Summer</th><th>Winter</th></tr>
+  <tr><td rowspan="2">Sea view</td><td>€120</td><td>€80</td><td>2</td></tr><tr><td>€140</td><td>€90</td><td>3</td></tr><tr><td>Garden</td><td colspan="2">€70</td><td>1</td></tr><tr><td colspan="4">Closed in May</td></tr></table>
+  <ol start="3"><li>three</li><li value="7">seven</li><li>eight</li></ol><ol reversed><li>c</li><li>b</li><li>a</li></ol></body>`;
 const BANNER = '<title>All in a header</title><body><header><h1>Closed</h1><p>We are back in May.</p></header></body>';
 
 let h: PerceptionHarness;
-before(async () => { h = await perceptionHarness({ '/manual': MANUAL, '/layout': LAYOUT, '/banner': BANNER }); });
+before(async () => { h = await perceptionHarness({ '/manual': MANUAL, '/layout': LAYOUT, '/banner': BANNER, '/merged': MERGED }); });
 after(async () => { await h.close(); });
 
 test('what a page says comes with its headings, lists, tables and code, and what it hides does not', async () => {
@@ -97,6 +100,24 @@ test('a table that only lays out a page is no table, and a page that is all head
   assert.equal((await h.runtime.read(id, undefined, 'markdown')).text, '| 1. | First story |\n| --- | --- |\n\nOne column');
   const { id: banner } = await h.open('/banner');
   assert.equal((await h.runtime.read(banner, undefined, 'markdown', { bare: true })).text, '# Closed\n\nWe are back in May.');
+});
+
+test('a value stands under its own heading, also beside cells that cover several rows or columns, and a list has the numbers it shows', async () => {
+  const { id } = await h.open('/merged');
+  assert.equal((await h.runtime.read(id, undefined, 'markdown')).text, `| Room | Price | Price | Beds |
+| --- | --- | --- | --- |
+| Room | Summer | Winter | Beds |
+| Sea view | €120 | €80 | 2 |
+| Sea view | €140 | €90 | 3 |
+| Garden | €70 | €70 | 1 |
+| Closed in May |  |  |  |
+
+3. three
+7. seven
+8. eight
+3. c
+2. b
+1. a`);
 });
 
 test('a list that is gone through to its end is plain text, and says so', async () => {

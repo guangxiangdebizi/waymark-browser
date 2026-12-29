@@ -94,6 +94,12 @@ class Service(unittest.TestCase):
         with self.assertRaisesRegex(WaymarkError, "refused"):
             service.install(None)
         self.assertEqual(service.read()["targets"], [])
+        self.host.refuses = False
+        service.install(None)
+        self.host.refuses = True
+        with self.assertRaisesRegex(WaymarkError, "refused"):
+            service.install(None)
+        self.assertEqual([item["state"] for item in self.start()], ["started"], "the entry of the install before is there, and starts what it did")
         with self.assertRaisesRegex(WaymarkError, "No instance is known at 1. Known: 9510"):
             service.install([1])
         (self.home / "app.json").unlink()

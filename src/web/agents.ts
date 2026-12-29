@@ -2,9 +2,9 @@ import { vizCss } from './viz.js';
 import { normalizeLanguage } from '../i18n.js';
 
 /** Agent manager: every agent, each of its sessions, the tabs a session used and every step, with screenshots. */
-export function agentsHtml(locale = 'en'): string {
+export function agentsHtml(locale = 'en', timezone = ''): string {
   const lang = normalizeLanguage(locale);
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="${lang}"${timezone && ` data-timezone="${timezone}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Waymark · Agents</title><style>${vizCss}
 html,body{height:100%}
 body{display:flex;flex-direction:column;overflow:hidden}

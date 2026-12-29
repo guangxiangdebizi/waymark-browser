@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   CONSOLE_WIDTHS,
+  GUIDANCE,
   FOCUS_POLICIES,
   THUMBNAIL_POLICIES,
   TOOLBAR_STYLES,
@@ -27,6 +28,7 @@ export function registerUiConfigTool({ server, runtime, wrap, behaviorTracker }:
       toolbarActions: z.enum(TOOLBAR_STYLES).optional(),
       density: z.enum(UI_DENSITIES).optional(),
       consoleWidth: z.enum(CONSOLE_WIDTHS).optional(),
+      guidance: z.enum(GUIDANCE).optional(),
       focusPolicy: z.enum(FOCUS_POLICIES).optional(),
       thumbnailPolicy: z.enum(THUMBNAIL_POLICIES).optional(),
       autoOpenPanel: z.boolean().optional(),
@@ -75,7 +77,7 @@ export function registerUiConfigTool({ server, runtime, wrap, behaviorTracker }:
 const userOwned = ({ focusPolicy, behavior }: UiConfig): UiConfigPatch => ({ focusPolicy, behavior });
 
 function hasPatchFields(args: Record<string, unknown>): boolean {
-  return ['preset', 'toolbarActions', 'density', 'consoleWidth', 'focusPolicy', 'thumbnailPolicy', 'autoOpenPanel', 'autoCollapseThreshold', 'modules', 'behaviorEnabled']
+  return ['preset', 'toolbarActions', 'density', 'consoleWidth', 'guidance', 'focusPolicy', 'thumbnailPolicy', 'autoOpenPanel', 'autoCollapseThreshold', 'modules', 'behaviorEnabled']
     .some(k => args[k] !== undefined);
 }
 
@@ -85,6 +87,7 @@ function buildPatchFromArgs(args: Record<string, unknown>): UiConfigPatch {
   if (args.toolbarActions !== undefined) patch.toolbarActions = args.toolbarActions as UiConfigPatch['toolbarActions'];
   if (args.density !== undefined) patch.density = args.density as UiConfigPatch['density'];
   if (args.consoleWidth !== undefined) patch.consoleWidth = args.consoleWidth as UiConfigPatch['consoleWidth'];
+  if (args.guidance !== undefined) patch.guidance = args.guidance as UiConfigPatch['guidance'];
   if (args.focusPolicy !== undefined) patch.focusPolicy = args.focusPolicy as UiConfigPatch['focusPolicy'];
   if (args.thumbnailPolicy !== undefined) patch.thumbnailPolicy = args.thumbnailPolicy as UiConfigPatch['thumbnailPolicy'];
   if (args.autoOpenPanel !== undefined) patch.autoOpenPanel = Boolean(args.autoOpenPanel);

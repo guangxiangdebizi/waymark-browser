@@ -1,6 +1,7 @@
 """`waymark stop` asks the app to close, waits, and ends it by force only after that (#119)."""
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -183,6 +184,22 @@ class WindowsCommands(unittest.TestCase):
             self.assertAlmostEqual(stopping.started_at(4711, runner=runner), 1798004907.57, places=2)
         self.assertEqual(asked[0][-1], windows_process.QUERY % 4711)
         self.assertIn("CreationDate", asked[0][-1])
+
+
+@unittest.skipUnless(os.name == "nt", "the real tasklist")
+class RealTasklist(unittest.TestCase):
+    def test_a_row_beyond_ascii_is_read(self):
+        """tasklist writes the code page of consoles: 0x81 for the ü of a name, and of the German "nothing found"."""
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "übung.exe"
+            shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", program)
+            child = subprocess.Popen([str(program), "-n", "30", "127.0.0.1"], stdout=subprocess.DEVNULL)
+            try:
+                self.assertTrue(stopping.alive(child.pid))
+            finally:
+                child.kill()
+                child.wait()
+            self.assertFalse(stopping.alive(child.pid))
 
 
 class Command(unittest.TestCase):

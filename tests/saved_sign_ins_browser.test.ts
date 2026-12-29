@@ -246,3 +246,33 @@ chrome('it works through the proxy of a profile', async t => {
   assert.ok(through > 0, 'the site is reached over the proxy');
   assert.equal((await w.click(id, (await w.marked(id))!.ref)).signIn.outcome, 'signed_in');
 });
+
+chrome('#409 the account of a sign-in is what stood beside the password, whatever the page asks for besides', async t => {
+  const w = await setUp(t, engine as 'chrome'), number = { user: '20231234', secret: 'Heron-19-amber' };
+  site.passwords.set(number.user, number.secret);
+  t.after(() => site.passwords.delete(number.user));
+  const saved = async (path: string, act: (page: Page, id: number) => Promise<void>) => {
+    const id = await w.open(path), page = await w.runtime.getPage(id);
+    await act(page, id);
+    await page.waitForURL('**/home');
+    const [account] = await until(async () => { const all = await w.accounts(); return all.length ? all : undefined; });
+    const { user, secret } = (await w.runtime.signIns.vault.usable({ profile: 'person', origin: site.url }))!;
+    await w.runtime.signIns.edit(account.id, 'remove');
+    await w.leave(id);
+    await w.ask(() => w.runtime.tabs('close', id));
+    return { user, secret };
+  };
+  const type = async (page: Page, name: string, text: string) => { await page.locator(`input[name=${name}]:visible`).click(); await page.keyboard.type(text); };
+  // In languages that are known here, and in one that is not.
+  for (const say of ['请输入邮件中的8位验证码', 'Enter the code we sent to your email', 'Nhập mã gửi tới e-mail của bạn']) {
+    assert.deepEqual(await saved(`/mailed?say=${encodeURIComponent(say)}`, async (page, id) => { await w.person(id, ANNA, '#go'); await type(page, 'code', '40918273'); await page.locator('#go').click(); }), ANNA, say);
+  }
+  assert.deepEqual(await saved('/steps', async page => { for (const [name, text] of [['email', ANNA.user], ['code', '40918273'], ['password', ANNA.secret]]) { await type(page, name, text); await page.locator('#go').click(); } }), ANNA, 'the code between the account and the password');
+  assert.deepEqual(await saved('/student', async page => { for (const [name, text] of [['email', number.user], ['captcha', 'x7kd'], ['password', number.secret]]) await type(page, name, text); await page.keyboard.press('Enter'); }), number, 'an account that is a number');
+  assert.deepEqual(await saved('/hashed', async (_page, id) => { await w.person(id, ANNA, 'button'); }), ANNA, 'what was typed, not what the page made of it');
+});
+
+chrome('#409 a page that asks for the code from a mail is not taken for the first step of a sign-in', async t => {
+  const w = await withAnna(t);
+  assert.equal(await w.marked(await w.open('/codefirst')), undefined);
+});

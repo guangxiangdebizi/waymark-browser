@@ -1,4 +1,4 @@
-import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { atomicRenameSync } from '../core/atomicWrite.js';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -204,7 +204,9 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
   const target = targets.find(item => item.kind === kind);
   if (!target) throw new Error('Unknown client');
   const { path, field } = target;
-  const original = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+  // Behind a link stands the file itself, so that the link stays: many people keep these files in one folder of their own.
+  const file = existsSync(path) ? realpathSync(path) : path;
+  const original = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
   const { entry, issue, needsBridge } = original === undefined ? {} : parseEntry(original, field, kind);
   if (issue === 'disabled') throw new Error('Waymark is disabled in this client. Enable it in the client settings; no file changed.');
   if (issue) throw new Error('Invalid client configuration or missing Waymark address or command; no file changed.');
@@ -240,15 +242,15 @@ export function connectClient(kind: string, mcp: string, targets = clientTargets
     if (!content.endsWith('\n')) content += eol;
     if (original?.startsWith('\uFEFF')) content = '\uFEFF' + content;
   }
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true });
   const suffix = randomUUID().slice(0, 8);
-  const backup = original === undefined ? null : `${path}.waymark-${suffix}.bak`;
-  if (backup) copyFileSync(path, backup, constants.COPYFILE_EXCL);
-  const temporary = `${path}.waymark-${suffix}.tmp`;
+  const backup = original === undefined ? null : `${file}.waymark-${suffix}.bak`;
+  if (backup) copyFileSync(file, backup, constants.COPYFILE_EXCL);
+  const temporary = `${file}.waymark-${suffix}.tmp`;
   try {
     writeFileSync(temporary, content, { mode: 0o600, flag: 'wx' });
-    if ((existsSync(path) ? readFileSync(path, 'utf8') : undefined) !== original) throw new Error('Client configuration changed during setup; no settings overwritten.');
-    atomicRenameSync(temporary, path);
+    if ((existsSync(file) ? readFileSync(file, 'utf8') : undefined) !== original) throw new Error('Client configuration changed during setup; no settings overwritten.');
+    atomicRenameSync(temporary, file);
     entryCache.delete(path);
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary);

@@ -1,6 +1,27 @@
 {
   "$comment": "Pathspecs and minimum contents for scripts/release_archive.py. cli/tests/test_release_archive.py checks cli/pyproject.toml dependencies.",
   "routingApi": "native-pins-v1",
+  "updateEngine": [
+    "scripts/automatic_stage.py",
+    "scripts/automatic_targets.py",
+    "scripts/registered_clients.py",
+    "scripts/release_archive.py",
+    "scripts/release_evidence.py",
+    "scripts/release_prune.py",
+    "scripts/rollout_windows.py",
+    "scripts/staged_release.py",
+    "scripts/start_record.py",
+    "scripts/update_fleet.py",
+    "scripts/upgrade_windows.py",
+    "scripts/windows_firewall.py",
+    "scripts/windows_process.py",
+    "cli/src/waymark_browser/instance_files.py",
+    "cli/src/waymark_browser/verify_release.py",
+    "cli/src/waymark_browser/windows_environment.py",
+    "cli/src/waymark_browser/windows_process.py",
+    "src/core/instanceEnvironment.json",
+    "src/core/state/profileCaches.json"
+  ],
   "paths": [
     "src",
     "docs/scheduled-workflows.zh-CN.md",

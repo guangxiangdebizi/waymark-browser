@@ -133,7 +133,7 @@
 | `network.nodes` | 自己加的节点，最多 256 个，每个是一条分享链接，或写成 JSON 文本的 Clash 代理。同样会加密。链接要求不检查服务器证书的（`insecure=1`、`skip-cert-verify`），要带上 `insecure: true`，或在控制台点“仍然添加”才会加进去：中间的人可能看到经过它的内容。订阅和公开列表里的节点一律检查证书；`nodes` 里这种节点会标 `certificate: "refused"`。 |
 | `network.publicLists` | [谁都能读的公开列表](#谁都能读的公开列表)：`[{"url": "https://…", "latest": 20}]`。里面没有秘密，所以不加密。同时写在订阅里的地址，只算公开列表。 |
 | `network.refreshMinutes` | 订阅和列表多久读一次，单位为分钟，默认 `60`；没有人用代理池时不读。订阅服务不可用时，Waymark 可用上一次有效的节点列表启动。 |
-| `network.failover` | 默认 `off`。设为 `same-region` 后，选中的节点健康检查失败时，Waymark 可换到同地区的健康节点。审计事件为 `network.node_changed`。业务网站的响应不触发换节点。 |
+| `network.failover` | 默认 `off`。设为 `same-region` 后，选中的节点健康检查失败，而且在别的节点有回应时再查一次仍然失败，Waymark 才换到同地区的健康节点。审计事件为 `network.node_changed`。业务网站的响应不触发换节点。 |
 | `network.nodeRegions` | 节点名到地区代码的映射。显式设置优先于节点的 `region`、`country` 或旗帜。无法识别地区时不跨地区切换。 |
 | `network.checkEgress` | 默认为 `true`。设为 `false` 可关闭公网 IP 自检，也不再实测代理池的节点从哪里出去。 |
 | `network.checkDns` | 默认为 `true`。自检时还会向 `edns.ip-api.com` 查询，走代理的运行中 profile 由哪个解析器解析域名。设为 `false` 可关闭这一项。 |
@@ -153,7 +153,7 @@
 
 一个出口后面有几个 profile，网站看到的都是同一个地址。所以从同一个地址出去的 profile，Waymark 按一个算：每个站点的访问上限、两次访问的间隔、被拒绝后的暂停，都由它们共用。多加一个 profile 不会多出访问次数。
 
-是不是同一个出口，由出口检查得知。两个本地端口通向同一个地址，算同一个出口；两个 profile 用同一个代理，也算。地址只以加盐哈希保存。`waymark profiles`、`profiles` 和 `network` 工具以及**账号与代理**页面，都在 `sharedExit` 里列出其他 profile：
+是不是同一个出口，由出口检查得知。两个本地端口通向同一个地址，算同一个出口；两个 profile 用同一个代理，登录名和密码也一样，也算。同一个网关上换了用户名或密码，就各算各的出口，除非查到两者从同一个地址出去。地址只以加盐哈希保存。`waymark profiles`、`profiles` 和 `network` 工具以及**账号与代理**页面，都在 `sharedExit` 里列出其他 profile：
 
 ```json
 "sharedExit": { "id": "3f0c9a51d2be", "with": ["shop-2"], "measured": true, "overLimit": true }
@@ -179,11 +179,9 @@
 
 ## 要用户名的代理
 
-写成 `http://用户名:密码@host:port`（或 `https://...`）。代理要求认证时，Waymark 按主机和端口找到对应的用户名密码，自己应答，标签和 Waymark 自己发的请求都一样。同一个代理连续拒绝应答时，30 秒内不再重试，所以密码写错会让请求直接失败，不会无限循环。Chromium 不支持给 SOCKS 代理提供用户名密码，这样的配置在启动时就会被拒绝。
+写成 `http://用户名:密码@host:port`、`https://...` 或 `socks5://...`。用这类代理的每个 profile 都有一座自己的本地代理桥，也就是 `127.0.0.1` 上的一个端口。不管哪种引擎，它的标签和 Waymark 替它发的请求都从这里走，由代理桥用这个 profile 的用户名和密码去登录代理。所以几个 profile 可以向同一个网关租出口，主机和端口相同，只有用户名不同，各自仍然走自己的出口。代理桥支持 `Basic` 认证，SOCKS5 则支持用户名加密码。代理不接受时，请求以 `407` 失败，不会改走直连。SOCKS4 没有密码，这样的配置在启动时就会被拒绝。
 
 用户名和密码在下次启动时加密（[密钥存储](secret-store.zh-CN.md)），设置文件里只留引用。密码不会出现在 ledger、应用日志、`profiles`、`tabs`、`status` 或任何报错信息里，这些地方一律显示成 `http://用户名:***@host:port`。
-
-在这类代理后面，Waymark 自己发出的不带 cookie 的请求（比如 `auth_status` 不带 cookie 的那次对比请求），会经过这个 profile session 的一个不存 cookie 的副本：这样既能应答代理认证，又不会把 profile 的 cookie 带出去。这类请求也不带 `Referer` 头，因为代理要求认证之后，Chromium 拒绝重发手动设置了 Referer 的请求。
 
 ## 代理出问题时
 
@@ -205,8 +203,6 @@
 
 ## Chrome 驱动
 
-Chrome 驱动下（由 Playwright 启动 Chrome），代理按 profile 以 Chrome 启动参数的形式传入（`--proxy-server`、`--proxy-pac-url`、`--no-proxy-server`）。这条路有两个限制：
-- 规则的兜底是系统代理时，必须写明 `proxy.default`；
-- 要用户名的代理会被拒绝。原因是 Chrome 只能靠 Playwright 的 `httpCredentials` 应答认证，而它会把凭据交给每一个要认证的网站。
+Chrome 驱动下（由 Playwright 启动 Chrome），代理按 profile 以 Chrome 启动参数的形式传入（`--proxy-server`、`--proxy-pac-url`、`--no-proxy-server`）。要用户名的代理在这里也由 profile 自己的代理桥去登录。有一个限制：规则的兜底是系统代理时，必须写明 `proxy.default`。
 
 Waymark 在这条路上自己发的请求走 Node 的网络，不经过任何代理；设置里应该走代理的地址，会以 `USAGE` 拒绝，不会改成直连去取。

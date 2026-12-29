@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os';
 import { WaymarkError } from '../errors.js';
 import { createTranslator } from '../i18n.js';
 import type { Translate } from './export.js';
@@ -19,18 +20,30 @@ export interface NavigationFacts { httpStatus?: unknown; layer?: unknown; netErr
 /** This computer has no network at all; nothing was asked of any site. */
 const NO_NETWORK = new Set(['ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED', 'ERR_NETWORK_IO_SUSPENDED']);
 const BY_LAYER: Readonly<Record<string, string>> = { dns: 'NAME_NOT_RESOLVED', proxy: 'PROXY_FAILED', tls: 'TLS_FAILED', connect: 'UNREACHABLE' };
+/** Whether any adapter has an address to leave from. One that the computer gave itself leads nowhere. A system that does not tell is taken for connected. */
+export function hasNetwork(): boolean {
+  try { return Object.values(networkInterfaces()).flat().some(item => item && !item.internal && !/^(?:169\.254\.|fe80:)/i.test(item.address)); } catch { return true; }
+}
 
 /** What a navigation or a read says about the way to the site, as a failure; nothing when it says that all went well. */
 export function pageFailure({ httpStatus, layer, netError }: NavigationFacts): PageFailed | undefined {
   if (typeof httpStatus === 'number' && httpStatus >= 400) return new PageFailed(`HTTP_${httpStatus}`);
   if (typeof netError !== 'string') return undefined;
-  return new PageFailed(NO_NETWORK.has(netError) ? 'OFFLINE' : BY_LAYER[String(layer)] ?? 'NOT_OPENED', netError);
+  // Behind a proxy the browser cannot know: it hears that the proxy, which is on this computer, got nowhere.
+  return new PageFailed(NO_NETWORK.has(netError) || layer === 'proxy' && !hasNetwork() ? 'OFFLINE' : BY_LAYER[String(layer)] ?? 'NOT_OPENED', netError);
 }
 
 /** The same for a navigation that threw. Trouble of another kind, such as a computer that is too slow, keeps its own name. */
 export function thrownFailure(error: unknown): PageFailed | undefined {
-  return error instanceof WaymarkError && (error.code === 'NAVIGATION_FAILED' || error.code === 'TIMEOUT') ? pageFailure(error.data) : undefined;
+  if (!(error instanceof WaymarkError)) return undefined;
+  if (error.code === 'NAVIGATION_FAILED' || error.code === 'TIMEOUT') return pageFailure(error.data);
+  // A way out that is left alone after its failures says so itself, unless they were those of this computer.
+  const before = error.code === 'EGRESS_DEGRADED' ? pageFailure(error.data) : undefined;
+  return before?.code === 'OFFLINE' ? before : undefined;
 }
+
+/** The browser's own code when a run failed because this computer is not connected, in whatever words the run says it. */
+export const offlineBy = (error: unknown): string | undefined => { const failed = thrownFailure(error); return failed?.code === 'OFFLINE' ? failed.netError : undefined; };
 
 /** The console says the same beside its pills (`reasons` in app/shell/console-schedules.js); tests/issue_276_regression.test.ts holds the two together. */
 export const FAILURES: Readonly<Record<string, string>> = {

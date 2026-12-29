@@ -10,11 +10,11 @@ test('whoami hint: a CLI caller is told --agent and WAYMARK_AGENT first; MCP cal
   const forCli = identityHint(cli)!;
   assert.match(forCli, /^Pass --agent NAME to the CLI \(waymark --agent codex tabs\) or set WAYMARK_AGENT=NAME/);
   assert.match(forCli, /over SSH .* add --agent NAME to the remote command/);
-  assert.match(forCli, /MCP clients: Send X-Waymark-Agent/);
+  assert.match(forCli, /MCP clients: Add \?agent=NAME to the MCP URL/);
 
   const http = identify({ headers: { 'user-agent': 'curl/8' } });
   const forMcp = identityHint(http)!;
-  assert.match(forMcp, /^Send X-Waymark-Agent \/ X-Waymark-Session headers, add \?agent=NAME to the MCP URL, or call name_session with agent\./);
+  assert.match(forMcp, /^Add \?agent=NAME to the MCP URL or send the header X-Waymark-Agent\./);
   assert.match(forMcp, /From the CLI: --agent NAME or WAYMARK_AGENT=NAME\./);
 
   assert.equal(identityHint(identify({ headers: { 'x-waymark-client': 'cli', 'x-waymark-agent': 'codex' } })), undefined, 'no hint once the caller is known');

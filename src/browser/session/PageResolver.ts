@@ -3,6 +3,7 @@ import { redactUrl } from '../../audit/AuditLog.js';
 import { WaymarkError } from '../../errors.js';
 import { keyboardFollowsFocus } from '../input/phoneKeyboard.js';
 import { closedByCaller, closedMessage, missingPageError, parsePageRef, publicReason, replacedNote, type PageRef } from '../PageRef.js';
+import { usedByAnother } from '../hygiene/temporaryTabs.js';
 import { assertAgentOffCockpit } from './cockpitGuard.js';
 import { assertPageAccess, visibleIds } from './pageAccess.js';
 import { refreshTabTitles } from './TabTitles.js';
@@ -30,6 +31,7 @@ export class PageResolver {
     const entry = this.s.tabOwnership.get(target.id);
     if (entry) {
       entry.lastUsed = Date.now();
+      usedByAnother(this.s, target.id, actor);
       if (entry.taskId && entry.taskId !== actor?.taskId) touchTask(this.s.tasks, entry.taskId);
     }
     await this.s.ops.materializeLazyTab(target.id, intent);

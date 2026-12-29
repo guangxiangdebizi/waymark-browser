@@ -36,6 +36,15 @@ The console API returns `Task.status: "idle"` as a terminal state. Retained tabs
 
 A task that opens a tab per address is told in the reply, at its third page and whenever the number has doubled, how to go on in one it already has. `tabs new` still opens a new tab.
 
+**Pages nobody needs later.** `tabs new`, `navigate` and `read` take `temporary`: `true`, or a number of minutes (10 without one, 1440 at most). Such a tab closes by itself when its task is over or went quiet and nobody has used it for that long.
+
+- The rules are those of tidying up: whatever is kept there is kept here, also a page with unsent input or one that does not answer. It is asked again after the same time.
+- It is no longer temporary once a person or another task uses it. Only the task a tab belongs to can call it temporary, and take that back with `temporary: false`.
+- A connection that breaks ends nothing: the task has its two minutes to come back, and the page its own time after that. A restart changes nothing about it either.
+- With `browser.hygiene` off nothing closes by itself, and the reply says so.
+
+A caller without a name that opens a connection for every call is another task each time. The reply to its first page says that the page stays, how to go on in it by its number and how to close it.
+
 ### Measurement and limits
 
 Run `npm run build`, then `npm run bench:memory`. The benchmark uses an isolated desktop profile and loopback port. See [the v0.9 comparison](../bench/comparison.md) for the 40-tab workload and ten close-and-reopen cycles.
@@ -62,7 +71,7 @@ These are never parked: a profile with a call, navigation or tab opening in prog
 
 `GET /api/health` shows `memory`: the level, the share in use, and `profiles[]` with `memoryMb` and `processes` per browser. Each shard has `memoryMb`. Linux reports proportional set size, macOS resident size, Windows the smaller of working set and private bytes.
 
-Leaks are a separate matter from memory pressure. At each reconcile, Waymark closes pages and service workers of web content that no tab, frame or worker uses. A named profile is recycled, its tabs parked, when more than `rendererSlack` (default `6`) of them stay open, or after `maxOrphansBeforeRecycle` (default `4`) closed ones. The surfaces a browser opens for itself (new tab page, side panels, built-in extensions) are in neither count; their number differs by system and browser. The ledger entry `recycle_context` names what was left in `unownedKinds`.
+Leaks are a separate matter from memory pressure. At each reconcile, Waymark closes pages and service workers of web content that no tab, frame or worker uses. A named profile is recycled, its tabs parked, when more than `rendererSlack` (default `6`) of them stay open, or after `maxOrphansBeforeRecycle` (default `4`) closed pages. A service worker that was ended is no leak: any site may leave one. What is never parked for memory is not recycled either; the next run asks again. The surfaces a browser opens for itself (new tab page, side panels, built-in extensions) are in neither count; their number differs by system and browser. The ledger entry `recycle_context` names what was left in `unownedKinds`.
 
 Limits: the desktop shell's own tabs and a server's default browser count towards the total but cannot be closed on their own. Firefox and Camoufox count towards `appMb`, without a figure per profile, and are not parked for memory.
 

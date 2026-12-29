@@ -24,8 +24,8 @@ const OTHER_WAYS: Readonly<Record<string, readonly string[]>> = {
   batch: ['deadlineAt'], navigate: ['deadlineAt'], scripts: ['deadlineAt'], upload: [...QUERY_KEYS, 'deadlineAt'], download: [...QUERY_KEYS, 'deadlineAt'],
   wait: ['for', 'value', 'deadlineAt'], read: ['readyWhen', 'readinessMs', 'requestedUrl', 'newTab', 'reuseTab', 'keepOnError']
 };
-/** Fields of an action few agents need. The description names the action, and discover shows its fields. */
-const RARE: Readonly<Record<string, readonly string[]>> = { download: ['rows', 'title', 'format'] };
+/** Fields few agents need: of an action that the description names, or one that the reply names to who needs it (staysHint). */
+const RARE: Readonly<Record<string, readonly string[]>> = { download: ['rows', 'title', 'format'], tabs: ['temporary'], navigate: ['temporary'], read: ['temporary'] };
 /** What the list leaves out and discover shows. */
 export const otherWays = (tool: string): readonly string[] => [OTHER_WAYS, RARE].flatMap(table => Object.hasOwn(table, tool) ? table[tool] : []);
 /** A pointer has to save this many characters, or the reader is sent elsewhere for nothing. */

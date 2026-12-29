@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { hostMatches } from '../../core/hostPatterns.js';
+import { host as computer } from '../../platform.js';
 
 /**
  * What the system proxy says for one address, now. A browser that follows the system proxy asks the system by
@@ -81,6 +82,6 @@ const FRESH_MS = 2000;
 let last: { at: number; settings: Promise<SystemProxySettings> } | undefined;
 
 async function systemSettings(url: string): Promise<string | undefined> {
-  if (!last || Date.now() - last.at > FRESH_MS) last = { at: Date.now(), settings: (READERS[process.platform] ?? (async () => environmentSettings(process.env)))() };
+  if (!last || computer.uptimeMs() - last.at > FRESH_MS) last = { at: computer.uptimeMs(), settings: (READERS[process.platform] ?? (async () => environmentSettings(process.env)))() };
   return answerOf(await last.settings, url);
 }

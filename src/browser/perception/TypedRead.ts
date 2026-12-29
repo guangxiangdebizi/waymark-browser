@@ -34,6 +34,8 @@ export interface TypedReadOptions extends WholeStops {
   requestedUrl?: string;
   /** With url: keep a tab this read opened when the address does not load. */
   keepOnError?: boolean;
+  /** With url: the page is needed for this read only (NavigateCallOptions). */
+  temporary?: boolean | number;
   /** Run the bounded, fixed video probe in the same worker as the page. */
   metadataOrigin?: string;
   /** With metadataOrigin: the lines of the text that are the page's menus and the like, for an excerpt without them. */
@@ -63,7 +65,7 @@ export interface TypedReadFields {
 
 interface TypedReadDeps extends ExtractionDeps {
   perception: RuntimePerception;
-  navigate(pageRef: PageRef | undefined, url: string, options: { newTab?: boolean; profile?: string; reuseTab?: boolean; readyWhen?: ReadyWhenSpec; readinessMs?: number; keepOnError?: boolean }): Promise<unknown>;
+  navigate(pageRef: PageRef | undefined, url: string, options: { newTab?: boolean; profile?: string; reuseTab?: boolean; readyWhen?: ReadyWhenSpec; readinessMs?: number; keepOnError?: boolean; temporary?: boolean | number }): Promise<unknown>;
   slot<T>(slot: CapabilitySlot): T;
 }
 
@@ -71,7 +73,7 @@ const hostOf = (url: string) => { try { return new URL(url).host || url; } catch
 
 interface ReadChallenge { id: string; kind: string; status: string }
 /** What navigateAction answers: the tab, and the challenge the broker saw once the navigation settled. */
-interface NavigateReply { page?: number; pageId?: number; challenge?: unknown; outcome?: NavOutcome['outcome']; slowResources?: SlowResource[] }
+interface NavigateReply { page?: number; pageId?: number; note?: string; challenge?: unknown; outcome?: NavOutcome['outcome']; slowResources?: SlowResource[] }
 
 function challengeOf(value: unknown): ReadChallenge | undefined {
   const c = value as Partial<ReadChallenge> | null | undefined;
@@ -90,6 +92,7 @@ export class TypedReader {
   async read(pageRef: PageRef | undefined, limit: number | undefined, format: 'text' | 'markdown' | 'html', options: TypedReadOptions = {}) {
     let ref = pageRef;
     let navChallenge: ReadChallenge | undefined;
+    let navNote: string | undefined;
     let navPartial: { partial?: boolean; slowResources?: SlowResource[] } | undefined;
     if (options.url) {
       try {
@@ -100,7 +103,9 @@ export class TypedReader {
           readyWhen: options.readyWhen,
           readinessMs: options.readinessMs,
           keepOnError: options.keepOnError,
+          temporary: options.temporary,
         }) as NavigateReply;
+        navNote = navigated.note;
         // The tab still shows its previous page: that is not what was asked for.
         if (navigated.outcome === 'download') return await this.downloadOutcome(options, navigated as NavigateReply & DownloadOutcome);
         ref = navigated.page ?? navigated.pageId;
@@ -147,7 +152,7 @@ export class TypedReader {
       if (options.furniture) typed.furniture = await domRead(readFurniture(page), this.s.timeout()).catch(() => []);
       if (options.listing) typed.listing = await domRead(readListing(page), this.s.timeout());
     }
-    return { ...base, ...typed };
+    return { ...base, ...(navNote ? { note: [navNote, base.note].filter(Boolean).join(' ') } : {}), ...typed };
   }
 
   /** Where nothing is found, the outcome of a plain read says whether this is the page at all: a challenge, a sign-in, one that is gone. */

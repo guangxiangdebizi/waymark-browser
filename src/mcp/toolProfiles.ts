@@ -24,7 +24,7 @@ export const TOOL_TIERS: Readonly<Record<string, Tier>> = {
   // Deprecated: snapshot {"since": "last"} does the same.
   diff: 'extended',
   profiles: 'admin', capabilities: 'admin', plugins: 'admin', audit: 'admin', history: 'admin', stats: 'admin', traces: 'admin',
-  ui_config: 'admin', report_usage: 'admin', network: 'admin', schedules: 'admin', instance: 'admin',
+  ui_config: 'admin', report_usage: 'admin', network: 'admin', schedules: 'admin', automations: 'admin', instance: 'admin',
   // One tool with an action, `skills`, does what these three do.
   save_skill: 'legacy', list_skills: 'legacy', mark_skill_run: 'legacy'
 };
@@ -41,9 +41,11 @@ const NOT_IN_FULL = new Set(['skills', 'discover']);
  * How many characters the answer to tools/list has, about: every client pays for it on every turn, so growth is noticed
  * here and not in somebody's bill. It is no ceiling. What an AI needs to know is not cut to fit a number: put it in a tier
  * that fewer clients load, where discover still finds it, or raise the number and write down what for.
- * full: 57,500 since 0.40 for the rules, roads and leases of `network` (#387 to #389).
+ * full: 57,500 since 0.40 for the rules, roads and leases of `network` (#387 to #389); 61,000 since 0.42 for `automations`,
+ * which says how a script is written so that the first one an agent writes is one that runs (#420), for the state and
+ * settings in `instance` (#423), and for `temporary` (#414).
  */
-export const PROFILE_BUDGETS: Readonly<Record<ToolProfile, number>> = { core: 15_000, extended: 24_000, full: 57_500 };
+export const PROFILE_BUDGETS: Readonly<Record<ToolProfile, number>> = { core: 15_000, extended: 24_000, full: 61_000 };
 
 /** Names that a newer tool replaced. They work, and are not offered to who looks for a tool. */
 export const isOldName = (tool: string): boolean => Object.hasOwn(TOOL_TIERS, tool) && TOOL_TIERS[tool] === 'legacy';

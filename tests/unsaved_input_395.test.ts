@@ -26,3 +26,51 @@ test('a drop-down list nobody touched holds nothing; a choice does', async t => 
   assert.equal(await dirty(untouched['several marked'], 'document.querySelector("select").options[2].selected = true'), true);
   assert.equal(await dirty(`${list(AB)}<textarea></textarea>`, 'document.querySelector("textarea").value = "half a letter"'), true, 'what was typed still counts');
 });
+
+test('#427 a strict restart protects edits that remove the last text, including whitespace', async t => {
+  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutable('auto') });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const html of ['<input value="initial">', '<textarea>initial</textarea>']) {
+    await page.setContent(html);
+    const field = page.locator('input,textarea');
+    assert.equal(await probePageDirty(page, 5000, true), false);
+    for (const value of ['', '  ']) {
+      await field.fill(value);
+      assert.equal(await probePageDirty(page, 5000, true), true, `${html} changed to ${JSON.stringify(value)}`);
+      assert.equal(await probePageDirty(page, 5000), false, 'manual check keeps its previous behavior');
+    }
+    await field.fill('initial');
+    assert.equal(await probePageDirty(page, 5000, true), false);
+  }
+  await page.setContent('<input type="number" value="invalid"><input type="range" min="2" max="4"><input type="color">');
+  assert.equal(await probePageDirty(page, 5000, true), false, 'browser-normalized defaults are not edits');
+});
+
+test('#427 strict checks reach both ends of a wide or nested set of open shadow roots', async t => {
+  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutable('auto') });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const nested of [false, true]) {
+    await page.setContent('<main></main>');
+    await page.evaluate(chain => {
+      let parent: ParentNode = document.querySelector('main')!;
+      for (let i = 0; i < 33; i++) {
+        const host = document.createElement('div');
+        parent.append(host);
+        const root = host.attachShadow({ mode: 'open' });
+        root.append(document.createElement('input'));
+        if (chain) parent = root;
+      }
+    }, nested);
+    const fields = page.locator('input');
+    assert.equal(await fields.count(), 33);
+    assert.equal(await probePageDirty(page, 5000, true), false);
+    for (const input of [fields.first(), fields.last()]) {
+      await input.fill('unsaved');
+      assert.equal(await probePageDirty(page, 5000, true), true);
+      await input.fill('');
+      assert.equal(await probePageDirty(page, 5000, true), false);
+    }
+  }
+});

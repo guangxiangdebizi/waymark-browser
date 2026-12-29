@@ -49,3 +49,41 @@ test('#382 a new task and a request for help are on Home within a second while a
     assert.ok(asked.length > 2 && gaps.every(gap => gap >= 380), gaps.join(' '));
   } finally { on = false; await stream; await page.close(); }
 });
+
+test('the page of a long task gets its newest steps, the others when they are asked for, and is not drawn again while another task works', async t => {
+  const agent = await h.agent('codex'), other = await h.agent('claude-code');
+  await agent.call('name_session', { name: 'Two hundred steps' });
+  const taskId = (await h.api('/api/tasks?limit=50')).body.tasks.find((task: { name: string }) => task.name === 'Two hundred steps').id as string;
+  const step = (title: string) => h.runtime.audit.record({ action: 'click', status: 'success', actor: { agent: 'codex', source: 'mcp-client', transport: 'mcp-session', taskId }, after: { url: `${h.base}/work`, title } });
+  for (let n = 1; n <= 200; n++) step(`Step ${n}`);
+  const page = await browser.newPage(), asked: string[] = [];
+  t.after(() => page.close());
+  page.on('request', request => { const url = new URL(request.url()); if (url.pathname === `/api/tasks/${taskId}`) asked.push(url.search); });
+  await page.goto(`${h.waymark}/#/history/${taskId}`);
+  const steps = page.locator('.tl .step'), more = page.locator('[data-act=all-steps]');
+  await more.waitFor();
+  assert.equal(await steps.count(), 150);
+  const total = Number(/\d+/.exec(await page.locator('h2:has(+ .tl) small').innerText())?.[0]);
+  assert.ok(total >= 200);
+  assert.match(await more.innerText(), new RegExp(`\\b${total - 150}\\b`));
+  assert.ok(asked.length && asked.every(query => query === '?timeline=0&steps=150'), asked.join(' '));
+
+  // Somebody else works: the page is asked for again and stays as it is.
+  await page.evaluate("document.querySelector('.tl').dataset.mine = 'yes'");
+  const before = asked.length;
+  await other.call('name_session', { name: 'Works beside it' });
+  for (let n = 0; n < 6; n++) { await other.call('tabs', { action: 'list' }); await wait(200); }
+  await wait(600);
+  assert.ok(asked.length > before);
+  assert.equal(await page.locator('.tl').getAttribute('data-mine'), 'yes');
+
+  await more.click();
+  await more.waitFor({ state: 'detached' });
+  assert.equal(await steps.count(), total);
+  assert.equal(asked.at(-1), '?timeline=0');
+  // What the task does next is on the page, and the older steps stay.
+  step('One more');
+  await agent.call('name_session', { name: 'Two hundred steps and one' });
+  await page.waitForFunction(count => document.querySelectorAll('.tl .step').length > count, total);
+  assert.equal(await more.count(), 0);
+});

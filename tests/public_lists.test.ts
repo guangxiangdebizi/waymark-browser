@@ -5,6 +5,7 @@ import test from 'node:test';
 import { listedFeeds, feedOfPage } from '../src/browser/network/feedIndex.js';
 import { networkSettings } from '../src/core/networkSettings.js';
 import { distinctNodes, parseFeed, parseSubscription } from '../src/browser/network/subscriptions.js';
+import { clocks } from './fixtures/clocks.js';
 import { clash, poolLab, waitFor, type Served } from './fixtures/poolLab.js';
 
 const OWN = 'https://provider.example/sub?token=t1', PAGE = 'https://nodes.example/feed';
@@ -174,7 +175,7 @@ test('#359 after a start with a bad line the nodes of yesterday stay beside what
     await third.pool.endpoint('anon-1');
     await third.settled();
     assert.deepEqual(regions(third), ['FR'], 'HTTP 404');
-    const now = Date.now();
+    const clock = clocks(t);
     web[file(28)] = { error: 503 }; web[PAGE] = rss(28, 27);
     await third.set({ publicLists: [{ url: PAGE }] });
     await third.settled();
@@ -182,7 +183,7 @@ test('#359 after a start with a bad line the nodes of yesterday stay beside what
     await third.set({ publicLists: [{ url: PAGE }] });
     await third.settled();
     assert.deepEqual(regions(third), ['FR', 'NL']);
-    t.mock.method(Date, 'now', () => now + 61 * 60_000);
+    clock.pass(61 * 60_000);
     await third.set({ publicLists: [{ url: PAGE }] });
     await third.settled();
     assert.deepEqual(regions(third), ['NL']);
@@ -285,8 +286,7 @@ test('#330 a visitor without sign-ins goes on through another exit; an account n
     assert.equal(await s.pool.move('account', () => 0), undefined);
     assert.deepEqual([s.at('anon-1'), s.at('account')], ['DE 1', 'JP 1'], 'and both are where they were');
     delays['US 1'] = delays['US 2'] = undefined;
-    const now = Date.now();
-    t.mock.method(Date, 'now', () => now + 6 * 60_000);
+    clocks(t).pass(6 * 60_000);
     assert.equal((await s.pool.move('anon-1', () => 0))?.country, 'HK', 'the fastest of an old check are asked again, and answer no more');
     await s.pool.start();
     assert.equal(s.at('anon-1'), 'HK 1', 'the next round leaves it there');
@@ -303,8 +303,7 @@ test('#330 another exit is found just after a start, when most nodes were not as
     const moved = await s.pool.move('anon-1', ({ node }) => Number(nameOf(node).slice(1)) >= 5 ? 0 : undefined);
     assert.ok(moved && Number(s.at('anon-1').slice(1)) >= 5, s.at('anon-1'));
     await s.settled();
-    const now = Date.now();
-    t.mock.method(Date, 'now', () => now + 6 * 60_000);
+    clocks(t).pass(6 * 60_000);
     web[OWN] = list('M');
     const [other] = await Promise.all([s.pool.move('anon-1', ({ node }) => Number(nameOf(node).slice(1)) >= 5 ? 1 : 0), s.set({ subscriptions: [OWN] })]);
     assert.ok(other, 'it is given one either way');

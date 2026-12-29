@@ -1,3 +1,5 @@
+import { below } from './tokensCss.js';
+
 /** What runs returned (src/app/shell/console-results.js). A long address or remark never widens the page or stretches a row. */
 export const resultCss = `
 .sc-result{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:10px}
@@ -68,7 +70,7 @@ export const resultCss = `
 .sc-log [data-export]{margin-top:12px}
 .sc-before{margin-top:0}
 .sc-before .sc-summary{font-weight:500}
-@media(max-width:560px){
+${below('hand', '')}{
   .sc-table,.sc-short .sc-table{border:0;border-radius:0;overflow:visible;max-height:none;font-size:var(--fs-m)}
   .sc-table table,.sc-table tbody,.sc-table tr{display:block}
   .sc-table table,.sc-table tbody{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}

@@ -5,6 +5,8 @@ newest works of a list of creators, checking that the accounts are still signed 
 drawn from its inputs, and runs it once or on a schedule; what they look at afterwards is its receipt. An agent can run
 the same recipe with the same inputs, and gets the same receipt.
 
+A script you have already needs none of what follows: [mounting.md](mounting.md) makes a recipe of it in one step.
+
 A recipe is the `recipe` format of an `automation` package ([plaza.md](plaza.md)). It is installed, granted, updated
 with a diff and rolled back like every other package, it runs in the one automation runner and it is scheduled by the
 one scheduler. There is no second format next to it.
@@ -159,11 +161,13 @@ waymark recipes runs --recipe studio.publish-video # receipts
 waymark recipes save-script refund --keep order --value reason="Arrived broken"
 ```
 
-When `waymark schedules run <id>` starts a run, keep its `run` and use `resultCommand` after the suggested
-`checkAfterSeconds`. Completion time depends on the workload. A completed schedule with a recipe receipt
-gives a `receiptCommand` in `waymark schedules runs <id>`. Use `waymark recipes runs --run <run>` with either the
-schedule run id or the recipe run id to read or export the receipt. The schedule id itself identifies the plan.
-A run that failed before a recipe started has no receipt.
+`waymark recipes run` waits for the end. It first says where the result will be, because the run goes on when the command
+is cut off. `recipes run --no-wait` and `waymark schedules run <id>` answer at once with `resultCommand` and
+`checkAfterSeconds`: look again after that time and not before. Completion time depends on the workload. A completed
+schedule with a recipe receipt gives a `receiptCommand` in `waymark schedules runs <id>`. `waymark recipes runs --run <run>`
+takes the number of the schedule's run as well as that of the recipe's, also while the run goes on. The schedule id itself
+identifies the plan. A run that failed before a recipe started has no receipt. `recipes run` and `recipes resume` exit
+with 1 when the run failed, was stopped or needs somebody to look first.
 
 | | Console and CLI (a person) | Agent (MCP, or a token) |
 |---|---|---|

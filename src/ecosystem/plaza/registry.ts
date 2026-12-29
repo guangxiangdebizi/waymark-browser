@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { atomicWriteFileSync } from '../../core/atomicWrite.js';
 import { FileMemo } from '../../core/fileMemo.js';
 import { checkFormValues } from '../../core/plaza/uiSlots.js';
@@ -31,6 +31,8 @@ export interface InstalledEntry {
 }
 export interface InstallRequest {
   id: string; packageId: string; version: string; hash: string; permissions: string[]; code: boolean; dataEgress?: string;
+  /** What people call it, and `recipe` where it is one: those are decided on the page of automations. */
+  name?: string; recipe?: true;
   requestedBy: string; at: string; status: 'pending' | 'approved' | 'declined'; decidedBy?: string; reason?: string;
 }
 interface RegistryFile { format: 1; installed: Record<string, InstalledEntry>; requests: InstallRequest[] }
@@ -67,6 +69,9 @@ export class PlazaRegistry {
   private get state(): Readonly<RegistryFile> { return this.known.get(this.file, goesBy => { goesBy(this.file); return this.read(); }); }
   /** Called after every change, so what depends on installed packages (site-pack sign-in probes) follows it. */
   onChange?: () => void;
+  /** Called when a person did not want what was proposed, so that whoever put it on offer takes it back. */
+  onDeclined?: (packageId: string) => void;
+  readonly decisions = new Set<(request: InstallRequest) => void>();
   private write(data: RegistryFile): void {
     mkdirSync(this.root, { recursive: true });
     atomicWriteFileSync(this.file, JSON.stringify(data, null, 2) + '\n');
@@ -100,12 +105,14 @@ export class PlazaRegistry {
 
   /** An agent's proposal. It installs nothing; it waits for a person (approve or decline). */
   propose(packageId: string, by: Actor): InstallRequest {
-    const item = this.require(packageId), data = this.read();
-    const open = data.requests.find(request => request.status === 'pending' && request.packageId === packageId && request.hash === item.hash);
-    if (open) return open;
+    const item = this.require(packageId), data = this.read(), waiting = data.requests.filter(request => request.status === 'pending' && request.packageId === packageId);
+    const open = waiting.find(({ hash }) => hash === item.hash), before = waiting.filter(request => request !== open);
+    // Only what is on offer now can be allowed, so an earlier proposal of the same package would wait for ever.
+    for (const request of before) Object.assign(request, { status: 'declined', decidedBy: by.label, reason: 'a newer proposal took its place' });
+    if (open) { if (before.length) this.write(data); return open; }
     const request: InstallRequest = {
       id: randomUUID(), packageId, version: item.manifest.version, hash: item.hash, permissions: requiredPermissions(item.manifest), code: hasCode(item.manifest),
-      ...(item.manifest.capability ? { dataEgress: item.manifest.capability.dataEgress } : {}),
+      ...(item.manifest.capability ? { dataEgress: item.manifest.capability.dataEgress } : {}), ...(item.manifest.name ? { name: item.manifest.name } : {}), ...(item.manifest.automation?.recipe ? { recipe: true as const } : {}),
       requestedBy: by.label, at: new Date().toISOString(), status: 'pending'
     };
     data.requests = [...data.requests.filter(other => other.status === 'pending' || Date.parse(other.at) > Date.now() - 30 * 86_400_000), request];
@@ -128,7 +135,9 @@ export class PlazaRegistry {
 
   decline(requestId: string, by: Actor, reason?: string): InstallRequest {
     this.person(by);
-    return this.decide(requestId, 'declined', by, reason);
+    const request = this.decide(requestId, 'declined', by, reason);
+    if (!this.requests().some(other => other.status === 'pending' && other.packageId === request.packageId)) this.onDeclined?.(request.packageId);
+    return request;
   }
 
   /**
@@ -231,6 +240,9 @@ export class PlazaRegistry {
     return { ...this.copies.get([packageId, copy, hash, trustedHash, source.own].join(' '), goesBy => this.readCopy(entry, true, goesBy)), entry };
   }
 
+  /** Where the files of an installed version lie. */
+  folderOf(packageId: string, hash: string): string { return join(this.store, packageId, hash.slice(0, 16)); }
+
   private needed(packageId: string): InstalledEntry {
     const entry = this.entry(packageId);
     if (!entry) throw new WaymarkError('USAGE', `${packageId} is not installed. Install it from the plaza first.`, { reason: 'NOT_INSTALLED' });
@@ -254,8 +266,9 @@ export class PlazaRegistry {
   }
 
   private copy(item: PlazaPackage): void {
-    const folder = join(this.store, item.manifest.id, item.hash.slice(0, 16));
-    if (existsSync(join(folder, MANIFEST_FILE))) return;
+    const { manifest: { id }, hash } = item, folder = this.folderOf(id, hash);
+    // Only a copy that is whole is left alone: who installs a damaged one again was told to.
+    try { if (this.readCopy({ id, hash, trustedHash: hash, source: item.source, copy: basename(folder) }, false).hash === hash) return; } catch { /* missing, or cut off */ }
     for (const [name, bytes] of Object.entries(item.files)) {
       mkdirSync(dirname(join(folder, name)), { recursive: true });
       writeFileSync(join(folder, name), bytes);
@@ -271,6 +284,7 @@ export class PlazaRegistry {
     Object.assign(request, { status, decidedBy: by.label, ...(reason ? { reason } : {}) });
     this.write(data);
     this.record(status, { id: request.packageId, request: requestId, by: by.label });
+    for (const notify of this.decisions) notify(request);
     return request;
   }
 

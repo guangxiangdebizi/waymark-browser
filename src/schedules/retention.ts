@@ -10,7 +10,7 @@ export interface Cleared { runs: number; bytes: number; days: number }
  * of the run stays, with the beginning of its result, and says that the rest was removed. Off until the owner sets
  * `schedules.resultRetentionDays`. The newest files of a schedule stay whatever their age (ScheduleStore.clearFiles).
  *
- * It looks when Waymark starts and then once a day. A number changed in between counts from a day later, so that a slip
+ * It looks once the scheduler trusts the clock, then once a day. A number changed in between counts from a day later, so that a slip
  * in the settings can be taken back before anything is gone.
  */
 export class ResultRetention {

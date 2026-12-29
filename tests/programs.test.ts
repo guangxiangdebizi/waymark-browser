@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { ProgramStep } from '../src/core/plaza/recipe.js';
+import { commandFor, textOf, variableOf, wordsOf } from '../src/ecosystem/programs/command.js';
+import { failureOf } from '../src/ecosystem/programs/failure.js';
+import { interpreterFor, onPath, THIS_COMPUTER, type Computer } from '../src/ecosystem/programs/interpreter.js';
+import { logEnd } from '../src/ecosystem/programs/log.js';
+import { ProgramOutput, type Progress } from '../src/ecosystem/programs/output.js';
+import { environmentOf, LOG_FILE, runProgram, type ProgramCall } from '../src/ecosystem/programs/run.js';
+
+// Programs of recipes: what starts them, what they are told, what they say, and how they end.
+
+const python = onPath(process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'], THIS_COMPUTER);
+
+function heard(work: (output: ProgramOutput) => void, encoding = 'gb18030') {
+  const progress: Progress[] = [], lines: string[] = [], output = new ProgramOutput({ progress: at => progress.push(at), line: (text, error) => lines.push(error ? `! ${text}` : text) }, encoding);
+  work(output);
+  return { ...output.end(), progress, lines };
+}
+
+test('a program may say nothing special: its last lines are kept, and the last JSON line with a result is the result', () => {
+  const plain = heard(out => { out.push(Buffer.from('reading\r\n\nall ')); out.push(Buffer.from('good\n')); });
+  assert.equal(plain.result, undefined);
+  assert.deepEqual(plain.last, ['reading', 'all good']);
+  const spoken = heard(out => {
+    out.push(Buffer.from('{"progress":[1,3],"now":"shoes"}\n{"progress": [3, 3]}\nhello\n{"summary":"first"}\n{"summary":"last","rows":[{"a":1}]}'));
+    out.push(Buffer.from('a warning\n'), true);
+  });
+  assert.deepEqual(spoken.progress, [{ done: 1, total: 3, now: 'shoes' }, { done: 3, total: 3, now: '' }]);
+  assert.deepEqual(spoken.result, { summary: 'last', rows: [{ a: 1 }] });
+  assert.deepEqual(spoken.lines, ['hello', '! a warning']);
+  assert.deepEqual(spoken.errors, ['a warning']);
+});
+
+test('a program that prints one JSON text over several lines is understood, and a log that only looks like it is not', () => {
+  assert.deepEqual(heard(out => out.push(Buffer.from('[\n {"asin": "B0"},\n {"asin": "B1"}\n]\n'))).result, { rows: [{ asin: 'B0' }, { asin: 'B1' }] });
+  assert.deepEqual(heard(out => out.push(Buffer.from('{\n "price": 3\n}\n'))).result, { rows: [{ price: 3 }] });
+  assert.equal(heard(out => out.push(Buffer.from('[INFO] started\n[INFO] done\n'))).result, undefined);
+});
+
+test('colours, a line that is written over, and the code page of an old Windows program do not spoil the text', () => {
+  const said = heard(out => { out.push(Buffer.from('\u001b[32mok\u001b[0m\n 10%\r 100%\n')); out.push(Buffer.from([0xbf, 0xe2, 0xb4, 0xe6, 0x0a])); });
+  assert.deepEqual(said.lines, ['ok', ' 100%', '库存']);
+});
+
+const windows = (there: string[], more: Partial<Computer> = {}): Computer => ({
+  platform: 'win32', env: { PATH: 'C:\\Stub\\WindowsApps;C:\\Py', SystemRoot: 'C:\\Windows' }, exists: path => there.includes(path), size: path => path.includes('WindowsApps') ? 0 : 9, home: 'C:\\Users\\me',
+  read: () => '', own: { path: 'C:\\Waymark\\waymark.exe', electron: true }, ...more
+});
+
+test('Python is the one of the project, then uv for a script that names its packages, then the one of the computer', { skip: process.platform !== 'win32' }, () => {
+  const script = 'C:\\work\\shop\\jobs\\prices.py', usual = ['C:\\Stub\\WindowsApps\\python.exe', 'C:\\Py\\python.exe'];
+  assert.deepEqual(interpreterFor('python', script, undefined, windows(usual)), { program: 'C:\\Py\\python.exe', before: ['-u'] });
+  assert.deepEqual(interpreterFor('python', script, undefined, windows([...usual, 'C:\\work\\shop\\.venv\\Scripts\\python.exe'])).program, 'C:\\work\\shop\\.venv\\Scripts\\python.exe');
+  // Above the repository are the environments of other work.
+  assert.equal(interpreterFor('python', script, undefined, windows([...usual, 'C:\\work\\.venv\\Scripts\\python.exe', 'C:\\work\\shop\\.git'])).program, 'C:\\Py\\python.exe');
+  const pep723 = windows([...usual, 'C:\\Py\\uv.exe'], { read: () => '# /// script\n# dependencies = ["httpx"]\n# ///\n' });
+  assert.deepEqual(interpreterFor('python', script, undefined, pep723), { program: 'C:\\Py\\uv.exe', before: ['run', '--script'] });
+  assert.throws(() => interpreterFor('python', script, undefined, windows(['C:\\Stub\\WindowsApps\\python.exe'])), /no Python 3 on this computer.*Install Python/s);
+  assert.throws(() => interpreterFor('python', script, 'D:\\gone\\python.exe', windows(usual)), /not there any more/);
+  assert.deepEqual(interpreterFor('node', 'C:\\a.mjs', undefined, windows([])), { program: 'C:\\Waymark\\waymark.exe', before: [], env: { ELECTRON_RUN_AS_NODE: '1' } });
+});
+
+const step = (more: Partial<ProgramStep> = {}): ProgramStep => ({ kind: 'program', run: '/jobs/prices.py', with: 'python', args: [], ...more });
+
+test('an input becomes the words a script expects; one left empty leaves its flag out too', () => {
+  const args: ProgramStep['args'] = ['--fast', { input: 'site' }, { input: 'day', flag: '--day' }, { input: 'dry', flag: '--dry-run' }, { input: 'tags', flag: '--tag', each: true }, { input: 'ids', flag: '--ids' }];
+  assert.deepEqual(wordsOf(step({ args }), { site: 'shop', day: 3, dry: true, tags: ['a', 'b'], ids: [1, 2] }), ['--fast', 'shop', '--day', '3', '--dry-run', '--tag', 'a', '--tag', 'b', '--ids', '1', '2']);
+  assert.deepEqual(wordsOf(step({ args }), { site: '', dry: false, tags: [] }), ['--fast']);
+  // A value that looks like a flag stays a value.
+  assert.deepEqual(wordsOf(step({ args: [{ input: 'q', flag: '--query' }] }), { q: '-5 days' }), ['--query=-5 days']);
+  assert.equal(variableOf('creatorList'), 'WAYMARK_INPUT_CREATOR_LIST');
+  assert.equal(textOf(['a', 'b']), 'a\nb');
+  assert.equal(textOf([{ at: 1 }]), '[{"at":1}]');
+});
+
+test('a batch file never gets a word the Windows command line would run', () => {
+  const computer = windows(['C:\\jobs\\back up.bat'], { env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe', PATH: '' } }), batch = step({ run: 'C:\\jobs\\back up.bat', with: 'shell', args: [{ input: 'to' }] });
+  assert.deepEqual(commandFor(batch, batch.run, { to: 'D:\\my files' }, 'C:\\run', computer).words, ['/d', '/s', '/c', '""C:\\jobs\\back up.bat" "D:\\my files""']);
+  for (const to of ['a & del x', '%PATH%', 'a"b', 'a\nb']) assert.throws(() => commandFor(batch, batch.run, { to }, 'C:\\run', computer), /batch file.*Nothing ran/s);
+});
+
+test('the program sees the environment of the person, and nothing that would make it take itself for this Waymark', () => {
+  const env = environmentOf({ day: 3 }, { WAYMARK_URL: 'http://127.0.0.1:1' }, { PATH: 'x', API_KEY: 'k', WAYMARK_PORT: '9563', WAYMARK_CONFIG: 'c', WAYMARK_HOME: 'h', NODE_OPTIONS: '--inspect', ELECTRON_RUN_AS_NODE: '1' });
+  assert.equal(env.PATH, 'x');
+  assert.equal(env.API_KEY, 'k');
+  assert.equal(env.WAYMARK_HOME, 'h');
+  assert.equal(env.WAYMARK_INPUT_DAY, '3');
+  assert.equal(env.PYTHONUTF8, '1');
+  for (const name of ['WAYMARK_PORT', 'WAYMARK_CONFIG', 'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE']) assert.equal(env[name], undefined, name);
+});
+
+test('a failure is told in the last words of the program, with what helps', () => {
+  const ended = (errors: string[], runner: ProgramStep['with'] = 'python') => failureOf({ runner, program: 'C:\\my python\\python.exe', file: '/jobs/prices.py', exit: 1, errors, last: ['half way'] });
+  const missing = ended(['Traceback (most recent call last):', '  File "prices.py", line 1, in <module>', "ModuleNotFoundError: No module named 'cv2.aruco'"]);
+  assert.equal(missing.message, "prices.py ended with exit code 1: ModuleNotFoundError: No module named 'cv2.aruco'");
+  assert.equal(missing.next, 'The Python that runs this script does not have the package opencv-python. Install it with: "C:\\my python\\python.exe" -m pip install opencv-python');
+  assert.deepEqual(missing.about, { package: 'opencv-python', python: 'C:\\my python\\python.exe', exit: 1, said: "ModuleNotFoundError: No module named 'cv2.aruco'" });
+  assert.equal(ended(['EOFError: EOF when reading a line']).reason, 'ASKED_FOR_INPUT');
+  assert.equal(ended([]).message, 'prices.py ended with exit code 1: half way');
+  assert.equal(ended(['Get-Item : Cannot find path C:\\x', 'At C:\\jobs\\a.ps1:3 char:1', '+ Get-Item C:\\x', '    + CategoryInfo : ObjectNotFound'], 'powershell').message, 'prices.py ended with exit code 1: Get-Item : Cannot find path C:\\x');
+  assert.match(failureOf({ runner: 'node', program: 'node', file: '/a.mjs', exit: null, signal: 'SIGKILL', errors: [], last: [] }).message, /was ended from outside \(SIGKILL\) and said nothing/);
+});
+
+function place(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-program-')), controller = new AbortController(), progress: Progress[] = [];
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }));
+  mkdirSync(join(dir, 'job s'));
+  const script = (name: string, text: string) => { const file = join(dir, 'job s', name); writeFileSync(file, text); return file; };
+  const call = (file: string, more: Partial<ProgramCall> = {}): ProgramCall => ({ step: step({ run: file, with: file.endsWith('.py') ? 'python' : 'node' }), file, inputs: {}, secret: [], folder: join(dir, 'run'), files: join(dir, 'run', 'files'), tells: { WAYMARK_URL: 'http://127.0.0.1:9' }, signal: controller.signal, onProgress: at => progress.push(at), ...more });
+  return { dir, controller, progress, script, call };
+}
+
+test('a script is started with its inputs, leaves files and a result, and a password stays out of the log', async t => {
+  const { dir, progress, script, call } = place(t);
+  const file = script('make it.mjs', `
+    import { readFileSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const given = JSON.parse(readFileSync(process.env.WAYMARK_INPUTS, 'utf8')), before = JSON.parse(readFileSync(process.env.WAYMARK_BEFORE, 'utf8'));
+    writeFileSync(join(process.env.WAYMARK_FOLDER, 'report.txt'), '完成');
+    console.log(JSON.stringify({ progress: [1, 2], now: '第一家' }));
+    console.log('password is ' + process.env.WAYMARK_INPUT_PASSWORD, process.cwd());
+    console.error('careful');
+    console.log(JSON.stringify({ summary: '看了 2 家 ' + process.env.WAYMARK_INPUT_PASSWORD, rows: [{ given, before, args: process.argv.slice(2), url: process.env.WAYMARK_URL }] }));`);
+  const { exit, result, failure, sha256, ms } = await runProgram(call(file, { step: step({ run: file, with: 'node', args: [{ input: 'site', flag: '--site' }] }), inputs: { site: 'a b', password: 'hunter22' }, secret: ['password'], before: { rows: [1] } }));
+  assert.equal(exit, 0);
+  assert.equal(failure, undefined);
+  assert.match(sha256, /^[0-9a-f]{64}$/);
+  assert.ok(ms > 0);
+  assert.deepEqual(result, { summary: '看了 2 家 [secret]', rows: [{ given: { site: 'a b' }, before: { rows: [1] }, args: ['--site', 'a b'], url: 'http://127.0.0.1:9' }] });
+  assert.deepEqual(progress, [{ done: 1, total: 2, now: '第一家' }]);
+  assert.equal(readFileSync(join(dir, 'run', 'files', 'report.txt'), 'utf8'), '完成');
+  const log = logEnd(join(dir, 'run', LOG_FILE))!;
+  assert.match(log.text, /^\d\d:\d\d:\d\d password is \[secret\]/m);
+  assert.match(log.text, /^\d\d:\d\d:\d\d ! careful$/m);
+  assert.doesNotMatch(log.text, /hunter22|progress/);
+  // What it was told is gone with it: the record has the inputs, without the password.
+  assert.equal(existsSync(join(dir, 'run', 'inputs.json')), false);
+  assert.equal(existsSync(join(dir, 'run', 'before.json')), false);
+});
+
+test('a script that fails says why, one that is gone never starts, and one that is called off ends with all it started', async t => {
+  const { controller, script, call } = place(t);
+  const failing = await runProgram(call(script('bad.mjs', 'console.error("the shop is closed"); process.exit(3);')));
+  assert.equal(failing.exit, 3);
+  assert.equal(failing.failure?.message, 'bad.mjs ended with exit code 3: the shop is closed');
+  await assert.rejects(runProgram(call(join('/nowhere', 'gone.py'))), /is not there\. It was moved, renamed or deleted\. Nothing ran/);
+  const long = script('long.mjs', `import { spawn } from 'node:child_process';
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+    console.log(JSON.stringify({ progress: [0, 1], now: String(child.pid) })); setInterval(() => {}, 1000);`);
+  let pid = 0;
+  const running = runProgram(call(long, { onProgress: ({ now }) => { pid = Number(now); controller.abort(); } })), begun = Date.now(), { exit } = await running;
+  assert.notEqual(exit, 0);
+  assert.ok(Date.now() - begun < 20_000);
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let tries = 0; alive() && tries < 40; tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(alive(), false, 'what it started ended too');
+});
+
+test('Python writes in UTF-8, says what package it lacks, and never waits at a question', { skip: !python && 'no Python here' }, async t => {
+  const { script, call } = place(t);
+  const good = await runProgram(call(script('good.py', 'import json\nprint("开始")\nprint(json.dumps({"summary": "完成了 3 件", "more": True}, ensure_ascii=False))\n')));
+  assert.deepEqual(good.result, { summary: '完成了 3 件', more: true });
+  const [lacking, asking] = await Promise.all([runProgram(call(script('lacking.py', 'import no_such_package_here\n'), { folder: join(tmpdir(), 'wm-p1') })), runProgram(call(script('asking.py', 'input("name? ")\n'), { folder: join(tmpdir(), 'wm-p2') }))]);
+  assert.equal(lacking.failure?.reason, 'PACKAGE_MISSING');
+  assert.match(lacking.failure?.next ?? '', /-m pip install no_such_package_here$/);
+  assert.equal(asking.failure?.reason, 'ASKED_FOR_INPUT');
+});
+
+test('PowerShell gets lists, yes and no, and words of every kind as they were given, and writes every language', { skip: process.platform !== 'win32' && 'Windows only' }, async t => {
+  const { script, call } = place(t), file = script('take it.ps1', '\uFEFFparam([string]$Shop = "none", [string[]]$Tags, [int[]]$Ids, [bool]$Headless = $true, [switch]$Fast, [string]$Kind = "a")\n[Console]::Error.WriteLine("小心")\nWrite-Output "库存 é"\ncmd /c exit 7\nWrite-Output (ConvertTo-Json -Depth 5 -Compress @{ summary = "$Shop"; rows = @(@{ tags = @($Tags); ids = @($Ids); headless = $Headless; fast = [bool]$Fast; kind = $Kind }) })');
+  const args: ProgramStep['args'] = ['-Kind', "b's", { input: 'Shop', flag: '-Shop' }, { input: 'Tags', flag: '-Tags' }, { input: 'Ids', flag: '-Ids' }, { input: 'Headless', flag: '-Headless' }, { input: 'Fast', flag: '-Fast' }];
+  const powershell = (path: string, inputs: ProgramCall['inputs']) => runProgram(call(path, { step: step({ run: path, with: 'powershell', args }), inputs }));
+  const shop = `-5 "a" 'b' ‘c’ $x; exit 9 \`n 鞋`, { exit, result, last, failure } = await powershell(file, { Shop: shop, Tags: ['a b', 'c,d'], Ids: [1, 22], Headless: false, Fast: true });
+  assert.equal(failure?.message, undefined);
+  assert.equal(exit, 0, 'a tool it started may end with 7');
+  assert.deepEqual(result, { summary: shop, rows: [{ tags: ['a b', 'c,d'], ids: [1, 22], headless: false, fast: true, kind: "b's" }] });
+  assert.deepEqual(last, ['库存 é']);
+  assert.deepEqual((await powershell(file, { Shop: '', Tags: [], Headless: true, Fast: false })).result, { summary: 'none', rows: [{ tags: null, ids: null, headless: true, fast: false, kind: "b's" }] });
+  const ends = script('ends.ps1', 'param([string]$Kind)\nWrite-Output "said"\nexit 3'), breaks = script('breaks.ps1', 'param([string]$Kind)\nthrow "the shop is closed"'), wrong = script('wrong.ps1', 'param([string]$Kind, [int]$Day)\n$Day');
+  const only = async (path: string, more: ProgramStep['args'] = []) => (await runProgram(call(path, { step: step({ run: path, with: 'powershell', args: more }), inputs: { day: 'soon' } }))).failure;
+  assert.equal((await only(ends))?.message, 'ends.ps1 ended with exit code 3: said');
+  assert.equal((await only(breaks))?.message, 'breaks.ps1 ended with exit code 1: the shop is closed');
+  // An error that fills more than one line of the window is told as a whole.
+  // Windows localizes the conversion error. The argument, rejected value and target type are invariant.
+  assert.match((await only(wrong, [{ input: 'day', flag: '-Day' }]))?.message ?? '', /wrong\.ps1.*Day.*soon.*System\.Int32/s);
+});

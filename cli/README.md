@@ -96,6 +96,12 @@ with WaymarkClient(agent="reader", session="example") as wm:
 
 Use `wm.tools()` to list tools and `wm.call(name, args)` to call one. Leaving the block closes the connection. Close any tabs you opened explicitly, as above. If the connection breaks during a write, check the page before repeating it. For Playwright, see [temporary access to a signed-in profile](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/external-programs.md).
 
+## New in 0.42.0
+
+Drop a script into **Automations**, review its form, then run it once or schedule it. Wait for new files or a previous job, and compare results with earlier runs. The built-in assistant can use the same tools with your chosen model. You do not need a model to use the forms.
+
+Windows users with registered CLI instances can opt in to verified updates between jobs after upgrading both the CLI and app. See [requirements and limits](https://github.com/guangxiangdebizi/waymark-browser/blob/v0.42.0/docs/rollout-routing.md#automatic-updates-between-jobs-windows) and [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.42.0).
+
 ## What's new since 0.10.0
 
 Schedule [checks for price changes, new posts and page edits](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/strategies.md), then export the results. Give each account its own proxy route and device settings. Set `safety.mode` to [`review-writes`](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/shared-control.md) to review a proposed post or payment before an agent acts. Look up a watch result by its schedule or recipe run ID.

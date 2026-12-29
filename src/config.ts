@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { checkedZone } from './core/readerClock.js';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { AppConfig } from './core/options.js';
 import { DEFAULT_SAFETY, SAFETY_MODES, type SafetyMode } from './core/safetyTypes.js';
 import { ACCESS_MODES, isAccessMode, type AccessOptions } from './core/auth/policy.js';
@@ -10,6 +10,7 @@ import { taskSettings } from './core/taskPorts.js';
 import { agentInactiveMinutes, protectedSiteList } from './core/idleSettings.js';
 import { notificationSettings } from './core/notifications.js';
 import { startExperiment } from './core/experiment.js';
+import { settleWrites } from './core/atomicWrite.js';
 import { adoptEnvironment } from './core/instanceEnvironment.js';
 import { fromRoot } from './core/paths.js';
 export { fromRoot };
@@ -49,7 +50,8 @@ function readLocalSettings(path: string): unknown {
   catch { throw new Error(`Cannot read local settings JSON: ${resolve(path)}`); }
 }
 
-export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defaults?: string; form?: string; local?: string; quiet?: boolean; systemLanguage?: string } = {}): AppConfig {
+/** `settings: false` leaves the settings files alone: where everything is, for a restore that replaces them. */
+export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defaults?: string; form?: string; local?: string; quiet?: boolean; systemLanguage?: string; settings?: boolean } = {}): AppConfig {
   const path = paths.form ?? env('CONFIG') ?? (mode === 'desktop' ? './config/electron.json' : './config/development.json');
   const defaults = paths.defaults ?? './config/default.json';
   const localPath = paths.local ?? './config/local.json';
@@ -68,7 +70,8 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   if (record(merged.taskSettings)) config.taskSettings = taskSettings(merged.taskSettings, config.taskSettings);
   // Where each layer came from, for startup diagnostics: sources as supplied, local and settingsFile resolved.
   // config.settingsFile may still be replaced after loading (test fixtures), so errors that name it read the live value.
-  const candidateSettings = settingsCandidates(config).filter(file => existsSync(resolve(file)));
+  for (const folder of new Set(settingsCandidates(config).map(file => dirname(resolve(file))))) for (const part of ['.', 'secrets']) settleWrites(join(folder, part));
+  const candidateSettings = paths.settings === false ? [] : settingsCandidates(config).filter(file => existsSync(resolve(file)));
   noteDeclaredProfiles(config);
   const settingsFound = candidateSettings.length > 0;
   config.configProvenance = { sources, local: resolve(localPath), localFound, settingsFile: resolve(candidateSettings.at(-1) ?? config.settingsFile), settingsFound };

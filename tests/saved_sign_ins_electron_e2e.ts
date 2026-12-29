@@ -86,6 +86,23 @@ try {
     if (shots) await page.screenshot({ path: join(shots, `signins-${name}-paused.png`), fullPage: true });
     await press(pane.locator('[data-do=resume]'));
     await pane.locator('[data-do=pause]').waitFor();
+    // Correct its name (#409), and back again.
+    const mine = /ann\*/.test(await pane.innerText()) ? ANNA.user : BEN.user;
+    for (const [user, shown] of [['dora.fixture@example.test', 'dor***'], [mine, `${mine.slice(0, 3)}***`]]) {
+      await press(pane.locator('[data-do=rename]'));
+      const form = page.locator('#layer #si-name'), field = form.locator('input');
+      await field.waitFor();
+      if (shots && user !== mine) await page.screenshot({ path: join(shots, `signins-${name}-rename.png`) });
+      await field.fill('   ');
+      await press(form.locator('button'));
+      await form.locator('[role=alert]').getByText('whole name').waitFor();
+      await field.fill(user);
+      await press(form.locator('button'));
+      await form.waitFor({ state: 'detached' });
+      await pane.getByText(shown).first().waitFor();
+    }
+    // The two refused names, and nothing else so far.
+    assert.deepEqual(problems.splice(0).filter(text => !text.includes('status of 400')), [], name);
     await settings();
     await press(page.locator('#signins-ask [data-value=ask]'));
     await page.locator('#signins-ask [data-value=ask][aria-checked=true]').waitFor();

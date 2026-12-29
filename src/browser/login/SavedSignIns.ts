@@ -327,10 +327,12 @@ export class SavedSignIns {
     return next;
   }
 
-  async edit(id: string, verb: 'pause' | 'resume' | 'choose' | 'remove'): Promise<void> {
+  /** `name`: the whole account name, for `rename`. */
+  async edit(id: string, verb: 'pause' | 'resume' | 'choose' | 'rename' | 'remove', name?: unknown): Promise<void> {
     await this.adopted();
     const site = (await this.vault.list()).find(item => item.id === id);
     if (verb === 'remove') await this.vault.remove(id);
+    else if (verb === 'rename') await this.vault.rename(id, name);
     else if (verb === 'choose') await this.vault.choose(id);
     else await this.vault.pause(id, verb === 'pause');
     this.s.audit.record({ action: 'signin.edit', status: 'success', detail: { verb, site: site?.origin, account: site?.account, profile: site?.profile } });

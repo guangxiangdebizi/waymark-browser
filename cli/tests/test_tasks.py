@@ -21,7 +21,8 @@ class TaskCommands(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.execute("schedules", "results", "..")
         self.execute("schedules", "enable", "abc")
-        api.assert_called_with("schedules/abc/enabled", {"enabled": True})
+        api.assert_any_call("schedules/abc/enabled", {"enabled": True})
+        api.assert_called_with("schedules")  # to say when it runs next
         self.execute("schedules", "review", "abc", "123", "adopt")
         api.assert_called_with("schedules/abc/review", {"run": "123", "decision": "adopt"})
         self.execute("schedules", "runs", "abc")

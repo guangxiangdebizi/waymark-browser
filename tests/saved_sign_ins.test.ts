@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { FIELD_SOURCE } from '../src/browser/login/form.js';
 import { LoginPolicy } from '../src/core/login/Policy.js';
 import { LoginVault, maskAccount, parseVault } from '../src/core/login/Vault.js';
 import { sealedStorage, type Cipher } from '../src/core/login/vaultStorage.js';
@@ -52,10 +53,35 @@ test('the latest account of a site is used; refused and paused ones are not repl
   await assert.rejects(vault.remove(ben), /UNKNOWN/);
 });
 
+test('#409 a person corrects an account name; of two sign-ins of one account the later one stays', async t => {
+  let now = Date.parse('2026-12-28T00:00:00Z');
+  const { vault } = vaultIn(folder(t), undefined, () => new Date(now += 60_000));
+  const { id: code } = await vault.save(SITE, { user: '40918273', secret: 'one-secret' });
+  await vault.used(code, 'Task', 'refused');
+  await vault.rename(code, ' anna@shop.example ');
+  assert.deepEqual([(await vault.usable(SITE))?.user, (await vault.usable(SITE))?.secret], ['anna@shop.example', 'one-secret'], 'and it is in use again');
+  for (const name of ['', '  ', 'a\nb', undefined, 7, 'x'.repeat(513)]) await assert.rejects(vault.rename(code, name), /LOGIN_NAME/);
+  const { id: other } = await vault.save(SITE, { user: '55501234', secret: 'new-secret' });
+  await vault.save({ ...SITE, profile: 'home' }, { user: 'anna@shop.example', secret: 'elsewhere' });
+  await vault.rename(other, 'anna@shop.example');
+  assert.deepEqual((await vault.list()).map(item => item.profile), ['work', 'home']);
+  assert.equal((await vault.usable(SITE))?.secret, 'new-secret');
+  await assert.rejects(vault.rename(code, 'anna'), /UNKNOWN/);
+});
+
 test('changes that come at once are all kept', async t => {
   const { vault } = vaultIn(folder(t));
   await Promise.all(Array.from({ length: 12 }, (_, n) => vault.save(SITE, { user: `user-${n}`, secret: `secret-${n}` })));
   assert.equal((await vault.list()).length, 12);
+});
+
+test('what a second process saves at the same moment is kept too', async t => {
+  // An engine shard has a vault of its own over the same file.
+  const root = folder(t), one = vaultIn(root).vault, other = vaultIn(root).vault;
+  await one.save(SITE, { user: 'first', secret: 'first-secret' });
+  await Promise.all(Array.from({ length: 8 }, (_, n) => [one, other].map((vault, side) => vault.save(SITE, { user: `user-${side}-${n}`, secret: `secret-${n}` }))).flat());
+  assert.equal((await one.list()).length, 17);
+  assert.equal((await other.list()).length, 17);
 });
 
 const OLD = JSON.stringify({ version: 1, groups: [
@@ -106,4 +132,24 @@ test('settings: automatic by default, an older file reads as automatic, a broken
 
 test('an account is shown so that two can be told apart', () => {
   assert.deepEqual(['anna.fixture@example.test', 'bo@example.org', '10000000078', 'root', 'x', '', '张三丰'].map(maskAccount), ['ann***@example.test', 'b***@example.org', '100***78', 'ro***', 'x***', '', '张***']);
+});
+
+interface Field { label?: string; name?: string; type?: string; autocomplete?: string; maxLength?: number }
+const { isAccount, isCode, accountAmong } = new Function(`${FIELD_SOURCE}; return { isAccount, isCode, accountAmong };`)() as { isAccount(el: object): boolean; isCode(el: object): boolean; accountAmong(fields: object[]): { placeholder: string } | undefined };
+const asked = ({ label = '', name = '', type = 'text', autocomplete = '', maxLength = -1 }: Field) =>
+  ({ localName: 'input', type, name, id: '', placeholder: label, maxLength, labels: [], getAttribute: (attribute: string) => attribute === 'autocomplete' ? autocomplete : null });
+
+test('#409 a field for a code is for no account, also where it names the mailbox or the telephone the code went to', () => {
+  const accounts: Field[] = [...['Email address', 'Email or phone', 'Username', 'Member number', '用户名/邮箱/手机号', '手机号码', '电子邮件地址', '学号', '工号', 'メールアドレス', '会員番号', '아이디', 'E-Mail-Adresse oder Benutzername', 'Adresse e-mail', "Nom d'utilisateur", 'Correo electrónico', 'Usuário', 'Nome utente'].map(label => ({ label })),
+    { name: 'loginId' }, { type: 'email', label: 'Where we send the code' }, { autocomplete: 'section-a username', label: 'Code' }, { autocomplete: 'tel', maxLength: 11 }];
+  const codes: Field[] = [...['请输入邮件中的8位验证码', '请输入发送到邮箱的代码', '短信验证码', '動態密碼', 'Enter the code we sent to your email', 'Enter the 6-digit code from the text message', 'Code from your email', 'Login code', 'メールに記載された6桁のコード', 'メールアドレスに送信した認証番号', '이메일로 보낸 인증번호', '이메일로 전송된 코드', 'Geben Sie den Code ein, den wir an Ihre E-Mail gesendet haben', 'Bestätigungscode aus der E-Mail', 'Saisissez le code envoyé à votre adresse e-mail', 'Introduce el código que enviamos a tu correo', 'Código enviado para o seu e-mail', 'Inserisci il codice inviato alla tua e-mail', 'Введите код из письма (e-mail)'].map(label => ({ label })),
+    { name: 'emailCode' }, { name: 'mail_code' }, { name: 'captcha', label: 'Email' }, { maxLength: 1, label: 'Email code' }, { autocomplete: 'one-time-code', label: 'Your phone' }];
+  assert.deepEqual(accounts.filter(field => !isAccount(asked(field)) || isCode(asked(field))), []);
+  assert.deepEqual(codes.filter(field => isAccount(asked(field)) || !isCode(asked(field))), []);
+  // A shop's code can be the account, a country's never is; neither is one that is sent.
+  const between = ['Country code', 'Customer code', 'Código postal', 'Código de usuario', 'Codice cliente', '国家代码', 'ユーザーコード'];
+  assert.deepEqual(between.filter(label => isCode(asked({ label }))), []);
+  const chosen = (...labels: string[]) => accountAmong(labels.map(label => asked({ label })))?.placeholder;
+  assert.deepEqual([chosen('Country code', 'Phone number'), chosen('学号', '验证码'), chosen('Kundennummer', 'Code'), chosen('Codice azienda', 'Codice cliente'), chosen('Company', 'Name'), chosen('验证码')],
+    ['Phone number', '学号', 'Kundennummer', 'Codice cliente', 'Name', undefined]);
 });

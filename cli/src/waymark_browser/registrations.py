@@ -9,12 +9,10 @@ follows `--url` for one that starts `waymark mcp`. Headers, tokens and everythin
 """
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import shutil
 import sys
-import tempfile
 import time
 import uuid
 from dataclasses import dataclass
@@ -23,6 +21,7 @@ from typing import Callable, Iterator, Mapping, Sequence
 
 from . import config_text, instances
 from .client import is_loopback
+from .whole_file import new_beside
 
 PROGRAMS = {"waymark", "waymark-browser", "waymark_browser"}
 ADDRESS_FIELDS = ("url", "httpUrl", "serverUrl")
@@ -289,9 +288,9 @@ def _rewrite(path: Path, items: Sequence[Registration], port: int, dry_run: bool
     mark = uuid.uuid4().hex[:8]
     backup = path.with_name(f"{path.name}.waymark-{mark}.bak")
     shutil.copy2(path, backup)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.waymark-{mark}.")
+    stream, temporary = new_beside(path)
     try:
-        with os.fdopen(handle, "wb") as output:
+        with stream as output:
             output.write(after)
             output.flush()
             os.fsync(output.fileno())
@@ -301,12 +300,11 @@ def _rewrite(path: Path, items: Sequence[Registration], port: int, dry_run: bool
             raise ValueError("another program changed the file at the same moment; run the command again")
         _put(temporary, path)
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary)
+        temporary.unlink(missing_ok=True)
     return backup
 
 
-def _put(source: str, target: Path) -> None:
+def _put(source: Path, target: Path) -> None:
     """On Windows a program that is reading the file holds it for a moment."""
     for wait in (0.05, 0.1, 0.2, 0.4, 0.8):
         try:

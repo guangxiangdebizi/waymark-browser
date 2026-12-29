@@ -46,7 +46,7 @@
    * what is switched on. `context` is what a list gets from the console.
    */
   window.WaymarkSearch = ({ api, ic, context, acts, pages, failed }) => {
-    let layer, box, results, before, sections = [], shown = [], active = '', timer, asked = 0, opening = 0;
+    let layer, box, results, before, pressed, sections = [], shown = [], active = '', timer, asked = 0, opening = 0;
     const isOpen = () => Boolean(layer) && !layer.hidden;
     /** What a kind brought, kept from one opening to the next so that the first letter finds something. */
     const known = new Map();
@@ -151,13 +151,14 @@
       results = layer.querySelector('.fd-list');
       box.addEventListener('input', () => look(true));
       layer.addEventListener('keydown', key);
+      layer.addEventListener('pointerdown', event => { pressed = event.target; });
       layer.addEventListener('click', click);
       results.addEventListener('pointermove', event => { const row = event.target.closest('.fd-row'); if (row && row.dataset.key !== active && event.pointerType === 'mouse') mark(row.dataset.key); });
     }
     function key(event) {
+      if (event.isComposing) return;
       if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); shut(); return; }
       if (event.key === 'Tab') { event.preventDefault(); return; }
-      if (event.isComposing) return;
       if (event.key === 'Enter') { if (!event.target.closest('[data-shut]')) { event.preventDefault(); go(active); } return; }
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
       if (!step || !shown.length) return;
@@ -166,7 +167,8 @@
     }
     function click(event) {
       const row = event.target.closest('.fd-row');
-      if (event.target === layer || event.target.closest('[data-shut]')) { shut(); return; }
+      // As in a dialog: what was typed may be marked with the mouse and let go outside.
+      if ((event.target === layer && pressed === layer) || event.target.closest('[data-shut]')) { shut(); return; }
       // A row opened in a tab of its own leaves the search where it is.
       if (!row || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();

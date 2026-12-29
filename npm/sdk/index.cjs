@@ -51,12 +51,14 @@ function refusalOf(status, body) {
 
 const defined = object => Object.fromEntries(Object.entries(object ?? {}).filter(([, value]) => value !== undefined));
 
-const USUAL_MS = 120_000, SCROLL_MS = 4_000, MARGIN_MS = 30_000;
+// What the app gives a call that says nothing about its time, and how much longer a client waits than a call may take:
+// with 120 s for both, the client left a moment before the answer that says how far the call had got.
+const APP_MS = 120_000, MARGIN_MS = 30_000, USUAL_MS = APP_MS + MARGIN_MS, SCROLL_MS = 4_000;
 /** How long a tool call wants to work by its own arguments, as in src/mcp/pipeline.ts; undefined when no longer than usual. */
 function patience(tool, args, usual) {
   // A shorter limit is the caller's own word and stays.
-  if (usual < USUAL_MS) return undefined;
-  const asked = [args.timeoutMs, args.timeout, args.ms, args.budgetMs, args.readinessMs, args.deadlineMs, args.readyWhen?.timeoutMs, args.expect?.timeoutMs, args.for === 'time' ? Number(args.value) : 0, tool === 'read' ? args.scrolls * SCROLL_MS : 0];
+  if (usual < APP_MS) return undefined;
+  const asked = [args.timeoutMs, args.timeout, args.ms, args.budgetMs, args.readinessMs, args.deadlineMs, args.deadlineAt - Date.now(), args.readyWhen?.timeoutMs, args.expect?.timeoutMs, args.for === 'time' ? Number(args.value) : 0, tool === 'read' ? args.scrolls * SCROLL_MS : 0];
   const longest = Math.max(0, ...asked.filter(Number.isFinite));
   return longest + MARGIN_MS > usual ? Math.min(longest + MARGIN_MS, 2 ** 31 - 1) : undefined;
 }

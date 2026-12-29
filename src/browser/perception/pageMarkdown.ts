@@ -35,10 +35,21 @@ const SHAPES = `
     const table = el => {
       line(2);
       if (el.caption) { visit(el.caption); line(1); }
-      let first = true;
+      let first = true, section = null, down = [];
       for (const row of el.rows) {
+        if (row.parentElement !== section) { section = row.parentElement; down = []; }
         if (!shown(row, getComputedStyle(row))) continue;
-        const cells = Array.from(row.cells).map(cell => [cell, getComputedStyle(cell)]).filter(([cell, style]) => shown(cell, style)).map(([cell, style]) => inOne(cell, style).replace(/\\|/g, '\\\\|'));
+        const cells = [];
+        // A cell that covers several rows or columns stands in each of them, or what follows it would slip under another heading.
+        const carry = () => { for (let held; (held = down[cells.length]); cells.push(held.said)) if (!--held.left) delete down[cells.length]; };
+        for (const cell of row.cells) {
+          const style = getComputedStyle(cell);
+          if (!shown(cell, style)) continue;
+          carry();
+          const said = inOne(cell, style).replace(/\\|/g, '\\\\|'), alone = row.cells.length === 1, deep = cell.rowSpan || el.rows.length;
+          for (let i = 0; i < cell.colSpan; i++) { if (deep > 1) down[cells.length] = { said, left: deep - 1 }; cells.push(i && alone ? '' : said); }
+        }
+        carry();
         if (!cells.some(Boolean)) continue;
         out += '| ' + cells.join(' | ') + ' |\\n';
         if (first) out += '|' + ' --- |'.repeat(cells.length) + '\\n';
@@ -47,10 +58,12 @@ const SHAPES = `
       line(2);
     };
     const item = (el, style) => {
-      const list = el.parentElement, number = list && list.localName === 'ol' ? (counted.get(list) ?? (list.start || 1) - 1) + 1 : 0, outer = indent;
-      if (number) counted.set(list, number);
+      const list = el.parentElement, ordered = list && list.localName === 'ol', step = ordered && list.reversed ? -1 : 1, outer = indent;
+      const from = () => counted.has(list) ? counted.get(list) + step : list.hasAttribute('start') || step > 0 ? list.start : Array.from(list.children).filter(n => n.localName === 'li').length;
+      const number = ordered ? el.hasAttribute('value') ? el.value : from() : undefined;
+      if (ordered) counted.set(list, number);
       line(1);
-      mark = outer + (number ? number + '. ' : '- ');
+      mark = outer + (ordered ? number + '. ' : '- ');
       indent = outer + '  ';
       walk(el, style);
       line(1);

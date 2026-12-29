@@ -1,3 +1,5 @@
+import { windowBelow } from './tokensCss.js';
+
 /** The search over everything (#241, console-search.js): in the middle of a window, the whole screen of a phone. */
 export const searchCss = `
 .find{display:flex;align-items:center;gap:10px;width:100%;height:36px;margin:0 0 12px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface);color:var(--text-3);text-align:left;cursor:pointer}
@@ -19,13 +21,13 @@ export const searchCss = `
 .fd-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
 .fd-hint{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-3);font-size:var(--fs-s);text-align:right}
 .fd-none{margin:0;padding:28px;text-align:center;color:var(--text-2)}
-@media(max-width:860px){
+${windowBelow('side')}{
   .find{display:none}
   .hm-find{display:inline-grid;color:var(--text-2)}
   .fd{padding:0;background:var(--surface)}
   .fd-box{width:100%;height:100dvh;max-height:none;border-radius:0;box-shadow:none}
 }
-@media(max-width:560px){
+${windowBelow('sheet')}{
   .fd-row{flex-wrap:wrap;align-content:center;gap:0 10px;min-height:52px;padding:6px 10px}
   .fd-name{flex:1 1 calc(100% - 30px)}
   .fd-hint{flex:1 1 100%;padding-left:26px;text-align:left}.fd-hint:empty{display:none}

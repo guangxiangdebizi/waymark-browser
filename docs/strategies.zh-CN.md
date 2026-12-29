@@ -36,6 +36,10 @@ Waymark 自带五种常用的采集。挑一个，贴几个链接或几个词，
 - `unconfigured` 表示没有接收渠道，`disabled` 表示关闭发现提醒，`paused` 表示任务已暂停。
 - `denied` 表示无权查看设置，`unknown` 表示暂时无法核实。手动运行会标为 `manual`，不会触发定时提醒。
 
+新建监控后，回执还会给出一条命令，用它可以马上读第一次（`firstRunCommand`）。
+
+没有新内容时，回执会写明是和哪一次读取比的，并给出查看全部读取记录的命令（`--json` 里是 `comparedWith` 和 `dataCommand`）。`run` 说的是有什么变化，想知道现在有什么，用 `waymark recipes data`。
+
 **价格提醒**：`when=any`（默认，价格或库存变动）、`cheaper`（只在降价时）或 `restock`（只在补货时）。`below=80` 时，第一次看已低于 80 或后来跌破 80 都会提醒。超过 80 后再次跌破才会再提醒。这个条件代替涨跌幅和方向，库存提醒不变。留空或填 0 关闭。表里仍有全部读数。
 
 用 `uiTimezone` 指定阅读时区，例如 `Asia/Shanghai`。手动运行的报告、消息、`recipes data`、文件和新计划都使用它。留空时使用运行 Waymark 的电脑时区。已有计划沿用原时区，JSON 保留 UTC，网站看到的仍是账号设备的时间。

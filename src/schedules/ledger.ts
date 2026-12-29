@@ -18,7 +18,7 @@ export interface Refusal { reason: string; profile: string; retryAfterMs?: numbe
 interface Met extends Refusal { site: string; exit: string; type: string; until: number; asked: number; step: number; at: number; guest: boolean }
 
 /** Paths that leave from one address are one exit (browser/network/exits.ts); without a book each path is its own. */
-export interface Exits { group(key: string): string[]; idOf(key: string): string }
+export interface Exits { group(key: string): string[]; idOf(key: string): string; /** Where it was last seen to leave, if a service has said so. */ countryOf?(key: string): string | undefined }
 const APART: Exits = { group: key => [key], idOf: key => key };
 
 const HOUR = 3600_000, DAY = 24 * HOUR, KEPT = 7 * DAY;

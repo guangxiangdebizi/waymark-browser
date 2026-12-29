@@ -65,17 +65,18 @@
   }
 
   /* ---- Markdown: headings, lists, quotes, code, tables, emphasis and links. Pictures become links and HTML stays text. ---- */
-  const INLINE = /(`{1,3})(.{1,500}?)\1|!?\[([^\]\n]{0,500})\]\(\s*<?([^\s<>()]{1,2048})>?(?:\s+"[^"\n]{0,200}")?\s*\)|\*\*(?=\S)(.{1,1000}?)\*\*|\*(?=[^\s*])([^*\n]{1,1000})\*|~~(?=\S)(.{1,1000}?)~~|(https?:\/\/[^\s<>"'`()（）【】「」，。；、]{1,2048})/;
-  function inline(text) {
+  const INLINE = /(`{1,3})(.{1,500}?)\1|!?\[([^\]\n]{0,500})\]\(\s*<?([^\s<>()]{1,2048})>?(?:\s+"[^"\n]{0,200}")?\s*\)|\*\*(?=\S)(.{1,1000}?)\*\*|\*(?=[^\s*])([^*\n]{1,1000})\*|~~(?=\S)(.{1,1000}?)~~|(https?:\/\/[^\s<>"'`()（）【】「」，。；、]{1,2048})|(?<![\w/.:])(#\/[\w-]{1,40}(?:\?[\w.%=&-]{1,200})?)/;
+  function inline(text, ways) {
     if (text.length > inlineLimit) return esc(text);
     let html = '';
     for (let rest = text; rest;) {
       const found = INLINE.exec(rest);
       if (!found) { html += esc(rest); break; }
-      const [all, , code, label, target, strong, soft, gone, bare] = found, url = safeUrl(target ?? bare);
-      html += esc(rest.slice(0, found.index)) + (code !== undefined ? `<code>${esc(code.trim())}</code>`
+      const [all, , code, label, target, strong, soft, gone, bare, here] = found, url = safeUrl(target ?? bare), page = target ?? here ?? code?.trim(), name = page?.startsWith('#/') && ways.pageNamed(page);
+      html += esc(rest.slice(0, found.index)) + (name ? `<a href="${esc(page)}">${esc(label && label !== page ? label : name)}</a>`
+        : code !== undefined ? `<code>${esc(code.trim())}</code>`
         : target !== undefined ? (url ? anchor(url, esc(label || target)) : esc(all))
-        : strong !== undefined ? `<strong>${inline(strong)}</strong>` : soft !== undefined ? `<em>${inline(soft)}</em>` : gone !== undefined ? `<s>${inline(gone)}</s>`
+        : strong !== undefined ? `<strong>${inline(strong, ways)}</strong>` : soft !== undefined ? `<em>${inline(soft, ways)}</em>` : gone !== undefined ? `<s>${inline(gone, ways)}</s>`
         : url ? anchor(url, esc(bare)) : esc(all));
       rest = rest.slice(found.index + all.length);
     }
@@ -83,32 +84,34 @@
   }
   const cellsIn = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
   const LIST = /^(\s*)(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/, HEADING = /^(#{1,6})\s+(.*?)\s*#*$/, RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/, DIVIDER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+  /** How code and tables are shown, and which addresses of this console a text may lead to, where nobody has a way of their own. */
+  const PLAIN = { code: text => `<pre><code>${esc(text)}</code></pre>`, table: html => html, pageNamed: () => undefined };
   /** What may begin at a line: each answers with its HTML and the line it ends before, or with nothing. */
   const PARTS = [
-    (lines, at) => {
-      const fence = /^\s*(`{3,}|~{3,})/.exec(lines[at])?.[1];
+    (lines, at, { code }) => {
+      const [, fence, language] = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)/.exec(lines[at]) ?? [];
       if (!fence) return undefined;
       let end = at + 1;
       while (end < lines.length && !lines[end].trim().startsWith(fence)) end++;
-      return [`<pre><code>${esc(lines.slice(at + 1, end).join('\n'))}</code></pre>`, end + 1];
+      return [code(lines.slice(at + 1, end).join('\n'), language), end + 1];
     },
-    (lines, at) => { const found = HEADING.exec(lines[at]); return found && [`<h${Math.min(6, found[1].length + 2)}>${inline(found[2])}</h${Math.min(6, found[1].length + 2)}>`, at + 1]; },
+    (lines, at, ways) => { const found = HEADING.exec(lines[at]); return found && [`<h${Math.min(6, found[1].length + 2)}>${inline(found[2], ways)}</h${Math.min(6, found[1].length + 2)}>`, at + 1]; },
     (lines, at) => RULE.test(lines[at]) ? ['<hr>', at + 1] : undefined,
-    (lines, at) => {
+    (lines, at, ways) => {
       if (!/^\s*>/.test(lines[at])) return undefined;
       let end = at;
       while (end < lines.length && /^\s*>/.test(lines[end])) end++;
-      return [`<blockquote>${lines.slice(at, end).map(line => inline(line.replace(/^\s*>\s?/, ''))).join('<br>')}</blockquote>`, end];
+      return [`<blockquote>${lines.slice(at, end).map(line => inline(line.replace(/^\s*>\s?/, ''), ways)).join('<br>')}</blockquote>`, end];
     },
-    (lines, at) => {
+    (lines, at, ways) => {
       if (!lines[at].includes('|') || !lines[at + 1]?.includes('-') || lines[at + 1].length > inlineLimit || !DIVIDER.test(lines[at + 1])) return undefined;
       const names = cellsIn(lines[at]);
       let end = at + 2;
       while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end++;
       const body = lines.slice(at + 2, end).map(cellsIn);
-      return [tableHtml(names, body.slice(0, shownRows).map(cells => names.map((_, index) => ({ html: inline(cells[index] ?? ''), kind: cellOf(cells[index]).kind }))), body.length), end];
+      return [ways.table(tableHtml(names, body.slice(0, shownRows).map(cells => names.map((_, index) => ({ html: inline(cells[index] ?? '', ways), kind: cellOf(cells[index]).kind }))), body.length)), end];
     },
-    (lines, at) => {
+    (lines, at, ways) => {
       if (!LIST.test(lines[at])) return undefined;
       let end = at, html = '';
       const open = [], close = () => { html += `</li></${open.pop().tag}>`; };
@@ -123,21 +126,23 @@
           html += `<${tag}${count && count !== '1' ? ` start="${Number(count)}"` : ''}>`;
           open.push({ depth, tag });
         }
-        html += `<li>${inline(text)}`;
+        html += `<li>${inline(text, ways)}`;
       }
       while (open.length) close();
       return [html, end];
     }
   ];
-  function markdown({ text, cut }) {
+  /** `own`: how whoever asks shows code and tables, and the names of the pages it lets the text lead to (as PLAIN). */
+  function markdown({ text, cut }, own) {
     if (typeof text !== 'string') return undefined;
+    const ways = own?.code ? own : PLAIN;
     const lines = text.replace(/\r\n?/g, '\n').split('\n');
     let html = '', words = [];
-    const paragraph = () => { if (words.length) html += `<p>${words.map(inline).join('<br>')}</p>`; words = []; };
+    const paragraph = () => { if (words.length) html += `<p>${words.map(line => inline(line, ways)).join('<br>')}</p>`; words = []; };
     for (let at = 0; at < lines.length;) {
       if (!lines[at].trim()) { paragraph(); at++; continue; }
       let part;
-      if (lines[at].length <= inlineLimit) for (const read of PARTS) if ((part = read(lines, at))) break;
+      if (lines[at].length <= inlineLimit) for (const read of PARTS) if ((part = read(lines, at, ways))) break;
       if (!part) { words.push(lines[at++]); continue; }
       paragraph();
       html += part[0];
@@ -219,7 +224,7 @@
     const shown = blocks.map(block => block.type === 'json' && Object.hasOwn(block, 'value') ? json(block.value) : blockHtml(block, at));
     // A file the module wrote and did not mention is still something it made.
     for (const [name, size] of sizes) if (!named.has(name)) shown.push(`<section class="sc-block" data-block="file">${fileRow({ name, size }, at)}</section>`);
-    if (run.cleared) shown.push(`<small class="sc-rest">${th('这次运行的完整结果和文件超过 {0} 天，已于 {1} 删除。', [run.cleared.days, new Date(run.cleared.at).toLocaleDateString(locale)])} <a href="#/settings?section=storage">${th('修改保留时间')}</a></small>`);
+    if (run.cleared) shown.push(`<small class="sc-rest">${th('这次运行的完整结果和文件超过 {0} 天，已于 {1} 删除。', [run.cleared.days, window.WaymarkI18n.at(run.cleared.at, { dateStyle: 'short' })])} <a href="#/settings?section=storage">${th('修改保留时间')}</a></small>`);
     return shown.length ? `<div class="sc-result${card ? ' sc-short' : ''}">${shown.join('')}</div>` : '';
   }
 
@@ -234,5 +239,5 @@
   document.addEventListener('click', toggle);
   document.addEventListener('keydown', toggle);
 
-  window.WaymarkResults = { html };
+  window.WaymarkResults = { html, markdown, table };
 })();

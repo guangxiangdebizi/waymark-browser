@@ -13,8 +13,9 @@ import { watchSessions } from '../idle/liveConsole.js';
 import { browserEnded } from '../engine/ownedProcess.js';
 import { type CloseCause, type CloseReason, type Notice, type Tombstone } from '../PageRef.js';
 import { hasShellTargets, shellIdForTarget, type ShellTabEvent } from '../TabEvents.js';
+import type { ActionGuardBundle } from './ActionGuardBundle.js';
 import { awaitedDocument, followDocuments } from './nextDocument.js';
-import type { RuntimeState } from './RuntimeState.js';
+import type { ParkedTab, RuntimeState } from './RuntimeState.js';
 
 const TOMBSTONE_MS = 24 * 3600 * 1000;
 const TOMBSTONE_LIMIT = 200;
@@ -29,6 +30,8 @@ export async function releaseRuntimeFittedViewports(runtime?: { fittedPages?: ob
 
 export class TabLifecycle {
   private readonly materializing = new Map<number, Promise<void>>();
+  /** What else remembers a tab by its number. */
+  guards?: Pick<ActionGuardBundle, 'forgetPage'>;
   constructor(private readonly s: RuntimeState) {
     lifecycleByFitted.set(this.s.fittedPages, this);
   }
@@ -73,9 +76,8 @@ export class TabLifecycle {
     try { return redactUrl(this.s.pages.get(id)?.url() ?? '') || undefined; } catch { return undefined; }
   }
 
-  notify(id: number, notice: Notice, except?: string): void {
+  notify(id: number, notice: Notice, except?: string, opener = this.s.openers.get(id)): void {
     const keys = new Set<string>();
-    const opener = this.s.openers.get(id);
     const openerKey = this.s.keyOf(opener);
     const openerTask = opener?.taskId ? this.s.tasks?.get(opener.taskId) : undefined;
     // A task that went quiet goes on when its session comes back, and that is when it has to hear of it.
@@ -98,23 +100,43 @@ export class TabLifecycle {
     return queue;
   }
 
-  private bury(id: number, page: Page, reason: CloseReason): void {
-    const now = Date.now();
-    let url = '';
-    try { url = redactUrl(page.url()); } catch { /* no address */ }
-    const opener = this.s.openers.get(id);
+  private bury(id: number, reason: CloseReason, last: { url?: string; title?: string; opener?: Actor; profile?: string }): void {
+    const now = Date.now(), { opener } = last;
     const tomb: Tombstone = {
-      page: id, closedAt: new Date(now).toISOString(), closedBy: reason, lastUrl: url || undefined, lastTitle: this.s.titles.get(id),
+      page: id, closedAt: new Date(now).toISOString(), closedBy: reason, lastUrl: last.url, lastTitle: last.title,
       openedBy: opener ? { agent: opener.agent, session: opener.session, window: opener.window } : undefined,
-      profile: this.s.pageProfiles.get(id), shellId: this.s.shellIds.get(id)
+      profile: last.profile, shellId: this.s.shellIds.get(id)
     };
     this.s.tombstones.set(id, tomb);
     for (const [other, old] of this.s.tombstones) if (now - Date.parse(old.closedAt) > TOMBSTONE_MS) this.s.tombstones.delete(other);
     while (this.s.tombstones.size > TOMBSTONE_LIMIT) this.s.tombstones.delete(this.s.tombstones.keys().next().value!);
     if (reason.key === undefined) {
-      try { this.s.audit.record({ actor: reason.kind === 'user' ? LOCAL_UI_ACTOR : SYSTEM_ACTOR, pageId: id, action: 'tabs.closed', status: 'info', before: { url, title: tomb.lastTitle ?? '' }, detail: { by: reason.kind, ...(reason.cause ? { cause: reason.cause } : {}) } }); } catch { /* bookkeeping */ }
+      try { this.s.audit.record({ actor: reason.kind === 'user' ? LOCAL_UI_ACTOR : SYSTEM_ACTOR, pageId: id, action: 'tabs.closed', status: 'info', before: { url: last.url ?? '', title: last.title ?? '' }, detail: { by: reason.kind, ...(reason.cause ? { cause: reason.cause } : {}) } }); } catch { /* bookkeeping */ }
     }
-    this.notify(id, { type: 'tab_closed', page: id, at: tomb.closedAt, by: reason.kind, ...(reason.agent ? { agent: reason.agent } : {}), lastUrl: tomb.lastUrl, title: tomb.lastTitle }, reason.key);
+    this.notify(id, { type: 'tab_closed', page: id, at: tomb.closedAt, by: reason.kind, ...(reason.agent ? { agent: reason.agent } : {}), lastUrl: tomb.lastUrl, title: tomb.lastTitle }, reason.key, opener);
+  }
+
+  /** A parked tab is closed without coming back first. Whoever used it hears of that as of any other tab. */
+  endParked(tab: ParkedTab, reason: CloseReason): void {
+    this.s.parked.delete(tab.id);
+    this.s.tabOwnership.delete(tab.id);
+    this.bury(tab.id, reason, { ...tab, url: redactUrl(tab.url) || undefined });
+    this.forget(tab.id);
+    this.persistWorkspace();
+  }
+
+  /** All that is kept under the number of a tab whose page is gone. The number itself goes on only for a parked tab. */
+  forget(id: number): void {
+    const { s } = this;
+    if (!s.parked.has(id)) { this.guards?.forgetPage(id); s.refNumbers.forget(id); }
+    this.dropRefs(id);
+    s.perceptionCache.forgetPage(id);
+    s.pointerOverlay.forgetPage(id);
+    s.dialogs.forget(id);
+    s.pageDownloads.forget(id);
+    s.opened.forget(id);
+    s.painting.release(id);
+    for (const kept of [s.lastCapture, s.lazyTabs, s.idleNotices, s.lastShotUrl, s.acted, s.tabTakeovers, s.reportedTabs, s.crashed, s.observedAt, s.shown, s.fresh, s.pinnedPages, s.openers, s.pageTargets, s.pendingClose, s.titles, s.shellIds, s.seenRefs, s.navigations, s.captureUrls, s.pageProfiles, s.lastRequestedUrl, s.lastNavStatus, s.lastNavFailure]) kept.delete(id);
   }
 
   register(page: Page, keep?: number): number {
@@ -207,39 +229,27 @@ export class TabLifecycle {
     }
     (this.s.humanHelp as (HumanHelpPort & { clearAccountCheck?: (page: number) => void }) | undefined)?.clearAccountCheck?.(id);
     this.s.tabOwnership.delete(id);
-    if (page && reason !== null) this.bury(id, page, this.s.pendingClose.get(id) ?? reason ?? { kind: 'unknown' });
+    if (reason !== null) this.bury(id, this.s.pendingClose.get(id) ?? reason ?? { kind: 'unknown' }, { url: this.lastUrlOf(id), title: this.s.titles.get(id), opener: this.s.openers.get(id), profile: this.s.pageProfiles.get(id) });
     const order = [...this.s.pages.keys()];
     const index = order.indexOf(id);
     this.s.pages.delete(id);
     this.s.uploads.forget(page);
-    this.s.lastCapture.delete(id);
-    this.s.perceptionCache.forgetPage(id);
-    this.s.lazyTabs.delete(id);
-    this.s.pointerOverlay.forgetPage(id);
-    for (const ref of this.s.refs.get(id)?.values() ?? []) this.s.snapshotHashes.delete(ref.snapshotId);
-    this.s.refs.delete(id);
-    this.s.idleNotices.delete(id);
-    this.s.dialogs.forget(id);
-    this.s.pageDownloads.forget(id);
-    this.s.painting.release(id);
     const fit = this.s.fittedPages.get(page);
     this.s.fittedPages.delete(page);
     if (fit) void fit.session.detach().catch(() => undefined);
     this.s.capturing.delete(page);
-    this.s.lastShotUrl.delete(id);
-    this.s.refFrames.delete(id);
-    this.s.acted.delete(id);
-    this.s.opened.forget(id);
-    this.s.tabTakeovers.delete(id);
     for (const [key, event] of this.s.work) if (event.tabId === id) this.s.endWork(key);
     if (this.s.busyPages.delete(id)) this.s.onStatus?.();
-    for (const map of [this.s.observedAt, this.s.shown, this.s.fresh, this.s.pinnedPages, this.s.openers, this.s.pageTargets, this.s.pendingClose, this.s.titles, this.s.shellIds, this.s.seenRefs, this.s.navigations, this.s.captureUrls, this.s.pageProfiles, this.s.lastRequestedUrl, this.s.lastNavStatus, this.s.lastNavFailure]) {
-      map.delete(id);
-    }
-    this.s.reportedTabs.delete(id);
-    this.s.crashed.delete(id);
+    this.forget(id);
     if (this.s.activePage === id) this.s.activePage = order[index + 1] ?? order[index - 1] ?? 0;
     if (!this.s.closing) this.persistWorkspace();
+  }
+
+  /** The document the refs of a tab were given in is gone. */
+  dropRefs(id: number): void {
+    for (const ref of this.s.refs.get(id)?.values() ?? []) this.s.snapshotHashes.delete(ref.snapshotId);
+    this.s.refs.delete(id);
+    this.s.refFrames.delete(id);
   }
 
   /** Debounced: called on every navigate/act/close, so the write leaves the hot path (#21). */
@@ -278,7 +288,7 @@ export class TabLifecycle {
         const agent = tab.openedBy?.agent;
         if (!server && (!agent || agent === 'human') && !this.s.externalEngines.chooseExternal(profile, tab.url, true)) return false;
         const opener = tab.openedBy ? { ...tab.openedBy, source: 'declared', transport: 'internal', isolation: 'shared-stateless' } as Actor : undefined;
-        const ownership = tab.touched ? { touched: true, lastUsed: Date.now() } : undefined;
+        const { touched, temporary } = tab, ownership = touched || temporary !== undefined ? { ...(touched ? { touched } : { temporary }), lastUsed: Date.now() } : undefined;
         this.s.parked.set(tab.id, { ...tab, profile, opener, ownership, wholeContext: false, restored: true });
         return true;
       },

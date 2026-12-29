@@ -1,13 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WaymarkError } from '../../errors.js';
-import { atomicWriteFileSync } from '../atomicWrite.js';
+import { atomicWriteFileSync, settleWrites } from '../atomicWrite.js';
 import { runtimeBuildInfo } from '../buildInfo.js';
 import { LastCount, type Counted } from '../lastCount.js';
 import { inThread } from '../thread.js';
 import { isLockHolderAlive, LOCK_FILE, type UserDataLockInfo } from '../userDataLock.js';
 import { copyState, putBack } from './copies.js';
-import { lostBetween, stateFiles, statePlaces, takeInventory, type Inventory, type StateConfig } from './inventory.js';
+import { lostBetween, stateFiles, statePlaces, takeInventory, writtenFolders, type Inventory, type StateConfig } from './inventory.js';
 import { STATE_REGISTRY, type StateEntry, type StatePlaces } from './registry.js';
 
 /** Which release wrote the data last and in which formats. It lies in browser.userDataDir and moves with it, like the instance's id. */
@@ -50,6 +50,10 @@ function migrate(places: StatePlaces, entry: StateEntry, from: number): boolean 
   return changed;
 }
 
+/** What is stored in a newer form than this release knows. */
+export const newerForms = (formats: Record<string, number> | undefined, registry: readonly StateEntry[] = STATE_REGISTRY): string[] =>
+  registry.filter(({ id, format }) => (formats?.[id] ?? 1) > format).map(({ title }) => title);
+
 export interface StateOptions { registry?: readonly StateEntry[]; version?: string; now?: Date }
 
 /**
@@ -61,9 +65,10 @@ export interface StateOptions { registry?: readonly StateEntry[]; version?: stri
 export function prepareState(config: StateConfig, { registry = STATE_REGISTRY, version = runtimeBuildInfo().version, now = new Date() }: StateOptions = {}): StateStart | undefined {
   const places = statePlaces(config);
   if (inUseElsewhere(places)) return undefined;
+  for (const folder of writtenFolders(places, registry)) settleWrites(folder);
   const known = readManifest(places);
-  const newer = registry.filter(({ id, format }) => (known?.formats[id] ?? 1) > format);
-  if (newer.length) throw new WaymarkError('USAGE', `This data was last used by Waymark ${known!.app}, which stores it in a newer form (${newer.map(({ title }) => title).join(', ')}). Waymark ${version} would damage it. Start ${known!.app} or later, or go back to the copy in ${join(places.data, 'state-backups')} that was made before the upgrade.`);
+  const newer = newerForms(known?.formats, registry);
+  if (newer.length) throw new WaymarkError('USAGE', `This data was last used by Waymark ${known!.app}, which stores it in a newer form (${newer.join(', ')}). Waymark ${version} would damage it. Start ${known!.app} or later, or go back to the copy in ${join(places.data, 'state-backups')} that was made before the upgrade.`);
   const before = takeInventory(places, registry);
   const empty = !known && before.items.every(({ keep, files }) => keep !== 'must' || files === 0);
   const older = empty ? [] : registry.filter(({ id, format }) => (known?.formats[id] ?? 1) < format);

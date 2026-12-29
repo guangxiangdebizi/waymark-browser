@@ -1,3 +1,5 @@
+import { below } from './tokensCss.js';
+
 /** The capability plaza in the settings (src/app/shell/console-plaza.js) and plugin cards (console-slots.js), #126 and #122. */
 export const plazaCss = `
 .pz-requests{padding:var(--pad) var(--pad-x);min-width:0}
@@ -19,7 +21,7 @@ export const plazaCss = `
 .pz-try{font-size:var(--fs-s)}.pz-try.ok{color:var(--ok)!important}.pz-try.bad{color:var(--bad)!important}
 .pz-acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:100%}
 .pz-perms{margin:6px 0 0;padding-left:20px;font-size:var(--fs-s);color:var(--text-2)}
-.pz-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.pz-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card)),1fr));gap:12px}
 .ps-group{grid-column:1/-1;margin:8px 0 0;font-size:var(--fs-m)}
 .ps-card{padding:14px 16px;min-width:0}
 .ps-head{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;justify-content:space-between}
@@ -28,6 +30,6 @@ export const plazaCss = `
 .ps-form{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .ps-field{display:flex;flex-direction:column;gap:4px;font-size:var(--fs-s)}
 .ps-note{font-size:var(--fs-xs)}
-@media(max-width:720px){.pz-acts{justify-content:flex-start;width:100%}.pz-requests{padding:14px}}
+${below('hand', '')}{.pz-acts{justify-content:flex-start;width:100%}.pz-requests{padding:14px}}
 @media(pointer:coarse),(hover:none){.ps-form .btn,.ps-form .input,.ps-form .select{min-height:44px}.ps-field input[type=checkbox]{width:24px;height:24px}}
 `;

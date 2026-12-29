@@ -2,6 +2,7 @@ import { ACCESSIBLE_NAME_SOURCE } from './captureScript.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './deepDom.js';
 import type { TargetQuery } from './isolatedTarget.js';
 import { REGISTRY_SOURCE } from './refWorld.js';
+import { ROW_SOURCE } from './rowContext.js';
 import { CONTROL_SOURCE, HIT_SOURCE, TARGET_POOL_SOURCE } from './targetPool.js';
 
 export interface TargetFactsSpec {
@@ -43,6 +44,9 @@ export const RESOLVE_SOURCE = `
       else if (!covered) el = EMBEDS.includes(hit.tagName) ? hit : controlOf(hit);
     }`;
 
+/** The caller of a ref has been told what stands in its row by now. */
+export const toldRowExpr = (ref: string): string => `(() => {${REGISTRY_SOURCE}${DEEP_DOM_SOURCE}${ROW_SOURCE} const el = registry.at.get(${JSON.stringify(ref)})?.deref(); if (el) toldRow(el); })()`;
+
 /** What the safety policy and the drift checks work from, read in the world the refs live in and without touching the page. */
 export function buildTargetFactsExpr(spec: TargetFactsSpec): string {
   return `(() => {
@@ -56,6 +60,7 @@ export function buildTargetFactsExpr(spec: TargetFactsSpec): string {
     ${CONTROL_SOURCE}
     const EMBEDS = ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'];
     ${RESOLVE_SOURCE}
+    ${ROW_SOURCE}
     if (!el || el.nodeType !== 1) return { found: false, documentId: registry.document, frameOrigin: location.origin };
     const r = el.getBoundingClientRect();
     const tag = el.tagName.toLowerCase();
@@ -84,12 +89,16 @@ export function buildTargetFactsExpr(spec: TargetFactsSpec): string {
       const hit = hitAt(cx, cy);
       if (hit && hit !== el && !within(el, hit) && !within(hit, el)) {
         const lbl = el.labels && el.labels[0];
-        if (!lbl || (hit !== lbl && !lbl.contains(hit))) occluded = true;
+        // A bar that stays where it is lies over what is scrolled under it. An act brings its target into the middle of the window, clear of the bar.
+        const pinned = node => { for (let n = node; n; n = composedParent(n)) if (/fixed|sticky/.test(getComputedStyle(n).position)) return n; return null; };
+        const bar = pinned(hit), b = bar && !pinned(el) && bar.getBoundingClientRect();
+        const passed = b && !(b.left <= innerWidth / 2 && b.right >= innerWidth / 2 && b.top <= innerHeight / 2 && b.bottom >= innerHeight / 2);
+        if (!passed && (!lbl || (hit !== lbl && !lbl.contains(hit)))) occluded = true;
       }
     }
     return {
       found: true, tag, role, inputType,
-      ref: registry.of.get(el),
+      ref: registry.of.get(el), row: S.ref ? otherRow(host) : undefined,
       host: host !== el ? { accName: nameOf(host), stableName: stableNameOf(host), visibleText: norm(deepText(host)), isEditable: Boolean(host.isContentEditable) } : undefined,
       autocomplete: el.getAttribute('autocomplete') || undefined,
       name, accName, stableName, visibleText, ariaLabel, labelMismatch,

@@ -21,7 +21,8 @@ DONE, FAILED, USAGE, MORE = 0, 1, 2, 8
 STARTING = 120.0     # seconds an app may take to answer
 CLOSING = 30.0       # and to close by itself, before what is left of it is ended
 MEMORY_MB = 1200     # what one instance with a few pages needs (docs/scheduled-workflows.zh-CN.md)
-LONGEST = 130 * 60.0  # without --until: the longest a module may be planned for (120 minutes), and the steps around it
+LONGEST = 130 * 60.0  # without --until, unless the job itself may take longer: a plan has no upper limit (#220)
+AROUND = 10 * 60.0   # what the steps before and after the work may take then
 
 
 class Interrupted(BaseException):
@@ -65,7 +66,7 @@ def ask_files(directory: Path, target: str, due: bool, data: str | None) -> dict
     except (IndexError, ValueError):
         raise SystemExit(f"Could not read the schedules of {directory}: {(done.stderr or done.stdout).strip()[-500:]}") from None
     if "error" in answer:
-        raise WaymarkError(answer["error"], code="USAGE")
+        raise WaymarkError(answer["error"], code="USAGE", data=answer)
     return answer
 
 
@@ -83,24 +84,38 @@ def recipe_of(target: str) -> dict | None:
     return {"name": path.stem[:80], **job}
 
 
+def time_for(job: dict) -> float:
+    """Seconds that a job may take from its start to its end."""
+    own = job.get("minutes") or job.get("limitMinutes")
+    return max(LONGEST, own * 60 + AROUND if isinstance(own, (int, float)) else 0)
+
+
 class Run:
     def __init__(self, args) -> None:
         self.args = args
-        self.deadline = time.monotonic() + (duration(args.until) if args.until else LONGEST)
+        began, box = time.monotonic(), duration(args.until) if args.until else None
         found = app.find_app_dir(args.app_dir)
         if not found:
             raise SystemExit("Waymark app not found. Install it with `waymark setup`, or pass --app-dir / set WAYMARK_APP_DIR.")
         self.directory = found
         self.id = uuid.uuid4().hex
         self.recipe = recipe_of(args.target)
-        self.facts = ask_files(found, "" if self.recipe else args.target, args.if_due, args.data)
+        try:
+            self.facts = ask_files(found, "" if self.recipe else args.target, args.if_due, args.data)
+        except WaymarkError as error:
+            # Whoever put it in the trash, with Waymark's page or another program, did not know of the entry that asks here.
+            if args.if_due and error.data.get("code") == "IN_TRASH" and os_schedules.let_go(args.target):
+                raise WaymarkError(f"{error} The entry that asked for it is removed too; `waymark schedules install` makes it again.", code="USAGE", data=error.data) from None
+            raise
         plan = self.facts.get("plan")
         if plan and args.if_due:
             os_schedules.refresh(plan)
         self.name = plan["name"] if plan else self.recipe["name"] if self.recipe else self.facts["module"]
         # A workflow or file that ran once has a schedule from then on. Either way it is the same job, with the same lock.
         job = plan or self.recipe or {"module": self.facts["module"]}
-        self.folder = runs_dir() / f"{self.facts['instance'][:12]}-{run_files.job_key(self.name, job.get('module') or job['url'])}"
+        # A list of pages and a recipe are no single thing to name: such a schedule goes by its id.
+        self.folder = runs_dir() / f"{self.facts['instance'][:12]}-{run_files.job_key(self.name, job.get('module') or job.get('url') or job['id'])}"
+        self.deadline = began + (box or time_for(job))
         self.owned: processes.RunProcesses | None = None
         self.client: Client | None = None
         self.work: tuple[str, str] | None = None  # the schedule and its run, while it may still be going
@@ -188,10 +203,17 @@ class Run:
     def begin(self) -> tuple[str, str]:
         plan = self.facts.get("plan")
         schedule = plan["id"] if plan else self.client.api("jobs", self.recipe or {"module": self.facts["module"]})["id"]
+        run = self.started(schedule, bool(self.args.if_due))
+        if run is None:
+            raise Ended("nothing", "NOT_DUE", "Another start had already taken this time.", next=self.next_time(schedule))
+        return schedule, run
+
+    def started(self, schedule: str, due: bool) -> str | None:
+        """The run that has begun, or none when only what is due should run and this is not."""
         while True:
-            body = {"due": bool(self.args.if_due), **({"minutes": max(0.05, self.left() / 60)} if self.args.until else {})}
+            body = {"due": due, **({"minutes": max(0.05, self.left() / 60)} if self.args.until else {})}
             try:
-                run = self.client.api(f"schedules/{schedule}/run", body)["run"]
+                return self.client.api(f"schedules/{schedule}/run", body)["run"]
             except WaymarkError as error:
                 # Another visit is on the site, or the browser is a moment from ready: the time box says how long to try.
                 wait = (error.data or {}).get("retryAfterMs", 1000 if re.search(r"busy|unavailable|try again", str(error), re.I) else None)
@@ -200,10 +222,6 @@ class Run:
                 if wait / 1000 >= self.left():
                     raise Ended("more", error.code or "BUSY", re.sub(r"^HTTP \d+: ", "", str(error))) from None
                 time.sleep(max(0.2, wait / 1000))
-                continue
-            if run is None:
-                raise Ended("nothing", "NOT_DUE", "Another start had already taken this time.", next=self.next_time(schedule))
-            return schedule, run
 
     def follow(self, schedule: str, run: str) -> dict:
         """The record of the run once it has ended. The app ends it with the time box; this only makes sure."""
@@ -234,6 +252,45 @@ class Run:
         outcome = "more" if record.get("more") or code == "STOPPED" else "done" if status == "succeeded" else "failed"
         return {"outcome": outcome, **({"code": "HOST_STARVED" if code == "ENGINE_BUSY" else code} if code else {}), "message": record["message"],
                 "schedule": schedule, "scheduleRun": record["run"], "work": {"pages": record.get("pages", 0), "rows": record.get("rows")}, "next": self.next_time(schedule)}
+
+    def chain(self, first: str) -> list[dict]:
+        """What comes after this schedule, and after that, in the same Waymark: one that was started for a run leaves all
+        other schedules alone, so they would wait until somebody opens one. What is left when the time box is over stays due."""
+        ran: list[dict] = []
+        ended = [first]
+        try:
+            while ended:
+                before = ended.pop(0)
+                for item in self.client.api("schedules")["items"]:
+                    if (item.get("follows") or {}).get("schedule") != before or not item.get("enabled") or not item.get("nextAt") or self.left() <= 0:
+                        continue
+                    if done := self.follower(item):
+                        ran.append(done)
+                        ended.append(item["id"])
+                        if done.get("code") == "DIED":
+                            return ran
+        except (WaymarkError, SystemExit, OSError, subprocess.SubprocessError) as error:
+            ran.append({"outcome": "failed", "code": getattr(error, "code", None) or "ERROR", "message": f"Could not see what comes after it: {error}"})
+        except (Interrupted, KeyboardInterrupt):  # what has ended before this keeps its result
+            ran.append({"outcome": "more", "code": "INTERRUPTED", "message": "The run was told to stop before its end."})
+        return ran
+
+    def follower(self, item: dict) -> dict | None:
+        """One of them, if it is still its turn: how it ended, for the receipt."""
+        named = {"name": item["name"], "schedule": item["id"]}
+        if not self.args.until:
+            plan = ask_files(self.directory, item["id"], False, self.args.data).get("plan") or {}
+            self.deadline = max(self.deadline, time.monotonic() + time_for(plan))
+        try:
+            run = self.started(item["id"], True)
+            if run is None:
+                return None
+            self.step(f"working on \"{item['name']}\", which comes after it")
+            return {**named, **self.outcome(item["id"], self.follow(item["id"], run))}
+        except Ended as end:
+            return {**named, **end.facts}
+        except WaymarkError as error:
+            return {**named, "outcome": "failed", "code": error.code or "ERROR", "message": str(error)}
 
     # ----- after
     def close(self) -> dict:
@@ -295,7 +352,12 @@ class Run:
         self.step("working", schedule=schedule, scheduleRun=run)
         record = self.follow(schedule, run)
         self.work = None
-        return self.outcome(schedule, record)
+        result = self.outcome(schedule, record)
+        if self.owned:  # one that somebody has open sees to what comes next itself
+            self.step("looking for what comes after it", **result)
+            if after := self.chain(schedule):
+                result["followedBy"] = after
+        return result
 
     def __call__(self) -> dict:
         """The receipt of the run. One run of a job at a time: the lock ends with this process, whatever ends it."""
@@ -378,6 +440,7 @@ def summary(receipt: dict) -> str:
     lines = [f"{word}: {receipt['message']}"]
     if receipt.get("work"):
         lines.append(f"Pages: {receipt['work']['pages']}. Took {receipt['seconds']} s.")
+    lines += [f"After it, {done['name']}: {done['outcome']}. {done['message']}" if "name" in done else done["message"] for done in receipt.get("followedBy", [])]
     if receipt.get("diedBefore"):
         lines.append("The run before this one never recorded its end; its receipt now says died.")
     if receipt.get("next"):

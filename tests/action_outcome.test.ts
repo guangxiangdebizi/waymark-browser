@@ -135,7 +135,7 @@ test('#183: a batch does not go on with a value the page does not hold', async (
 
 test('#183: what counts as the same value in another format', () => {
   const verdict = (want: string, value: string) => judgeField({ check: 'text', want }, { value }).verdict;
-  for (const [want, value] of [['12025550100', '120 2555 0100'], ['7700900100', '+44 7700-900-100'], ['2026-12-23', '12/23/2026'], ['1234.5', '1,234.50'], ['100', '¥100.00'], ['ab-12', 'AB12']]) assert.equal(verdict(want, value), 'reformatted', `${want} -> ${value}`);
-  for (const [want, value] of [['-5', '5'], ['1.50', '150'], ['2026-12-23', '2026-12-24'], ['12025550100', '12025550101'], ['0123', '123'], ['abc', 'abcd'], ['你好', '你']]) assert.equal(verdict(want, value), 'failed', `${want} -> ${value}`);
+  for (const [want, value] of [['12025550100', '120 2555 0100'], ['7700900100', '+44 7700-900-100'], ['2026-12-23', '12/23/2026'], ['1234.5', '1,234.50'], ['1234.5', '1.234,50 €'], ['1234,50', '1,234.50'], ['0,5', '0.5'], ['100', '¥100.00'], ['ab-12', 'AB12']]) assert.equal(verdict(want, value), 'reformatted', `${want} -> ${value}`);
+  for (const [want, value] of [['-5', '5'], ['1.50', '150'], ['12,5', '125'], ['0,5', '05'], ['2026-12-23', '2026-12-24'], ['12025550100', '12025550101'], ['0123', '123'], ['abc', 'abcd'], ['你好', '你']]) assert.equal(verdict(want, value), 'failed', `${want} -> ${value}`);
   assert.equal(concludeOutcome([], { changed: false }).outcome, 'sent');
 });

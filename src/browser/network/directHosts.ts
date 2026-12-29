@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { directHostProblem } from '../../core/hostPatterns.js';
 import { secretsOf } from '../../core/secrets/instance.js';
 import { revealSettings, saveSettings } from '../../core/secrets/settingsSecrets.js';
+import { readSettingsFile } from '../../core/settingsFile.js';
 import { settingsWriteTarget } from '../../core/settingsProvenance.js';
 import { usage, WaymarkError } from '../../errors.js';
 import { DEFAULT_PROFILE, profileSettings, replaceProxy } from '../../profiles.js';
@@ -23,9 +23,8 @@ export function givenDirectHosts(list: readonly string[]): string[] {
 export async function setDirectHosts(s: RuntimeState, list: readonly string[]) {
   if (s.shards?.isEnabled()) throw usage('With engine shards proxy.directHosts is read at the start. Write it in the settings file and start Waymark again.');
   const directHosts = givenDirectHosts(list), file = settingsWriteTarget(s.config), secrets = secretsOf(s.config);
-  const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown> : {};
-  const revealed = revealSettings(() => secrets, data, file);
-  saveSettings(secrets, file, { ...revealed, proxy: { ...(revealed.proxy as object | undefined), directHosts } });
+  const revealed = revealSettings(() => secrets, readSettingsFile(file), file);
+  saveSettings(secrets, file, { ...revealed, proxy: { ...revealed.proxy, directHosts } });
   replaceProxy(s.config, { ...s.config.proxy, directHosts });
   await s.driver?.resetNetworkSessions?.('network_change');
   const waiting = [...profileSettings(s.config).profiles.keys()].filter(name => s.directHostsAtStart(name) !== undefined);

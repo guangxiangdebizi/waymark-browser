@@ -106,6 +106,8 @@ export class Notifications {
       else this.report(`${key} ${run.run}`, { event: 'schedule_done', ...base, ...(run.rows === undefined ? {} : { reason: t('返回 {0} 行', [run.rows]) }) });
       return;
     }
+    // Whoever stopped a run knows, and one whose time box was over goes on the next time.
+    if (run.code === 'STOPPED' || run.code === 'TIME_BOX') return;
     // What a module or a recipe stopped with may hold text of a page; its code, when it is one, does not.
     const code = /^[A-Z][A-Z0-9_]{2,40}$/.test(run.code ?? '') ? run.code : undefined;
     this.report(key, { event: 'schedule_failed', ...base, reason: failureText(t, { code, netError: run.netError }) ?? (plan.module ? code ?? t('模块报告了错误') : plan.recipe ? code ?? t('自动化没有做完') : label(run.message, 200)), ...(plan.url ? { site: hostOf(plan.url) } : {}) });

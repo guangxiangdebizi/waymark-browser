@@ -1,6 +1,7 @@
 import { checkResolver, type CheckResolver } from './resolverProbe.js';
 import type { ResolverPlan } from './nodeResolvers.js';
 import type { PoolNode } from './subscriptions.js';
+import { host as computer } from '../../platform.js';
 
 export { checkResolver, type CheckResolver };
 export type AdaptiveStatus = { checkedHosts: number; reducedHosts: number };
@@ -17,7 +18,7 @@ export class AdaptiveResolvers {
   private failed = new Set<string>();
   private readonly samples = new Map<string, Sample>();
 
-  constructor(private readonly check: CheckResolver = checkResolver, private readonly now = Date.now) {}
+  constructor(private readonly check: CheckResolver = checkResolver, private readonly now = () => computer.uptimeMs()) {}
 
   observe(nodes: PoolNode[], healthy: Set<string>) {
     const hosts = nodes.map(node => String(node.proxy.server).toLowerCase());

@@ -25,7 +25,9 @@ test('#388: live rule changes and a core restart do not replay or migrate a hund
     await lab.done();
   });
   const port = await lab.pool.endpoint('p');
+  /** Where the core listens since its last start. */
   const bind = async () => {
+    if (listener.listening) { const closed = once(listener, 'close'); listener.close(); await closed; }
     const inbound = lab.config().listeners!.find(item => item.name === 'wm-p')!;
     listener.listen(inbound.port, loopback);
     await once(listener, 'listening');
@@ -58,11 +60,13 @@ test('#388: live rule changes and a core restart do not replay or migrate a hund
   assert.equal(calls, 100);
 
   await lab.set(settings);
+  await bind();
   await open();
   await lab.set({ ...settings, underlay: 'direct' });
   await until('underlay drains all old tunnels', () => !clients.size && !peers.size);
   assert.equal(await lab.pool.endpoint('p'), port);
   assert.equal(calls, 200);
+  await bind();
   await open();
   const closed = once(listener, 'close');
   listener.close();

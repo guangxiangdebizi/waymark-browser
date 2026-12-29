@@ -68,7 +68,7 @@ export function showPageContextMenu(
   if (!win || win.isDestroyed()) return;
   const items: MenuItemConstructorOptions[] = [];
   if (params.linkURL) {
-    const profileItem = openInProfileSubmenu(params.linkURL, cb.tabProfile(id), true, t("在其他配置中打开链接"), cb);
+    const profileItem = openInProfileSubmenu(params.linkURL, cb.tabProfile(id), true, t("用其他账号打开链接"), cb);
     items.push(
       { label: t("在新标签页中打开链接"), click: () => cb.createUserTab(randomUUID(), params.linkURL, true, cb.tabProfile(id)) },
       ...(profileItem ? [profileItem] : []),
@@ -119,7 +119,7 @@ export function showTabContextMenu(id: number, cb: MenuCallbacks): void {
   if (!win || win.isDestroyed() || url === undefined) return;
   const all = cb.tabIds();
   const profileItem = url && !url.startsWith(cb.homeUrl)
-    ? openInProfileSubmenu(url, cb.tabProfile(id), false, t("在其他配置中打开"), cb)
+    ? openInProfileSubmenu(url, cb.tabProfile(id), false, t("用其他账号打开"), cb)
     : undefined;
   Menu.buildFromTemplate([
     { label: t("新标签页"), click: () => cb.createUserTab(randomUUID(), cb.homeUrl) },

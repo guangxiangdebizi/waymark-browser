@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { AccessError, NotRunningError, PageClosedError, PausedError, StaleRefError, UncertainError, WaymarkClient, WaymarkError } from '../npm/sdk/index.mjs';
+import { DEFAULT_TOOL_DEADLINE_MS } from '../src/mcp/pipeline.js';
 import { accessServer } from './fixtures/accessServer.js';
 import { chromeServer } from './fixtures/chromeServer.js';
 import { freeLoopbackPort } from './fixtures/freePort.js';
@@ -242,7 +243,10 @@ test('#220: a call that asks for more time than usual is waited for, and a short
   await using short = new WaymarkClient({ url, agent: 'x', timeoutMs: 5000 });
   assert.equal(await longest(usual, 'evaluate', { timeoutMs: 300_000 }), 330_000);
   assert.equal(await longest(usual, 'read', { scrolls: 100 }), 430_000);
-  assert.equal(await longest(usual, 'read', {}), 120_000);
+  // Longer than the app lets the call run: at 120 s both gave up, and nobody heard what a batch had done so far.
+  assert.equal(await longest(usual, 'read', {}), DEFAULT_TOOL_DEADLINE_MS + 30_000);
+  const until = await longest(usual, 'act', { deadlineAt: Date.now() + 200_000 });
+  assert.ok(until > 220_000 && until <= 230_000, `it waits ${until} ms for a call that may take 200 s from now`);
   assert.equal(await longest(short, 'evaluate', { timeoutMs: 300_000 }), 5000);
   assert.equal(await longest(usual, 'evaluate', { timeoutMs: 300_000 }, { timeoutMs: 700 }), 700);
 });

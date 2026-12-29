@@ -215,14 +215,19 @@ export interface PointerInput {
   instant?: boolean;
   /** Size of what is pointed at, in CSS pixels: a small target takes longer to reach than a large one. */
   target?: { width: number; height: number };
+  /** Where the target is by now. Asked when the pointer has come and before it presses, as a page can move on the way; throws when nothing is to be pressed any more. */
+  follow?: () => Promise<Pick<PointerInput, 'x' | 'y' | 'target' | 'follow'>>;
 }
 
 export interface PointerActor {
   readonly manifest: CapabilityManifest;
   /** The buttons `invoke` can press. Left out: only the primary one, so a secondary click is refused before it starts. */
   readonly buttons?: readonly PointerButton[];
+  /** Moves to the point and presses there. */
   invoke(input: PointerInput): Promise<void>;
   move(input: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<void>;
+  /** Presses at the point the pointer has just come to. Left out: a target that moves while the pointer is on its way is not followed. */
+  press?(input: PointerInput): Promise<void>;
   position?(page: Page): { x: number; y: number } | undefined;
   place?(page: Page, point: { x: number; y: number }): void;
   close?(): Promise<void>;

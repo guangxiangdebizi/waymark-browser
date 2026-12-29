@@ -125,6 +125,17 @@ class ProvenanceCommandTests(unittest.TestCase):
         code, out = self.run_cli("whoami", "--agent", "workbuddy", "--json")
         self.assertEqual(json.loads(out)["cli"]["agent"], "workbuddy")
 
+    def test_whoami_tells_a_program_how_to_name_itself_and_leaves_a_person_alone(self):
+        from types import SimpleNamespace
+
+        from waymark_browser.cli_extra import run_extra
+        view = {"agent": "waymark-cli", "label": "Waymark CLI", "identifiedBy": "declared", "hint": "Pass --agent NAME to the CLI"}
+        for source, told in (("unknown", True), ("tty", False)):
+            said = []
+            who = SimpleNamespace(agent="human" if source == "tty" else None, source=source, session="terminal-1", window=None)
+            run_extra("whoami", None, SimpleNamespace(call=lambda _name: view), who, False, lambda text, _json: said.append(text), None)
+            self.assertEqual("--agent NAME" in said[0], told, source)
+
     def test_agents_sessions_session_stats(self):
         code, out = self.run_cli("--agent", "human", "agents")
         self.assertIn("Codex", out)

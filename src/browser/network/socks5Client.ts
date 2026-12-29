@@ -1,4 +1,5 @@
-import net from 'node:net';
+import type net from 'node:net';
+import { dial } from './dial.js';
 
 /** Error raised during RFC 1928 / RFC 1929 SOCKS5 tunnel negotiation (never contains credentials). */
 export class Socks5Error extends Error {
@@ -33,32 +34,6 @@ function remainingMs(deadline: number): number {
   const left = deadline - Date.now();
   if (left <= 0) throw new Socks5Error('SOCKS5 handshake timed out');
   return left;
-}
-
-function connectTcp(host: string, port: number, deadline: number): Promise<net.Socket> {
-  return new Promise((resolve, reject) => {
-    let wait: number;
-    try { wait = remainingMs(deadline); } catch (err) { reject(err); return; }
-    const socket = net.connect({ host, port });
-    let settled = false;
-    const done = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.off('connect', onConnect);
-      socket.off('error', onError);
-      socket.off('close', onClose);
-      if (err) { socket.destroy(); reject(err); } else resolve(socket);
-    };
-    const onConnect = () => done();
-    const onError = (err: Error) => done(new Socks5Error(`SOCKS5 upstream connect failed: ${err.message}`));
-    const onClose = () => done(new Socks5Error('SOCKS5 upstream closed before connect'));
-    const timer = setTimeout(() => done(new Socks5Error('SOCKS5 upstream connect timed out')), wait);
-    timer.unref?.();
-    socket.once('connect', onConnect);
-    socket.once('error', onError);
-    socket.once('close', onClose);
-  });
 }
 
 function writeAll(socket: net.Socket, payload: Buffer, deadline: number): Promise<void> {
@@ -160,7 +135,7 @@ export async function openSocks5Tunnel(upstream: Socks5Upstream, targetHost: str
   if (!upstreamHost) throw new Socks5Error('Missing SOCKS5 upstream host');
   const hostBuf = encodeDomainHost(targetHost);
   const deadline = Date.now() + Math.max(100, timeoutMs);
-  const socket = await connectTcp(upstreamHost, upstream.port, deadline);
+  const socket = await dial(upstreamHost, upstream.port, remainingMs(deadline)).catch((err: Error) => { throw new Socks5Error(`SOCKS5 upstream connect failed: ${err.message}`); });
   try {
     await negotiateAuth(socket, upstream, deadline);
     await sendConnect(socket, hostBuf, targetPort, deadline);

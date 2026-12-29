@@ -5,10 +5,11 @@
 (function () {
   'use strict';
 
-  const { locale, t, th } = window.WaymarkI18n;
+  const { t, th } = window.WaymarkI18n;
   const { esc } = window.AgentLabels;
   const { ago } = window.WaymarkList;
   const { inWords, ask, statusName, grantText, needsGrant, EFFECTS } = window.WaymarkRecipeForm;
+  const mounted = window.WaymarkMounted;
   const effectName = effect => ({ read: t('只读'), draft: t('草稿'), publish: t('发布'), delete: t('删除'), pay: t('付款') }[effect] ?? effect);
   const STATUS_CLASS = { succeeded: 'ok', gated: 'on', running: 'on', check_failed: 'warn', needs_look: 'warn', failed: 'bad', stopped: '', interrupted: '' };
   const MARK = { done: '✓', running: '…', gated: '⏸', failed: '✗', stopped: '■', waiting: '·' };
@@ -39,10 +40,8 @@
   }
 
   // ---------------------------------------------------------------------------------------------- strategies
-  const planText = ({ interval, days, time }) => !interval ? `${days.length === 7 ? t('每天') : days.map(n => new Date(2024, 0, n).toLocaleDateString(locale, { weekday: 'short' })).join(' ')} ${time}`
-    : interval.unit === 'days' ? interval.every === 1 ? t('每 24 小时') : t('每 {0} 天', [interval.every]) : interval.every === 1 ? t('每小时') : t('每 {0} 小时', [interval.every]);
   /** One that was set up: what it watches, when, and what it said last. */
-  const setupHtml = plan => `<a class="rc-setup" href="#/schedules?open=${encodeURIComponent(plan.id)}"><b translate="no">${esc(plan.name)}</b><small class="muted">${esc([plan.enabled ? planText(plan) : t('已暂停'), plan.last ? ago(plan.last.latestAt || plan.last.at) : ''].filter(Boolean).join(' · '))}</small>
+  const setupHtml = plan => `<a class="rc-setup" href="#/schedules?open=${encodeURIComponent(plan.id)}"><b translate="no">${esc(plan.name)}</b><small class="muted">${esc([plan.enabled ? window.WaymarkWhen.said(plan) : t('已暂停'), plan.last ? ago(plan.last.latestAt || plan.last.at) : ''].filter(Boolean).join(' · '))}</small>
     ${plan.last?.status === 'running' ? `<span>${th('正在看…')}</span>` : plan.last?.summary ? `<span translate="no">${esc(plan.last.summary)}</span>` : plan.last ? `<span class="bad">${esc(window.WaymarkSchedules.why(plan.last))}</span>` : ''}</a>`;
 
   function strategyCard(recipe, plans) {
@@ -85,8 +84,9 @@
   }
 
   function runCard(run, { recipes, plans }) {
-    const recipe = recipes.find(item => item.id === run.recipe.id), name = recipe?.name ?? run.recipe.id;
+    const recipe = recipes.find(item => item.id === run.recipe.id), name = recipe?.name ?? run.recipe.name ?? run.recipe.id;
     if (recipe?.strategy) return strategyRun(run, recipe, plans);
+    if (recipe?.mounted || run.programs) return mounted.runHtml(run, recipe ?? { name, gone: true }, plans, { badge, duration, when, STATUS_CLASS });
     const failed = run.checks.filter(check => !check.ok);
     const buttons = [
       run.status === 'running' ? `<button class="btn sm danger" data-rc="stop" data-run="${esc(run.run)}">${th('停止')}</button>` : '',
@@ -121,69 +121,77 @@
   /** So many are gone through by eye. */
   const FEW = 4;
   /** The newest are what one looks for; the others are a press away. */
-  const runsHtml = (runs, data, open) => `${runs.slice(0, FEW).map(run => runCard(run, data)).join('')}${runs.length > FEW ? `<details class="rc-older"${open ? ' open' : ''}><summary>${esc(t('更早的 {0} 次', [runs.length - FEW]))}</summary>${runs.slice(FEW).map(run => runCard(run, data)).join('')}</details>` : ''}`;
-  function pageHtml(data, filter) {
-    const strategies = data.recipes.filter(recipe => recipe.strategy), others = data.recipes.filter(recipe => !recipe.strategy);
+  const runsHtml = (runs, data) => `${runs.slice(0, FEW).map(run => runCard(run, data)).join('')}${runs.length > FEW ? `<details class="rc-older"><summary>${esc(t('更早的 {0} 次', [runs.length - FEW]))}</summary>${runs.slice(FEW).map(run => runCard(run, data)).join('')}</details>` : ''}`;
+  const headHtml = ic => `<div class="page-head"><div class="wl-top"><h1 class="page">${th('自动化')}</h1><span class="wl-top-acts"><button class="btn primary" data-rc="add" data-do="add">${ic('plus')}${th('添加脚本…')}</button></span></div>
+      <p class="lede">${th('挂上自己的脚本，或者挑一个现成的，填一下就能用。')}</p></div>
+      <p class="pz-alert" role="alert" hidden></p>`;
+  /** The page below its head, part by part: while a run goes on, only what is different is drawn again (patch.js). */
+  function partsOf(data, filter) {
+    const mine = data.recipes.filter(recipe => recipe.mounted?.own), strategies = data.recipes.filter(recipe => recipe.strategy), others = data.recipes.filter(recipe => !recipe.strategy && !recipe.mounted?.own);
     const sites = [...new Set(others.flatMap(recipe => recipe.sites))].sort();
     const shown = others.filter(recipe => (!filter.site || recipe.sites.includes(filter.site)) && (!filter.effect || recipe.effects === filter.effect));
     // What somebody has started here is what they wait for, so it stays on top with what came of it.
     const running = data.runs.filter(run => run.status === 'running'), top = data.runs.filter(run => run.status === 'running' || filter.mine.has(run.run)), over = data.runs.filter(run => !top.includes(run));
-    return `<div class="pz rc"><div class="page-head"><h1 class="page">${th('自动化')}</h1>
-      <p class="lede">${th('挑一个，填一下，马上就能用。采集类不用登录任何账号。')}</p></div>
-      <p class="pz-alert" role="alert" hidden></p>
-      ${top.length ? `<h2 class="sec">${running.length ? th('正在运行') : th('刚跑完')}</h2><div class="card rc-runs rc-top">${top.map(run => runCard(run, data)).join('')}</div>` : ''}
-      ${strategies.length ? `<h2 class="sec">${th('现成的采集')}</h2><div class="rc-grid">${strategies.map(recipe => strategyCard(recipe, data.plans)).join('')}</div>` : ''}
-      ${over.length ? `<h2 class="sec">${th('运行记录')}</h2><div class="card rc-runs">${runsHtml(over, data, filter.older)}</div>` : ''}
-      <h2 class="sec">${th('其他自动化')}</h2>
-      ${others.length > FEW ? `<div class="rc-filters"><label class="rc-field"><span>${th('网站')}</span><select class="select" data-filter="site"><option value="">${th('全部网站')}</option>${sites.map(site => `<option${site === filter.site ? ' selected' : ''}>${esc(site)}</option>`).join('')}</select></label>
+    const part = (key, there, title, html) => there ? [{ key, html: `<section><h2 class="sec">${title}</h2>${html}</section>` }] : [];
+    return [
+      ...part('asks', data.proposals.length, th('等你允许'), `<div class="rc-grid">${data.proposals.map(mounted.proposalHtml).join('')}</div>`),
+      ...part('top', top.length, running.length ? th('正在运行') : th('刚跑完'), `<div class="card rc-runs rc-top">${top.map(run => runCard(run, data)).join('')}</div>`),
+      ...part('mine', true, th('我的自动化'), `<div class="rc-grid">${mine.map(recipe => mounted.card(recipe, data.plans, data.runs, { setupHtml, ic: data.ic })).join('') || mounted.emptyCard()}</div>`),
+      ...part('ready', strategies.length, `${th('现成的采集')} <small>${th('不用登录任何账号')}</small>`, `<div class="rc-grid">${strategies.map(recipe => strategyCard(recipe, data.plans)).join('')}</div>`),
+      ...part('runs', over.length, th('运行记录'), `<div class="card rc-runs">${runsHtml(over, data)}</div>`),
+      ...part('others', true, th('其他自动化'), `${others.length > FEW ? `<div class="rc-filters"><label class="rc-field"><span>${th('网站')}</span><select class="select" data-filter="site"><option value="">${th('全部网站')}</option>${sites.map(site => `<option${site === filter.site ? ' selected' : ''}>${esc(site)}</option>`).join('')}</select></label>
         <label class="rc-field"><span>${th('最多到')}</span><select class="select" data-filter="effect"><option value="">${th('不限')}</option>${EFFECTS.map(effect => `<option value="${effect}"${effect === filter.effect ? ' selected' : ''}>${esc(effectName(effect))}</option>`).join('')}</select></label></div>` : ''}
-      <div class="rc-grid">${shown.map(recipeCard).join('') || `<p class="muted">${th('没有符合的自动化。它们随 Waymark 自带，也可以放在插件文件夹里，或者把保存的脚本存成自动化。')}</p>`}</div></div>`;
+      <div class="rc-grid">${shown.map(recipeCard).join('') || `<p class="muted">${th('没有符合的自动化。它们随 Waymark 自带，也可以放在插件文件夹里，或者把保存的脚本存成自动化。')}</p>`}</div>`)
+    ];
+  }
+
+  /** What a run found: the sentence, the table one reads, and what lies behind it. */
+  async function showRun(ctx, id, nameOf = () => undefined) {
+    const address = `/api/recipes/runs/${encodeURIComponent(id)}`, run = await ctx.api.get(address), { summary = '', blocks = [] } = run.report ?? {}, { ic } = ctx;
+    const shown = ctx.dialog({ title: nameOf(run.recipe.id) ?? run.recipe.name ?? run.recipe.id, wide: true, body: `<div class="sc-log">${run.error && run.programs ? mounted.whyHtml(run) : ''}<p class="sc-summary" translate="no">${esc(summary)}</p>${window.WaymarkResults.html({ mode: 'recipe', result: { blocks }, files: run.files }, { ic, files: `${address}/files` })}
+      ${run.rows || !run.programs ? `<button type="button" class="btn sm" data-export>${ic('download')}${th('导出全部')}</button>` : ''}</div>`, actions: [{ label: t('知道了'), value: true }] });
+    const log = document.querySelector('#layer .sc-log');
+    log.onclick = event => { const wanted = event.target.closest('[data-export]'); if (wanted) window.WaymarkExport(ctx, wanted, address); };
+    await shown;
   }
 
   window.WaymarkRecipes = async ctx => {
-    const { api, active, paint, dialog, toast, ic, showTab } = ctx;
-    let data, timer, painted, revision = 0;
-    const filter = { site: '', effect: '', older: false, mine: new Set() };
+    const { api, active, paint, dialog, toast, ic, showTab, openMenu } = ctx;
+    let data, timer, parts, revision = 0;
+    const filter = { site: '', effect: '', mine: new Set() };
     const recipeOf = id => data.recipes.find(item => item.id === id), runOf = id => data.runs.find(item => item.run === id);
-    /** `asked`: by somebody, and not by the clock. Then what is shown is painted anew in any case. */
-    async function load(asked = true) {
+    async function load() {
       const ticket = ++revision, latest = () => active() && ticket === revision;
       clearTimeout(timer);
       try {
         const [fresh, schedules] = await Promise.all([api.get(`/api/recipes?lang=${encodeURIComponent(document.documentElement.lang)}`), api.get('/api/schedules').catch(() => ({ items: [], profiles: [] }))]);
         if (!latest()) return;
-        data = { recipes: fresh.recipes.map(inWords), runs: [], plans: (schedules.items ?? []).filter(plan => plan.recipe), profiles: schedules.profiles ?? [] };
-        data.runs = fresh.runs.map(run => runInWords(run, recipeOf(run.recipe.id)));
-        show(asked);
+        // What a script says while it works is the best sign that it does.
+        const logs = await Promise.all(fresh.runs.map(run => run.status === 'running' && fresh.recipes.some(recipe => recipe.mounted && recipe.id === run.recipe.id) ? api.get(`/api/recipes/runs/${encodeURIComponent(run.run)}/log`).then(({ text }) => text, () => '') : ''));
+        if (!latest()) return;
+        ctx.practised?.(fresh.recipes.some(recipe => recipe.mounted?.own) || fresh.runs.some(run => run.status === 'succeeded'));
+        data = { ic, proposals: fresh.proposals ?? [], recipes: fresh.recipes.map(inWords), runs: [], plans: (schedules.items ?? []).filter(plan => plan.recipe), profiles: schedules.profiles ?? [] };
+        data.runs = fresh.runs.map((run, at) => ({ ...runInWords(run, recipeOf(run.recipe.id)), log: logs[at] }));
+        show();
       } finally {
         // While a run goes on, its phase is shown as it changes. At other times only a schedule can have begun one.
         const busy = data && (data.runs.some(run => run.status === 'running') || data.plans.some(plan => plan.last?.status === 'running'));
-        if (latest()) timer = setTimeout(() => { if (active()) load(false).catch(() => undefined); }, busy ? 1500 : 15_000);
+        if (latest()) timer = setTimeout(() => { if (active()) load().catch(() => undefined); }, busy ? 1500 : 15_000);
       }
     }
-    function show(asked) {
-      const html = pageHtml(data, filter);
-      // Nothing new, or somebody is just choosing from a list: the page stays as it is under their hands.
-      if (!asked && (html === painted || document.querySelector('.rc select:focus'))) return;
-      if (!paint(html)) return;
-      painted = html;
-      const root = document.querySelector('.rc');
-      root.onclick = click;
-      // The page is painted anew while a run goes on, and what somebody has opened stays open.
-      root.addEventListener('toggle', event => { if (event.target.matches('.rc-older')) filter.older = event.target.open; }, true);
-      root.onchange = event => { const select = event.target.closest('[data-filter]'); if (select) { filter[select.dataset.filter] = select.value; load(); } };
+    function show() {
+      if (!parts?.isConnected) {
+        if (!paint(`<div class="pz rc">${headHtml(ic)}<div class="rc-parts"></div></div>`)) return;
+        const root = document.querySelector('.rc');
+        parts = root.querySelector('.rc-parts');
+        root.onclick = click;
+        root.onchange = event => { const select = event.target.closest('[data-filter]'); if (select) { filter[select.dataset.filter] = select.value; show(); } };
+        mounted.wireDrop(root, file => begin(() => mounted.add(ctx, file)));
+      }
+      if (active()) window.WaymarkPatch.patch(parts, partsOf(data, filter));
     }
     const alertBox = message => { const box = document.querySelector('.rc .pz-alert'); if (box) { box.textContent = message; box.hidden = false; box.scrollIntoView({ block: 'center' }); } };
 
-    /** What a strategy found: the sentence, the table one reads, and what lies behind it. */
-    async function showFound(id) {
-      const run = await api.get(`/api/recipes/runs/${encodeURIComponent(id)}`), { summary, blocks } = run.report, address = `/api/recipes/runs/${encodeURIComponent(id)}`;
-      const shown = dialog({ title: recipeOf(run.recipe.id)?.name ?? run.recipe.id, wide: true, body: `<div class="sc-log"><p class="sc-summary" translate="no">${esc(summary)}</p>${window.WaymarkResults.html({ mode: 'recipe', result: { blocks } }, { ic, files: address })}
-        <button type="button" class="btn sm" data-export>${ic('download')}${th('导出全部')}</button></div>`, actions: [{ label: t('知道了'), value: true }] });
-      const log = document.querySelector('#layer .sc-log');
-      log.onclick = event => { const wanted = event.target.closest('[data-export]'); if (wanted) window.WaymarkExport(ctx, wanted, address); };
-      await shown;
-    }
 
     async function changePackage(action, id, recipe) {
       const diff = action === 'update' ? await api.get(`/api/plaza/packages/${encodeURIComponent(id)}/diff`) : undefined;
@@ -198,14 +206,33 @@
       return true;
     }
 
+    /** What a script's card offers besides running it. What cannot be done by mistake stands last. */
+    function moreOf(recipe, button) {
+      const last = data.runs.find(run => run.recipe.id === recipe.id && run.programs);
+      openMenu(button, [{ label: t('让它自己定时跑…'), icon: 'calendar', run: () => begin(() => ask(ctx, recipe, { mode: 'schedule', profiles: [] })) }, { label: t('修改…'), icon: 'sliders', run: () => begin(() => mounted.edit(ctx, recipe.id)) },
+        ...(last ? [{ label: t('看上次的过程'), icon: 'list', run: () => begin(async () => { await mounted.showLog(ctx, last.run, recipe.name); return false; }) }] : []), { label: t('移除…'), icon: 'trash', danger: true, run: () => begin(() => mounted.remove(ctx, recipe, data.plans, load)) }]);
+    }
+    /** With nothing to fill in there is nothing to ask. */
+    const startScript = async recipe => Object.keys(recipe.inputs.properties).length || needsGrant(recipe.effects) ? await ask(ctx, recipe, { mode: 'run', profiles: [] }) : (await api.post(`/api/recipes/${encodeURIComponent(recipe.id)}/run`, {})).run;
+
     const started = made => { if (typeof made === 'string') filter.mine.add(made); return made; };
     async function run(button) {
       const { rc: action, id, run: runId } = button.dataset, recipe = id && recipeOf(id), at = `/api/recipes/runs/${encodeURIComponent(runId)}`;
       if (action === 'install' || action === 'update') return await changePackage(action, id, recipe);
       if (action === 'rollback') { await api.post(`/api/plaza/packages/${encodeURIComponent(id)}/rollback`); toast(t('已回滚')); }
       else if (['run', 'schedule', 'setup'].includes(action)) return started(await ask(ctx, recipe, { mode: action, profiles: data.profiles }));
-      else if (action === 'again') { const before = runOf(runId); return started(await ask(ctx, recipeOf(before.recipe.id), { mode: 'setup', values: before.inputs, often: 'once' })); }
-      else if (action === 'found') { await showFound(runId); return false; }
+      else if (action === 'add') return started(await mounted.add(ctx));
+      else if (action === 'allow' || action === 'decline') { await api.post(`/api/plaza/requests/${encodeURIComponent(button.dataset.request)}/${action === 'allow' ? 'approve' : 'decline'}`, {}); toast(action === 'allow' ? t('已允许，可以运行了') : t('没有添加')); }
+      else if (action === 'start') return started(await startScript(recipe));
+      else if (action === 'more') { moreOf(recipe, button); return false; }
+      else if (action === 'log') { const { recipe: { id: of } } = runOf(runId); await mounted.showLog(ctx, runId, recipeOf(of)?.name ?? of); return false; }
+      else if (action === 'restart') {
+        const before = runOf(runId), again = recipeOf(before.recipe.id);
+        // A password is not kept with a run, so it is asked for.
+        if (Object.values(again.inputs.properties).some(field => field.format === 'secret')) return started(await ask(ctx, again, { mode: 'run', values: Object.fromEntries(Object.entries(before.inputs).filter(([, value]) => value !== '[secret]')), profiles: [] }));
+        return started((await api.post(`/api/recipes/${encodeURIComponent(before.recipe.id)}/run`, { inputs: Object.fromEntries(Object.entries(before.inputs).filter(([, value]) => value !== '[secret]')) })).run);
+      } else if (action === 'again') { const before = runOf(runId); return started(await ask(ctx, recipeOf(before.recipe.id), { mode: 'setup', values: before.inputs, often: 'once' })); }
+      else if (action === 'found') { await showRun(ctx, runId, id => recipeOf(id)?.name); return false; }
       else if (action === 'stop') await api.post(`${at}/stop`, {});
       else if (action === 'grant') {
         const { value } = await dialog({ title: t('允许这次运行{0}？', [grantText(button.dataset.effect)]), body: `<p>${th('读回检查都通过了。允许后它会从停下的地方继续，前面做过的不会重做。这一步做了就撤不回来。')}</p>`, actions: [{ label: t('取消') }, { label: t('允许并继续'), primary: true, value: true }] });
@@ -217,19 +244,25 @@
       else if (action === 'receipt') { const receipt = await api.get(at); await dialog({ title: t('验收单'), body: receiptBody(runInWords(receipt, recipeOf(receipt.recipe.id))), wide: true }); return false; }
       return true;
     }
+    /** Does something, shows the page as it is then, and what was started. */
+    async function begin(work) {
+      try {
+        const made = await work();
+        if (made && active()) await load();
+        if (typeof made === 'string') { started(made); show(); document.querySelector('.rc-top')?.scrollIntoView({ block: 'nearest' }); }
+      } catch (error) { alertBox(error.message); }
+    }
     async function click(event) {
+      void mounted.copyCommand(ctx, event);
       const button = event.target.closest('[data-rc]');
       if (!button || button.disabled || !active()) return;
       button.disabled = true;
-      try {
-        const made = await run(button);
-        if (made && active()) await load();
-        if (typeof made === 'string') document.querySelector('.rc-top')?.scrollIntoView({ block: 'nearest' });
-      }
-      catch (error) { alertBox(error.message); }
-      finally { button.disabled = false; }
+      try { await begin(() => run(button)); } finally { button.disabled = false; }
     }
     paint('<div class="skeleton"></div>');
+    // The page is no list, but what changes an automation elsewhere has it read again like one.
+    ctx.list({ reload: () => load(false), follow: () => false, escape: () => false, search: () => false });
     try { await load(); } catch (error) { paint(`<div class="pz"><p role="alert">${esc(error.message)}</p></div>`); }
   };
+  window.WaymarkRecipes.showRun = showRun;
 })();

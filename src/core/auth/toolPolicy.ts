@@ -30,8 +30,10 @@ export const TOOL_POLICY_TABLE: Readonly<Record<string, ToolRule>> = {
   // Nodes and feeds are shared by every profile; status shows only the profiles a token may see.
   network: { actions: { status: 'read', nodes: 'read', assign: 'profiles', rotate: 'profiles', proxy: 'admin', revoke: 'admin', rules: 'admin' }, fallback: all('admin') },
   // The store checks the profile of each plan. What the strategies have read is of no profile.
-  schedules: { actions: { list: 'read', pace: 'read', runs: 'read', run_result: 'read', tracks: all('read'), track_result: all('read'), collected: all('read'), track: all('act'), pool: all('act') }, fallback: 'act' },
-  instance: { actions: { health: all('read') }, fallback: all('admin') },
+  schedules: { actions: { list: 'read', tidy: 'read', pace: 'read', runs: 'read', run_result: 'read', tracks: all('read'), track_result: all('read'), collected: all('read'), track: all('act'), pool: all('act') }, fallback: 'act' },
+  // To check a script is to read a file of this computer, and to add one is to bring code. Running one acts in a profile, which the run checks.
+  automations: { actions: { list: 'read', show: 'read', result: 'read', log: 'read', run: 'act', stop: 'act', schedule: 'act' }, fallback: all('admin') },
+  instance: { actions: { health: all('read'), status: all('read'), space: all('read'), settings: all('read') }, fallback: all('admin') },
   // Keeping answers changes what is written for a profile; the runtime checks that profile.
   audit: { actions: { keep: 'act' }, fallback: 'read' }, history: 'read', stats: all('read'), capabilities: 'read',
   tab_groups: { actions: { list: all('read') }, fallback: all('act') },
@@ -46,7 +48,7 @@ export const TOOL_POLICY_TABLE: Readonly<Record<string, ToolRule>> = {
 
 /** What a tool does when the call names no action; ui_config changes the layout when it is given some of it. */
 const DEFAULT_ACTIONS: Readonly<Record<string, string>> = {
-  instance: 'stored', windows: 'list', network: 'status', schedules: 'list', tab_groups: 'list', profiles: 'list', scripts: 'list', skills: 'list', traces: 'summary', ui_config: 'get'
+  instance: 'stored', windows: 'list', network: 'status', schedules: 'list', automations: 'list', tab_groups: 'list', profiles: 'list', scripts: 'list', skills: 'list', traces: 'summary', ui_config: 'get'
 };
 const defaultAction = (tool: string, args: Record<string, unknown>) =>
   tool === 'ui_config' && Object.keys(args).length ? 'update' : Object.hasOwn(DEFAULT_ACTIONS, tool) ? DEFAULT_ACTIONS[tool] : undefined;

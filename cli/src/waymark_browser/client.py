@@ -5,6 +5,7 @@ API under ``/api``. Responses to MCP POSTs may be plain JSON or an SSE stream.
 """
 from __future__ import annotations
 
+import html
 import http.client
 import json
 import os
@@ -12,11 +13,12 @@ import ipaddress
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import __version__, access
 
@@ -48,10 +50,17 @@ class WaymarkError(RuntimeError):
     error object (a hint, the tabs to use instead, an example of the right call).
     """
 
-    def __init__(self, message: str, code: str | None = None, data: dict | None = None):
+    def __init__(self, message: str, code: str | int | None = None, data: dict | None = None):
         super().__init__(message)
         self.code = code
         self.data = data or {}
+
+
+class UsageError(WaymarkError, ValueError):
+    """The command or the call was written in a way that cannot work."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="USAGE")
 
 
 # Process exit code for each error code; src/errors.ts has the same table (a test keeps the two in step).
@@ -68,7 +77,7 @@ EXIT_CODES = {
 }
 
 
-def exit_code(code: str | None) -> int:
+def exit_code(code: str | int | None) -> int:
     """1 for a failure without a known code; 3 is kept for expectations a step did not meet."""
     return EXIT_CODES.get(code or "", 1)
 
@@ -79,6 +88,29 @@ class NotRunningError(WaymarkError):
 
 class AnswerLostError(NotRunningError):
     """The connection ended after the request had been sent, or while it was: it may have run, so nothing repeats it."""
+
+
+def interruptible(work: Callable[[], Any]) -> Any:
+    """Do `work`, which waits for a socket, so that Ctrl+C ends it. Windows does not interrupt such a wait: a command, and
+    what it had begun in the app, went on until the answer came."""
+    if sys.platform != "win32" or threading.current_thread() is not threading.main_thread():
+        return work()
+    ended: list[tuple[Any, BaseException | None]] = []
+
+    def run() -> None:
+        try:
+            ended.append((work(), None))
+        except BaseException as error:  # for whoever waits below
+            ended.append((None, error))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(0.2)
+    value, error = ended[0]
+    if error:
+        raise error
+    return value
 
 
 # What a connection that was up ends in. The others (refused, no such host) come before anything is sent.
@@ -108,10 +140,13 @@ def read_until(response, deadline: float) -> bytes:
     return b"".join(chunks)
 
 
-USUAL_TIMEOUT = 120.0
-# The arguments in which a tool call says how long it wants to work, as in src/mcp/pipeline.ts, and what Waymark adds.
+# What the app gives a call that says nothing about its time, and how much longer a client waits than a call may take:
+# with 120 s for both, the client left a moment before the answer that says how far the call had got.
+APP_SECONDS, MARGIN_SECONDS = 120.0, 30.0
+USUAL_TIMEOUT = APP_SECONDS + MARGIN_SECONDS
+# The arguments in which a tool call says how long it wants to work, as in src/mcp/pipeline.ts, and what a scroll takes.
 TIME_ARGUMENTS = ("timeoutMs", "timeout", "ms", "budgetMs", "readinessMs", "deadlineMs")
-SCROLL_MS, MARGIN_SECONDS = 4_000, 30.0
+SCROLL_MS = 4_000
 
 
 def asked_seconds(message: Any) -> float:
@@ -135,10 +170,22 @@ def asked_seconds(message: Any) -> float:
 
 
 def base_url(url: str | None = None) -> str:
+    given = (url or os.environ.get("WAYMARK_URL") or DEFAULT_URL).strip()
     # The console shows the address with what a client asks for in it (?profile=extended), and people pass it on whole.
-    value = re.split(r"[?#]", url or os.environ.get("WAYMARK_URL") or DEFAULT_URL, maxsplit=1)[0]
-    value = value.rstrip("/")
-    return value[: -len("/mcp")] if value.endswith("/mcp") else value
+    value = re.split(r"[?#]", given, maxsplit=1)[0]
+    # 9510 and 127.0.0.1:9510 leave out what is always the same. urllib called them "not reachable", and agents went on
+    # to start a Waymark that was running.
+    value = f"127.0.0.1:{value}" if re.fullmatch(r"\d{1,5}", value) else value
+    value = (value if "://" in value else f"http://{value}").rstrip("/")
+    value = value[: -len("/mcp")] if value.endswith("/mcp") else value
+    try:
+        parts = urllib.parse.urlsplit(value)
+        known = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0  # .port refuses what is no port
+    except ValueError:
+        known = False
+    if not known:
+        raise UsageError(f"{given!r} is not the address of a Waymark. Write it like {DEFAULT_URL}.")
+    return value
 
 
 def address_profile(url: str | None = None) -> str | None:
@@ -212,6 +259,7 @@ class Client:
         # instead keeps the session the app hands out, so the real client's clientInfo identifies its calls.
         self.stateless = stateless
         self.session_id: str | None = None
+        self.on_taken: Callable[[], None] | None = None  # called when an answer begins: the app has the request
 
     # ----- transport -----
     def _open(self, request: urllib.request.Request):
@@ -251,13 +299,16 @@ class Client:
         # self.timeout bounds the whole call. urlopen's timeout alone applies to each socket operation, so a response
         # that kept trickling in could hold a call (and the thread making it) for hours.
         deadline = time.monotonic() + self.timeout
-        try:
+
+        def exchange() -> tuple[int, str, Any]:
             try:
                 response = self._open(request)
             except urllib.error.HTTPError as error:
                 # urllib raises for an error status. Its body still has the same deadline and can end early too.
                 with error:
                     raise http_error(error.code, read_until(error.fp, deadline)) from None
+            if self.on_taken:
+                self.on_taken()
             with response:
                 session = response.headers.get("Mcp-Session-Id")
                 if session and not self.stateless:
@@ -266,10 +317,14 @@ class Client:
                 if response.status >= 300:
                     raise http_error(response.status, data)
                 return response.status, response.headers.get("Content-Type", ""), data if raw else data.decode("utf-8")
+
+        try:
+            return interruptible(exchange)
         except (urllib.error.URLError, ConnectionError, http.client.HTTPException, TimeoutError, socket.timeout) as error:
             if isinstance(error, (TimeoutError, socket.timeout)) or isinstance(getattr(error, "reason", None), (TimeoutError, socket.timeout)):
-                raise WaymarkError(f"No complete answer from Waymark within {self.timeout:g} s ({path}).", code="TIMEOUT",
-                                   data={"timeout": self.timeout}) from None
+                effect = "" if method == "GET" else " The command may have run, or still be running: check before you repeat it."
+                raise WaymarkError(f"No complete answer from Waymark within {self.timeout:g} s ({path}).{effect}", code="TIMEOUT",
+                                   data={"timeout": self.timeout, "mayHaveTakenEffect": method != "GET"}) from None
             raise self._unreachable(method, getattr(error, "reason", error)) from None
 
     def _unreachable(self, method: str, reason: object) -> NotRunningError:
@@ -292,7 +347,7 @@ class Client:
             headers["Mcp-Session-Id"] = self.session_id
         # A call that asks for more time than usual gets it. A shorter limit is the caller's own word and stays.
         usual = self.timeout
-        self.timeout = max(usual, asked_seconds(message)) if usual >= USUAL_TIMEOUT else usual
+        self.timeout = max(usual, asked_seconds(message)) if usual >= APP_SECONDS else usual
         try:
             status, content_type, body = self._request("POST", "/mcp", message, headers)
             replies = [] if status == 202 else parse_messages(body, content_type)
@@ -318,7 +373,7 @@ class Client:
         if reply is None:
             raise WaymarkError(f"No response to {method}")
         if "error" in reply:
-            raise WaymarkError(reply["error"].get("message", str(reply["error"])))
+            raise rpc_error(reply["error"])
         return reply.get("result")
 
     def initialize(self) -> dict:
@@ -364,8 +419,8 @@ class Client:
         return self.call("read", arguments)
 
     # ----- cockpit API -----
-    def api(self, path: str, body: Any = None) -> Any:
-        status, _, text = self._request("GET" if body is None else "POST", "/api/" + path.lstrip("/"), body)
+    def api(self, path: str, body: Any = None, method: str | None = None) -> Any:
+        status, _, text = self._request(method or ("GET" if body is None else "POST"), "/api/" + path.lstrip("/"), body)
         try:
             return json.loads(text) if text else None
         except ValueError:
@@ -388,20 +443,28 @@ class Client:
         return bool(self.probe_health())
 
 
+def rpc_error(error: dict, before: str = "") -> WaymarkError:
+    """A JSON-RPC error as ours: with the app's own code where its data has one, else with the number of the protocol."""
+    data = error.get("data") if isinstance(error.get("data"), dict) else {}
+    return WaymarkError(before + str(error.get("message", error)), code=data.get("code") or error.get("code"), data=data)
+
+
 def http_error(code: int, body: bytes) -> WaymarkError:
     text = body.decode("utf-8", "replace")
     error_code, data = None, None
     try:
         answer = json.loads(text)
         message = answer.get("error") or text
-        if code in (401, 403, 409):  # who may do this, or not now: /mcp answers in JSON-RPC, everything else with error and code
-            data = message.get("data") if isinstance(message, dict) else answer
-            error_code = (data or {}).get("code")
-            message = message.get("message") if isinstance(message, dict) else message
-        elif isinstance(answer.get("code"), str):
-            error_code, data = answer["code"], answer
+        if isinstance(message, dict):  # /mcp answers in JSON-RPC, everything else with error and code
+            return rpc_error(message, f"HTTP {code}: ")
+        if code in (401, 403, 409) or isinstance(answer.get("code"), str):  # who may do this, or not now
+            error_code, data = answer.get("code"), answer
     except (json.JSONDecodeError, AttributeError):
-        message = text
+        # Up to 0.41 the app answered with a page when it had no such route, or failed.
+        page = re.search(r"<pre>(.*?)(?:<br>|</pre>)", text, re.S)
+        message = html.unescape(page.group(1)) if page else text
+        if code == 404 and re.match(r"Cannot [A-Z]+ /", message):
+            message += f" (this Waymark is of another version than the command line, which is {__version__})"
     return WaymarkError(f"HTTP {code}: {message}", code=error_code, data=data)
 
 

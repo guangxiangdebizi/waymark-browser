@@ -90,7 +90,7 @@ test('#91: a dropdown of bare elements can be opened and each option chosen by r
 
 test('#91: wrappers, masks, cards made of one action, labels and scroll areas add no lines', async () => {
   const { id } = await h.open('/quiet'), { text } = await h.runtime.snapshot(id);
-  assert.deepEqual(lines(text), ['button "确定"', 'button "取消"', 'a "详情"', 'checkbox "同意协议" unchecked', 'text "分区" empty', 'clickable "作品标题 发布于昨天"'], text);
+  assert.deepEqual(lines(text), ['button "确定"', 'button "取消"', 'a "详情"', 'checkbox "同意协议" unchecked', 'text "分区" empty read-only', 'clickable "作品标题 发布于昨天"'], text);
 });
 
 test('#91: a bare control says what it is about and shows the state of the input it hides', async () => {

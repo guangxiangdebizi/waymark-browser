@@ -42,6 +42,11 @@ class PasswordsTests(unittest.TestCase):
         self.assertEqual(client.headers["X-Waymark-Local-Settings"], "cli")
         self.assertEqual(run("--remove", "ab12").calls, [("sign-ins/ab12/remove", {})])
 
+    def test_it_corrects_an_account_name(self):
+        self.assertEqual(run("--rename", "ab12", "--account", "anna@shop.example").calls, [("sign-ins/ab12/rename", {"account": "anna@shop.example"})])
+        with patch("builtins.input", return_value="20231234"):
+            self.assertEqual(run("--rename", "ab12").calls, [("sign-ins/ab12/rename", {"account": "20231234"})])
+
 
 if __name__ == "__main__":
     unittest.main()

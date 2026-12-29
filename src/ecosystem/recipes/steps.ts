@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { filledItem, fillDeep, fillTemplate, lookup, type CollectStep, type Recipe, type RecipeCondition, type RecipeStep, type RecipeTarget, type TemplateScope } from '../../core/plaza/recipe.js';
+import { filledItem, fillDeep, fillTemplate, lookup, type CollectStep, type ProgramStep, type Recipe, type RecipeCondition, type RecipeStep, type RecipeTarget, type TemplateScope } from '../../core/plaza/recipe.js';
 import type { SitePackRef, TargetWay } from '../../core/plaza/sitePack.js';
 import { timerMs } from '../../core/deadline.js';
 import { WaymarkError } from '../../errors.js';
@@ -34,6 +34,8 @@ export interface StepContext {
   readList: (step: Extract<RecipeStep, { kind: 'readList' }>, ctx: StepContext) => Promise<unknown[]>;
   /** Reads many pages in profiles of its own (#330); the runner keeps what it found. */
   collect: (step: CollectStep, ctx: StepContext) => Promise<void>;
+  /** Runs a program of this computer; the runner keeps what it left. */
+  program: (step: ProgramStep, ctx: StepContext) => Promise<void>;
   /** Rows a list read: the runner keeps them beside the run's record. */
   onRows?: (rows: Array<Record<string, unknown>>) => void;
 }
@@ -44,7 +46,7 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
   const timer = setTimeout(resolve, ms);
   signal.addEventListener('abort', () => { clearTimeout(timer); reject(stopped()); }, { once: true });
 });
-const stopped = () => new WaymarkError('USER_ABORTED', 'The run was stopped by hand. What was done before stays done; running it again continues from here.', { reason: 'RUN_STOPPED' });
+export const stopped = () => new WaymarkError('USER_ABORTED', 'The run was stopped by hand. What was done before stays done; running it again continues from here.', { reason: 'RUN_STOPPED' });
 
 /** Time left for one step: its own limit, but never past the phase's budget. */
 export function timeLeft(ctx: StepContext, own = STEP_TIMEOUT): number {
@@ -87,10 +89,10 @@ async function withWays(target: RecipeTarget, ctx: StepContext, work: (way: Targ
     { reason: 'PACK_TARGET_NOT_FOUND', target: label, tried: ways, phase: ctx.phase, ...(ctx.pack ? { pack: ctx.pack.id, version: ctx.pack.version } : {}) });
 }
 
-/** What the first way that finds the element sees of it. */
+/** What the first way that finds the element sees of it. A page that does not answer has the time of a step, and no more than the phase has left. */
 export async function probe(target: RecipeTarget, ctx: StepContext): Promise<ElementState> {
   for (const way of waysOf(target, ctx).ways) {
-    const state = await ctx.page.probe(way);
+    const state = await ctx.page.probe(way, Math.min(STEP_TIMEOUT, ctx.deadline - Date.now()));
     if (state.found) return state;
   }
   return { found: false };
@@ -214,6 +216,7 @@ export async function runSteps(steps: RecipeStep[], ctx: StepContext, path = 's'
       }
       case 'readList': ctx.scope.vars[step.into] = await ctx.readList(step, ctx); break;
       case 'collect': await ctx.collect(step, ctx); break;
+      case 'program': await ctx.program(step, ctx); break;
       case 'fail': throw new WaymarkError('USAGE', `${String(fillTemplate(step.message, ctx.scope))} (phase "${ctx.phase}"). Nothing more was done.`, { reason: 'RECIPE_FAILED', phase: ctx.phase });
       default: await act(step, ctx);
     }

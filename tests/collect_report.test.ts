@@ -197,6 +197,18 @@ test('#392 list receipts distinguish rows, distinct topics and the last comparis
   } finally { s.done(); }
 });
 
+test('#392 a report says which look it was compared with, and none where one page was new to it', () => {
+  const s = setup('pages'), a = target('shop.example', 'page.text', { url: 'a' }, 'A'), b = target('shop.example', 'page.text', { url: 'b' }, 'B'), page = [{ title: 'Terms', text: 'One line.' }];
+  try {
+    assert.equal(s.run(0, [[a, page]]).comparedWith, undefined);
+    assert.equal(s.run(1, [[a, page]]).comparedWith, at(0));
+    assert.equal(s.run(2, [[a, page], [b, page]]).comparedWith, undefined);
+    assert.equal(s.run(3, [[b, page]]).comparedWith, at(2));
+    assert.equal(s.run(4, [[a, page], [b, page]]).comparedWith, at(2), 'the older of the two');
+    assert.equal(s.run(5, [[a, { kind: 'refused' }]]).comparedWith, undefined, 'nothing was read');
+  } finally { s.done(); }
+});
+
 test('#330 hot lists without words: new entries are the finding, but not of the first look', () => {
   const s = setup('lists'), dy = target('douyin.com', 'hot.list', {}, '抖音热榜'), rows = (...titles: string[]) => titles.map((title, i) => ({ rank: i + 1, title }));
   try {

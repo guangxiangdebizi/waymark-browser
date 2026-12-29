@@ -1,4 +1,5 @@
 import type { AppConfig } from '../../types.js';
+import type { CapabilityProvider, CapabilityRegistry } from '../../capabilities/CapabilityRegistry.js';
 import { CAPABILITY_SLOTS, fitsSlot, type CapabilitySlot } from '../../capabilities/slots.js';
 import type { RuntimeState } from './RuntimeState.js';
 
@@ -36,6 +37,8 @@ export function activeSlotId(s: RuntimeState, slot: CapabilitySlot): string {
 }
 
 export const builtinOf = (slot: CapabilitySlot): string => ROWS[slot].builtin;
+/** The name under `capabilities` in the settings. */
+export const settingOf = (slot: CapabilitySlot): string => ROWS[slot].key;
 
 export type SlotReport = Record<CapabilitySlot, { active: string; providers: Array<{ id: string; version: string; description: string; runtime: string }> }>;
 
@@ -47,10 +50,16 @@ export function slotReport(s: RuntimeState): SlotReport {
   }])) as SlotReport;
 }
 
-export function fillSlot(s: RuntimeState, slot: CapabilitySlot, id: string): void {
-  if (activeSlotId(s, slot) === id) return;
+/** The provider with this id, or a refusal: there is none, or it is for something else. */
+export function providerFor(s: { capabilities: CapabilityRegistry }, slot: CapabilitySlot, id: string): CapabilityProvider<unknown, unknown> {
   const provider = s.capabilities.get(id);
   if (!fitsSlot(slot, provider)) throw new Error(`${id} cannot fill the ${slot} slot`);
+  return provider;
+}
+
+export function fillSlot(s: RuntimeState, slot: CapabilitySlot, id: string): void {
+  if (activeSlotId(s, slot) === id) return;
+  const provider = providerFor(s, slot, id);
   const { key, held } = ROWS[slot];
   if (held) (s as unknown as Record<string, unknown>)[held] = provider;
   (s.config.capabilities as unknown as Record<string, unknown>)[key] = id;

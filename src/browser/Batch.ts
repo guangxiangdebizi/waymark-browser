@@ -9,7 +9,7 @@ import { WaymarkError, errorPayload, usage } from '../errors.js';
 import type { ChallengeSummary, PointerButton, TypingCadenceOptions, TypingSpeedTier } from '../types.js';
 import { rejectUnknown, unknownKeys } from './actions/actArgs.js';
 import type { DialogNotice } from './dialogs/dialogTypes.js';
-import type { ExpectReport, ExpectSpec } from './Expect.js';
+import { checkExpect, type ExpectReport, type ExpectSpec } from './Expect.js';
 import type { fileWindowNotice } from './input/openedWindows.js';
 import type { Outcome, OutcomeEvidence } from './outcome/outcomeLog.js';
 import type { InputLock } from './session/inputMeter.js';
@@ -106,7 +106,7 @@ export interface BatchStepResult {
   hint?: string;
   error?: string;
   code?: string;
-  /** The deadline ended this step: how much of it had been sent (#154). */
+  /** How much of a step that failed had been sent; left out where nothing was. */
   dispatched?: Dispatched;
 }
 
@@ -167,9 +167,10 @@ async function pauseFor(ms: number): Promise<number> {
 
 const HARD_STOP_CODES = new Set(['ACCESS_DENIED', 'ACTION_DENIED', 'CONFIRM_DENIED', 'CONFIRM_TIMEOUT', 'CONFIRM_UNAVAILABLE', 'LOOP_DETECTED', 'USER_ABORTED', 'PAUSED', 'CONTROL_CHANGED', 'CLAIMED_BY_OTHER_TASK', 'CHANGED_BY_OTHER_TASK', 'HUMAN_TAKEOVER', 'TASK_STOPPED', 'TARGET_DRIFT', 'SNAPSHOT_STALE']);
 
-function endedStep(failure: unknown): Pick<BatchStepResult, 'error' | 'code' | 'dispatched'> {
+/** `deadline`: the caller's time was over in this step (#154). */
+function endedStep(failure: unknown): Pick<BatchStepResult, 'error' | 'code' | 'dispatched'> & { deadline?: true } {
   const { error, code, deadline, dispatched } = errorPayload(failure);
-  return { error, ...(code ? { code } : {}), ...(deadline ? { dispatched: dispatched as Dispatched } : {}) };
+  return { error, ...(code ? { code } : {}), ...(dispatched ? { dispatched: dispatched as Dispatched } : {}), ...(deadline ? { deadline: true } : {}) };
 }
 
 /** Why no further step may start: the user holds the browser now, or held it since the batch began and may have edited the page (#175). */
@@ -207,6 +208,7 @@ export async function runBatch(runtime: BatchRuntimePort, input: BatchInput): Pr
 async function runSteps(runtime: BatchRuntimePort, input: BatchInput): Promise<BatchResult> {
   if (!Array.isArray(input.steps) || !input.steps.length) throw usage('batch needs at least one step.');
   checkStepKeys(input.steps);
+  for (const step of input.steps) checkExpect(step.expect);
   if (runtime.isPaused()) throw new WaymarkError('PAUSED', 'The user has paused automation in Waymark.');
   const batchId = randomUUID().slice(0, 8);
   const started = Date.now();
@@ -266,9 +268,9 @@ async function runSteps(runtime: BatchRuntimePort, input: BatchInput): Promise<B
       results.push({ step: i, kind: step.kind, ok, ...pause, ...(chooser ?? {}), ...beside(out), ...acted, ...(out?.inputLock ? { inputLock: out.inputLock as InputLock } : {}), ...(expectRes ? { expect: expectRes } : {}), ...(challenge ? { challenge } : {}), ...(out?.outcome === 'download' ? { downloadId: out.downloadId, hint: out.hint } : {}) });
       if (!ok && input.stopOnFailure !== false) { stoppedAt = i; break; }
     } catch (err) {
-      const ended = endedStep(err);
+      const { deadline, ...ended } = endedStep(err);
       results.push({ step: i, kind: step.kind, ok: false, ...pause, ...ended });
-      if (input.stopOnFailure !== false || ended.dispatched || (ended.code && HARD_STOP_CODES.has(ended.code))) { stoppedAt = i; break; }
+      if (input.stopOnFailure !== false || deadline || (ended.code && HARD_STOP_CODES.has(ended.code))) { stoppedAt = i; break; }
     }
   }
   const completed = stoppedAt === undefined ? input.steps.length : results.filter(r => r.ok).length;

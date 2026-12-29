@@ -63,8 +63,8 @@ export function errorPayload(failure: unknown): ErrorPayload {
     return payload;
   }
   const message = failure instanceof Error ? failure.message : String(failure);
-  // A page script that failed on a challenge page (src/browser/session/looking.ts).
-  const { challenge } = (failure ?? {}) as { challenge?: unknown }, seen = challenge ? { challenge } : {};
+  // A page script that failed on a challenge page (src/browser/session/looking.ts), and an act that had sent something (unknownOnceSent).
+  const seen = Object.fromEntries((['challenge', 'dispatched', 'clicks', 'fieldsDone'] as const).flatMap(key => { const value = (failure as Record<string, unknown> | undefined)?.[key]; return value ? [[key, value]] : []; }));
   // Playwright's own timeouts (locating an element, a navigation) are named TimeoutError.
   if (failure instanceof Error && failure.name === 'TimeoutError') return { error: message, code: 'TIMEOUT', ...seen };
   return { error: message, ...seen };

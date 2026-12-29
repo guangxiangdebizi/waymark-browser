@@ -310,7 +310,7 @@ export class Collector {
   /** What is there, and the target itself once a short link has said what it is. */
   private async look(target: Target, visitor: Visitor, timeoutMs: number, answerMs?: number): Promise<[Finding, Target]> {
     const page = await visitor.page();
-    const paced: CollectPage = { look: async ask => { await this.ports.enter(ask.url, visitor); return await page.look({ ...ask, pages: this.limits.pages, timeoutMs: Math.min(ask.timeoutMs, this.limits.deadline - Date.now()), answerMs }); }, screenshot: () => page.screenshot() };
+    const paced: CollectPage = { look: async ask => { await this.ports.enter(ask.url, visitor); return await page.look({ ...ask, signal: this.limits.signal, pages: this.limits.pages, timeoutMs: Math.min(ask.timeoutMs, this.limits.deadline - Date.now()), answerMs }); }, screenshot: () => page.screenshot() };
     const led = target.short ? await this.led(target, paced, timeoutMs) : target;
     if ('kind' in led) return [led, target];
     return [await readTarget(paced, this.ports.packOf(led.pack)!, led, timeoutMs), led];

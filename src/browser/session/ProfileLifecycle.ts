@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { directoryIdentity, folderOf, insideOwnRoots, profileStoreFile, runCleanup, type CleanupResult } from '../../core/profileCleanup.js';
+import { directoryIdentity, folderOf, insideOwnRoots, profileStoreFile, runCleanup, sameFolder, userOf, type CleanupResult } from '../../core/profileCleanup.js';
 import { copiedOptions } from '../../core/profileSchema.js';
 import { ProfileStore, type ProfileRecord, type TrashedProfile } from '../../core/profileStore.js';
 import { secretsOf } from '../../core/secrets/instance.js';
@@ -12,7 +12,7 @@ import { forgetCookies } from '../hygiene/parkedCookies.js';
 import { invalidateProfileCaches, noteConfiguredEngine } from './profileCaches.js';
 import { assertWritableSettings, hasActiveTabs, readSettings } from './ProfileSettingsFile.js';
 import type { RuntimeState } from './RuntimeState.js';
-import { syncSettings } from './SettingsSync.js';
+import { pendingSettings, syncSettings } from './SettingsSync.js';
 
 /**
  * A profile's life beyond its settings (#114): made from a name alone, copied, grouped, put in the trash and taken back,
@@ -37,6 +37,8 @@ export function profileStoreOf(config: Config): ProfileStore {
   const file = profileStoreFile(config);
   let store = stores.get(file);
   if (!store) stores.set(file, store = new ProfileStore(file));
+  // The settings say which profiles there are. One that is in the trash too was on its way when Waymark ended, or somebody put it back by hand.
+  for (const { name, dir } of store.trashedProfiles()) if (Object.hasOwn(config.profiles ?? {}, name) && sameFolder(folderOf(config, name), dir)) store.untrash(name, true);
   const known = new Set(store.list().map(record => record.name));
   const added = Object.keys(config.profiles ?? {}).filter(name => !known.has(name));
   if (added.length) store.transaction(() => { for (const name of added) store!.register(name); });
@@ -112,6 +114,15 @@ export function newVisitor(config: RuntimeState['config'], name: string, options
   if (existsSync(profileDataDir({ ...config, profiles }, name))) throw usage('This profile already has stored data. Choose another account ID.');
 }
 
+/** A name is free as soon as its profile is removed for good; the folder may still wait to go, with the sign-ins in it. */
+export async function clearFolder(s: RuntimeState, store: ProfileStore, name: string, options: ProfileOptions): Promise<void> {
+  const dir = folderOf(s.config, name, options);
+  for (const cleanup of store.cleanups().filter(item => sameFolder(item.dir, dir))) {
+    const { error } = await runCleanup(store, s.config, cleanup);
+    if (cleanup.identity && directoryIdentity(dir) === cleanup.identity) throw usage(`The folder of the profile that was removed is still there (${error}). Close what uses it and try again, or pick another name.`);
+  }
+}
+
 /** A new profile. A name is all it needs; a template, group or key are extras. */
 export async function createProfile(s: RuntimeState, name: unknown, request: CreateRequest = {}) {
   s.assertNotPaused?.();
@@ -126,6 +137,7 @@ export async function createProfile(s: RuntimeState, name: unknown, request: Cre
   const options = { ...base, ...request.options };
   if (request.anonymous) newVisitor(s.config, name, options);
   if (options.extensions?.length) checkAssignable(s.config, options.extensions);
+  await clearFolder(s, store, name, options);
   const settingsFile = writeProfileEntry(s, name, options);
   try { store.register(name, { group: request.group, externalId: request.externalId, template: template?.name }); }
   catch (error) { writeProfileEntry(s, name, undefined); throw error; }
@@ -152,7 +164,8 @@ export async function trashProfile(s: RuntimeState, name: string) {
   const kept = whyNotTrash(s, name), options = s.config.profiles?.[name];
   if (kept || !options) throw kept ?? usage(`Unknown profile ${name}.`);
   const store = profileStoreOf(s.config);
-  const meta: ProfileRecord | undefined = store.get(name);
+  const meta: ProfileRecord | undefined = store.get(name), earlier = store.trashedProfile(name);
+  if (earlier) throw usage(`The trash has an earlier profile ${name}, with another folder (${earlier.dir}). Purge that one first.`, { action: 'purge', profile: name });
   const dir = folderOf(s.config, name);
   s.updatingProfiles?.add(name);
   try {
@@ -191,22 +204,28 @@ export async function restoreProfile(s: RuntimeState, name: string) {
   if (Object.hasOwn(s.config.profiles ?? {}, name)) throw usage(`There is a profile ${name} again. Rename or delete it before restoring this one.`);
   assertSameFolder(entry);
   const options = revealProfileOptions(() => secretsOf(s.config), entry.options, `trash.${name}`);
-  store.untrash(name);
-  let settingsFile: string;
-  try { settingsFile = writeProfileEntry(s, name, options); }
-  catch (error) { store.forget(name); store.trash(entry); throw error; }
+  // The settings first: with the profile in both, the next start finishes this. In neither, its settings would be lost.
+  const settingsFile = writeProfileEntry(s, name, options);
+  try { if (store.trashedProfile(name)) store.untrash(name); }
+  catch (error) { writeProfileEntry(s, name, undefined); throw error; }
   record(s, 'restore', { profile: name });
   return { profile: name, restored: true, settingsFile, record: store.get(name) };
 }
 
 /** Removed for good: first noted in the store with its folder, then the folder goes. A failure is tried again at the next start. */
 export async function purgeProfile(s: RuntimeState, name: string): Promise<CleanupResult & { purged: true }> {
+  await syncSettings(s);
   const store = profileStoreOf(s.config);
   const entry = store.trashedProfile(name);
   if (!entry) throw usage(`There is no profile ${JSON.stringify(name)} in the trash.`, { action: 'trash' });
   if (insideOwnRoots(s.config, entry.dir)) assertSameFolder(entry);
+  // A folder that the settings file gives to a profile from the next start on is in use as well.
+  const next = Object.fromEntries(Object.entries(s.config.profiles ?? {}).map(([other, options]) => [other, pendingSettings(s, other)?.next ?? options]));
+  const user = userOf(s.config, entry.dir) ?? userOf({ ...s.config, profiles: next }, entry.dir);
+  if (user) throw refusal('folder-in-use', `Profile ${user} uses this folder now (${entry.dir}), so it was not removed. Give that profile another folder first.`);
   const result = await runCleanup(store, s.config, store.purge(name));
-  const forgotten = await s.signIns.vault.forget(name).then(() => true, () => false);
+  // Where the name is in use again, the saved sign-ins are those of the profile that has it.
+  const forgotten = Object.hasOwn(s.config.profiles ?? {}, name) || await s.signIns.vault.forget(name).then(() => true, () => false);
   record(s, 'purge', { profile: name, removed: result.removed, ...(forgotten ? {} : { savedSignIns: 'kept, because the secret store cannot be opened now' }) });
   return { ...result, purged: true };
 }

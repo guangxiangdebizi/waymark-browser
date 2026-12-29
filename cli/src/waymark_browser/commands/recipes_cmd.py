@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 
 from ..cli_format import TABLE_FORMATS, write_output
 from ..cli_input import json_source
-from .watch_receipt import MANUAL, saved_schedule
+from .watch_receipt import MANUAL, ending, recipe_run, saved_schedule
 
 EFFECTS = ["read", "draft", "publish", "delete", "pay"]
 KINDS = ["lists", "accounts", "words", "prices", "pages"]
@@ -41,6 +41,7 @@ def add_recipes_parser(sub: Any) -> None:
             op.add_argument("--again", action="store_true", help="do it once more although it was done")
             op.add_argument("--no-wait", action="store_true", help="answer once the run has started")
         else:
+            op.add_argument("--when", metavar="WORDS", help="in words, instead of --time, --days and --every: \"every day 08:30\", \"Mon-Fri 9:00\", \"every 2 hours\"")
             op.add_argument("--time", default="09:00", help="HH:MM (default 09:00)")
             op.add_argument("--days", default="1,2,3,4,5,6,7", help="days of the week, 1 = Monday (default every day)")
             op.add_argument("--timezone", help="default: Waymark's reader time zone")
@@ -65,8 +66,21 @@ def add_recipes_parser(sub: Any) -> None:
     resume.add_argument("--phase", help="after 'may already have happened': the phase you looked at")
     resume.add_argument("--happened", choices=["yes", "no"], help="whether it had happened on the site")
     ops.add_parser("stop", help="stop a run; what it did stays done").add_argument("run")
+    ops.add_parser("log", help="what the script of a run has said, line by line").add_argument("run")
     ungrant = ops.add_parser("ungrant", help="take a schedule's grant away; one that needs it is turned off")
     ungrant.add_argument("schedule")
+    adding = ops.add_parser("add", help="make an automation of a script: a .py, .js, .ps1, .sh or .bat file, or the whole command line that starts it")
+    adding.add_argument("script", nargs="+", help="the file, or in quotes the command line, e.g. \"python D:\\\\kit\\\\run.py trends --day 3\"")
+    adding.add_argument("--name", help="what it is called (default: what the script says of itself, or the name of the file)")
+    adding.add_argument("--about", help="what it does, in a sentence or two")
+    adding.add_argument("--input", action="append", default=[], metavar="NAME=VALUE", help="what a field of its form begins with")
+    adding.add_argument("--python", metavar="FILE", help="the Python, Node or shell to run it with, where the usual one is not meant")
+    adding.add_argument("--effect", choices=EFFECTS[1:], help="what it can do that cannot be taken back; schedules then ask for your grant (default draft: nothing of that kind)")
+    adding.add_argument("--limit-minutes", type=int, metavar="N", help="when a run is ended at the latest (default 60)")
+    adding.add_argument("--when", metavar="WORDS", help="schedule it too, in words: \"every day 08:30\", \"Mon-Fri 9:00\", \"every 2 hours\"")
+    adding.add_argument("--run", action="store_true", help="run it now")
+    adding.add_argument("--check", action="store_true", help="only say what would be added")
+    ops.add_parser("remove", help="take an automation and its schedules away").add_argument("id")
     save = ops.add_parser("save-script", help="save a saved script as a recipe and install it")
     save.add_argument("script")
     save.add_argument("--id")
@@ -188,15 +202,14 @@ def scheduled_text(saved: dict[str, Any]) -> str:
     plan = saved.get("schedule")
     if not plan:
         return json.dumps(saved, ensure_ascii=False)
-    interval, days = plan.get("interval"), plan.get("days") or []
-    often = f"every {interval['every']} {interval['unit']}" if interval else f"{'every day' if len(days) == 7 else 'on days ' + ', '.join(map(str, days)) + ' of the week'} at {plan['time']}"
-    lines = [f"Scheduled: {plan['name']}", f"  {often} ({plan['timezone']})" + (f"; next: {next_run(plan['nextAt'], plan['timezone'])}" if plan.get("nextAt") else "")]
-    if saved.get("rule"):
-        lines.append(f"  Watch for {saved['rule']}")
-    lines += ["  It runs while Waymark is open.", f"  What it finds: {saved['resultCommand']}"]
-    if "alerts" in saved:
-        lines.append("  " + saved["alerts"]["message"])
-    return "\n".join(lines)
+    interval, days, often = plan.get("interval"), plan.get("days") or [], plan.get("said")
+    if not often:  # an app of an earlier version
+        often = f"every {interval['every']} {interval['unit']}" if interval else f"{'every day' if len(days) == 7 else 'on days ' + ', '.join(map(str, days)) + ' of the week'} at {plan['time']}"
+        often += f" ({plan['timezone']})"
+    lines = [f"Scheduled: {plan['name']}", f"  {often}" + (f"; next: {next_run(plan['nextAt'], plan['timezone'])}" if plan.get("nextAt") else ""), "  It runs while Waymark is open."]
+    # A name that nobody chose says already what it is about.
+    known = all(item in plan["name"] for item in saved.get("about") or [])
+    return "\n".join(lines + ["  " + line for line in ending({**saved, "about": None} if known else saved)])
 
 
 def run_line(receipt: dict[str, Any], zone: str = "") -> str:
@@ -219,7 +232,7 @@ def list_summary(receipt: dict[str, Any]) -> dict[str, Any]:
 
 
 def receipt_json(receipt: dict[str, Any]) -> dict[str, Any]:
-    return {**receipt, **list_summary(receipt)}
+    return {**receipt, **recipe_run(receipt), **list_summary(receipt)}
 
 
 def list_lines(report: dict[str, Any]) -> list[str]:
@@ -246,15 +259,22 @@ def list_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
-def found_text(report: dict[str, Any]) -> list[str]:
-    """The sentence of a strategy and the tables one reads, each value with its name; those behind them are left to --format."""
+def columns_of(rows: list[Any]) -> list[dict[str, Any]]:
+    """The rows of a script say themselves what they have."""
+    names = dict.fromkeys(name for row in rows if isinstance(row, dict) for name in row)
+    return [{"key": name, "link": name} if all(str(row.get(name) or "").startswith("http") for row in rows if isinstance(row, dict)) else {"key": name} for name in names]
+
+
+def found_text(report: dict[str, Any], script: bool = False) -> list[str]:
+    """The sentence of a strategy or a script and the tables one reads, each value with its name; those behind them are left to --format."""
     lines = [report["summary"], *list_lines(report)]
     for table in report.get("blocks") or []:
-        rows, columns = table.get("rows") or [], table.get("columns") or []
+        rows = [row if isinstance(row, dict) else {"value": row} for row in table.get("rows") or []]
+        columns = table.get("columns") or (columns_of(rows) if script else [])
         if table.get("detail") or not columns:
             continue
         total = table.get("total", len(rows))
-        lines += ["", f"{table.get('title', '')} ({total})"]
+        lines += ["", f"{table.get('title', '')} ({total})".strip()]
         linked, above = [column for column in columns if column.get("link")], set()
         for row in rows[:PREVIEW_ROWS]:
             # Two links in a row have the name of their column; one that stood in the row before, such as that of the topic, is not repeated.
@@ -262,7 +282,7 @@ def found_text(report: dict[str, Any]) -> list[str]:
             shown = [f"\n    {name + ' ' if len(linked) > 1 else ''}{link}" for link, name in reversed(links.items()) if len(linked) == 1 or link not in above]
             above = set(links)
             # The first column says what the row is about. A passage gets lines of its own.
-            values = [(column.get("label") or column["key"], cell(row.get(column["key"]))) for column in columns if column["key"] != "text"]
+            values = [(column.get("label") or column["key"], cell(row.get(column["key"]))) for column in columns if column["key"] != "text" and column.get("link") != column["key"]]
             lines.append("  " + " · ".join(value if i == 0 else f"{label} {value}" for i, (label, value) in enumerate(values) if value) + "".join(shown))
             if row.get("text") and any(column["key"] == "text" for column in columns):
                 lines += [f"    | {line}" for line in cell(row["text"], 1200).splitlines()]
@@ -271,11 +291,28 @@ def found_text(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def script_text(receipt: dict[str, Any]) -> str:
+    """What came of a script: its own words, its tables, what it left, and where the rest is."""
+    run, report, error = receipt["run"], receipt.get("report"), receipt.get("error")
+    lines = found_text(report, script=True) if report and report.get("summary") else []
+    if receipt["status"] != "succeeded":
+        lines = [f"{receipt['status']}: {(error or {}).get('message') or ''}".rstrip(": "), *([f"  {receipt['next']}"] if receipt.get("next") else []), *(["", *lines] if lines else [])]
+    files = receipt.get("files") or []
+    if files:
+        lines += ["", "Files: " + ", ".join(f"{file['name']} ({file['bytes']:,} bytes)" for file in files)]
+    more = [f"What it said: waymark recipes log {run}"] + ([f"All rows: waymark recipes runs --run {run} --out rows.csv"] if receipt.get("rows") else [])
+    return "\n".join([*(lines or ["It ended well and said nothing."]), "", *more])
+
+
 def receipt_text(receipt: dict[str, Any]) -> str:
+    if receipt.get("programs"):
+        return script_text(receipt)
     if receipt.get("report"):
         apart = [table["title"] for table in receipt["report"].get("blocks") or [] if table.get("apart")]
         said = f"All of it, {', '.join(apart)} on a sheet of its own" if apart else "All it read, one row each"
-        return "\n".join(found_text(receipt["report"]) + ["", f"{said}: waymark recipes runs --run {receipt['run']} --out found.{'xlsx' if apart else 'csv'}"])
+        # Lists say for each of them what it was compared with.
+        stands = {} if list_summary(receipt).get("dataCommand") else recipe_run(receipt)
+        return "\n".join(found_text(receipt["report"]) + ["", f"{said}: waymark recipes runs --run {receipt['run']} --out found.{'xlsx' if apart else 'csv'}", *ending(stands, clock)])
     lines = [f"{receipt['recipe']['id']} {receipt['recipe']['version']} · {receipt['status']} · run {receipt['run']} · profile {receipt['profile']}"]
     for phase in receipt.get("phases", []):
         took = f" {phase['ms'] / 1000:.1f} s" if phase.get("ms") else ""
@@ -292,7 +329,7 @@ def receipt_text(receipt: dict[str, Any]) -> str:
         lines.append(f"  {receipt['error']['message']}")
     if receipt.get("next"):
         lines.append(f"  next: {receipt['next']}")
-    return "\n".join(lines)
+    return "\n".join(lines + ending(recipe_run(receipt), clock))
 
 
 def sites_text(sites: list[str]) -> str:
@@ -301,6 +338,9 @@ def sites_text(sites: list[str]) -> str:
 
 def wait_for(client: Any, receipt: dict[str, Any]) -> dict[str, Any]:
     seen = receipt.get("phase")
+    if receipt["status"] == "running":
+        # First of all, for whoever ends this command before the run ends, as the shells of agents do after two minutes.
+        print(f"… started. It goes on without this command: {recipe_run(receipt)['resultCommand']}", file=sys.stderr, flush=True)
     try:
         while receipt["status"] == "running":
             time.sleep(2)
@@ -315,6 +355,11 @@ def wait_for(client: Any, receipt: dict[str, Any]) -> dict[str, Any]:
     return receipt
 
 
+def exit_of(receipt: dict[str, Any]) -> int:
+    """0 for a run that did its work, waits for a grant or goes on: a script that writes `&& send` must not send what was not read."""
+    return 0 if receipt["status"] in ("succeeded", "gated", "running") else 1
+
+
 def every(value: str, start: str) -> dict[str, Any]:
     unit = {"h": "hours", "d": "days"}.get(value[-1:])
     if not unit or not value[:-1].isdigit():
@@ -322,8 +367,63 @@ def every(value: str, start: str) -> dict[str, Any]:
     return {"unit": unit, "every": int(value[:-1]), "anchor": start}
 
 
+def script_line(words: list[str]) -> str:
+    """One file becomes its full path, as Waymark may have started in another folder. A command line stays as it is."""
+    if len(words) == 1 and Path(words[0]).expanduser().is_file():
+        return str(Path(words[0]).expanduser().resolve())
+    at = next((i for i, word in enumerate(words) if Path(word).expanduser().is_file() and Path(word).suffix.lower() != ".exe"), None)
+    return words[0] if len(words) == 1 else " ".join(f'"{Path(word).expanduser().resolve() if i == at else word}"' for i, word in enumerate(words))
+
+
+def draft_text(draft: dict[str, Any]) -> str:
+    """What was read in the script: where it is, what it wants, and what to know before it runs by itself."""
+    source, form = draft["source"], draft.get("inputs") or {}
+    fields = form.get("properties") or {}
+    lines = [f"{draft['name']} · {source.get('path') or source.get('file')}" + (f" · {draft['interpreter']}" if draft.get("interpreter") else ""), *([draft["description"]] if draft.get("description") else [])]
+    if fields:
+        lines += ["", "It wants to be told:", *(line for name in form.get("order") or list(fields) for line in field_text(name, fields[name], name in (form.get("required") or []))[0])]
+    if draft.get("notes"):
+        lines += ["", *(f"! {note['text']}" for note in draft["notes"])]
+    return "\n".join(lines)
+
+
+def add_script(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
+    draft = client.api("recipes/inspect", {"path": script_line(args.script)})
+    given = {"name": args.name, "description": args.about, "interpreter": args.python and str(Path(args.python).expanduser().resolve()), "effect": args.effect, "limitMinutes": args.limit_minutes}
+    draft.update({key: value for key, value in given.items() if value})
+    values = inputs_of(argparse.Namespace(inputs=None, input=args.input))
+    for name, value in values.items():
+        field = (draft["inputs"].get("properties") or {}).get(name)
+        if field is None:
+            raise SystemExit(f"--input {name}: the script has no such field. It has: {', '.join(draft['inputs'].get('properties') or {}) or 'none'}")
+        field["default"] = value if field["type"] != "string" else str(value)
+    if args.check:
+        return draft if as_json else draft_text(draft)
+    added = client.api("recipes/add", {"draft": draft, "via": "cli"})
+    answer: dict[str, Any] = {**added, "draft": draft}
+    if args.when or draft.get("when") and not args.run:
+        answer["schedule"] = saved_schedule(client, client.api(f"recipes/{quote(added['id'])}/schedule", {"when": args.when or draft["when"], "via": "cli"}))
+    if args.run:
+        answer["run"] = wait_for(client, client.api(f"recipes/{quote(added['id'])}/run", {"via": "cli"}))
+    if as_json:
+        return answer
+    lines = [draft_text(draft), "", f"Added: {added['id']} {added['version']}"]
+    if "schedule" in answer:
+        lines.append(scheduled_text(answer["schedule"]))
+    if "run" in answer:
+        lines += ["", receipt_text(answer["run"])]
+    if "schedule" not in answer and "run" not in answer:
+        lines += [f"  Run it:      waymark recipes run {added['id']}", f"  Schedule it: waymark recipes schedule {added['id']} --when \"every day 08:30\""]
+    return "\n".join(lines)
+
+
 def recipes(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
     op = args.operation or "list"
+    if op == "add":
+        return add_script(client, args, as_json)
+    if op == "remove":
+        gone = client.api(f"recipes/{quote(args.id)}", method="DELETE")
+        return gone if as_json else f"Removed: {args.id}" + (f", with {len(gone['schedules'])} of its schedules. They are in the trash of the schedules." if gone.get("schedules") else "")
     if op == "list":
         query = {key: value for key, value in (("site", args.site), ("effect", args.effect), ("q", args.q)) if value}
         found = client.api("recipes" + ("?" + urlencode(query) if query else ""))
@@ -340,11 +440,13 @@ def recipes(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
         body = {"inputs": inputs_of(args), "profile": args.profile, "grant": args.grant, "again": args.again, "limitMinutes": args.limit_minutes, "via": "cli"}
         receipt = client.api(f"recipes/{quote(args.id)}/run", {key: value for key, value in body.items() if value not in (None, False)})
         receipt = receipt if args.no_wait else wait_for(client, receipt)
+        args.exit_code = exit_of(receipt)
         if receipt.get("report") or args.id.startswith("watch."):
             return {**receipt_json(receipt), "alerts": MANUAL} if as_json else receipt_text(receipt) + "\n" + MANUAL["message"]
         return receipt_json(receipt) if as_json else receipt_text(receipt)
     if op == "schedule":
-        body = {"inputs": inputs_of(args), "profile": args.profile, "grant": args.grant, "time": args.time, "days": [int(day) for day in args.days.split(",")],
+        times = {"when": args.when} if args.when else {"time": args.time, "days": [int(day) for day in args.days.split(",")]}
+        body = {"inputs": inputs_of(args), "profile": args.profile, "grant": args.grant, **times,
                 "timezone": args.timezone, "name": args.name, "limitMinutes": args.limit_minutes, "via": "cli", "interval": every(args.every, time.strftime("%Y-%m-%dT%H:%M:00.000Z", time.gmtime(time.time() // 60 * 60))) if args.every else None}
         saved = client.api(f"recipes/{quote(args.id)}/schedule", {key: value for key, value in body.items() if value is not None})
         answer = saved_schedule(client, saved)
@@ -374,9 +476,13 @@ def recipes(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
             raise SystemExit("resume: --phase and --happened go together")
         body = {"inputs": inputs_of(args), "grant": args.grant, "via": "cli", **({"looked": {"phase": args.phase, "happened": args.happened == "yes"}} if args.phase else {})}
         receipt = wait_for(client, client.api(f"recipes/runs/{quote(args.run)}/resume", {key: value for key, value in body.items() if value is not None}))
+        args.exit_code = exit_of(receipt)
         return receipt_json(receipt) if as_json else receipt_text(receipt)
     if op == "stop":
         return client.api(f"recipes/runs/{quote(args.run)}/stop", {})
+    if op == "log":
+        said = client.api(f"recipes/runs/{quote(args.run)}/log")
+        return said if as_json else (f"… {said['more']:,} bytes before this\n" if said.get("more") else "") + (said["text"].rstrip("\n") or "It has said nothing.")
     if op == "ungrant":
         return client.api(f"recipes/schedules/{quote(args.schedule)}/grant", {"effect": None, "via": "cli"})
     values = dict(item.partition("=")[::2] for item in args.value)

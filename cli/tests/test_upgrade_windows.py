@@ -28,6 +28,13 @@ def load():
 up = load()
 
 
+def setUpModule():
+    # Rehearsal calls the firewall before reaching even a fake launcher (#431).
+    firewall = patch.object(up.windows_firewall, "prepare_if_windows", return_value=None)
+    firewall.start()
+    unittest.addModuleCleanup(firewall.stop)
+
+
 class Pure(unittest.TestCase):
     def test_relative_paths_become_absolute_and_follow_the_data_folder(self):
         base = Path(tempfile.gettempdir()).resolve() / "release"

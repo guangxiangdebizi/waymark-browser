@@ -29,9 +29,12 @@ def read_text(path: str) -> str:
                 data = handle.read()
         except OSError as error:
             raise SystemExit(f"cannot read {path}: {error.strerror or error}")
-    if data.startswith(codecs.BOM_UTF16_LE) or data.startswith(codecs.BOM_UTF16_BE):
-        return data.decode("utf-16")
-    return data.decode("utf-8-sig")
+    try:
+        return data.decode("utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig")
+    except UnicodeDecodeError as error:
+        # Notepad's ANSI and Set-Content of Windows PowerShell write the code page of the computer, such as GBK.
+        raise SystemExit(f"{'stdin' if path == '-' else path} is not UTF-8 text (byte {error.start + 1} is 0x{data[error.start]:02x}). Save it as UTF-8, "
+                         "in PowerShell with Set-Content -Encoding utf8, and try again. Nothing was done.") from None
 
 
 def json_source(inline: str | None, file: str | None, what: str) -> Any:
@@ -53,7 +56,7 @@ def git_bash_root(env=None, runner=subprocess.run) -> str | None:
     if not env.get("MSYSTEM"):
         return None
     try:
-        said = runner(["cygpath", "-m", "/"], capture_output=True, text=True, timeout=5).stdout.strip()
+        said = runner(["cygpath", "-m", "/"], capture_output=True, encoding="utf-8", errors="replace", timeout=5).stdout.strip()
         if re.match(r"[A-Za-z]:", said):
             return said.rstrip("/")
     except (OSError, subprocess.SubprocessError):

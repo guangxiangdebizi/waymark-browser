@@ -2,11 +2,13 @@ import { pageSeed } from '../../core/experiment.js';
 import type { Frame, Page } from 'playwright-core';
 import { WaymarkError } from '../../errors.js';
 import { framePool } from '../protocol/framePool.js';
-import { AIM_SOURCE, checkOffset, WHEEL_SOURCE, type Aim, type AimSpec } from './aimPoint.js';
+import { AIM_IN_VIEW_SOURCE, checkOffset, WHEEL_SOURCE, type Aim, type AimSpec } from './aimPoint.js';
 import { DEEP_DOM_SOURCE } from './deepDom.js';
 import { FIELD_SOURCE, type FieldFacts } from './fieldKind.js';
+import { pointInPage, reachPoint } from './framePoint.js';
 import { evalInRefWorld } from './refWorld.js';
 import { TARGET_POOL_SOURCE } from './targetPool.js';
+import { BOX_SOURCE } from './visibility.js';
 
 export interface TargetQuery {
   selector?: string;
@@ -34,6 +36,8 @@ export interface IsolatedTargetMatch {
   href?: string;
   label: string;
   frame?: number;
+  /** Names the element for `aimAgain`. */
+  held: number;
 }
 
 interface RawMatch {
@@ -138,28 +142,37 @@ export async function focusedFrame(page: Page): Promise<Frame> {
   throw new WaymarkError('TARGET_DRIFT', 'Could not resolve nested frame focus.');
 }
 
+/** The element last pointed at is kept in the world that found it: on arrival that one is meant, whatever it is called by then. A button can say "Unfollow" as soon as the pointer is on it. */
+const HELD = 'globalThis[Symbol.for("waymark.aimed")]';
+let aimedAt = 0;
+
 /** One evaluation resolves the query and, when it names a single element, scrolls to it and picks the point in it. */
-function buildProbeExpression(query: TargetQuery, spec: AimSpec): string {
+function buildProbeExpression(query: TargetQuery, spec: AimSpec, held: number): string {
   return `(() => {
-    ${DEEP_DOM_SOURCE}
-    ${FIELD_SOURCE}
+    ${DEEP_DOM_SOURCE}${FIELD_SOURCE}${BOX_SOURCE}
     const Q = ${JSON.stringify(query)}, spec = ${JSON.stringify({ ...spec, seed: pageSeed() })};
     const pool = (${TARGET_POOL_SOURCE})(Q);
     const picked = pool[Q.nth ?? 0];
     if (picked && (Q.nth !== undefined || pool.length === 1)) {
       const part = spec.offset ? picked.el : picked.aim;
-      if (!spec.wheel) part.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      picked.point = (${spec.wheel ? WHEEL_SOURCE : AIM_SOURCE})(part, spec);
-      const r = part.getBoundingClientRect();
+      picked.point = (${spec.wheel ? WHEEL_SOURCE : AIM_IN_VIEW_SOURCE})(part, spec);
+      const r = boundsOf(part);
       picked.box = { x: r.x, y: r.y, width: r.width, height: r.height };
       picked.field = fieldFacts(picked.el);
+      ${HELD} = { id: ${held}, el: new WeakRef(part) };
     }
     return pool.map(({ el: _el, aim: _aim, ...rest }) => rest);
   })()`;
 }
 
-export async function resolveIsolatedTarget(page: Page, query: TargetQuery, _timeoutMs = 5000, spec: AimSpec = {}): Promise<IsolatedTargetMatch> {
-  const { result: matches, frame } = await evalQuery<RawMatch[]>(page, query, buildProbeExpression(query, spec), found => found.length === 1 || found.length > 1 && query.nth !== undefined);
+/**
+ * The one element a query means, where to point at it, and what it is. It is brought into the middle of the window, unless
+ * `spec.at` still hits it: a point of its own document that was given out before. `aim.onTarget` is false when something
+ * lies over it, in its document or over the frame it is in.
+ */
+export async function resolveIsolatedTarget(page: Page, query: TargetQuery, _timeoutMs = 5000, given: AimSpec = {}): Promise<IsolatedTargetMatch> {
+  const spec: AimSpec = given.at || given.wheel ? given : { ...given, centre: true }, held = ++aimedAt;
+  const { result: matches, frame } = await evalQuery<RawMatch[]>(page, query, buildProbeExpression(query, spec, held), found => found.length === 1 || found.length > 1 && query.nth !== undefined);
   if (!matches.length) {
     throw new WaymarkError('TARGET_NOT_FOUND', `No visible element matched ${JSON.stringify(query)}.`, { query });
   }
@@ -174,27 +187,50 @@ export async function resolveIsolatedTarget(page: Page, query: TargetQuery, _tim
   if (!picked?.point) {
     throw new WaymarkError('TARGET_NOT_FOUND', `Match index nth=${index} out of range (found ${matches.length}).`, { query, found: matches.length });
   }
-  if (spec.offset) checkOffset(picked.point, spec.offset);
-  let offsetX = 0;
-  let offsetY = 0;
-  if (frame !== page.mainFrame()) {
-    const frameEl = await frame.frameElement().catch(() => null);
-    const frameBox = frameEl ? await frameEl.boundingBox().catch(() => null) : null;
-    if (frameBox) { offsetX = frameBox.x; offsetY = frameBox.y; }
-  }
-  const box = { x: picked.box.x + offsetX, y: picked.box.y + offsetY, width: picked.box.width, height: picked.box.height };
   return {
-    x: box.x + picked.point.x,
-    y: box.y + picked.point.y,
-    own: { frame, x: picked.box.x + picked.point.x, y: picked.box.y + picked.point.y },
-    aim: picked.point,
-    box,
+    ...await placed(page, frame, picked.box, picked.point, spec),
     tag: picked.tag,
     type: picked.type,
     role: picked.role,
     field: picked.field!,
     href: picked.href,
     label: picked.label,
-    ...(query.frame ? { frame: query.frame } : {})
+    ...(query.frame ? { frame: query.frame } : {}),
+    held
   };
+}
+
+/** A point of an element in the pixels of the page. */
+async function placed(page: Page, frame: Frame, { x, y, width, height }: RawMatch['box'], point: Aim, spec: AimSpec): Promise<Pick<IsolatedTargetMatch, 'x' | 'y' | 'own' | 'aim' | 'box'>> {
+  if (spec.offset) checkOffset(point, spec.offset);
+  const own = { x: x + point.x, y: y + point.y };
+  const laid = frame === page.mainFrame() ? { at: own, reached: true } : spec.wheel ? await pointInPage(page, frame, own) : await reachPoint(page, frame, async () => own);
+  return {
+    ...laid.at, own: { frame, ...own }, aim: laid.reached || spec.wheel ? point : { ...point, onTarget: false, cover: laid.cover },
+    box: { x: laid.at.x - point.x, y: laid.at.y - point.y, width, height }
+  };
+}
+
+/** A point of the element as it was given out, where the element is now. Nothing is scrolled or tested. */
+export async function pointNow(page: Page, hit: IsolatedTargetMatch, own: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  const { frame, x, y } = hit.own, left = x - hit.aim.x, top = y - hit.aim.y;
+  const expression = `(() => { const held = ${HELD}, el = held && held.id === ${hit.held} && held.el.deref(); if (!el || !el.isConnected) return null; ${DEEP_DOM_SOURCE}${BOX_SOURCE} const r = boundsOf(el); return { x: r.x, y: r.y }; })()`;
+  type At = { x: number; y: number } | null;
+  const now = await evalInIsolatedWorld<At>(page, frame, expression).then(async ({ result }) => result ?? await evalInRefWorld<At>(frame, expression)).catch(() => null);
+  return now ? { x: own.x + now.x - left, y: own.y + now.y - top } : own;
+}
+
+/** Where the element that a query meant is now: at the point given out before as long as that hits it. undefined: it has left the page. */
+export async function aimAgain(page: Page, hit: IsolatedTargetMatch, offset?: AimSpec['offset']): Promise<IsolatedTargetMatch | undefined> {
+  const { frame, x, y } = hit.own, spec: AimSpec = { offset, at: { x, y }, came: true };
+  const expression = `(() => {
+    const held = ${HELD}, el = held && held.id === ${hit.held} && held.el.deref();
+    if (!el || !el.isConnected) return null;
+    ${DEEP_DOM_SOURCE}${BOX_SOURCE}
+    const point = (${AIM_IN_VIEW_SOURCE})(el, ${JSON.stringify({ ...spec, seed: pageSeed() })}), r = boundsOf(el);
+    return { point, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+  })()`;
+  type Now = { point: Aim; box: RawMatch['box'] } | null;
+  const now = (await evalInIsolatedWorld<Now>(page, frame, expression)).result ?? await evalInRefWorld<Now>(frame, expression);
+  return now ? { ...hit, ...await placed(page, frame, now.box, now.point, spec) } : undefined;
 }

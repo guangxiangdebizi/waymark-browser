@@ -20,7 +20,7 @@ export const CONTROL_SELECTOR = ['a[href]', 'button', 'input', 'textarea', 'sele
 export const CLICKABLE_SOURCE = `
     ${HIT_SOURCE}
     const closestComposed = (el, test) => { for (let n = composedParent(el); n; n = composedParent(n)) if (test(n)) return n; return null; };
-    const areaOf = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
+    const areaOf = el => { const r = boundsOf(el); return r.width * r.height; };
     // The text of el up to the first element of \`stops\` that follows some text.
     const ownText = (el, stops) => {
       let text = '', done = false;
@@ -59,7 +59,7 @@ export const CLICKABLE_SOURCE = `
     };
     // Something the cursor alone speaks for must also be there for the pointer: not wholly covered where it is in view.
     const reachable = el => {
-      const r = el.getClientRects()[0] || el.getBoundingClientRect();
+      const r = boxesOf(el)[0] || el.getBoundingClientRect();
       const points = [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]].map(([x, y]) => [r.left + r.width * x, r.top + r.height * y])
         .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
       return !points.length || points.some(([x, y]) => within(el, hitAt(x, y)));
@@ -113,8 +113,7 @@ export const CLICKABLE_SOURCE = `
       const label = name ? { name } : named(el);
       if (!label.name && !label.link) { const near = beside(el); if (near) Object.assign(label, { name: near, inferred: true }); }
       const boxes = Array.from(el.querySelectorAll('input[type="checkbox" i],input[type="radio" i]')).filter(box => !listed.has(box));
-      const state = (boxes.length === 1 ? boxes[0].checked ? ' checked' : ' unchecked' : '') + stateOf(el)[0]
-        + (el.getAttribute('aria-disabled') === 'true' || getComputedStyle(el).cursor === 'not-allowed' ? ' disabled' : '');
+      const state = (boxes.length === 1 ? boxes[0].checked ? ' checked' : ' unchecked' : '') + stateOf(el)[0];
       return { role: 'clickable', ...label, state, stored: state };
     };`;
 
@@ -136,5 +135,5 @@ export const EDITOR_SOURCE = `
       const hint = stable ? '' : clean(el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder')) || (text ? '' : paintedText(el) || (el.firstElementChild ? paintedText(el.firstElementChild) : ''));
       const label = stable ? { name: stable } : hint ? { name: '(placeholder: ' + hint + ')', inferred: true } : { name: text ? '' : beside(el), inferred: true };
       const state = !text ? ' empty' : secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(clean(text));
-      return { role: el.getAttribute('role') || 'textbox', ...label, state, stored: text ? ' filled' : ' empty' };
+      return { role: el.getAttribute('role') || 'textbox', ...label, state: state + flagsOf(el), stored: (text ? ' filled' : ' empty') + flagsOf(el) };
     };`;

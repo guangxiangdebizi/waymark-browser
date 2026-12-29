@@ -1,0 +1,215 @@
+import { dirname, join, resolve } from 'node:path';
+import type { Express, Request, Response } from 'express';
+import { z } from 'zod';
+import { Assistant } from '../assistant/Assistant.js';
+import { AssistantError, catalog, Connections, fetchModel, privateText, scrub } from '../assistant/connections.js';
+import type { Conversation } from '../assistant/parts.js';
+import { around, systemPrompt } from '../assistant/prompt.js';
+import { ConversationStore } from '../assistant/store.js';
+import type { Actor } from '../audit/Actor.js';
+import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
+import type { Principal } from '../core/auth/policy.js';
+import { runtimeBuildInfo } from '../core/buildInfo.js';
+import { secretsOf } from '../core/secrets/instance.js';
+import { plazaOf } from '../ecosystem/plaza/service.js';
+import { recipesOf } from '../ecosystem/recipes/service.js';
+import { WaymarkError } from '../errors.js';
+import { createMcpServer, type McpOptions } from '../mcp/server.js';
+import type { PendingConfirmStore } from '../tasks/PendingConfirmStore.js';
+import type { SseHub } from '../tasks/sseHub.js';
+import type { TaskStore } from '../tasks/TaskStore.js';
+import type { AppConfig } from '../types.js';
+import { AssistantDecisions, assistantSession } from './assistantDecisions.js';
+import { ASSISTANT_NAME, assistantTools } from './assistantTools.js';
+import { notAPerson, PERSON_HEADER } from './safetyApi.js';
+
+interface Dependencies {
+  config: AppConfig; runtime: BrowserRuntime; challenges: ChallengeBroker; tasks: TaskStore; sse: SseHub; mcpOptions: McpOptions;
+  principalOf(req: Request): Principal;
+  actor(key: string, principal: Principal): Actor;
+  confirms?: PendingConfirmStore;
+  plans(): Array<{ url?: string; last?: { status: string } }>;
+  clients(): number;
+}
+
+const nonempty = z.string().trim().min(1);
+const selection = z.object({ connection: nonempty.optional(), model: nonempty.optional() });
+const message = selection.extend({ text: nonempty, place: z.object({ kind: nonempty, route: z.string(), title: z.string().optional(), id: z.coerce.string().optional() }).optional() });
+const page = z.object({ after: z.coerce.number().int().nonnegative().default(0), until: nonempty.optional(), wait: z.coerce.number().nonnegative().default(0) });
+const publicOf = ({ id, state, title, model, connection, createdAt, updatedAt, usage, room, pause, seq, seen }: Conversation) =>
+  ({ id, state, title, model, connection, createdAt, updatedAt, usage, room, pause, seq, unread: seq > seen });
+const notFound = () => new AssistantError(404, 'Unknown conversation or part.');
+const noConnection = () => new AssistantError(409, 'No provider is connected.', 'NO_CONNECTION');
+const number = (name: string, fallback: number) => {
+  const value = Number(process.env['WAYMARK_ASSISTANT_' + name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+};
+
+async function since(store: ConversationStore, one: Conversation, req: Request, res: Response) {
+  const { after, until, wait } = page.parse(req.query);
+  // Stay inside a proxy's usual 30 s idle period. A hidden tab disconnects instead of consuming a slot.
+  if (!until && after === one.seq && wait > 0 && !res.destroyed) await new Promise<void>(resolve => {
+    const changed = (c: Conversation) => { if (c.id === one.id) done(); };
+    const done = () => { store.off('change', changed); clearTimeout(timer); res.off('close', done); resolve(); };
+    const timer = setTimeout(done, Math.min(wait, 25) * 1000);
+    res.once('close', done);
+    store.on('change', changed);
+  });
+  if (one.deletedAt) throw notFound();
+  const end = until ? one.parts.findIndex(p => p.id === until) : one.parts.length;
+  if (end < 0) throw notFound();
+  // Bound the first paint, never the conversation or incremental updates.
+  const from = Math.max(0, end - 200);
+  const parts = !until && after > 0 ? one.parts.filter(p => p.seq > after) : one.parts.slice(from, end);
+  if (!until && !res.destroyed) store.seen(one);
+  return { conversation: publicOf(one), parts, seq: one.seq, ...(!after || until) && { earlier: from > 0 } };
+}
+
+export async function attachAssistantApi(app: Express, deps: Dependencies) {
+  const { config, runtime, challenges, tasks, mcpOptions, sse } = deps;
+  const settingsFile = config.settingsFile ? resolve(config.settingsFile) : join(dirname(runtime.audit.root), 'settings.json');
+  const store = new ConversationStore(join(dirname(settingsFile), 'assistant'), { scrub, keepDays: () => 0 });
+  const connections = new Connections(secretsOf({ settingsFile }), fetchModel, id => store.active().some(one => one.connection === id));
+  const language = config.uiLanguage ?? 'en', zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const recipes = () => recipesOf(runtime, challenges);
+  const registry = plazaOf(runtime, challenges).registry;
+  const assistant: Assistant = new Assistant(store, {
+    fetch: fetchModel, scrub,
+    // A cost checkpoint between unattended steps. Use the provider's actual context window wherever available.
+    settings: () => ({ steps: number('STEPS', 25), repeats: number('REPEATS', 6), contextTokens: number('CONTEXT_TOKENS', 64_000), resultChars: number('RESULT_CHARS', 24_000) }),
+    ready: (which, model) => connections.ready(which, model),
+    system: () => systemPrompt({ language, version: runtimeBuildInfo().version }), around: place => around(new Date(), zone, language, place),
+    waiting: (value, one) => decisions.waiting(value, one),
+    decide: (part, answer) => decisions.decide(part, answer),
+    toolbox: async one => {
+      const key = assistantSession(one);
+      // A token actor, never the local person. Even the admin scope can only propose code; all private reads and actions are gated below.
+      const principal: Principal = { kind: 'token', name: ASSISTANT_NAME, tokenId: key, profiles: '*', scopes: ['admin'] };
+      const server = createMcpServer(runtime, challenges, { ...mcpOptions, principal, actor: () => deps.actor(key, principal), toolProfile: { profile: 'core' } });
+      const loaded = new Set(one.loaded ?? ['automations', 'schedules']);
+      const box = await assistantTools(server, loaded);
+      const tools = decisions.guard(one, box);
+      return {
+        tools: tools.tools,
+        call: async (name, input, signal) => { const result = await tools.call(name, input, signal); one.loaded = [...loaded]; return result; },
+        // A turn ended deliberately. There is no broken transport that may reconnect after a grace period.
+        close: async () => { tasks.disconnect(key, 0); mcpOptions.identities?.forgetSession(key); await box.close(); }
+      };
+    }
+  });
+  const decisions = new AssistantDecisions(assistant, tasks, registry, recipes, deps.confirms);
+  await assistant.recover();
+  store.on('change', ({ id, seq, state }) => sse.emit('assistant', { id, seq, state }));
+  let closing = false;
+  const handle = (work: (req: Request, res: Response) => unknown, status = 200) => async (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    if (closing) { res.status(503).json({ error: 'Waymark is closing.' }); return; }
+    if (deps.principalOf(req).kind === 'token' || !['GET', 'HEAD'].includes(req.method) && (notAPerson(req) || req.get(PERSON_HEADER) !== 'console')) {
+      res.status(403).json({ error: 'Only a person at the console can do this.', code: 'ACCESS_DENIED' }); return;
+    }
+    try {
+      const result = await work(req, res);
+      if (!res.headersSent && !res.destroyed) res.status(status).type('json').send(scrub(JSON.stringify(result)));
+    } catch (error) {
+      if (res.headersSent || res.destroyed) return;
+      const problem = error instanceof AssistantError ? error : error instanceof WaymarkError ? new AssistantError(409, error.message, error.code)
+        : error instanceof z.ZodError ? new AssistantError(400, 'Check ' + error.issues.map(i => i.path.join('.')).join(', ') + '.')
+        : new AssistantError(500, 'Waymark could not complete this operation.');
+      res.status(problem.status).type('json').send(scrub(JSON.stringify({ error: problem.message, reason: problem.reason, test: problem.test,
+        code: problem.status === 409 ? 'CONFLICT' : problem.status === 404 ? 'NOT_FOUND' : problem.status === 500 ? 'INTERNAL' : 'USAGE' })));
+    }
+  };
+  const id = (req: Request) => String(req.params.id);
+
+  app.get('/api/assistant', handle(async () => {
+    const plans = deps.plans(), sites = new Set(plans.flatMap(p => p.url && URL.canParse(p.url) ? [new URL(p.url).hostname] : []));
+    const facts = { accounts: Object.keys(config.profiles ?? {}).length + 1, automations: registry.installed().filter(item => item.kind === 'automation').length,
+      schedules: plans.length, failing: plans.filter(p => p.last?.status === 'failed').length, sites: [...sites], clients: deps.clients() };
+    return { ...connections.list(), ...await store.find(), providers: catalog(language), facts };
+  }));
+  app.get('/api/assistant/local', handle(() => connections.local()));
+  app.post('/api/assistant/connections/recognise', handle(req => connections.recognise(nonempty.parse(req.body?.text))));
+  app.post('/api/assistant/connections/test', handle(req => connections.connect(req.body, false)));
+  app.post('/api/assistant/connections', handle(req => connections.connect(req.body, true)));
+  app.patch('/api/assistant/connections/:id', handle(req => connections.patch(id(req), req.body)));
+  app.delete('/api/assistant/connections/:id', handle(req => connections.remove(id(req))));
+  app.post('/api/assistant/connections/:id/restore', handle(req => connections.restore(id(req))));
+  app.post('/api/assistant/current', handle(req => connections.select(nonempty.parse(req.body?.connection), nonempty.optional().parse(req.body?.model))));
+  mountConversations(app, assistant, connections, handle);
+  return { running: () => assistant.running(), close: async () => { closing = true; decisions.close(); connections.close(); await assistant.close(); } };
+}
+
+type Handler = (work: (req: Request, res: Response) => unknown, status?: number) => (req: Request, res: Response) => Promise<void>;
+
+function checked(body: unknown) {
+  const data = message.parse(body);
+  if (privateText(data.text) || data.place && scrub(JSON.stringify(data.place)) !== JSON.stringify(data.place)) {
+    throw new AssistantError(400, 'Use provider setup or sign in inside a tab. Do not send a secret in chat.', 'SECRET_IN_MESSAGE');
+  }
+  return data;
+}
+
+function mountConversations(app: Express, assistant: Assistant, connections: Connections, handle: Handler) {
+  const { store } = assistant;
+  const id = (req: Request) => String(req.params.id);
+  const talk = (work: (one: Conversation, req: Request, res: Response) => unknown, status = 200) => handle(async (req, res) => {
+    const one = await store.open(id(req));
+    if (!one) throw notFound();
+    return work(one, req, res);
+  }, status);
+  app.get('/api/assistant/conversations', handle(req => store.find(z.object({ q: z.string().optional(), before: z.string().optional() }).parse(req.query))));
+  app.post('/api/assistant/conversations', handle(async req => {
+    const input = checked(req.body);
+    if (!connections.ready(input.connection ?? null, input.model ?? null)) throw noConnection();
+    const one = await assistant.start(input);
+    return { conversation: publicOf(one), seq: one.seq };
+  }, 201));
+  app.get('/api/assistant/conversations/:id', talk((one, req, res) => since(store, one, req, res)));
+  app.post('/api/assistant/conversations/:id/messages', talk((one, req) => {
+    const { text, place } = checked(req.body);
+    if (one.state === 'waiting') throw new AssistantError(409, 'Answer the open question first.');
+    return { seq: assistant.say(one, text, place) };
+  }, 202));
+  app.post('/api/assistant/conversations/:id/stop', talk(async one => ({ seq: await assistant.stop(one) })));
+  app.post('/api/assistant/conversations/:id/again', talk(one => {
+    if (!['stopped', 'trouble'].includes(one.state)) throw new AssistantError(409, 'This turn is not interrupted.');
+    return { seq: assistant.again(one) };
+  }, 202));
+  app.post('/api/assistant/conversations/:id/answer', talk(async (one, req) => {
+    const { part, decision } = z.object({ part: nonempty, decision: z.enum(['allow', 'refuse']) }).parse(req.body);
+    if (!one.parts.some(p => p.kind === 'asks' && p.id === part && p.state === 'open')) throw new AssistantError(409, 'This was decided already.');
+    return { part: await assistant.answer(one, part, decision) };
+  }));
+  app.patch('/api/assistant/conversations/:id', talk((one, req) => {
+    const { title, connection, model } = selection.extend({ title: nonempty.optional() }).parse(req.body);
+    if (title && privateText(title)) throw new AssistantError(400, 'A title cannot contain a secret.');
+    if (connection || model) {
+      if (assistant.working(one.id) || one.state === 'waiting') throw new AssistantError(409, 'Stop the running turn before switching providers.');
+      const ready = connections.ready(connection ?? one.connection, model ?? null);
+      if (!ready) throw noConnection();
+      assistant.use(one, ready.id, ready.model);
+    }
+    if (title) { one.title = title; one.named = true; }
+    store.changed(one, true);
+    return { conversation: publicOf(one) };
+  }));
+  app.delete('/api/assistant/conversations/:id', talk(async one => { await assistant.stop(one); return store.remove(one.id); }));
+  app.post('/api/assistant/conversations/:id/restore', handle(async req => {
+    const one = await store.restore(id(req));
+    if (!one) throw notFound();
+    return { conversation: publicOf(one) };
+  }));
+  app.get('/api/assistant/conversations/:id/parts/:part', talk(async (one, req) => {
+    const part = one.parts.find(p => p.id === req.params.part);
+    if (!part) throw notFound();
+    const full = await store.whole(one.id, part.id);
+    return full ? { ...part, ...full, whole: true } : part;
+  }));
+  app.get('/api/assistant/conversations/:id/export', talk((one, req, res) => {
+    const json = req.query.format === 'json';
+    const data = json ? JSON.stringify({ conversation: publicOf(one), parts: one.parts }, null, 2)
+      : ['# ' + one.title, ...one.parts.map(p => p.kind === 'said' ? '## ' + p.by + '\n\n' + p.text : '~~~json\n' + JSON.stringify(p) + '\n~~~')].join('\n\n');
+    res.attachment(one.id + (json ? '.json' : '.md')).send(scrub(data));
+  }));
+}

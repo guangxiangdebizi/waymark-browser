@@ -28,6 +28,8 @@
     { id: 'agents', icon: 'plug', views: ['agents'] },
     { id: 'settings', icon: 'gear', views: ['settings'] }
   ];
+  /** How a page uses the room it has (src/web/pageCss.ts): a list, figures side by side, something one reads or fills in; the others are cards. */
+  const KINDS = { list: ['history', 'tabs', 'downloads', 'schedules', 'network', 'proxies', 'sign-ins'], board: ['home', 'insights'], read: ['rules', 'settings', 'task'] };
   /** Words somebody may type or a page may use for a view of another name. */
   const ALSO = { tasks: 'history', files: 'downloads', accounts: 'network', recipes: 'automations', automation: 'automations', signins: 'sign-ins' };
   /** Pages that have become a part of the settings (#239). */
@@ -41,8 +43,13 @@
   };
   const placeOf = view => PLACES.find(({ views }) => views.includes(view));
 
-  window.WaymarkPlaces = ({ S, ic, openMenu, count, find, more = () => [], elsewhere = () => 0 }) => {
+  /** `beside()`: what opens beside a page and is none itself, as items of patch.js; it stands after the first place. */
+  window.WaymarkPlaces = ({ S, ic, openMenu, count, find, more = () => [], elsewhere = () => 0, beside = () => [] }) => {
     let told = {};
+    const news = {
+      schedules: () => t('现在可以用一句话设置定时，也能在另一个任务结束后运行。'),
+      automations: () => t('现在可以拖入脚本，检查参数后直接试跑。')
+    };
     const at = () => S.route.name === 'task' ? 'history' : S.route.name;
     const shown = view => { const { module } = VIEWS[view]; return !module || S.uiConfig?.modules?.[module] !== false || at() === view; };
     const viewsOf = place => place.views.filter(shown);
@@ -57,12 +64,12 @@
       }
       return [...all.values()];
     }
-    /** Nobody is connected yet: that is the first thing to do, so it stands second and says so. */
+    /** Nobody is connected yet: that is the first thing to do, so it stands second and says so. With the assistant there, talking to it is. */
     const fresh = () => Boolean(S.clients) && !connected().length;
 
     function listed() {
       const places = PLACES.filter(place => viewsOf(place).length), agents = places.find(({ id }) => id === 'agents');
-      return fresh() && agents ? [places[0], { ...agents, daily: true }, ...places.slice(1).filter(place => place !== agents)] : places;
+      return fresh() && agents && !beside().length ? [places[0], { ...agents, daily: true }, ...places.slice(1).filter(place => place !== agents)] : places;
     }
     const nameOf = place => place.id === 'agents' && fresh() ? t('连接 AI') : place.id === 'accounts' ? VIEWS.network.label() : VIEWS[place.views[0]].label();
 
@@ -70,10 +77,11 @@
       const own = placeOf(at()), waits = count(), places = listed(), agents = connected();
       const extra = place => place.id === 'home' && waits ? `<span class="badge" title="${th('需要你处理')}">${waits}</span>`
         : place.id === 'agents' && agents.length ? `<small>${agents.length}</small>` : '';
-      const link = place => `<a href="${href(place)}" class="${place === own || place.id === own?.id ? 'on' : ''}${place.daily ? '' : ' late'}"${place.id === own?.id ? ' aria-current="page"' : ''}>${ic(place.icon)}<span>${esc(nameOf(place))}</span>${extra(place)}</a>`;
-      const late = places.filter(place => !place.daily);
-      document.querySelector('#nav-links').innerHTML = places.filter(place => place.daily).map(link).join('') + (late.length ? '<hr>' : '') + late.map(link).join('')
-        + `<button type="button" class="more${late.some(({ id }) => id === own?.id) ? ' on' : ''}" id="nav-more" aria-haspopup="menu">${ic('more')}<span>${th('更多')}</span>${elsewhere() ? `<span class="badge">${elsewhere()}</span>` : ''}</button>`;
+      const link = place => ({ key: place.id, html: `<a href="${href(place)}" class="${place === own || place.id === own?.id ? 'on' : ''}${place.daily ? '' : ' late'}"${place.id === own?.id ? ' aria-current="page"' : ''}>${ic(place.icon)}<span>${esc(nameOf(place))}</span>${extra(place)}</a>` });
+      const late = places.filter(place => !place.daily), [first, ...daily] = places.filter(place => place.daily);
+      // Drawn at every event: a link stays the same one, or a press on it that lasts over one of them would be lost.
+      window.WaymarkPatch.patch(document.querySelector('#nav-links'), [link(first), ...beside(), ...daily.map(link), ...(late.length ? [{ key: 'line', html: '<hr>' }] : []), ...late.map(link),
+        { key: 'more', html: `<button type="button" class="more${late.some(({ id }) => id === own?.id) ? ' on' : ''}" id="nav-more" aria-haspopup="menu">${ic('more')}<span>${th('更多')}</span>${elsewhere() ? `<span class="badge">${elsewhere()}</span>` : ''}</button>` }]);
       document.querySelector('#nav-more').onclick = event => openMenu(event.currentTarget, [{ label: t('搜索一切'), icon: 'search', run: find }, ...late.map(place => ({ label: nameOf(place), icon: place.icon, run: () => { location.hash = href(place); } })), ...more()]);
     }
 
@@ -97,20 +105,37 @@
         const row = top.lastElementChild, over = row.querySelector('[aria-current]').getBoundingClientRect().right - row.getBoundingClientRect().right;
         if (over > -24) row.scrollLeft = over + 24;
       }
+      if (told.visit !== visit) told = { visit, name, open: false };
+      Object.assign(told, { top, lede });
+      guide();
+    }
+
+    function guide() {
+      const { top, lede, name, visit } = told;
+      if (!top?.isConnected || visit !== S.renderToken || name !== at()) return;
+      const mode = S.uiConfig.guidance || 'auto', shared = S.uiConfig.behavior?.enabled !== false && S.visit;
+      const change = mode !== 'never' && shared?.news === '0.42' && news[name];
+      if (change && !told.note?.isConnected) {
+        const note = document.createElement('p');
+        note.className = 'card';
+        note.textContent = change();
+        top.after(note);
+        told.note = note;
+      } else if (!change) told.note?.remove();
       if (!lede) return;
-      if (told.visit !== visit) {
-        const times = Number(kept.get('told.' + name)) || 0;
-        told = { visit, short: times >= TOLD, open: false };
-        if (!told.short) kept.set('told.' + name, String(times + 1));
-      }
-      if (!told.short) return;
+      // Carry forward local familiarity on upgrade; new visits are recorded on the server only.
+      const known = shared?.stage === 'settled' || (shared?.stage === 'familiar' && S.practised) || Number(kept.get('told.' + name)) >= TOLD;
+      const short = mode === 'never' || (mode === 'auto' && S.uiConfig.behavior?.enabled !== false && known);
+      if (!short) { lede.hidden = false; told.button?.remove(); return; }
+      if (told.button?.isConnected) return;
       lede.hidden = !told.open;
       top.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" aria-expanded="${told.open}" title="${th('这一页是做什么的')}" aria-label="${th('这一页是做什么的')}">${ic('info')}</button>`);
-      top.lastElementChild.onclick = event => { told.open = !told.open; lede.hidden = !told.open; event.currentTarget.setAttribute('aria-expanded', String(told.open)); };
+      told.button = top.lastElementChild;
+      told.button.onclick = event => { told.open = !told.open; lede.hidden = !told.open; event.currentTarget.setAttribute('aria-expanded', String(told.open)); };
     }
 
     return {
-      draw, dress,
+      draw, dress, guide,
       /** What an address shows. One of a page that is gone, or was never there, shows Home. */
       read(hash) {
         const [path, search = ''] = hash.replace(/^#\/?/, '').split('?'), q = new URLSearchParams(search);
@@ -121,6 +146,7 @@
         if (name === 'history' && id) return { name: 'task', id, q };
         return { name: Object.hasOwn(VIEWS, name) ? name : 'home', q };
       },
+      kind: name => Object.keys(KINDS).find(kind => KINDS[kind].includes(name)) || 'cards',
       title: name => name === 'task' ? t('任务') : VIEWS[name].label(),
       /** The pages there are, for the search over everything. */
       pages: () => PLACES.flatMap(place => viewsOf(place).map(view => ({ id: view, label: VIEWS[view].label(), icon: place.icon, href: '#/' + (view === 'home' ? '' : view) })))

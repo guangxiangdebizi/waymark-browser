@@ -1,3 +1,5 @@
+import { host as computer } from '../../platform.js';
+
 /**
  * When each source of nodes is read again (#322). One that was read is due after the interval of the settings. One that
  * could not be read is tried again soon, and each time later, up to that interval: a hiccup costs a minute, a site that is
@@ -13,7 +15,7 @@ export class Turns {
   due(source: string, intervalMs: number): boolean {
     const past = this.past.get(source);
     if (this.going.has(source)) return false;
-    return !past || Date.now() - past.at >= (past.failures ? Math.min(intervalMs, this.soonMs * 2 ** (past.failures - 1)) : intervalMs);
+    return !past || computer.uptimeMs() - past.at >= (past.failures ? Math.min(intervalMs, this.soonMs * 2 ** (past.failures - 1)) : intervalMs);
   }
 
   /** Reads a source; `read` says whether it could. One that is being read is not read twice, and whoever asks waits for the same. */
@@ -21,7 +23,7 @@ export class Turns {
     const going = this.going.get(source);
     if (going) return going;
     const reading = read().then(good => {
-      this.past.set(source, { at: Date.now(), failures: good ? 0 : (this.past.get(source)?.failures ?? 0) + 1 });
+      this.past.set(source, { at: computer.uptimeMs(), failures: good ? 0 : (this.past.get(source)?.failures ?? 0) + 1 });
       return good;
     }).finally(() => { this.going.delete(source); });
     this.going.set(source, reading);

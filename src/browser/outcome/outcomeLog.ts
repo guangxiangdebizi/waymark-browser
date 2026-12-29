@@ -75,7 +75,8 @@ function evidenceOf(results: FieldResult[]): OutcomeEvidence | undefined {
 
 /** The caller's own check decides when there is one: it names what the action was for. */
 export function concludeOutcome(results: FieldResult[], seen: { changed: boolean; expect?: ExpectReport }): OutcomeReport {
-  const evidence = evidenceOf(results), report = (outcome: Outcome, outcomeNote?: string): OutcomeReport => ({ outcome, ...(evidence ? { evidence } : {}), ...(outcomeNote ? { outcomeNote } : {}) });
+  const evidence = evidenceOf(results), other = results.find(item => item.check === 'option' && item.verdict !== 'failed' && item.actual !== undefined);
+  const report = (outcome: Outcome, outcomeNote = other && `The option chosen is ${JSON.stringify(other.actual)}.`): OutcomeReport => ({ outcome, ...(evidence ? { evidence } : {}), ...(outcomeNote ? { outcomeNote } : {}) });
   if (seen.expect) return seen.expect.passed ? report('verified') : report('failed', 'The input was sent, but what you expected did not show. Look at the page before repeating the action.');
   if (results.some(item => item.verdict === 'failed')) return report('failed', 'The input was sent, but the page does not hold the value asked for; see evidence.problems.');
   if (results.length && results.every(item => item.verdict === 'verified')) return report('verified');
@@ -83,11 +84,15 @@ export function concludeOutcome(results: FieldResult[], seen: { changed: boolean
 }
 
 /**
- * An action that ended in an error after something had left for the page may have taken effect all the same. Waymark
- * never repeats it; the caller is told so, and looks first.
+ * An action that ended in an error after something had left for the page says how much it was: a field that is filled stays
+ * filled, and a list that was opened stays open. Where the answer of the page is what is missing, it may have taken effect
+ * all the same. Waymark never repeats it; the caller is told so, and looks first.
  */
 export function unknownOnceSent(error: unknown, log: DispatchLog): unknown {
-  if (!(error instanceof WaymarkError) || log.report().dispatched === 'none' || !['CONNECTION_LOST', 'TIMEOUT', 'PAGE_CLOSED', 'USER_ABORTED'].includes(error.code)) return error;
-  error.data.outcome ??= 'unknown';
+  const report = log.report();
+  if (!(error instanceof Error) || report.dispatched === 'none') return error;
+  const data = (error instanceof WaymarkError ? error.data : error) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(report)) data[key] ??= value;
+  if (error instanceof WaymarkError && ['CONNECTION_LOST', 'TIMEOUT', 'PAGE_CLOSED', 'USER_ABORTED'].includes(error.code)) data.outcome ??= 'unknown';
   return error;
 }

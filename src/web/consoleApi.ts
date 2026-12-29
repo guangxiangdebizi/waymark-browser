@@ -42,7 +42,7 @@ export interface Task {
   tabs?: number;
 }
 
-/** GET /api/tasks?status=&client=&q=&before=&limit=&needsLook=true */
+/** GET /api/tasks?status=&client=&q=&before=&limit=&needsLook=true&ids=a,b */
 export interface TaskList { tasks: Task[]; nextBefore?: string | null }
 
 export interface TaskStep {
@@ -61,15 +61,16 @@ export interface TaskStep {
 
 export interface TaskTab { pageId: number; title: string; url: string; favicon?: string; open: boolean; error?: 'NAVIGATION_FAILED' | null }
 
-/** GET /api/tasks/:id (steps newest first) */
-export interface TaskDetail { task: Task; steps: TaskStep[]; tabs: TaskTab[] }
+/** GET /api/tasks/:id (steps newest first). `?steps=150` gives the newest and says in `stepsTotal` how many there are; `?timeline=0` leaves the ledger entries out. */
+export interface TaskDetail { task: Task; steps: TaskStep[]; stepsTotal?: number; tabs: TaskTab[] }
 
-/** GET /api/summary */
+/** GET /api/summary. `?savings=0` leaves out `savedTokens`, an estimate that goes through a month of the ledger. */
 export interface Summary {
   now: string;
   period: 'morning' | 'afternoon' | 'evening' | 'night';
   working: number;
   savedSeconds: number;
+  savedTokens?: number;
   happeningNow: Task[];
   needsLook: HumanHelp[];
   recent: Task[];

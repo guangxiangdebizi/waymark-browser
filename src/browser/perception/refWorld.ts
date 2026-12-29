@@ -95,8 +95,8 @@ export async function evalInRefWorld<T>(where: Page | Frame, expression: string,
   return run<T>(where, 'run', expression, timeoutMs);
 }
 
-export function captureInRefWorld(where: Page | Frame, after: number, clip: Clip | undefined, timeoutMs: number) {
-  return run<Captured>(where, 'capture', JSON.stringify([after, clip]), timeoutMs);
+export function captureInRefWorld(where: Page | Frame, after: number, clip: Clip | undefined, timeoutMs: number, fresh = false) {
+  return run<Captured>(where, 'capture', JSON.stringify([after, clip, fresh]), timeoutMs);
 }
 
 async function run<T>(where: Page | Frame, operation: 'run' | 'capture', expression: string, timeoutMs: number): Promise<T> {

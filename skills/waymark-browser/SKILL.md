@@ -25,7 +25,7 @@ What was read before need not be collected twice: `waymark recipes data --kind l
 
 Use the requested interval, or say which interval you chose. An active matching schedule can be reused. A past result or a schedule in trash is not an active watch. Do not restore a deleted schedule unless asked.
 
-For a new watch, start its first reading with `waymark schedules run SCHEDULE_ID`. Check `waymark schedules runs SCHEDULE_ID` for its status. If the person asked for future alerts and the reading is still running, report it as pending and give the history command. The server finishes it in the background. Do not keep polling, start a second reading or substitute an old result. Only a recipe run ID goes to `waymark recipes runs --run RECIPE_RUN_ID`.
+For a new watch, start its first reading with `waymark schedules run SCHEDULE_ID`. Check `waymark schedules runs SCHEDULE_ID` for its status. If the person asked for future alerts and the reading is still running, report it as pending and give the history command. The server finishes it in the background. Do not keep polling, start a second reading or substitute an old result. `waymark recipes runs --run RUN_ID` shows the tables of a run; it takes the number of the schedule's run or of the recipe's.
 
 Report three facts separately: what was scheduled, whether a first reading succeeded, and where alerts can arrive. `tell=true` requests delivery; it does not connect a destination. If the command reports no channel, tell the person to connect one under **Settings → Notifications**. Do not promise a message in this conversation. Schedules run while Waymark is open.
 

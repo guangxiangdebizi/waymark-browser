@@ -136,7 +136,7 @@ try {
   const events = await (await fetch(`${base}/api/audit/events?limit=200`)).json() as Array<{ action: string; status: string; actor?: { agent: string }; detail?: { sha256?: string } }>;
   const downloads = events.filter(e => e.action === 'download' && e.status === 'success');
   assert.equal(downloads.length, 2);
-  assert.ok(downloads.every(e => e.actor?.agent === 'waymark-cli' && e.detail?.sha256 === record.sha256));
+  assert.ok(downloads.every(e => e.actor?.agent === 'codex' && e.detail?.sha256 === record.sha256));
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   for (const secret of ['electron-s3ss10n', 'link-token-9', payload.subarray(0, 300).toString('base64')]) assert.equal(ledger.includes(secret), false, `${secret} in the ledger`);
   // One local forward proxy serves two distinct hosts. The header arrives a second before the results.

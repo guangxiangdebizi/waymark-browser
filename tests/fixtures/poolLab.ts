@@ -24,6 +24,8 @@ export interface PoolLab {
   refuses?: (proxy: Record<string, unknown>) => boolean | 'silently';
   /** Whether it refuses a whole config, whose nodes are all good. */
   refusesAll?: (config: Config) => boolean;
+  /** What else a start of the core means, told as the real one is; where it fails, there is no core. */
+  started?: (options: Parameters<LaunchCore>[0]) => Promise<void> | void;
   /** The core is up but refuses a selector write for this listener. */
   refusesPoint?: (profile: string) => boolean;
   dir?: string;
@@ -51,7 +53,7 @@ export async function poolLab(settings: unknown, routes: Array<[string, string]>
   let memory: ExitMemory | undefined = lab.memory, loads = 0, starts = 0, has: Config = {}, crash = () => {}, pool!: NetworkPool;
   book.bind(lab.memory, next => { memory = structuredClone(next); });
   const nameOf = (id = '') => pool.nodes().find(node => node.id === id)?.name ?? '', known = new Map<string, string>();
-  const launch: LaunchCore = async ({ crashed }) => { let over = false; starts++; crash = () => { over = true; crashed(); }; return {
+  const launch: LaunchCore = async options => { let over = false; starts++; await lab.started?.(options); crash = () => { over = true; options.crashed(); }; return {
     stop: async () => undefined,
     request: async (path, data, method) => {
       if (over) throw new TypeError('fetch failed');

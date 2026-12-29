@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer, request, type Server } from 'node:http';
+import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import test from 'node:test';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { EgressHealthLedger, egressKeyFor } from '../src/browser/network/EgressHealthLedger.js';
+import { EgressNavigation } from '../src/browser/network/egressNavigation.js';
 import { classifyNavigationFailure } from '../src/browser/network/navError.js';
 import { createCapabilities } from '../src/capabilities/local.js';
 import { loadConfig } from '../src/config.js';
@@ -14,6 +16,7 @@ import { DEFAULT_EGRESS_HEALTH, egressHealthSettings, networkSettings } from '..
 import { WaymarkError } from '../src/errors.js';
 import { ProfileConfigError, profileSettings } from '../src/profiles.js';
 import type { AppConfig } from '../src/types.js';
+import { waitFor } from './fixtures/poolLab.js';
 import { removeDir } from './fixtures/removeDir.js';
 
 // Issue #9: typed navigation failures, the per-egress health ledger and its half-open circuit breaker.
@@ -61,6 +64,62 @@ test('egress keys come from the configured route, never with credentials', () =>
   assert.equal(egressKeyFor(config, 'default', 'https://x.test/'), 'direct');
   assert.equal(egressKeyFor({ profiles: {}, proxy: {} }, 'default', 'https://x.test/'), 'system');
   assert.equal(egressKeyFor(config, 'a', 'http://127.0.0.1:9590/'), 'loopback');
+});
+
+test('of the exits rented at one gateway only the one that fails is shut, and its login is not to be read anywhere', () => {
+  const at = (login: string) => ({ proxy: `http://${login}@gate.example:7777` }), url = 'https://x.test/';
+  const config = { profiles: { a: at('user-session-1:hunter2'), twin: at('user-session-1:hunter2'), b: at('user-session-2:hunter2'), c: at('user:hunter2-session-3') } };
+  const { ledger, ...navigation } = (made => ({ ledger: made.ledger, key: (profile: string) => made.identity(profile, url)!.key, open: (profile: string) => made.assert(profile, url) }))(new EgressNavigation({ config, poolNode: () => undefined } as never, {} as never));
+  const failure = classifyNavigationFailure(new Error('net::ERR_TUNNEL_CONNECTION_FAILED'), { viaProxy: true });
+  for (let i = 0; i < 3; i++) ledger.recordNavigation('a', navigation.key('a'), { ok: false, failure });
+  for (const profile of ['a', 'twin']) assert.throws(() => navigation.open(profile), { code: 'EGRESS_DEGRADED' }, profile);
+  for (const profile of ['b', 'c']) assert.doesNotThrow(() => navigation.open(profile), profile);
+  assert.match(navigation.key('a'), /^http:\/\/gate\.example:7777#[0-9a-f]{8}$/);
+  ledger.close();
+});
+
+test('an account behind a SOCKS5 proxy with a password is let in again when the proxy is back', async t => {
+  const proxy = createTcpServer(socket => {
+    let step = 0;
+    socket.on('error', () => undefined).on('data', data => {
+      // Only with a password: RFC 1929.
+      if (step === 0 && !data.subarray(2).includes(2)) { socket.end(Buffer.from([5, 0xff])); return; }
+      socket.write(Buffer.from([[5, 2], [1, 0], [5, 0, 0, 1, 0, 0, 0, 0, 0, 0]][step++] ?? []));
+    });
+  });
+  const port = await listen(proxy), url = 'https://x.test/';
+  t.after(() => proxy.close());
+  const config = { profiles: { a: { proxy: `socks5://user:secret@127.0.0.1:${port}` } }, network: { ...networkSettings({}), egressHealth: egressHealthSettings({ cooldownMs: 1000, probeIntervalMs: 50 }) } };
+  const navigation = new EgressNavigation({ config, poolNode: () => undefined, sessionFetch: () => undefined } as never, {} as never), { key } = navigation.identity('a', url)!;
+  t.after(() => navigation.close());
+  navigation.assert('a', url);
+  const failure = classifyNavigationFailure(new Error('net::ERR_PROXY_CONNECTION_FAILED'), { viaProxy: true });
+  for (let i = 0; i < 3; i++) navigation.ledger.recordNavigation('a', key, { ok: false, failure, site: url });
+  assert.throws(() => navigation.assert('a', url), { code: 'EGRESS_DEGRADED' });
+  await waitFor(() => navigation.ledger.state(key) === 'closed', 'a probe gets through and opens the way');
+  assert.doesNotThrow(() => navigation.assert('a', url));
+});
+
+test('where no probe gets through a page tries again after a while, and what it finds counts', async () => {
+  let now = 1_000_000;
+  const failure = classifyNavigationFailure(new Error('net::ERR_CONNECTION_RESET'), { viaProxy: true });
+  const server = { kind: 'proxy' as const, scheme: 'http' as const, host: '10.0.0.9', port: 3128 }, key = 'http://10.0.0.9:3128';
+  const ledger = new EgressHealthLedger({ ...DEFAULT_EGRESS_HEALTH, cooldownMs: 1000, probeIntervalMs: 3_600_000 }, {
+    now: () => now, probeTarget: async () => [{ url: 'https://x.test/', timeoutMs: 1 }], probe: async () => ({ ok: false, detail: 'too slow for a probe, not for a page', ms: 1 })
+  });
+  ledger.noteEgress('shop', { key, viaProxy: true, server });
+  const refused = () => { try { ledger.assertHealthy('shop', key); return false; } catch { return true; } };
+  const wait = async () => { let ms = 0; for (; refused() && ms < 60_000; ms += 500, now += 500) await ledger.probeNow(key); return ms; };
+  for (let i = 0; i < 3; i++) ledger.recordNavigation('shop', key, { ok: false, failure });
+  for (let turn = 0; turn < 2; turn++) {
+    const ms = await wait();
+    assert.ok(ms > 1000 && ms <= 5000, `refused for ${ms} ms`);
+    ledger.recordNavigation('shop', key, { ok: false, failure });
+  }
+  await wait();
+  ledger.recordNavigation('shop', key, { ok: true, commitMs: 8000 });
+  assert.equal(ledger.state(key), 'closed');
+  ledger.close();
 });
 
 test('settings: egressHealth defaults, validation, and the anonymous-only rotation invariant', () => {
@@ -122,7 +181,7 @@ test('ledger: site HTTP errors never trip; failure rate trips; trial after coold
   ledger.close();
 });
 
-function listen(server: Server): Promise<number> {
+function listen(server: Server | TcpServer): Promise<number> {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)));
 }
 

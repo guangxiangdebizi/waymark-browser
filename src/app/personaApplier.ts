@@ -8,7 +8,7 @@ import { launchIdentity, type LaunchIdentity } from '../browser/persona/identity
 import { hostGpuOf } from '../browser/engine/cdpEcho.js';
 import { applyPersonaCdpOverrides, buildEngineInitScript, ownsGeo, personaCdpOverrides, type PersonaCdpOverrides } from '../browser/persona/PersonaInjector.js';
 import type { DevicePersona } from '../browser/persona/PersonaCatalog.js';
-import { sessionFetch, type SessionFetchOptions } from './netFetch.js';
+import { sessionFetch } from './netFetch.js';
 import { shouldAdoptElectronPersona } from './profileRouter.js';
 
 /**
@@ -35,7 +35,6 @@ export interface PersonaApplierPorts {
   isUiSession?(store: Session): boolean;
   poolRegion(profile: string): string | undefined;
   poolNode?(profile: string): string | undefined;
-  proxyLogin?: SessionFetchOptions['proxyLogin'];
   audit(event: { action: string; status: 'info' | 'warning' | 'failure'; detail: Record<string, unknown> }): void;
 }
 
@@ -100,7 +99,7 @@ export class PersonaApplier {
     try {
       const launched = await launchIdentity({
         config: this.ports.config, profile, engine: 'electron', engineChrome: process.versions.chrome,
-        read: echoReader(sessionFetch(store, { proxyLogin: this.ports.proxyLogin })), poolRegion: () => this.ports.poolRegion(profile), poolNode: () => this.ports.poolNode?.(profile),
+        read: echoReader(sessionFetch(store)), poolRegion: () => this.ports.poolRegion(profile), poolNode: () => this.ports.poolNode?.(profile),
         readGpu: async () => hostGpuOf((await app.getGPUInfo('complete').catch(() => undefined) as { auxAttributes?: Record<string, unknown> } | undefined)?.auxAttributes),
         host: hostGeo(app.getLocale(), Intl.DateTimeFormat().resolvedOptions().timeZone)
       });

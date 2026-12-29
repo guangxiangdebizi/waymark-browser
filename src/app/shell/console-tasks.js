@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { t, th, locale } = window.WaymarkI18n;
+  const { t, th, at } = window.WaymarkI18n;
   const L = window.AgentLabels, C = window.WaymarkClients;
   const { esc, taskName } = L;
   const { clock } = window.WaymarkList;
@@ -11,7 +11,7 @@
   const LOOK = { working: ['working', () => t('进行中')], waiting_human: ['waiting_human', () => t('等你处理')], done: ['done', () => t('完成')], idle: ['', () => t('闲置结束')], stopped: ['', () => t('已停止')], failed: ['failed', () => t('失败')] };
   const live = task => task.status === 'working' || task.status === 'waiting_human';
   const hosts = task => (task.sites || []).map(C.host).filter(Boolean);
-  const time = iso => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = iso => at(iso, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
   const kindOf = (ctx, state) => {
     const lasted = task => live(task) ? `<span data-elapsed="${esc(task.startedAt)}"></span>` : esc(ctx.took(task));
@@ -65,18 +65,30 @@
     more: async (api, q) => (await api.get('/api/tasks?' + new URLSearchParams({ limit: 10, q }))).tasks, page: task => '#/history/' + encodeURIComponent(task.id)
   });
 
+  let shown;
   window.WaymarkTasks = async ctx => {
-    const { api } = ctx, state = { before: '' }, known = new Map();
-    let timer;
-    const list = ctx.list(window.WaymarkList.create({ ...ctx, query: renamed(ctx.query) }, { ...kindOf(ctx, () => state), run, sought }));
+    const { api } = ctx, state = { before: '' }, known = new Map(), told = new Map();
+    let timer, turn = 0, loaded = false;
+    const list = shown = ctx.list(window.WaymarkList.create({ ...ctx, query: renamed(ctx.query) }, { ...kindOf(ctx, () => state), run, sought }));
     list.show();
-    const draw = () => { if (ctx.active()) { list.update([...known.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt))); ctx.tick(); } };
-    const add = tasks => { for (const task of tasks) known.set(task.id, task); };
-    const ask = async query => (await api.get('/api/tasks?' + new URLSearchParams({ limit: MOST, ...query }))).tasks;
+    const draw = () => { if (loaded && ctx.active()) { list.update([...known.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt))); ctx.tick(); } };
+    // An answer is as old as its question: what was told of a task after that is newer.
+    const fits = (id, since) => !(told.get(id) > since);
+    async function ask(query) {
+      const since = turn, page = await api.get('/api/tasks?' + new URLSearchParams({ limit: MOST, ...query }));
+      for (const task of page.tasks) if (fits(task.id, since)) known.set(task.id, task);
+      return page;
+    }
     async function load() {
-      const [page, needs] = await Promise.all([api.get('/api/tasks?limit=' + MOST), ask({ needsLook: 'true' })]);
-      if (!known.size) state.before = page.nextBefore || '';
-      add(page.tasks); add(needs);
+      const since = turn, [page] = await Promise.all([ask(), ask({ needsLook: 'true' })]), there = new Set(page.tasks.map(({ id }) => id));
+      if (!loaded) {
+        state.before = page.nextBefore || '';
+        ctx.practised?.(page.tasks.some(task => task.status === 'done'));
+      }
+      loaded = true;
+      // The answer has all of the newest: one that is missing among them has been cleared away.
+      const last = page.nextBefore ? page.tasks.at(-1).startedAt : '';
+      for (const { id, startedAt } of [...known.values()]) if (startedAt > last && !there.has(id) && fits(id, since)) known.delete(id);
       draw();
     }
     /** What is searched for may be older than what is here. */
@@ -84,22 +96,23 @@
       clearTimeout(timer);
       const client = show.startsWith('ai-') ? show.slice(3) : '';
       if (!state.before || !q.trim() && !client) return;
-      timer = setTimeout(() => ask({ ...(q.trim() ? { q: q.trim() } : {}), ...(client ? { client } : {}) }).then(tasks => { add(tasks); draw(); }, () => undefined), 250);
+      timer = setTimeout(() => ask({ ...(q.trim() ? { q: q.trim() } : {}), ...(client ? { client } : {}) }).then(draw, () => undefined), 250);
     }
     const ACTIONS = {
       steps: task => { location.hash = '#/history/' + encodeURIComponent(task.id); },
       async older() {
-        const page = await api.get('/api/tasks?' + new URLSearchParams({ limit: MOST, before: state.before }));
-        state.before = page.nextBefore || '';
-        add(page.tasks);
+        state.before = (await ask({ before: state.before })).nextBefore || '';
         draw();
       }
     };
     async function run(act, task) { await ACTIONS[act](task); }
     list.reload = load;
-    /** One task moved on. */
-    list.put = task => { known.set(task.id, { ...known.get(task.id), ...task }); draw(); };
+    // Every step of every task is told, each time with all there is to say of it. Drawn together, a busy page stays quick.
+    const soon = window.WaymarkPace(250, async () => draw());
+    list.put = task => { told.set(task.id, ++turn); known.set(task.id, task); soon(); };
+    list.drop = id => { told.set(id, ++turn); known.delete(id); soon(); };
     await load();
     sought({ q: ctx.query.get('q') || '', show: renamed(ctx.query).get('show') || '' });
   };
+  window.WaymarkTasks.changed = window.WaymarkPace(500, async () => { if (document.querySelector('.wl.tk')) await shown?.reload(); });
 })();

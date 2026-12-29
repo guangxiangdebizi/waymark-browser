@@ -1,3 +1,5 @@
+import { below, windowBelow } from './tokensCss.js';
+
 export const scheduleCss = `
 .sc,.sc-log{overflow-wrap:anywhere}
 .sc-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -15,6 +17,9 @@ body:has(.sc-form,.sc-log) .toast{display:none}
 .sc-log .sc-recent{border-top:1px solid var(--line);margin:14px 0;padding-top:12px}
 .sc-runs{border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px}
 .sc-runs>p{margin:0;padding:10px 12px}
+.sc-runs>.sub{padding:6px 10px 0}
+.sc-runs>svg{display:block;width:100%;height:44px;padding:2px 10px 6px;color:var(--accent);stroke:none}
+.sc-runs>svg path{stroke:var(--bad);stroke-width:2px;vector-effect:non-scaling-stroke}
 .sc-run{display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:36px;padding:4px 12px;border-top:1px solid var(--line)}
 .sc-run:first-child{border-top:0}
 .sc-text{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px}
@@ -54,6 +59,27 @@ pre.sc-returned{margin:8px 0 0;padding:10px;white-space:pre-wrap}
 .sc-days span{border:1px solid var(--line-2);border-radius:var(--r);display:grid;place-items:center;min-height:38px;color:var(--text-2);font-size:var(--fs-s)}
 .sc-days input:checked+span{color:var(--accent-text);background:var(--accent-soft);border-color:var(--accent)}
 .sc-days input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+/* When it runs: a sentence, and what writes it for whoever would rather press (console-when.js). */
+.wh{border:0;margin:0;padding:0;min-width:0}
+.wh-ways{display:flex;flex-wrap:wrap;gap:4px 20px}
+.wh-ways:has([value=once]:checked)+.wh-time{display:none}
+.wh-time{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.wh-time>.input{width:100%}
+.wh-kinds,.wh-parts,.wh-try{display:flex;flex-wrap:wrap;gap:6px 8px}
+.wh-kinds button{min-height:32px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--round);background:transparent;color:var(--text-2);font:inherit;font-size:var(--fs-s);cursor:pointer}
+.wh-kinds button:hover{border-color:var(--accent)}
+.wh-kinds [aria-pressed=true]{color:var(--accent-text);background:var(--accent-soft);border-color:var(--accent)}
+.wh-parts[hidden]{display:none}
+.wh-parts .input,.wh-parts .select{flex:0 1 auto;width:auto;max-width:100%}
+.wh-parts [data-part=every]{width:6rem}
+.wh-parts .sc-days{flex:1 1 17rem;max-width:26rem}
+.wh-parts .wh-folder{flex:1 1 17rem}
+.wh-unclear .wh-parts{opacity:.5}
+.wh-read{min-height:2.9em;color:var(--text-2);font-size:var(--fs-s);font-weight:400;overflow-wrap:anywhere}
+.wh-read b{color:var(--text)}
+.wh-read p{margin:2px 0 0}
+.wh-read .wh-wrong{color:var(--warn)}
+.wh-try{margin-top:6px}
 .sc-form .sc-check{display:flex;align-items:center;cursor:pointer}
 .sc-check input{margin:0;width:18px;height:18px;accent-color:var(--accent)}
 .sc-form footer{justify-content:flex-end}
@@ -62,16 +88,16 @@ pre.sc-returned{margin:8px 0 0;padding:10px;white-space:pre-wrap}
 .layer:has(.sc-log,.sc-text) .dialog{min-width:0;max-height:calc(100dvh - 32px)}
 @media(pointer:coarse),(hover:none){
   .sc-waiting a{display:inline-flex;align-items:center;min-height:44px}
-  .sc .btn,.sc-form .input,.sc-form .select,.sc-days span,.sc-check,.layer:has(.sc-log,.sc-text) .btn{min-height:44px}
+  .sc .btn,.sc-form .input,.sc-form .select,.sc-days span,.sc-check,.wh-kinds button,.wh-try .btn,.layer:has(.sc-log,.sc-text) .btn{min-height:44px}
   .sc .input,.sc .select{font-size:var(--fs-l)}
   .menu button,.ins-ctrls .btn,.ins-ctrls .select,.ins-ctrls .seg button{min-height:44px;min-width:44px}
 }
-@media(max-width:560px){
+${windowBelow('sheet')}{
   .sc input,.sc select,.sc textarea,.sc button{scroll-margin-block:74px}
   .sc-days{grid-template-columns:repeat(auto-fit,minmax(48px,1fr))}
   .sc-form footer .btn{flex:1;min-width:0}
 }
-@media(max-width:440px){
+${below('line', '')}{
   .sc-time{grid-template-columns:minmax(0,1fr)}
   .sc-days{grid-template-columns:repeat(4,minmax(0,1fr))}
 }

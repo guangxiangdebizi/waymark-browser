@@ -68,18 +68,31 @@ export function sanitizeFileName(raw: string | undefined): string {
   return (shortStem || 'download') + ext;
 }
 
-/** The file name a server gave (Content-Disposition, RFC 6266/5987), or the last part of the address. */
-export function fileNameFor(contentDisposition: string | null, url: string): string {
+/** What a server that does not write UTF-8 writes in, by the language of the computer, as browsers guess it. */
+const LEGACY: Record<string, string> = { zh: 'gb18030', 'zh-TW': 'big5', 'zh-HK': 'big5', ja: 'shift_jis', ko: 'euc-kr', ru: 'windows-1251', uk: 'windows-1251' };
+function textOf(bytes: Buffer, locale: string, charset = 'utf-8'): string {
+  for (const label of [charset, 'utf-8', LEGACY[locale] ?? LEGACY[locale.split('-')[0]] ?? 'windows-1252']) { try { return new TextDecoder(label, { fatal: true }).decode(bytes); } catch { /* the next */ } }
+  return bytes.toString('latin1');
+}
+/** Text in which `%E6` or, in a mail header's words, `=E6` stands for a byte. A sign that stands for itself stays. */
+const unescaped = (text: string, sign: '%' | '=', locale: string, charset?: string) => !new RegExp(`${sign}[0-9a-f]{2}`, 'i').test(text) ? text
+  : textOf(Buffer.concat(text.split(new RegExp(`(${sign}[0-9a-f]{2})`, 'i')).map((part, at) => at % 2 ? Buffer.from(part.slice(1), 'hex') : Buffer.from(part))), locale, charset);
+
+/** The file name a server gave (Content-Disposition, RFC 6266/5987, and what browsers read besides), or the last part of the address. */
+export function fileNameFor(contentDisposition: string | null, url: string, locale = Intl.DateTimeFormat().resolvedOptions().locale): string {
   if (contentDisposition) {
-    const extended = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(contentDisposition);
-    if (extended) { try { return decodeURIComponent(extended[2].trim().replace(/^"|"$/g, '')); } catch { /* fall through */ } }
-    const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(contentDisposition);
-    if (plain) return (plain[2] ?? plain[1]).trim();
+    const extended = /filename\*\s*=\s*"?([^'";]*)'[^']*'([^;"]+)/i.exec(contentDisposition);
+    if (extended) return unescaped(extended[2].trim(), '%', locale, extended[1].trim() || undefined);
+    // A header arrives as one character for each byte, whatever the server wrote it in.
+    const header = /^[\u0000-\u00ff]*$/.test(contentDisposition) ? textOf(Buffer.from(contentDisposition, 'latin1'), locale) : contentDisposition;
+    const plain = /filename\s*=\s*("((?:[^"\\]|\\.)*)"|[^;]+)/i.exec(header);
+    if (plain) {
+      const given = plain[2]?.replace(/\\(["\\])/g, '$1') ?? plain[1];
+      const words = given.replace(/=\?([\w-]+)\?([bq])\?([^?]*)\?=(?:\s+(?==\?))?/gi, (_word, charset: string, way: string, text: string) => way.toLowerCase() === 'b' ? textOf(Buffer.from(text, 'base64'), locale, charset) : unescaped(text.replace(/_/g, ' '), '=', locale, charset));
+      return unescaped(words, '%', locale).trim();
+    }
   }
-  try {
-    const last = new URL(url).pathname.split('/').filter(Boolean).pop();
-    return last ? decodeURIComponent(last) : '';
-  } catch { return ''; }
+  try { return unescaped(new URL(url).pathname.split('/').filter(Boolean).pop() ?? '', '%', locale); } catch { return ''; }
 }
 
 export function isExecutableName(name: string): boolean { return EXECUTABLE.test(name); }

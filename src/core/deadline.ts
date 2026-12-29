@@ -23,6 +23,13 @@ export interface DispatchReport { dispatched: Dispatched; [detail: string]: unkn
 /** The longest a timer of Node.js can wait, about 24.8 days. A longer one would fire at once. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 export const timerMs = (ms: number): number => Math.min(ms, LONGEST_TIMER_MS);
+/** Like setTimeout, for any length; answers with what calls it off. */
+export function after(ms: number, work: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  const wait = (left: number) => { timer = setTimeout(() => left > LONGEST_TIMER_MS ? wait(left - LONGEST_TIMER_MS) : work(), timerMs(Math.max(0, left))); };
+  wait(ms);
+  return () => clearTimeout(timer);
+}
 /** How long work that was told to stop may take to say what it had done. */
 const GRACE_MS = 150;
 const storage = new AsyncLocalStorage<Deadline>();

@@ -19,8 +19,9 @@
 (function () {
   'use strict';
 
-  const { t, th, locale } = window.WaymarkI18n;
+  const { t, th, locale, at, day } = window.WaymarkI18n;
   const { esc } = window.AgentLabels;
+  const { patch, nodeOf } = window.WaymarkPatch;
   /** Rows drawn at first and with every "show more": some screens of them, and still quick to draw. */
   const STEP = 60;
   /** So few things are seen at a glance; a search box above them would only be in the way. */
@@ -41,44 +42,7 @@
   }
   /** The time alone where it is today's, for a column of times. */
   function clock(iso, zone) {
-    const timeZone = zone || window.WaymarkI18n.zone(), day = value => new Date(value).toLocaleDateString('en-CA', { timeZone });
-    return new Date(iso).toLocaleString(locale, { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(day(iso) === day(Date.now()) ? {} : { month: 'short', day: 'numeric' }) });
-  }
-
-  const nodeOf = html => {
-    const box = document.createElement('template');
-    box.innerHTML = html.trim();
-    return box.content.firstElementChild;
-  };
-
-  /**
-   * Brings the children of `host` to `items` ({ key, html }) and touches only what differs. Where the person is, in a
-   * search box, on a button, in the middle of the page, is theirs: an event elsewhere must not move it.
-   */
-  function patch(host, items) {
-    const active = document.activeElement, inside = active && active !== host && host.contains(active);
-    const child = inside ? [...host.children].find(node => node.contains(active)) : undefined;
-    const at = child && { key: child.dataset.key, f: active.dataset.f, index: [...host.children].indexOf(child) };
-    const have = new Map([...host.children].map(node => [node.dataset.key, node]));
-    let next = host.firstElementChild;
-    for (const { key, html } of items) {
-      let node = have.get(key);
-      have.delete(key);
-      if (!node || node.drawn !== html) {
-        const fresh = nodeOf(html);
-        fresh.dataset.key = key;
-        fresh.drawn = html;
-        if (node) { if (next === node) next = fresh; node.replaceWith(fresh); }
-        node = fresh;
-      }
-      if (node === next) next = next.nextElementSibling;
-      else host.insertBefore(node, next);
-    }
-    for (const node of have.values()) node.remove();
-    if (!at || !at.f || document.activeElement === active) return;
-    // The same control of the same row; if the row is gone, of the one that took its place.
-    const row = [...host.children].find(node => node.dataset.key === at.key) || host.children[Math.min(at.index, host.children.length - 1)];
-    (row?.dataset.f === at.f ? row : row?.querySelector(`[data-f="${CSS.escape(at.f)}"]`))?.focus({ preventScroll: true });
+    return at(iso, { ...(zone ? { timeZone: zone } : {}), hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(day(iso, zone) === day(Date.now(), zone) ? {} : { month: 'short', day: 'numeric' }) });
   }
 
   const kept = {
@@ -138,6 +102,8 @@
     function measure() {
       const table = $('.wl-table');
       if (!table) return;
+      // The pane has its place beside the list, open or not, before the list gets narrow by it.
+      root.toggleAttribute('data-beside', root.clientWidth >= window.WaymarkRoom.px('at-two'));
       const width = $('.wl-main').clientWidth, was = narrow;
       narrow = width < NARROW;
       // The boxes for choosing come and go with the room.
@@ -197,7 +163,7 @@
     function drawBar(found) {
       const bar = $('.wl-bar'), narrowed = state.q || state.show !== 'all';
       const own = rows.filter(row => !aside(row)).length;
-      bar.hidden = rows.length <= GLANCE && !narrowed && own === rows.length;
+      bar.hidden = rows.length <= GLANCE && !narrowed && own === rows.length && !kind.filters.some(filter => filter.reveal && rows.some(filter.test));
       const counted = [{ id: 'all', label: t('全部'), count: own }, ...kind.filters.map(filter => ({ ...filter, count: rows.filter(filter.test).length }))];
       patch($('.wl-chips'), counted.filter(({ id, count }) => id === 'all' || count || state.show === id)
         .map(({ id, label, count, alarm }) => ({ key: id, html: `<button class="wl-chip${alarm ? ' alarm' : ''}" data-f="chip" data-show="${esc(id)}" aria-pressed="${state.show === id}">${esc(label)} <b>${count}${kind.partial?.() ? '+' : ''}</b></button>` })));
@@ -309,8 +275,8 @@
       show() {
         const tools = kind.groups?.length ? `<select class="select wl-group" aria-label="${th('分组')}"><option value="">${th('不分组')}</option>${kind.groups.map(({ id, label, by }) => `<option value="${esc(id)}">${esc(by || t('按{0}分组', [label]))}</option>`).join('')}</select>` : '';
         if (!ctx.paint(`<section class="wl ${kind.className || ''}"${kind.near ? ' data-near' : ''} data-list="${esc(kind.route)}">
-          <header class="wl-top"><h1 class="page">${esc(kind.title)}</h1><div class="wl-top-acts">${kind.head || ''}</div></header>
-          ${kind.lede ? `<p class="lede">${esc(kind.lede)}</p>` : ''}<div class="wl-alert" role="alert" hidden></div><div class="wl-notes"></div>${bulk ? '<div class="wl-results"></div>' : ''}
+          <div class="wl-head"><header class="wl-top"><h1 class="page">${esc(kind.title)}</h1><div class="wl-top-acts">${kind.head || ''}</div></header>
+          ${kind.lede ? `<p class="lede">${esc(kind.lede)}</p>` : ''}<div class="wl-alert" role="alert" hidden></div><div class="wl-notes"></div>${bulk ? '<div class="wl-results"></div>' : ''}</div>
           <div class="wl-body"><div class="wl-main">
             <div class="wl-bar" hidden><label class="search wl-search">${ic('search')}<input class="input" type="search" autocomplete="off" spellcheck="false" data-f="search" value="${esc(state.q)}" placeholder="${esc(kind.search)}" aria-label="${esc(kind.search)}"></label>
               <div class="wl-chips" role="group" aria-label="${th('筛选')}"></div>${tools}
@@ -319,7 +285,7 @@
             ${bulk ? `<div class="wl-picked" role="group" aria-label="${th('选中的')}" hidden></div>` : ''}<div class="wl-table" role="table" aria-label="${esc(kind.title)}"></div><div class="wl-after"><div class="skeleton" data-key="wait"></div></div></div>
             <aside class="wl-pane" hidden></aside></div></section>`)) return;
         root = document.querySelector('.wl');
-        root.addEventListener('click', event => { click(event).catch(error => this.fail(error)); });
+        root.addEventListener('click', event => { if (event.target.closest('button,a')) this.fail(null, true); click(event).catch(error => this.fail(error, true)); });
         root.addEventListener('keydown', key);
         $('.wl-search input').addEventListener('input', event => change({ q: event.target.value }));
         $('.wl-group')?.addEventListener('change', event => change({ group: event.target.value }));
@@ -330,6 +296,7 @@
         void bulk?.resume();
       },
       update(next) { rows = next; this.fail(); draw(); measure(); },
+      draw,
       row: rowOf,
       name: row => kind.name(row),
       open,
@@ -355,10 +322,12 @@
         return pane.querySelector('.wl-pane-body');
       },
       done() { locked = false; root?.removeAttribute('data-editing'); $('.wl-pane')?.replaceChildren(); draw(); },
-      /** Says what went wrong without taking the page away. Without an error, takes it back. */
-      fail(error) {
+      /** Says what went wrong without taking the page away. Without an error, takes it back. What went wrong with an `act`
+       *  of the person stays through every reading, until they press something again. */
+      fail(error, act = false) {
         const line = $('.wl-alert');
-        if (!line) return;
+        if (!line || !(act && error) && line.hasAttribute('data-act') !== act) return;
+        line.toggleAttribute('data-act', Boolean(act && error));
         line.hidden = !error;
         line.textContent = error?.message ?? (error ? String(error) : '');
         if (error) line.scrollIntoView({ block: 'nearest' });

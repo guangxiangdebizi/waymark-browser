@@ -75,6 +75,10 @@ export class TrajectoryPointer implements PointerActor {
 
   async invoke(input: PointerInput): Promise<void> {
     await this.move(input, 'click');
+    await this.press(input);
+  }
+
+  async press(input: PointerInput): Promise<void> {
     if (input.signal?.aborted) { if (input.signal.reason instanceof WaymarkError) throw input.signal.reason; return; }
     const hold = Math.max(0, Math.min(400, Number(this.model.pressMs?.() ?? 45)));
     await clickPointer(input.page, input.x, input.y, Number.isFinite(hold) ? hold : 45, input.button);

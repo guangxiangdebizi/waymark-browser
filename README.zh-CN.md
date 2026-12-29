@@ -13,7 +13,7 @@
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.41.1 有哪些变化](docs/releases/v0.41.1.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
+[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.42.0 有哪些变化](docs/releases/v0.42.0.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
 
 </div>
 
@@ -57,6 +57,10 @@ Python 安装包已附带应用源码。`waymark setup` 会下载依赖和 Elect
 不涉及敏感信息的使用反馈，可以[提 Issue](https://github.com/guangxiangdebizi/waymark-browser/issues) 或到[讨论区](https://github.com/guangxiangdebizi/waymark-browser/discussions)交流。[贡献指南](CONTRIBUTING.zh-CN.md)里有本地演示和提交改动的方法。
 
 ## 能做什么
+
+**开发版新增。** 在控制台里打开[助手](docs/assistant.zh-CN.md)接入模型，或进入「自动化」直接[添加脚本](docs/mounting.zh-CN.md)。输入「每个工作日早上八点半」，先核对下次运行时间，再保存。[定时任务](docs/scheduled-workflows.zh-CN.md)也能只跑一次、接着上一个任务跑，或等文件到齐再跑。已发布的 0.41.x 安装包不含这些功能。
+
+**自己决定保留多少提示。** 「设置 → 通用 → 页面引导」和界面样式互相独立。自动模式在你多次使用同一页面后收起介绍，点信息图标仍能看到。也可以选「始终展开」或「始终收起」。手机和电脑连到同一个 Waymark 时共用这份本机记录。
 
 **让 Claude Code 或 Codex 操作网页，自己随时接手。** 打开控制台 `http://127.0.0.1:9510/home`，在「已连接的 AI」里接入客户端，让它先填好草稿。AI 求助时，在主页点「我来处理」接手那个标签页，改完点「完成」交还。侧栏里的「暂停全部 AI」或命令 `waymark pause` 会暂停整个浏览器的自动化操作。
 
@@ -150,6 +154,7 @@ waymark audit
 | `challenge`, `request_human_help`, `await_human_help` | 查看验证进度、请人接手 |
 | `profiles`, `network`, `auth_status`, `cookies` | 管理账号、线路和登录状态 |
 | `scripts`, `schedules` | [重放操作](docs/scripts.zh-CN.md)、安排定时任务 |
+| `automations` | [添加、运行、定时各种语言的脚本](docs/mounting.zh-CN.md) |
 | `save_skill`, `list_skills`, `mark_skill_run` | 在完整列表里保存和复用操作流程 |
 | `whoami`, `name_session`, `history`, `audit`, `traces` | 确认调用者、回看操作过程 |
 | `stats`, `report_usage` | 对比估算值和上报的用量 |
@@ -177,7 +182,7 @@ flowchart TD
 
 ## 从 0.10 到 0.40.2 走过了什么
 
-上一个公开版本是 **0.10.0**。中间的版本都在私有仓库里开发，这次随 **0.40.2** 一起公开。两边的开发有一段时间是并行的，所以有些版本的日期早于 0.10.0 的公开发布日期。
+**0.10.0** 之后到 **0.40.2** 的版本在私有仓库里开发，随 **0.40.2** 一起公开。下方时间线也列出了此后的公开版本。
 
 | 版本 | 原来哪里不顺手 | 改了什么，现在怎么用 |
 |---|---|---|
@@ -239,10 +244,13 @@ flowchart TD
 | 0.40.3 | 2026-12-28 | 离开带 Service Worker 的网站后能再次打开，另有一位贡献者的十一处修复 |
 | 0.41.0 | 2026-12-29 | 控制台能多连接十一个 AI 应用，数据面板更好读，还有同一位贡献者的十三处修复 |
 | 0.41.1 | 2026-12-29 | Windows：只是 Waymark 里的画面出错时，网页不再被关掉；打不开的地址可以重试；不再改动文件资源管理器的快捷方式 |
+| 0.42.0 | 2026-12-29 | 一步挂载脚本，按文件或前序任务触发，比较运行结果；内置 AI 助手、自适应布局和 Windows 托管实例自动更新 |
 
 </details>
 
 ## 从 0.10.0 升级
+
+Windows 托管实例首次升到支持严格空闲检查的版本后，用 `waymark update enable` 开启自动更新，`waymark update status` 查看各实例结果，`waymark update disable` 关闭。0.41.1 及更早版本仍需先手动升级一次。自定义数据目录需单独登记，详见[使用条件与恢复步骤（英文）](docs/rollout-routing.md#automatic-updates-between-jobs-windows)。
 
 可以直接升级。**先保存草稿，退出 Waymark。** 应用默认装在 `~/.waymark/app`。把整个 `data/` 目录、自定义配置和插件备份到应用目录之外。旧版读不了新版的登录凭据格式，回退时要用到这份备份。
 
@@ -305,7 +313,7 @@ waymark doctor
 
 [CI 配置](.github/workflows/ci.yml)在 Linux 和 Windows 上跑应用单元测试，在 Linux、macOS 和 Windows 上跑 Chrome 测试。Linux 还用虚拟显示器运行 Electron，重放接管演示。macOS 包含桌面应用的启停、下载和 AI 操作记录，macOS 的单元测试[每周单独跑一次](.github/workflows/macos-unit.yml)，其中少数还没通过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22)。Windows 上的 Electron 测试覆盖启动和外部协议。
 
-[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.41.1/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
+[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.42.0/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
 
 启动 Waymark，等 AI 空闲后，运行 `waymark verify --offline --report-dir ./verify`，可以重放接管过程，检查本机访问限制。检查账号隔离需要两份配置。没能验证的项目列在 `not_verified` 里。
 

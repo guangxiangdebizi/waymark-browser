@@ -5,14 +5,16 @@ import type { KeyboardContext, PointerButton, TypingCadenceOptions, TypingSpeedT
 import { WaymarkError, usage } from '../errors.js';
 import type { PointerInput } from './InputActor.js';
 import type { ExpectSpec } from './Expect.js';
-import type { Point } from './perception/aimPoint.js';
-import { hasTargetQuery, mergeTargetQuery, resolveIsolatedTarget, type IsolatedTargetMatch, type TargetQuery } from './perception/isolatedTarget.js';
+import { checkCover, type Point } from './perception/aimPoint.js';
+import { aimAgain, hasTargetQuery, mergeTargetQuery, pointNow, resolveIsolatedTarget, type IsolatedTargetMatch, type TargetQuery } from './perception/isolatedTarget.js';
 import { comboboxSelect } from './actions/comboboxSelect.js';
-import { prepareEditableSession, type CaretMode } from './actions/editableTarget.js';
+import type { AimedPoint } from './actions/aimed.js';
+import { focusedNow, prepareEditableSession, type CaretMode } from './actions/editableTarget.js';
 import { typeIntoFields } from './actions/enterText.js';
 import { clearOfKeyboard } from './input/phoneKeyboard.js';
 import { fillField } from './actions/fillField.js';
 import { choiceControlOf, fieldOfQuery } from './actions/queryLocator.js';
+import { POINTED } from './session/actTypes.js';
 import { noteSending } from './session/dispatchLog.js';
 
 export interface TargetedActInput extends TargetQuery {
@@ -53,24 +55,37 @@ export async function resolveDownloadTargetUrl(page: Page, input: { url?: string
   return hit.href;
 }
 
+/** Where to point at what a query found, and on arrival where it is by then. One that the page has drawn anew meanwhile is looked for again. */
+function pointAt(page: Page, query: TargetQuery, hit: IsolatedTargetMatch, timeoutMs: number, offset?: Point): AimedPoint {
+  checkCover(hit.aim);
+  const { x, y, box: { width, height } } = hit;
+  return { x, y, target: { width, height }, follow: async () => pointAt(page, query, await aimAgain(page, hit, offset) ?? await resolveIsolatedTarget(page, query, timeoutMs, { offset }), timeoutMs, offset) };
+}
+
 export async function dispatchTargetedAct(page: Page, input: TargetedActInput, cb: TargetDispatchCallbacks): Promise<void> {
   const query = mergeTargetQuery(input);
   const hit = await clearOfKeyboard(page, () => resolveIsolatedTarget(page, query, cb.timeoutMs, { offset: input.offset }));
-  const aimed = { x: hit.x, y: hit.y, target: { width: hit.box.width, height: hit.box.height } };
+  const aimed = POINTED.has(input.kind) ? pointAt(page, query, hit, cb.timeoutMs, input.offset) : hit;
   if (input.kind === 'click' || input.kind === 'hover') await cb.beforePointer?.();
   if (input.kind === 'click') { await cb.pointerInvoke({ page, ...aimed, ...(input.button === 'right' ? { button: input.button } : {}) }); return; }
   if (input.kind === 'hover') { await cb.pointerMove({ page, ...aimed }, 'hover'); return; }
   if (input.kind === 'type' || input.kind === 'fill') {
     const clear = input.kind === 'fill', value = input.value ?? '';
-    await fillField(page, { facts: hit.field, point: async () => aimed, control: () => fieldOfQuery(page, query), enterText: () => typeAt(page, input, hit, value, clear, cb) }, value, clear, cb);
+    await fillField(page, { facts: hit.field, point: async () => aimed, control: () => fieldOfQuery(page, query), enterText: () => typeAt(page, input, query, hit, value, clear, cb) }, value, clear, cb);
     return;
   }
-  if (input.kind === 'paste') { await cb.pointerInvoke({ page, ...aimed }); const text = input.value ?? await cb.readClipboard(); await noteSending(); await insertText(page, text); return; }
+  if (input.kind === 'paste') {
+    const { frame } = hit.own, before = await focusedNow(frame);
+    await cb.pointerInvoke({ page, ...aimed });
+    const session = await prepareEditableSession(page, { frame, point: await pointNow(page, hit, hit.own), before, clear: false, caret: 'keep', timeoutMs: cb.timeoutMs });
+    try { const text = input.value ?? await cb.readClipboard(); await noteSending(); await insertText(page, text); } finally { await session.dispose(); }
+    return;
+  }
   if (input.kind === 'copy') { await cb.writeClipboard(hit.label); return; }
   if (input.kind === 'select') {
-    if (!input.value) throw usage('select needs value when targeting by selector/text/find.');
+    if (input.value === undefined) throw usage('select needs value when targeting by selector/text/find.');
     const control = await choiceControlOf(page, query);
-    try { await comboboxSelect(page, control, input.value, { timeoutMs: cb.timeoutMs, pointerInvoke: cb.pointerInvoke, typeText: cb.typeText }); await watchElement(control, { check: 'option', want: input.value }); }
+    try { await watchElement(control, await comboboxSelect(page, control, input.value, { timeoutMs: cb.timeoutMs, pointerInvoke: cb.pointerInvoke, typeText: cb.typeText })); }
     finally { await control.dispose().catch(() => undefined); }
     return;
   }
@@ -78,11 +93,11 @@ export async function dispatchTargetedAct(page: Page, input: TargetedActInput, c
 }
 
 /** Types a text into what a query found: a click, the caret where it is wanted, the keys, and a look at what came of it. */
-async function typeAt(page: Page, input: TargetedActInput, hit: IsolatedTargetMatch, value: string, clear: boolean, cb: TargetDispatchCallbacks): Promise<void> {
+async function typeAt(page: Page, input: TargetedActInput, query: TargetQuery, hit: IsolatedTargetMatch, value: string, clear: boolean, cb: TargetDispatchCallbacks): Promise<void> {
   const caret: CaretMode = input.caret ?? 'end';
   const { frame } = hit.own;
   let clickPt = { x: hit.x, y: hit.y }, inside = { x: hit.own.x, y: hit.own.y };
-  let skipClick = false;
+  let skipClick = false, before: Awaited<ReturnType<typeof focusedNow>>;
   if (!clear) {
     const state = await frame.evaluate(pt => {
       const hitEl = document.elementFromPoint(pt.x, pt.y);
@@ -100,8 +115,11 @@ async function typeAt(page: Page, input: TargetedActInput, hit: IsolatedTargetMa
       inside = { x: inside.x + clickPt.x - hit.x, y: inside.y + clickPt.y - hit.y };
     }
   }
-  if (!skipClick) await cb.pointerInvoke({ page, target: { width: hit.box.width, height: hit.box.height }, ...clickPt, instant: input.speed === 'instant' });
-  const session = await prepareEditableSession(page, { frame, point: inside, clear, caret, timeoutMs: cb.timeoutMs });
+  if (!skipClick) {
+    before = await focusedNow(frame);
+    await cb.pointerInvoke({ page, ...pointAt(page, query, { ...hit, ...clickPt, own: { frame, ...inside } }, cb.timeoutMs), instant: input.speed === 'instant' });
+  }
+  const session = await prepareEditableSession(page, { frame, point: await pointNow(page, hit, inside), before, clear, caret, timeoutMs: cb.timeoutMs });
   try {
     const check = await typeIntoFields(page, session, value, cb.timeoutMs, (text, field) => cb.typeText(page, text, { speed: input.speed, typing: input.typing, ...field }));
     if (check.repaired) cb.noteRepaired?.();

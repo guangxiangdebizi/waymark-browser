@@ -105,7 +105,8 @@ export function isWriteCall(tool: string, m: string | undefined, args?: Record<s
   if (tool === 'read') return typeof args?.url === 'string' && args.url.length > 0 || doesMoreThanLook(args);
   if (tool === 'profiles') return m !== undefined && !['list', 'health', 'benchmark', 'pool', 'memory'].includes(m);
   if (tool === 'network') return m !== undefined && !['status', 'nodes', 'test'].includes(m);
-  if (tool === 'schedules') return m !== undefined && !['list', 'pace', 'runs', 'run_result', 'tracks', 'track_result', 'collected'].includes(m);
+  if (tool === 'automations') return m !== undefined && ['add', 'run', 'stop', 'schedule'].includes(m);
+  if (tool === 'schedules') return m !== undefined && !['list', 'tidy', 'pace', 'runs', 'run_result', 'tracks', 'track_result', 'collected'].includes(m);
   if (tool === 'act' && (args?.kind === 'guide' || args?.dryRun === true)) return false;
   if (tool === 'batch' && args?.dryRun === true) return false;
   if (tool === 'tabs' && m === 'list') return false;

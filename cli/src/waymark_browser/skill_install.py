@@ -9,8 +9,9 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
+
+from .whole_file import new_beside
 
 NAME = "waymark-browser"
 MARK = ".waymark-skill.json"
@@ -35,9 +36,9 @@ def _digest(data: bytes) -> str:
 
 
 def _write(path: Path, data: bytes) -> None:
-    handle, name = tempfile.mkstemp(prefix=".waymark-", dir=path.parent)
+    stream, name = new_beside(path)
     try:
-        with os.fdopen(handle, "wb") as out:
+        with stream as out:
             out.write(data)
         os.chmod(name, 0o644)
         os.replace(name, path)

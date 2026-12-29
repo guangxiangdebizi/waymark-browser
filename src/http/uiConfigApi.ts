@@ -115,6 +115,11 @@ function attachBehaviorRoutes(
       res.json({ ok: true, accepted: 0, disabled: true });
       return;
     }
+    if (!Array.isArray(req.body?.events) && req.body?.type === 'console_route' && typeof req.body.target === 'string') {
+      const visit = behaviorTracker.visit(req.body, runtimeBuildInfo().version);
+      res.json({ ok: true, accepted: visit ? 1 : 0, visit });
+      return;
+    }
     const items = Array.isArray(req.body?.events) ? req.body.events : [req.body];
     const accepted = behaviorTracker.recordBatch(items);
     res.json({ ok: true, accepted });

@@ -236,7 +236,8 @@ def less(before, after):
 
 class Upgrade:
     def __init__(self, port, app, config=None, *, home=None, force=False, allow_downgrade=False, launcher=rollout.launch_detached,
-                 describe=windows_process.describe, environment=windows_process.environment, python_exe=sys.executable):
+                 describe=windows_process.describe, environment=windows_process.environment, python_exe=sys.executable,
+                 manage_firewall=True):
         self.port, self.app, self.force, self.launcher = port, Path(app).resolve(), force, launcher
         self.allow_downgrade, self.describe, self.environment = allow_downgrade, describe, environment
         self.home, self.python_exe = home or Path(os.environ.get("WAYMARK_HOME") or Path.home() / ".waymark"), python_exe
@@ -246,6 +247,7 @@ class Upgrade:
         self.settings = {}  # what the instance has as environment variables
         self.proxies = None  # the exit it was started with, as variables; None: not known
         self.firewall = None  # what was done about Windows Firewall rules for the new release (#190)
+        self.manage_firewall = manage_firewall
         self.browsers, self.handover = [], False
         self.user = None  # another signed-in account the instance belongs to; the new release has to run as it too
         self.window = False  # it has a window on the desktop and cannot leave word of it
@@ -389,7 +391,7 @@ class Upgrade:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            trial = Upgrade(port, self.app, home=folder, launcher=self.launcher)
+            trial = Upgrade(port, self.app, home=folder, launcher=self.launcher, manage_firewall=self.manage_firewall)
             trial.desktop, trial.root, trial.user, trial.old = self.desktop, folder, self.user, getattr(self, "old", None)
             config = absolute({"settingsFile": "data/electron-settings.json" if self.desktop else "data/settings.json",
                                "server": {"host": "127.0.0.1", "port": port}, "browser": {"openHomeOnStartup": False, "headless": not self.desktop}}, folder)
@@ -422,7 +424,7 @@ class Upgrade:
             env.update({f"WAYMARK_{name}": value for name, value in self.settings.items()})
         args = tuple(self.settings.get("ELECTRON_ARGS", "").split()) if self.desktop else ()
         script = rollout.write_launch_script(app, exe, entry, env, self.root / "startup.log", self.root / "launch.cmd", args)
-        if self.desktop and app != getattr(self, "old", None):
+        if self.manage_firewall and self.desktop and app != getattr(self, "old", None):
             # #190: the new electron.exe gets the old one's firewall decision before it starts, so no dialog waits.
             self.firewall = windows_firewall.prepare_if_windows(app, getattr(self, "old", None)) or self.firewall
         self.launched = "failed"
@@ -433,6 +435,10 @@ class Upgrade:
             return status == 200 and health.get("version") == version and Path(health["appDir"]).resolve() == app \
                 and call(self.port, "GET", "/readyz", timeout=4)[0] == 200 and health
         return wait_for(ready, 90, f"{version} did not become ready; see the newest startup*.log in {self.root}")
+
+    def backup_data(self, data, backup):
+        if self.move or data == self.root / "data":
+            copy_data(data, backup)
 
     def apply(self):
         plan = self.plan()
@@ -449,8 +455,7 @@ class Upgrade:
         moved, stored = False, None
         try:
             stored = self.state("count", self.config)
-            if self.move or data == self.root / "data":
-                copy_data(data, backup)
+            self.backup_data(data, backup)
             config = self.config
             if self.move:
                 keep_identity(self.config)
@@ -497,8 +502,7 @@ class Upgrade:
         require(done.returncode == 0, f"Cannot {action} what is stored: {done.stderr.decode('utf-8', 'replace')[-600:]}")
         return json.loads(done.stdout)
 
-    def restore(self, moved, target, previous, stored=None):
-        """Put the data and the old release back. The new one may have started, so it is stopped first."""
+    def stop_replacement(self):
         status, health = call(self.port, "GET", "/health", timeout=4)
         if status and health.get("pid"):
             # It may have taken the browsers over already: then it leaves them to the old release the same way.
@@ -508,6 +512,10 @@ class Upgrade:
             if not process_gone(health["pid"]):
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(health["pid"])], capture_output=True)
             wait_for(lambda: process_gone(health["pid"]), 20, f"PID {health['pid']} does not exit; data is in {self.root / 'data'}")
+
+    def restore(self, moved, target, previous, stored=None):
+        """Put the data and the old release back. The new one may have started, so it is stopped first."""
+        self.stop_replacement()
         if moved:
             wait_for(lambda: self._rename(self.move[1], self.move[0]), 20, f"Cannot move {self.move[1]} back to {self.move[0]}")
         # The new release may have brought files to a form the old one does not read. Its own copies undo that.

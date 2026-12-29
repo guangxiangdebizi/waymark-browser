@@ -38,12 +38,14 @@ interface Outcome { answer: DialogNotice['answer']; by: DialogNotice['by']; text
 
 /** The dialogs of one action, from its input until its reply. Leaving a page is not among them: the action may have asked for it. */
 export interface ActDialogs {
-  readonly seen: DialogNotice[];
   /** Resolves at the first one the action had not said how to answer, once that is answered and the page goes on. */
   readonly unexpected: Promise<DialogNotice>;
+  /** Those so far, for the action's own reply. */
+  tell(): DialogNotice[];
+  /** What has not been told by then, and what comes later, goes into the next result. */
   stop(): void;
 }
-interface Act extends ActDialogs { wish?: DialogWish; surprise(notice: DialogNotice): void }
+interface Act extends ActDialogs { seen: DialogNotice[]; wish?: DialogWish; surprise(notice: DialogNotice): void }
 
 /**
  * Every page dialog of every engine is answered here (issue #161): alert, confirm, prompt and the question before
@@ -68,7 +70,12 @@ export class DialogBroker {
   during(pageId: number, wish?: DialogWish): ActDialogs {
     let surprise!: Act['surprise'];
     const unexpected = new Promise<DialogNotice>(resolve => { surprise = resolve; });
-    const act: Act = { seen: [], wish, unexpected, surprise, stop: () => { if (this.acts.get(pageId) === act) this.acts.delete(pageId); } };
+    const told: DialogNotice[] = [];
+    const act: Act = {
+      seen: [], wish, unexpected, surprise,
+      tell: () => { told.push(...act.seen.splice(0)); return told; },
+      stop: () => { if (this.acts.get(pageId) === act) this.acts.delete(pageId); for (const notice of act.seen.splice(0)) this.keep(pageId, notice); }
+    };
     this.acts.set(pageId, act);
     return act;
   }
@@ -251,8 +258,13 @@ export class DialogBroker {
       detail: { type: kind, message: text, ...outcome, ...(origin ? { origin } : {}) }
     });
     const notice: DialogNotice = { type: kind, message: text, answer: outcome.answer, by: outcome.by, at: event.timestamp };
-    if (act) { act.seen.push(notice); if (!act.wish) act.surprise(notice); return; } // the action's own reply tells
     if (id === undefined) return;
+    // The action's own reply tells.
+    if (act && this.acts.get(id) === act) { act.seen.push(notice); if (!act.wish) act.surprise(notice); } else this.keep(id, notice);
+  }
+
+  /** For the next result of a call on this tab. */
+  private keep(id: number, notice: DialogNotice): void {
     const queue = this.notices.get(id) ?? { recent: [], dropped: 0 };
     queue.recent.push(notice);
     if (queue.recent.length > NOTICE_LIMIT) { queue.recent.shift(); queue.dropped++; }

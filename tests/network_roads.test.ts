@@ -3,6 +3,7 @@ import test from 'node:test';
 import { networkSettings } from '../src/core/networkSettings.js';
 import { adaptersFor } from '../src/core/platform/routes.js';
 import { carrier } from '../src/browser/network/roads.js';
+import { clocks } from './fixtures/clocks.js';
 import { clash, poolLab } from './fixtures/poolLab.js';
 
 const host = { system: 'virtual0', virtual: true, physical: 'wifi0', interfaces: ['virtual0', 'wifi0'] };
@@ -40,4 +41,18 @@ test('health, routing, reload and restart distinguish roads to the same node (#3
   assert.equal(lab.pool.selected('a'), 'REJECT');
   assert.deepEqual([lab.pool.path('a').waiting, lab.pool.path('a').held], [true, 'adapter']);
   assert.equal(lab.at('b'), 'alpha');
+});
+
+test('a look at the adapters that fails moves nobody', async t => {
+  const clock = clocks(t);
+  let busy = false;
+  const lab = await poolLab({ nodes: [clash('alpha|one.example')], underlay: 'direct', checkEgress: false }, [['a', 'alpha']], { web: {}, delays: () => 10,
+    adapters: async () => { if (busy) throw new Error('route.exe ran out of time'); return host; } });
+  t.after(() => lab.done());
+  await lab.pool.endpoint('a');
+  for (busy of [true, false]) {
+    clock.pass(60_000);
+    await lab.pool.start();
+    assert.deepEqual([lab.starts(), lab.at('a'), lab.pool.path('a').adapter], [1, 'alpha', 'wifi0'], busy ? 'while the computer is busy' : 'and after it');
+  }
 });

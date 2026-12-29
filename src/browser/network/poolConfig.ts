@@ -21,6 +21,8 @@ export function coreConfig({ control, secret, listeners, survey, dns, plan }: Fr
   const base = { ...frame, listeners: doors.map(({ name, port }) => ({ name, type: 'http', listen: '127.0.0.1', port, proxy: name })) };
   const groups = (ids: string[]) => doors.map(({ name }) => ({ name, type: 'select', proxies: ['REJECT', ...ids] }));
   return {
+    /** Where the profiles are to find it. */
+    ports: listeners.map(({ port }) => port),
     /** The core starts without any node: their passwords go to it over its loopback API and never into a file (#113). */
     bare: () => written({ ...base, 'proxy-groups': groups([]) }),
     full: (nodes: PoolNode[]) => {

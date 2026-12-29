@@ -69,8 +69,7 @@ export class GuideController {
   }
 
   forgetPage(pageId: number): void {
-    this.boards.delete(pageId);
-    void this.getPort()?.clear(pageId);
+    if (this.boards.delete(pageId)) void this.getPort()?.clear(pageId);
   }
 
   /** Hide any shadow-fallback guide/pointer elements before taking a screenshot and restore afterward. */

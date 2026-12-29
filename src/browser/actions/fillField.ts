@@ -39,8 +39,7 @@ export async function fillField(page: Page, field: NamedField, value: string, cl
   const control = await field.control();
   try {
     if (kind === 'choice') {
-      await comboboxSelect(page, control, value, deps);
-      return await watchElement(control, { check: 'option', want: value });
+      return await watchElement(control, await comboboxSelect(page, control, value, deps));
     }
     if (kind === 'tick') {
       const want = type === 'radio' || role === 'radio' || !OFF.test(value.trim());

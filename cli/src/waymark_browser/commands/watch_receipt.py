@@ -1,9 +1,17 @@
-"""Describe the watch Waymark actually saved. Never infer delivery from a request to send."""
+"""The end of an answer of `waymark recipes` and `waymark schedules`: what was set, whether a message can arrive, how a run
+stands and the command that goes on from here. --json has it as fields, and `ending` makes lines of the same fields.
+
+A watch is described as Waymark saved it. Delivery is never inferred from a request to send.
+"""
+import re
 from functools import cache
 
 from ..client import WaymarkError
 
-
+ID = r"[a-fA-F0-9-]{1,36}"
+CHECK_SECONDS = 60
+# What `recipes data --kind` calls the readings of each strategy.
+DATA_KINDS = {"watch.hot-lists": "lists", "watch.accounts": "accounts", "watch.words": "words", "watch.prices": "prices", "watch.pages": "pages"}
 MANUAL = {"status": "manual", "message": "Manual runs do not send scheduled alerts."}
 
 
@@ -84,7 +92,60 @@ def describe_watches(client, items):
     def read():
         return destinations(client)
 
-    return [{**item, **watch_details(item, read)} for item in items]
+    return [{**item, **watch_details(item, read), **onward(item)} for item in items]
+
+
+def onward(plan):
+    """The command that shows what a schedule of a recipe found, or while there is nothing yet the one that begins the first reading."""
+    if not plan.get("recipe"):
+        return {}
+    return {"resultCommand": f"waymark schedules runs {plan['id']}"} if plan.get("last") else {"firstRunCommand": f"waymark schedules run {plan['id']}"}
+
+
+def recipe_run(receipt):
+    """How a run of a recipe stands: where its result will be, or that nothing changed since when and where all of it is."""
+    if receipt.get("status") == "running":
+        return {"runKind": "recipe", "checkAfterSeconds": CHECK_SECONDS, "resultCommand": f"waymark recipes runs --run {receipt['run']}"}
+    report, kind = receipt.get("report") or {}, DATA_KINDS.get((receipt.get("recipe") or {}).get("id"))
+    if report.get("comparedWith") and not report.get("hits") and kind:
+        return {"comparedWith": report["comparedWith"], "dataCommand": f"waymark recipes data --kind {kind}"}
+    return {}
+
+
+def schedule_run(plan, report, *, accepted=False):
+    """The same of a run of a schedule, which has a number of its own, and once it has ended the receipt of its recipe."""
+    run = report.get("run")
+    if not isinstance(run, str) or not re.fullmatch(ID, run):
+        return report
+    if accepted or report.get("status") == "running":
+        return {**report, "runKind": "schedule", "checkAfterSeconds": CHECK_SECONDS, "resultCommand": f"waymark schedules runs {plan} --run {run}"}
+    if report.get("mode") == "recipe":
+        result = report.get("result")
+        nested = result if isinstance(result, dict) else {}
+        receipt = report.get("recipeRun") or nested.get("recipeRun") or nested.get("run")
+        if isinstance(receipt, str) and re.fullmatch(ID, receipt):
+            return {**report, "recipeRun": receipt, "receiptCommand": f"waymark recipes runs --run {receipt}"}
+    return report
+
+
+def ending(answer, clock=str):
+    """The lines for what `answer` has of these fields, in the order somebody asks; none where there is nothing to say."""
+    lines = []
+    if answer.get("about"):
+        lines.append("Of: " + ", ".join(answer["about"][:5]) + (f" and {len(answer['about']) - 5} more" if len(answer["about"]) > 5 else ""))
+    if answer.get("rule"):
+        lines.append(f"Watch for {answer['rule']}")
+    if answer.get("checkAfterSeconds"):
+        lines.append(f"It goes on in Waymark. Look again in a minute: {answer['resultCommand']}")
+    if answer.get("comparedWith"):
+        lines.append(f"Compared with the reading of {clock(answer['comparedWith'])}. All readings: {answer['dataCommand']}")
+    if answer.get("firstRunCommand"):
+        lines.append(f"First reading: at that time, or now with: {answer['firstRunCommand']}")
+    if answer.get("schedule") and answer.get("resultCommand"):
+        lines.append(f"What it finds: {answer['resultCommand']}")
+    if answer.get("alerts"):
+        lines.append(answer["alerts"]["message"])
+    return lines
 
 
 def saved_schedule(client, saved):
@@ -95,6 +156,6 @@ def saved_schedule(client, saved):
         plan = None
     if not plan:
         return {**saved, "note": "Saved. Could not verify the schedule or its alert settings."}
-    keys = ("name", "enabled", "timezone", "time", "days", "interval", "nextAt")
-    return {**saved, "schedule": {key: plan[key] for key in keys if key in plan},
+    keys, about = ("name", "enabled", "timezone", "time", "days", "interval", "said", "nextAt"), (plan.get("recipeSaid") or {}).get("about")
+    return {**saved, "schedule": {key: plan[key] for key in keys if key in plan}, **({"about": about} if about else {}), **onward(plan),
             "resultCommand": f"waymark schedules runs {saved['id']}", **watch_details(plan, lambda: destinations(client))}

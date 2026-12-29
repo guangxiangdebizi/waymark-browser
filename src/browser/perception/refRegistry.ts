@@ -28,6 +28,7 @@ export class RefNumbers {
 
   has(pageId: number): boolean { return this.last.has(pageId); }
   raise(pageId: number, to: number): void { this.last.set(pageId, Math.max(this.last.get(pageId) ?? 0, to)); }
+  forget(pageId: number): void { this.last.delete(pageId); }
 
   async hand<T extends { seq: number }>(pageId: number, number: (after: number) => Promise<T>): Promise<T> {
     const after = this.last.get(pageId) ?? 0, reserved = after + BLOCK;

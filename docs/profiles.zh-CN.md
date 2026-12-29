@@ -78,7 +78,8 @@ AI 或你可以记下下一个 AI 不必重新摸索的事：打开哪个工作�
 
 - `navigate` 带 `profile` 时，如果当前会话的标签就在这个 profile 里，就用这个标签；否则在这个 profile 里新开一个标签，结果的 `note` 会说明。用 `page` 指定的标签必须已经在这个 profile 里：标签不能换 profile，不满足时调用以 `USAGE` 失败。
 - `tabs` 列表里，属于具名 profile 的标签带 `profile` 字段；`default` 的标签和以前一样，不带这个字段。
-- 标签里打开的东西都留在原来的 profile 里：`target=_blank` 链接、`window.open`，以及窗口菜单里的“在新标签页中打开链接”“在新标签页中打开图片”“复制此标签页”和划词搜索。新建标签按钮和 Ctrl+T 打开的是 `default` 标签。
+- 标签里打开的东西都留在原来的 profile 里：`target=_blank` 链接、`window.open`，以及窗口菜单里的“在新标签页中打开链接”“在新标签页中打开图片”“复制此标签页”和划词搜索。新建标签按钮和 Ctrl+T 打开的是 `default` 标签；当前标签属于别的 profile 时，按钮的提示会写明，旁边的箭头可以直接在这个 profile 里新建。
+- 有不止一个 profile 时，窗口的“所有标签”（Ctrl+Shift+A）每一行都写着标签属于哪个 profile。输入它的显示名或名称就能找到，也可以在搜索框旁边只看其中一个。
 - `download` 用标签所在 profile 的 cookie 和网络。`auth_status` 每次只查一个 profile，不写就是 default；声明了 profile 时，结果里带 `profile` 和全部 `profiles` 的列表。
 - 在窗口里，具名 profile 的标签顶部有一条这个 profile 颜色的线，标题前面显示它的名称。
 - `waymark profiles` 列出每个 profile 从国内、国外回显服务查到的公网 IP。侧栏显示当前标签所在 profile 的结果，并提示出口不一致或系统 TUN 对直连的影响。
@@ -298,5 +299,5 @@ waymark cookies import --from-browser chrome --domain example.com --profile work
 
 ## 限制
 
-- Chrome 驱动没法应答要用户名的代理。Waymark 在那里自己发的请求（download、auth_status 探测）走的是 Node 的网络，不认任何代理：设置里应该走代理的地址（包括跳转到的地址）会被拒绝，不会改成直连发出去：`download` 报 `USAGE`，`auth_status` 写在那个网站的 `error` 里，它的 `cookies` 模式不发请求，照常可用。桌面版没有这两个限制。
+- 不用桌面版时（Chrome 驱动），Waymark 自己发的请求（download、auth_status 探测）走的是 Node 的网络，不认任何代理：设置里应该走代理的地址（包括跳转到的地址）会被拒绝，不会改成直连发出去：`download` 报 `USAGE`，`auth_status` 写在那个网站的 `error` 里，它的 `cookies` 模式不发请求，照常可用。桌面版没有这个限制。
 - 每个 profile 是一个 Chromium 存储分区，占的内存和普通标签一样，随它开着的标签数量增长。

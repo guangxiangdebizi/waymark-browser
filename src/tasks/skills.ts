@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Task } from './TaskStore.js';
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
+import { entryWith } from '../audit/ledgerRead.js';
 import { usage } from '../errors.js';
 
 const validName = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
@@ -126,7 +127,7 @@ export class SkillStore {
 
   async save(task: Task, input: SkillInput): Promise<Skill> {
     const values = skillFields.parse(input);
-    const events = (await this.audit.read(task.startedAt)).filter(event => event.actor?.taskId === task.id && event.status === 'success');
+    const events = await this.audit.read(task.startedAt, event => event.actor?.taskId === task.id && event.status === 'success', entryWith('taskId', task.id));
     const actions = events.filter(event => Object.hasOwn(reusable, event.action)).map(event => {
       const origin = originOf(event);
       return reusable[event.action] + (origin ? ` on ${origin}` : '');

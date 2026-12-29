@@ -1,156 +1,224 @@
-import type { Page } from 'playwright-core';
+import type { ElementHandle, JSHandle, Locator, Page } from 'playwright-core';
+import { limitMs } from '../../core/deadline.js';
+import { pageSeed } from '../../core/experiment.js';
 import type { PointerInput } from '../../core/options.js';
 import { WaymarkError, usage } from '../../errors.js';
-import { nearCentre } from '../perception/aimPoint.js';
+import { AIM_IN_VIEW_SOURCE, compiled, type AimSpec } from '../perception/aimPoint.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
+import { FOCUSED_SOURCE, TAKES_TEXT_SOURCE } from '../perception/fieldKind.js';
+import { BOX_SOURCE } from '../perception/visibility.js';
+import type { FieldWant } from '../outcome/fieldCheck.js';
 import { afterClick, noteSending } from '../session/dispatchLog.js';
+import { aimed, pointOfHandle, type Aimable } from './aimed.js';
 
 /**
  * One way to pick an option across the three kinds of "dropdown" a page can use (#6): a native <select>, an editable
  * <input role="combobox"> with a filtered list, and a custom [role="combobox"] / [aria-haspopup="listbox"] widget whose
  * options live in a separate [role="listbox"]. Used by act(kind="select"), fillField, and dispatchTargetedAct so all
- * three behave the same, including when the listbox is virtualized and the wanted option is not mounted until scrolled to.
+ * three behave the same, including when the list holds only the options that are in view.
  */
-
 export interface ComboboxDeps {
   timeoutMs: number;
   pointerInvoke(input: PointerInput): Promise<void>;
   typeText(page: Page, text: string): Promise<void>;
 }
 
-/** What a Locator (from a ref) and an ElementHandle (from a query) both offer. */
-export interface ChoiceControl {
-  evaluate<R>(read: (el: Element) => R): Promise<R>;
-  scrollIntoViewIfNeeded(options: { timeout: number }): Promise<void>;
-  boundingBox(options: { timeout: number }): Promise<{ x: number; y: number; width: number; height: number } | null>;
-  selectOption(values: { value: string }, options: { timeout: number }): Promise<unknown>;
+/** An option: the name a person reads, what else it is known by, and the single texts in it. */
+interface Option { name: string; also: string[]; parts: string[]; off?: boolean; on?: boolean }
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** Scripts that part words with a space, in which "US" is not a part of "Russia". */
+const LETTER = String.raw`[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Hebrew}\p{M}\p{N}]`;
+
+/** The options that fit a value best: by their whole name, else one of their texts, else whole words of the name, else the beginning of one. */
+function fitting(options: Option[], value: string): Option[] {
+  const asked = oneLine(value), low = asked.toLowerCase(), same = (text: string) => text.toLowerCase() === low;
+  if (!low) return options.filter(({ name, also }) => !name || also.includes(''));
+  const words = (text: string, end: string) => new RegExp(`(?<!${LETTER})${low.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${end}`, 'u').test(text.toLowerCase());
+  const ways: Array<(option: Option) => boolean> = [
+    ({ name }) => name === asked, ({ name }) => same(name), ({ also }) => also.some(same), ({ parts }) => parts.some(same),
+    ({ name }) => words(name, `(?!${LETTER})`), ({ name }) => words(name, '')
+  ];
+  for (const way of ways) { const found = options.filter(way); if (found.length) return found; }
+  return [];
 }
 
-const OPEN_MS = 250;        // longest wait for the listbox/options to appear after opening
-const SCROLL_STEPS = 30;    // most 0.8*clientHeight scrolls before giving up on a virtualized list
+const SAID = 20;
+const listed = (options: Option[]) => { const names = options.map(({ name }) => name).filter(Boolean); return names.slice(0, SAID).join(' | ') + (names.length > SAID ? ` | … ${names.length - SAID} more` : ''); };
 
-/** The control's shape, read once so the caller can open and route it correctly. */
-interface ComboMeta { tag: string; role: string; expanded: string | null; haspopup: boolean; editable: boolean }
-
-/** Read on the control element itself (a Locator.evaluate takes a real function, unlike the page-level string evals). */
-const readMeta = (el: Element): ComboMeta => ({
-  tag: el.tagName,
-  role: (el.getAttribute('role') || '').toLowerCase(),
-  expanded: el.getAttribute('aria-expanded'),
-  haspopup: (el.getAttribute('aria-haspopup') || '').toLowerCase() === 'listbox',
-  editable: (el.tagName === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'image'].includes(((el as HTMLInputElement).type || '').toLowerCase())) || (el as HTMLElement).isContentEditable === true
-});
-
-/** Popups and options wherever a page keeps them, open shadow roots included (#164): a list may be laid out around slotted options. */
-const POPUP_SOURCE = `
-  ${DEEP_DOM_SOURCE}
-  const LISTS = '[role="listbox"],[role="menu"],[role="tree"]', OPTIONS = '[role="option"],[role="menuitem"],[role="treeitem"]';
-  const shown = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const openLists = () => deepAll(document, el => el.matches(LISTS)).filter(shown);`;
-
-/** Returns the best-matching open option, scrolled to the centre, or null. Nothing is written into the page. */
-const FIND_JS = (value: string) => `(() => {
-  ${POPUP_SOURCE}
-  ${DEEP_TEXT_SOURCE}
-  const want = ${JSON.stringify(value)}.trim();
-  const low = want.toLowerCase();
-  const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-  const open = openLists();
-  const opts = deepAll(document, el => el.matches(OPTIONS) && (!open.length || open.some(list => inside(list, el))));
-  const strings = el => [el.getAttribute('aria-label'), el.getAttribute('data-value'), el.textContent, deepText(el)].map(norm).filter(Boolean);
-  const score = el => Math.max(0, ...strings(el).map(s => s === want ? 4 : s.toLowerCase() === low ? 3 : low && s.toLowerCase().startsWith(low) ? 2 : low && s.toLowerCase().includes(low) ? 1 : 0));
-  let best = null, bestScore = 0;
-  for (const el of opts) { const s = score(el); if (s > bestScore) { best = el; bestScore = s; } }
-  if (best) best.scrollIntoView({ block: 'center', inline: 'nearest' });
-  return best;
-})()`;
-
-/** Where an option is in the viewport; null when it is not in view. */
-const readBox = (el: Element) => {
-  const r = el.getBoundingClientRect();
-  return r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
-};
-
-/** Scrolls the open listbox (or the nearest scrollable container holding options) by step px; step 0 returns to the top. */
-const SCROLL_JS = (step: number) => `(() => {
-  ${POPUP_SOURCE}
-  const lists = openLists();
-  let box = lists.find(l => l.scrollHeight > l.clientHeight + 2);
-  if (!box) { for (let n = deepAll(document, el => el.matches(OPTIONS))[0]; n; n = composedParent(n)) { const s = getComputedStyle(n); if (/auto|scroll/.test(s.overflowY + s.overflow) && n.scrollHeight > n.clientHeight + 2) { box = n; break; } } }
-  if (!box) box = lists[0];
-  if (!box) return { scrolled: false, atEnd: true, clientHeight: 0 };
-  if (${step} === 0) { const was = box.scrollTop; box.scrollTop = 0; return { scrolled: was !== 0, atEnd: false, clientHeight: box.clientHeight }; }
-  const before = box.scrollTop;
-  box.scrollTop = Math.min(box.scrollHeight, box.scrollTop + ${step});
-  return { scrolled: box.scrollTop !== before, atEnd: box.scrollTop + box.clientHeight >= box.scrollHeight - 1, clientHeight: box.clientHeight };
-})()`;
-
-const POPUP_THERE_JS = `(() => { ${DEEP_DOM_SOURCE} return openRoots(document).some(root => root.querySelector('[role="option"],[role="menuitem"],[role="listbox"]')); })()`;
-
-async function waitForPopup(page: Page, maxMs: number): Promise<void> {
-  const cap = Math.min(OPEN_MS, Math.max(60, maxMs));
-  for (const start = Date.now(); Date.now() - start < cap;) {
-    const ready = await page.evaluate(POPUP_THERE_JS).catch(() => false);
-    if (ready) return;
-    await page.waitForTimeout(25);
-  }
+/** The one option meant, or undefined. Part of a name is enough where only one option has it; else nothing is chosen. */
+function optionFor(options: Option[], value: string): Option | undefined {
+  const found = fitting(options, value), names = [...new Set(found.map(({ name }) => name.toLowerCase()))];
+  if (names.length > 1) throw new WaymarkError('AMBIGUOUS_TARGET', `${names.length} options fit "${value}": ${listed(found)}. Nothing was chosen; give the whole name of one.`, { candidates: found.slice(0, 5).map(({ name }) => name) });
+  const option = found.find(({ off }) => !off) ?? found[0];
+  if (option?.off) throw usage(`The option "${option.name}" is switched off. Nothing was chosen.`);
+  return option;
 }
 
-/** Clicks the matching option if present in the DOM now; returns whether it clicked. */
-async function clickIfPresent(page: Page, value: string, deps: ComboboxDeps): Promise<boolean> {
-  const found = await page.evaluateHandle<Element | null>(FIND_JS(value)).catch(() => undefined), option = found?.asElement();
-  if (!option) { await found?.dispose().catch(() => undefined); return false; }
-  await page.waitForTimeout(30); // let scrollIntoView settle before reading the box
-  const box = await option.evaluate(readBox).catch(() => null);
-  await option.dispose().catch(() => undefined);
-  if (!box) return false;
-  await deps.pointerInvoke({ page, x: box.x + nearCentre(box.width), y: box.y + box.height / 2, target: { width: box.width, height: box.height } });
-  return true;
-}
-
-/** Picks an option from an already-open popup, scrolling a virtualized list in 0.8*clientHeight steps until it mounts. */
-async function pickOpenOption(page: Page, value: string, deps: ComboboxDeps): Promise<void> {
-  if (await clickIfPresent(page, value, deps)) return;
-  const top = await page.evaluate(SCROLL_JS(0)).catch(() => null) as { clientHeight: number } | null;
-  const step = Math.max(40, Math.floor((top?.clientHeight || 200) * 0.8));
-  for (let i = 0; i < SCROLL_STEPS; i++) {
-    if (await clickIfPresent(page, value, deps)) return;
-    const scrolled = await page.evaluate(SCROLL_JS(step)).catch(() => null) as { scrolled: boolean; atEnd: boolean } | null;
-    await page.waitForTimeout(30);
-    if (!scrolled || !scrolled.scrolled || scrolled.atEnd) break;
-  }
-  if (await clickIfPresent(page, value, deps)) return;
-  throw new WaymarkError('TARGET_NOT_FOUND', `No option matching "${value}" appeared in the open list; take a snapshot to read the options.`);
-}
-
-async function nativeSelect(control: ChoiceControl, value: string, timeoutMs: number): Promise<void> {
-  const options = await control.evaluate(el => Array.from((el as HTMLSelectElement).options).map(o => ({ label: (o.label || o.text).trim(), value: o.value })));
-  const wanted = value.trim().toLowerCase();
-  const match = options.find(o => o.label.toLowerCase() === wanted || o.value.toLowerCase() === wanted) ?? (wanted ? options.find(o => o.label.toLowerCase().includes(wanted)) : undefined);
-  if (!match) throw new Error(`No option "${value}" in this select; options: ${options.map(o => o.label).filter(Boolean).slice(0, 20).join(' | ')}`);
+async function nativeSelect(control: ElementHandle<Element>, value: string, timeoutMs: number): Promise<Option> {
+  const options: Array<Option & { at: number }> = await control.evaluate(el => Array.from((el as HTMLSelectElement).options, (option, at) => ({
+    at, name: (option.label || option.text).replace(/\s+/g, ' ').trim(), also: [option.text.trim(), option.value], parts: [], off: option.disabled || Boolean((option.parentElement as HTMLOptGroupElement | null)?.disabled)
+  })));
+  const option = optionFor(options, value) as typeof options[number] | undefined;
+  if (!option) throw new Error(`No option "${value}" in this select; options: ${listed(options)}`);
   await noteSending();
-  await control.selectOption({ value: match.value }, { timeout: timeoutMs });
+  await control.selectOption({ index: option.at }, { timeout: timeoutMs });
+  return option;
 }
 
-/** Open `control` (a Locator or handle for a <select>, input combobox or custom combobox) and choose the option matching `value`. */
-export async function comboboxSelect(page: Page, control: ChoiceControl, value: string, deps: ComboboxDeps): Promise<void> {
-  const meta = await control.evaluate(readMeta).catch(() => null) as ComboMeta | null;
-  if (!meta) throw new WaymarkError('TARGET_NOT_FOUND', 'The select target is no longer on the page; take a snapshot.');
-  if (meta.tag === 'SELECT') return await nativeSelect(control, value, deps.timeoutMs);
-  await control.scrollIntoViewIfNeeded({ timeout: deps.timeoutMs }).catch(() => undefined);
-  if (meta.expanded !== 'true') {
-    const box = await control.boundingBox({ timeout: deps.timeoutMs });
-    if (!box) throw usage('The combobox is not visible; take a snapshot to see what is on screen.');
-    await deps.pointerInvoke({ page, x: box.x + nearCentre(box.width), y: box.y + box.height / 2, target: { width: box.width, height: box.height } });
+/**
+ * In the control's own document, open shadow roots included (#164).
+ * - `popupOf(el, before)`: the open list that belongs to the control: the one it names, one inside it, or the nearest that
+ *   was not there `before`; else what is around options that came without a list. A library may name a list for screen
+ *   readers only, without a size; then it is what that one is in.
+ * - `rowsOf(popup)`: its options. Where the roles are for screen readers only, the innermost things with a text.
+ * - `through(popup, done, ms)`: goes through a list from its top, for one that holds only what is in view, until `done()`.
+ */
+const LIST_SOURCE = `${DEEP_DOM_SOURCE}${DEEP_TEXT_SOURCE}${BOX_SOURCE}
+    const LISTS = '[role="listbox"],[role="menu"],[role="tree"]', ROWS = '[role="option"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="treeitem"]';
+    const oneLine = text => String(text || '').replace(/\\s+/g, ' ').trim();
+    const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
+    const lists = () => deepAll(document, el => el.matches(LISTS) && shown(el));
+    const loose = () => deepAll(document, el => el.matches(ROWS) && shown(el) && !closestDeep(el, LISTS));
+    const around = rows => { let n = rows[0] || null; while (n && !rows.every(row => row !== n && inside(n, row))) n = composedParent(n); return n; };
+    const popupOf = (el, before) => {
+      const named = ['aria-controls', 'aria-owns'].flatMap(name => (el.getAttribute(name) || '').split(/\\s+/)).map(id => id && byId(el, id)).filter(n => n && n.getClientRects().length);
+      for (const list of named) for (let n = list; n && n !== document.body && !inside(n, el); n = composedParent(n)) if (shown(n)) return n;
+      const open = lists(), own = open.find(list => inside(el, list));
+      if (own) return own;
+      const at = el.getBoundingClientRect(), menu = /^(menu|tree)$/i.test(el.getAttribute('aria-haspopup') || '');
+      const far = list => { const r = list.getBoundingClientRect(); return (list.getAttribute('role') === 'listbox' ? menu : !menu) * 1e6 + Math.hypot(Math.max(0, r.left - at.right, at.left - r.right), Math.max(0, r.top - at.bottom, at.top - r.bottom)); };
+      return open.filter(list => !before || !before.lists.includes(list)).sort((a, b) => far(a) - far(b))[0] || around(loose().filter(row => !before || !before.rows.includes(row)));
+    };
+    const ownText = el => oneLine(Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.data).join(' '));
+    // What a slot shows stands somewhere else in the document (#164).
+    const heldBy = (popup, keep) => deepAll(popup, el => el.localName === 'slot').length ? deepAll(document, el => el !== popup && keep(el) && inside(popup, el)) : deepAll(popup, keep);
+    const rowsOf = popup => { const rows = heldBy(popup, el => el.matches(ROWS) && shown(el)); return rows.length ? rows : heldBy(popup, el => ownText(el) && shown(el)); };
+    const optionOf = row => {
+      const text = oneLine(deepText(row)), label = oneLine(row.getAttribute('aria-label')), said = name => row.getAttribute(name) === 'true';
+      return { name: text || label, also: [label, oneLine(row.getAttribute('title')), row.getAttribute('data-value') || ''].filter(Boolean), parts: [row, ...deepAll(row)].map(ownText).filter(Boolean),
+        ...(said('aria-disabled') ? { off: true } : {}), ...((said('aria-selected') || said('aria-checked')) && closestDeep(row, '[aria-multiselectable="true"]') ? { on: true } : {}) };
+    };
+    const keyOf = option => [option.name, ...option.also].join('\\n');
+    const drawn = () => new Promise(done => { const late = setTimeout(done, 80); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); setTimeout(done); })); });
+    const through = async (popup, done, ms) => {
+      if (done()) return true;
+      let box = rowsOf(popup)[0];
+      while (box && !(/auto|scroll|overlay|hidden/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 2 && box.clientHeight > 30)) { box = composedParent(box); if (box && inside(box, el)) box = null; }
+      if (!box) return false;
+      const until = performance.now() + ms, was = box.scrollTop;
+      const to = async top => { box.scrollTop = top; await drawn(); return done(); };
+      if (was && await to(0)) return true;
+      for (let at = -1; box.scrollTop > at && performance.now() < until;) {
+        at = box.scrollTop;
+        // What is there already need not be passed page by page.
+        const end = rowsOf(popup).reduce((most, row) => Math.max(most, row.getBoundingClientRect().bottom), 0) - box.getBoundingClientRect().top + at;
+        if (await to(Math.max(at + box.clientHeight * 0.8, end - box.clientHeight * 0.2))) return true;
+      }
+      box.scrollTop = was;
+      return false;
+    };`;
+/** What was there before the control was clicked. */
+interface Before { lists: Element[]; rows: Element[]; focus: Element | null }
+type Been = JSHandle<Before> | undefined;
+
+const BEFORE = compiled<[Element], Before>(`el => {${LIST_SOURCE}${FOCUSED_SOURCE} return { lists: lists(), rows: loose(), focus: focused() }; }`);
+const IS_OPEN = compiled<[Element], boolean>(`el => {${LIST_SOURCE} return el.getAttribute('aria-expanded') === 'true' || Boolean(popupOf(el, { lists: lists(), rows: loose() })); }`);
+const IS_OFF = (el: Element) => el.matches(':disabled,[aria-disabled="true"]');
+/** Every option of the list, or those up to the one that is asked for by its whole name; null when no list is open. */
+const OPTIONS = compiled<[Element, { before?: Before; want: string; ms: number }], Promise<Option[] | null>>(`async (el, { before, want, ms }) => {${LIST_SOURCE}
+    const popup = popupOf(el, before), seen = new Map();
+    if (!popup) return null;
+    await through(popup, () => {
+      let there = false;
+      for (const row of rowsOf(popup)) { const option = optionOf(row), key = keyOf(option); if (!seen.has(key)) seen.set(key, option); there ||= option.name.toLowerCase() === want; }
+      return there;
+    }, ms);
+    return [...seen.values()];
+  }`);
+const LOOK_AT_OPTION = compiled<[Element, { before?: Before; key: string; spec: AimSpec; ms: number }], Promise<Aimable | null>>(`async (el, { before, key, spec, ms }) => {${LIST_SOURCE}
+    const popup = popupOf(el, before), find = () => rowsOf(popup).find(row => keyOf(optionOf(row)) === key);
+    if (!popup || !await through(popup, find, ms)) return null;
+    // To bring a row into view can make the list draw itself anew.
+    for (let turn = 0; turn < 3; turn++) {
+      const row = find(), aim = row && (${AIM_IN_VIEW_SOURCE})(row, spec);
+      if (!row) return null;
+      if (!spec.at) await drawn();
+      if (!row.isConnected || find() !== row) continue;
+      const { x, y, width, height } = boundsOf(row);
+      return { box: { x, y, width, height }, aim };
+    }
+    return null;
+  }`);
+/** Whether what is typed now narrows the choice: the focus is on a text field of the control, or on one that its click led to. What it holds is selected. */
+const TAKES_SEARCH = compiled<[Element, Before | undefined], boolean>(`(el, before) => {${DEEP_DOM_SOURCE}${FOCUSED_SOURCE}${TAKES_TEXT_SOURCE}
+    const field = focused();
+    if (!field || !takesText(field) || !inside(el, field) && (!before || before.focus === field)) return false;
+    if (field.select) field.select(); else getSelection().selectAllChildren(field);
+    return true;
+  }`);
+
+/** How long it may take to go through a list that has only what is in view in the page: some thousand options. */
+const THROUGH_MS = 20_000;
+/** How long a list may take to open or to bring its options, which it often asks a server for, and how often it is looked at. */
+const COMES_MS = 3000;
+const AGAIN_MS = 60;
+/** A list that has stayed the same for so long is complete. One that answers a search shows the old options until the new ones come. */
+const SETTLED_MS = 150, SEARCHED_MS = 600;
+
+/** The option meant, as soon as it is there; undefined when the list is complete without it. `searched`: a search for it has been typed. */
+async function optionIn(control: ElementHandle<Element>, before: Been, value: string, timeoutMs: number, searched = false): Promise<{ option?: Option; options?: Option[] }> {
+  const want = oneLine(value).toLowerCase(), end = Date.now() + Math.min(COMES_MS, timeoutMs);
+  for (let last = '', since = Date.now(), options: Option[] | undefined; ;) {
+    options = await control.evaluate(OPTIONS, { before, want, ms: limitMs(THROUGH_MS) } as never) ?? options;
+    const exact = options?.find(({ name }) => name.toLowerCase() === want), state = JSON.stringify(options);
+    if (exact) return { option: optionFor(options!, value), options };
+    if (state !== last) { last = state; since = Date.now(); }
+    const settled = options?.length && Date.now() - since >= (searched ? SEARCHED_MS : SETTLED_MS) && (!searched || fitting(options, value).length);
+    if (settled || Date.now() >= end) return { option: options && optionFor(options, value), options };
+    await new Promise(resolve => setTimeout(resolve, AGAIN_MS));
   }
-  await afterClick();
-  await waitForPopup(page, OPEN_MS);
-  try { return await pickOpenOption(page, value, deps); }
-  catch (error) {
-    // An editable combobox may only mount matching options once its filter text is typed.
-    if (!meta.editable) throw error;
-    await deps.typeText(page, value);
-    await waitForPopup(page, OPEN_MS);
-    return await pickOpenOption(page, value, deps);
-  }
+}
+
+async function clickOption(page: Page, control: ElementHandle<Element>, before: Been, { name, also }: Option, deps: ComboboxDeps): Promise<void> {
+  const look = async (spec: AimSpec) => {
+    const seen = await control.evaluate(LOOK_AT_OPTION, { before, key: [name, ...also].join('\n'), spec, ms: limitMs(THROUGH_MS) } as never);
+    if (!seen) throw new WaymarkError('TARGET_DRIFT', `The option "${name}" was in the list and is not there any more. It was not clicked; take a snapshot.`, { reason: 'target_gone' });
+    return seen;
+  };
+  const spec: AimSpec = { seed: pageSeed() };
+  await deps.pointerInvoke({ page, ...await aimed(page, await control.ownerFrame() ?? undefined, spec, await look(spec), look) });
+}
+
+/** Opens a custom combobox and chooses. */
+async function choose(page: Page, control: ElementHandle<Element>, value: string, deps: ComboboxDeps): Promise<Option> {
+  let before: Been;
+  try {
+    if (!await control.evaluate(IS_OPEN)) {
+      before = await control.evaluateHandle(BEFORE);
+      await deps.pointerInvoke({ page, ...await pointOfHandle(page, control) });
+      await afterClick();
+    }
+    let { option, options } = await optionIn(control, before, value, deps.timeoutMs);
+    // A long list often comes from a server, and only for what is typed.
+    if (!option && await control.evaluate(TAKES_SEARCH, before as never)) {
+      await deps.typeText(page, value);
+      ({ option, options } = await optionIn(control, before, value, deps.timeoutMs, true));
+    }
+    if (!option) throw new WaymarkError('TARGET_NOT_FOUND', options?.length ? `No option "${value}" in the open list; options: ${listed(options)}` : `No list with options opened for this control, so "${value}" was not chosen; take a snapshot to see what there is.`);
+    if (!option.on) await clickOption(page, control, before, option, deps);
+    return option;
+  } finally { await before?.dispose().catch(() => undefined); }
+}
+
+/** Opens `given` (a <select>, an input combobox or a custom combobox), chooses the option that `value` names, and says what the control is to show then. */
+export async function comboboxSelect(page: Page, given: Locator | ElementHandle<Element>, value: string, deps: ComboboxDeps): Promise<FieldWant> {
+  const own = 'elementHandle' in given ? await given.elementHandle({ timeout: deps.timeoutMs }) as ElementHandle<Element> | null : undefined, control = own ?? given as ElementHandle<Element>;
+  try {
+    const native = own === null ? undefined : await control.evaluate(el => el.localName === 'select').catch(() => undefined);
+    if (native === undefined) throw new WaymarkError('TARGET_NOT_FOUND', 'The select target is no longer on the page; take a snapshot.');
+    if (await control.evaluate(IS_OFF)) throw usage('This choice is switched off on the page. Nothing was chosen.');
+    const { name, also, parts } = native ? await nativeSelect(control, value, deps.timeoutMs) : await choose(page, control, value, deps);
+    return { check: 'option', want: name, also: [...also, ...parts], asked: value };
+  } finally { await own?.dispose().catch(() => undefined); }
 }

@@ -39,16 +39,20 @@ const site = await listen((req, res) => {
 });
 const siteUrl = `http://127.0.0.1:${site.port}`;
 
-// Two HTTP proxies that answer every request themselves and log the address asked for; the second wants a user name.
+// Two HTTP proxies that answer every request themselves and log the address asked for; the second wants a user name, and
+// like a gateway that rents out exits it takes the name for the exit: two accounts have the same host and port there.
 const seen: string[] = [];
 const signed = new Map<string, string>();
 const proxy = await listen((req, res) => { seen.push(`open ${req.url}`); html(res, `<p>via proxy ${new URL(req.url!).host}</p>`); });
+const basic = (user: string) => `Basic ${Buffer.from(user).toString('base64')}`;
+const exits = new Map([[basic('agent:pa:ss'), 'locked'], [basic('second:word'), 'second']]);
 const locked = await listen((req, res) => {
-  if (req.headers['proxy-authorization'] !== `Basic ${Buffer.from('agent:pa:ss').toString('base64')}`) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="wm"' }); res.end(); return; }
-  seen.push(`locked ${req.url}`);
+  const exit = exits.get(req.headers['proxy-authorization'] ?? '');
+  if (!exit) { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="wm"' }); res.end(); return; }
+  seen.push(`${exit} ${req.url}`);
   if (req.headers.cookie) signed.set(req.url!, req.headers.cookie);
-  if (new URL(req.url!).pathname === '/file.txt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('file through the locked proxy'); return; }
-  html(res, `<p>authorized ${new URL(req.url!).host}</p>`);
+  if (new URL(req.url!).pathname === '/file.txt') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(`file through the ${exit} proxy`); return; }
+  html(res, `<p>authorized ${new URL(req.url!).host} over ${exit}</p>`);
 });
 const deadPort = await freePort();
 
@@ -66,6 +70,7 @@ config.profiles = {
   a: { label: 'Account A' },
   b: { label: 'Account B', color: '#2f9e44' },
   locked: { proxy: `http://agent:pa%3Ass@127.0.0.1:${locked.port}` },
+  second: { proxy: `http://second:word@127.0.0.1:${locked.port}` },
   dead: { proxy: `http://127.0.0.1:${deadPort}` }
 };
 config.proxy = { default: 'direct', rules: [{ match: ['*.wm-proxied.test'], server: `http://127.0.0.1:${proxy.port}` }] };
@@ -111,7 +116,7 @@ const text = async (page: number) => (await call('read', { page })).text as stri
 try {
   await start();
   const listed = await call('profiles');
-  assert.deepEqual(listed.profiles.map((p: { name: string }) => p.name), ['default', 'a', 'b', 'locked', 'dead']);
+  assert.deepEqual(listed.profiles.map((p: { name: string }) => p.name), ['default', 'a', 'b', 'locked', 'second', 'dead']);
   assert.ok(!JSON.stringify(listed).includes('pa:ss') && !JSON.stringify(listed).includes('pa%3Ass'), 'no proxy password in the listing');
 
   // Two accounts of one site, side by side; default sees neither.
@@ -155,7 +160,7 @@ try {
 
   // A profile's own proxy, with a user name: its tabs, its downloads and its auth_status probes go through it.
   const lockedTab = (await call('tabs', { action: 'new', url: 'http://any.wm-locked.test/page', profile: 'locked' })).id;
-  assert.match(await text(lockedTab), /authorized any\.wm-locked\.test/);
+  assert.match(await text(lockedTab), /authorized any\.wm-locked\.test over locked/);
   const file = await call('download', { page: lockedTab, url: 'http://files.wm-locked.test/file.txt', inline: true });
   assert.equal(Buffer.from(file.base64, 'base64').toString(), 'file through the locked proxy');
   // A probe only asks a site the profile has cookies for: give the locked profile one (cookies import per profile).
@@ -164,6 +169,12 @@ try {
   assert.equal(auth.profile, 'locked');
   assert.ok(seen.includes('locked http://who.wm-locked.test/me'), `the probe went through the profile's proxy: ${seen.join(', ')}`);
   assert.equal(signed.get('http://who.wm-locked.test/me'), 'sid=x', 'and it carried the cookie of that profile');
+  // The other account of that gateway leaves by its own name, with its tabs as with what Waymark sends for it.
+  const secondTab = (await call('tabs', { action: 'new', url: 'http://any.wm-second.test/page', profile: 'second' })).id;
+  assert.match(await text(secondTab), /authorized any\.wm-second\.test over second/);
+  const other = await call('download', { page: secondTab, url: 'http://files.wm-second.test/file.txt', inline: true });
+  assert.equal(Buffer.from(other.base64, 'base64').toString(), 'file through the second proxy');
+  assert.deepEqual(seen.filter(line => line.startsWith('locked') && line.includes('wm-second') || line.startsWith('second') && line.includes('wm-locked')), [], 'nothing of one account went over the exit of the other');
   assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
 
   // A proxy that is down: the error names it, the setting that chose it and the profile.

@@ -1,8 +1,10 @@
 """Win11 Smart App Control (WinError 4551) self-healing shim for waymark CLI (#88)."""
 from __future__ import annotations
 
-import os, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys
 from pathlib import Path
+
+from .whole_file import new_beside
 
 SAC_WINERROR = 4551
 
@@ -15,17 +17,15 @@ def write_cmd_shim(directory: Path, python_exe: str = sys.executable) -> Path:
     shim = directory / "waymark.cmd"
     body = f'@echo off\r\n"{python_exe}" -m waymark_browser %*\r\n'.encode("utf-8")
     directory.mkdir(parents=True, exist_ok=True)
-    tmp: str | None = None
+    stream, temporary = new_beside(shim)
     try:
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:
-            tmp = handle.name
-            handle.write(body)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, shim)
+        with stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, shim)
     except BaseException:
-        if tmp and os.path.exists(tmp):
-            os.unlink(tmp)
+        temporary.unlink(missing_ok=True)
         raise
     return shim
 

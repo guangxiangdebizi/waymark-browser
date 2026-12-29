@@ -26,7 +26,7 @@ class FakePage extends EventEmitter {
   viewportSize() { return null; }
   async evaluate() { return undefined; }
   async waitForLoadState() {}
-  async waitForTimeout() {}
+  async waitForTimeout(_ms?: number) {}
   async bringToFront() {}
   async goto(url: string) { this.address = url; return null; }
   async close() { if (this.closed) return; this.closed = true; this.emit('close'); }

@@ -2,6 +2,7 @@ import type { Adapters } from '../../core/platform/HostPlatform.js';
 import type { NetworkOptions } from '../../core/networkSettings.js';
 import { decide, type Policy } from '../../core/roadPolicy.js';
 import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
+import { host as computer } from '../../platform.js';
 import { loopbackPorts } from './mihomo.js';
 import type { Core } from './mihomo.js';
 import type { ProbeGate } from './healthJobs.js';
@@ -149,14 +150,18 @@ export class RoadPlan {
   }
 }
 
-/** Cache only the observation. Running pools reconcile at their health tick, including after network changes. */
+/**
+ * Cache only the observation. Running pools reconcile at their health tick, including after network changes. A look that
+ * fails is none: a busy computer lets the system's tool run out of time, and no road has changed by that.
+ */
 export class RouteWatch {
   private seen?: { at: number; result: Promise<Adapters> };
+  private known: Adapters = { interfaces: [] };
   constructor(private readonly read?: () => Promise<Adapters>) {}
   snapshot(): Promise<Adapters> {
-    if (!this.read) return Promise.resolve({ interfaces: [] });
-    if (!this.seen || Date.now() - this.seen.at >= 15000) {
-      this.seen = { at: Date.now(), result: this.read().catch(() => ({ interfaces: [] })) };
+    if (!this.read) return Promise.resolve(this.known);
+    if (!this.seen || computer.uptimeMs() - this.seen.at >= 15000) {
+      this.seen = { at: computer.uptimeMs(), result: this.read().then(now => this.known = now, () => this.known) };
     }
     return this.seen.result;
   }

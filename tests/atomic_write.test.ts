@@ -30,6 +30,23 @@ test('only EPERM, EACCES and EBUSY are retried', () => {
   for (const code of ['ENOENT', 'EXDEV', 'EISDIR', undefined]) assert.equal(isRetryableRenameError(code ? lock(code) : new Error('x')), false);
 });
 
+test('what is written last, at once, is not replaced by an older write that was still under way', async t => {
+  const file = join(temp(t), 'tabs.json');
+  let go!: () => void;
+  const drive = new Promise<void>(resolve => { go = resolve; });
+  const slow: AtomicFsOps = { mkdir, rename, unlink, open: async (path, flags, mode) => { await drive; return open(path, flags, mode); } };
+  const older = atomicWriteFile(file, 'older', { fsOps: slow }), queued = atomicWriteFile(file, 'queued behind it', { fsOps: slow });
+  atomicWriteFileSync(file, 'last, on the way out');
+  go();
+  await Promise.all([older, queued]);
+  assert.equal(readFileSync(file, 'utf8'), 'last, on the way out');
+  assert.deepEqual(leftovers(join(file, '..')), []);
+  const again = atomicWriteFile(file, 'older', { fsOps: slow });
+  atomicWriteFileSync(file, 'at once');
+  await Promise.all([again, atomicWriteFile(file, 'newer than both')]);
+  assert.equal(readFileSync(file, 'utf8'), 'newer than both');
+});
+
 test('50 concurrent saves of one task, with a reader holding the file open: no error, coalesced, the 50th wins', async t => {
   const dir = temp(t);
   const store = new TaskStore(dir);

@@ -34,7 +34,7 @@ export const isAgent = (actor: Actor | undefined): actor is Actor =>
   actor !== undefined && !['local-ui', 'system', 'tty'].includes(actor.source) && actor.agent !== 'human';
 
 /** Calls that give no name come from another task each time, so a script's own tab looks like that of another such script. */
-function unnamed(s: State, owner: Task, caller: Actor): boolean {
+export function unnamed(s: State, owner: Task, caller: Actor): boolean {
   const own = caller.taskId ? s.tasks?.get(caller.taskId) : undefined;
   return caller.isolation === 'per-connection' && caller.transport !== 'mcp-session' && !owner.mcpSession && !['name', 'session'].includes(s.tasks?.reach?.(owner.id) ?? '')
     && own?.client.kind === owner.client.kind && own.client.label === owner.client.label;

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -71,6 +71,29 @@ function sleepSync(ms: number): void {
 
 function temporaryFor(resolved: string): string {
   return join(dirname(resolved), `.${basename(resolved)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+}
+
+const LEFTOVER = /^\.(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/;
+const running = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return codeOf(error) === 'EPERM'; } };
+
+/**
+ * For a start: what processes that ended in the middle of a write have left in a folder. Between the two renames of
+ * replaceDisplacing there is no target, and the old content and the new lie beside its place. The new one was whole on
+ * the disk before anything moved, so it takes the name; every other leftover goes. A process that runs settles its own.
+ */
+export function settleWrites(folder: string): void {
+  const left = new Map<string, Array<{ path: string; at: number }>>();
+  try {
+    for (const name of readdirSync(folder)) {
+      const [, target, pid] = LEFTOVER.exec(name) ?? [], path = join(folder, name);
+      if (target && !running(Number(pid))) left.set(target, [...left.get(target) ?? [], { path, at: statSync(path).mtimeMs }]);
+    }
+    for (const [target, files] of left) {
+      const [latest] = files.sort((a, b) => b.at - a.at);
+      if (files.length > 1 && !existsSync(join(folder, target))) atomicRenameSync(latest.path, join(folder, target));
+      for (const { path } of files) if (existsSync(path)) unlinkSync(path);
+    }
+  } catch { /* No such folder, or one that cannot be changed: whoever reads the file says so. */ }
 }
 
 async function withRetry<T>(work: () => Promise<T>, options: RetryOptions): Promise<T> {
@@ -156,7 +179,7 @@ export function atomicRenameSync(from: string, to: string, options: AtomicRename
   withRetrySync(() => ops.renameSync(from, to), options);
 }
 
-async function writeOnce(resolved: string, data: string | Buffer, options: AtomicWriteOptions): Promise<void> {
+async function writeOnce(resolved: string, data: string | Buffer, options: AtomicWriteOptions, slot: Slot): Promise<void> {
   const ops = options.fsOps ?? nodeOps;
   await ops.mkdir(dirname(resolved), { recursive: true });
   const temporary = temporaryFor(resolved);
@@ -168,8 +191,7 @@ async function writeOnce(resolved: string, data: string | Buffer, options: Atomi
       await handle.sync();
     } finally { await handle.close(); }
     const replace = displacesOnWindows(options) ? () => replaceDisplacing(temporary, resolved) : () => ops.rename(temporary, resolved);
-    await withRetry(replace, options);
-    renamed = true;
+    await withRetry(async () => { if (!slot.outdated) { await replace(); renamed = true; } }, options);
   } finally {
     if (!renamed) await ops.unlink(temporary).catch(() => undefined);
   }
@@ -177,14 +199,16 @@ async function writeOnce(resolved: string, data: string | Buffer, options: Atomi
 
 interface Waiter { resolve(): void; reject(error: unknown): void }
 interface Queued { data: string | Buffer; options: AtomicWriteOptions; waiters: Waiter[] }
+/** `outdated`: a synchronous write has put newer content there since, which this one must not replace. */
+interface Slot { next?: Queued; outdated?: boolean }
 /** Per resolved path: whether a write is in flight, and the latest content queued behind it. */
-const inFlight = new Map<string, { next?: Queued }>();
+const inFlight = new Map<string, Slot>();
 
 function startCycle(key: string, job: Queued): void {
-  const slot: { next?: Queued } = {};
+  const slot: Slot = {};
   inFlight.set(key, slot);
   atomicWriteMetrics.cycles++;
-  writeOnce(key, job.data, job.options).then(
+  writeOnce(key, job.data, job.options, slot).then(
     () => { for (const waiter of job.waiters) waiter.resolve(); },
     error => { for (const waiter of job.waiters) waiter.reject(error); }
   ).finally(() => {
@@ -213,7 +237,10 @@ export function atomicWriteFile(targetPath: string, data: string | Buffer, optio
 /** Whether an asynchronous write of this path is in flight or queued (diagnostics and tests). */
 export function atomicWritePending(targetPath: string): boolean { return inFlight.has(resolve(targetPath)); }
 
-/** The synchronous counterpart of atomicWriteFile, for callers that must not yield (shutdown, sync APIs). */
+/**
+ * The synchronous counterpart of atomicWriteFile, for callers that must not yield (shutdown, sync APIs). Its content is
+ * newer than that of every asynchronous write asked for before it, so none of those lands after it.
+ */
 export function atomicWriteFileSync(targetPath: string, data: string | Buffer, options: AtomicWriteSyncOptions = {}): void {
   const ops = options.fsOps ?? nodeSyncOps;
   const resolved = resolve(targetPath);
@@ -229,6 +256,9 @@ export function atomicWriteFileSync(targetPath: string, data: string | Buffer, o
     const replace = displacesOnWindows(options) ? () => replaceDisplacingSync(temporary, resolved) : () => ops.renameSync(temporary, resolved);
     withRetrySync(replace, options);
     renamed = true;
+    const slot = inFlight.get(resolved), older = slot?.next;
+    if (slot) { slot.outdated = true; slot.next = undefined; }
+    for (const waiter of older?.waiters ?? []) waiter.resolve();
   } finally {
     if (!renamed) { try { ops.unlinkSync(temporary); } catch { /* never created or already gone */ } }
   }

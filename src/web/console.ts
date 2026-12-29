@@ -2,7 +2,9 @@ import { normalizeLanguage } from '../i18n.js';
 import { bulkCss } from './bulkCss.js';
 import { instancesCss } from './instancesCss.js';
 import { confirmCss } from './confirmCss.js';
+import { dockCss } from './dockCss.js';
 import { homeCss } from './homeCss.js';
+import { assistantCss } from './assistantCss.js';
 import { listCss } from './listCss.js';
 import { placesCss } from './placesCss.js';
 import { accountsCss } from './accountsCss.js';
@@ -11,6 +13,7 @@ import { rulesCss } from './rulesCss.js';
 import { signInsCss } from './signInsCss.js';
 import { syncCss } from './syncCss.js';
 import { notificationCss } from './notificationCss.js';
+import { pageCss } from './pageCss.js';
 import { resultCss } from './resultCss.js';
 import { scheduleCss } from './scheduleCss.js';
 import { searchCss } from './searchCss.js';
@@ -20,7 +23,7 @@ import { plazaCss } from './plazaCss.js';
 import { recipeCss } from './recipeCss.js';
 import { tabsCss } from './tabsCss.js';
 import { downloadsCss } from './downloadsCss.js';
-import { tokensCss } from './tokensCss.js';
+import { below, tokensCss, windowBelow } from './tokensCss.js';
 import { profileCss } from './profileCss.js';
 
 /**
@@ -40,7 +43,7 @@ export interface ConsoleOptions {
 }
 
 /** What the page is made of, in the order it is read. consoleRoutes.ts serves each. */
-export const CONSOLE_SCRIPTS = ['i18n.cjs', 'labels.js', 'clients.js', 'console-clients.js', 'charts.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-results.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-recipes.js', 'console-state.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console.js'];
+export const CONSOLE_SCRIPTS = ['i18n.cjs', 'console-frame.js', 'labels.js', 'clients.js', 'console-clients.js', 'charts.js', 'menu-keys.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'patch.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-results.js', 'console-when.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-mounted.js', 'console-recipes.js', 'console-state.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console-assistant-words.js', 'console-assistant-parts.js', 'console-assistant-setup.js', 'console-assistant.js', 'console.js'];
 /** i18n/<locale>.js is the one language's catalog, written by consoleRoutes.ts from src/app/shell/i18n/<locale>.json. */
 const SCRIPTS = (locale: string) => [`i18n/${locale}.js`, ...CONSOLE_SCRIPTS];
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
@@ -52,15 +55,17 @@ export function consoleHtml(language: string | undefined, options: ConsoleOption
   return `<!doctype html><html lang="${locale}"${options.timezone ? ` data-timezone="${options.timezone}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Waymark</title><link rel="icon" href="data:,">
-<script>try{var t=JSON.parse(localStorage.getItem('wm.theme')||'"system"');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>try{var d=document.documentElement.dataset,t=JSON.parse(localStorage.getItem('wm.theme')||'"system"'),m=localStorage.getItem('waymark.menu');if(t==='light'||t==='dark')d.theme=t;if(m==='full'||m==='rail')d.menu=m}catch(e){}</script>
 <style>${CONSOLE_CSS}</style></head>
 <body>
 <div class="app" id="app">
   <aside class="nav" id="nav">
     <a class="brand" href="#/"><span class="logo">W</span><span>Waymark</span></a>
     <nav class="links" id="nav-links"></nav>
+    <p class="lost" id="lost" role="status"></p>
   </aside>
   <main class="main" id="main" tabindex="-1"><div class="view" id="view"></div></main>
+  <aside class="dock" id="dock" hidden></aside>
 </div>
 <div class="layer" id="layer" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -82,13 +87,10 @@ code,.mono{font-family:"Cascadia Mono","SF Mono",Consolas,monospace;font-size:va
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:var(--r-s);border:3px solid var(--bg)}
 
 /* frame */
-.app{display:grid;grid-template-columns:var(--nav) minmax(0,1fr);min-height:100vh;background:linear-gradient(90deg,var(--surface-2) calc(var(--nav) - 1px),var(--line) calc(var(--nav) - 1px),var(--line) var(--nav),transparent var(--nav))}
+.app{display:grid;grid-template-columns:var(--nav) minmax(0,1fr) var(--dock);min-height:100vh;background:linear-gradient(90deg,var(--surface-2) calc(var(--nav) - 1px),var(--line) calc(var(--nav) - 1px),var(--line) var(--nav),transparent var(--nav))}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 10px 22px;font-weight:650;font-size:var(--fs-l);letter-spacing:.1px}
 .logo{width:28px;height:28px;border-radius:var(--r);display:grid;place-items:center;color:#fff;font-weight:700;font-size:var(--fs-m);background:linear-gradient(135deg,#7c6cf0,#4f8df5);box-shadow:0 2px 6px rgba(80,90,200,.3)}
 .stack{display:flex}.stack .cl-av{margin-left:-6px;box-shadow:0 0 0 2px var(--surface)}.stack .cl-av:first-child{margin-left:0}
-.main{min-width:0;background:radial-gradient(900px 340px at 60% -120px,var(--glow),transparent 70%)}
-.main:focus{outline:0}
-.view{max-width:1040px;margin:0 auto;padding:var(--page) var(--page-x) var(--page-end)}
 :where(.view,.dialog) :where(p,li){max-width:var(--read)}
 ::placeholder{color:var(--text-3);opacity:1}
 
@@ -169,7 +171,6 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 .saved .tok-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:var(--round);background:var(--accent-soft);color:var(--accent-text);font-size:var(--fs-s);font-weight:600}
 
 /* insights */
-.view:has(>.ins-head){max-width:1180px}
 .ins-head{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:22px}
 .ins-period{margin:2px 0 0;font-size:var(--fs-s);color:var(--text-3)}
 .ins-ctrls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
@@ -190,11 +191,12 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 .ins-event small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-3);font-size:var(--fs-xs)}
 .ins-kpi,.ins-auto{overflow-wrap:anywhere}
 .ins-ring .v{white-space:nowrap}
+.ins-kpi.ins-ring svg.ring{flex:0 1 64px;min-width:36px}
 .ins-hero{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap);margin-bottom:20px}
 .ins-kpi{padding:var(--pad) var(--pad-x);display:flex;flex-direction:column;gap:4px;min-height:118px}
 .ins-kpi.accent{background:color-mix(in srgb,var(--accent-soft) 55%,var(--surface));border-color:color-mix(in srgb,var(--accent) 22%,var(--line))}
 .ins-kpi.ins-ring{flex-direction:row;align-items:center;gap:14px}
-.ins-kpi.ins-ring>div{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.ins-kpi.ins-ring>div{display:flex;flex-direction:column;gap:4px;flex:1;min-width:min-content}
 .ins-kpi .k{font-size:var(--fs-xs);color:var(--text-3)}
 .ins-kpi .v{font-size:var(--fs-fig);font-weight:700;letter-spacing:-.5px;line-height:1.15;font-variant-numeric:tabular-nums}
 .ins-kpi .n{font-size:var(--fs-xs);color:var(--text-3);margin-top:auto}
@@ -215,12 +217,12 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 #ins-report .ins-who>*{white-space:nowrap}
 #ins-report .heat{gap:3px clamp(1px,.2vw,3px)}#ins-report .heat .hc{min-height:5px;align-self:center}
 @media(pointer:coarse){#ins-report [data-agent]{min-height:44px;min-width:44px}}
-@media(max-width:1180px){
-  .ins-kpi.ins-ring{gap:6px}.ins-kpi.ins-ring svg.ring{width:38px;height:38px}
-  .ins-kpi .v{font-size:var(--fs-xl)}
+${below('two')}{
+  .ins-hero,.ins-autos{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ins-grid3{grid-template-columns:repeat(2,minmax(0,1fr))}.ins-grid3>:last-child{grid-column:1/-1}
 }
-@media(max-width:980px){.ins-grid3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ins-grid3>:last-child{grid-column:1/-1}}
-@media(max-width:640px){
+${below('pair')}{.ins-grid2,.ins-grid3{grid-template-columns:minmax(0,1fr)}}
+${below('hand')}{
   .ins-head{margin-bottom:14px;gap:10px}
   .ins-ctrls{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px;width:100%}
   .ins-ctrls .select{width:100%;min-width:0;grid-column:1/3}
@@ -230,7 +232,8 @@ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
   .ins-ctrls .btn.sm span{display:none}
   .ins-ctrls:has(#ins-clear) .select{grid-column:1/2}
   #ins-refresh{grid-column:4;grid-row:1}
-  #ins-report .ins-hero{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+  .ins-hero{gap:8px;margin-bottom:12px}
+  .ins-autos{grid-template-columns:minmax(0,1fr)}
   .ins-kpi{padding:12px;min-height:108px}
   .ins-kpi.ins-ring svg.ring{display:none}
   .ins-box{padding:14px}
@@ -341,7 +344,7 @@ table.t td.num,table.t th.num{text-align:right}
 .shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
 
 /* skills */
-.skills{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+.skills{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card)),1fr));gap:var(--gap)}
 .skill{padding:var(--pad) var(--pad-x)}
 .skill .top{display:flex;align-items:center;gap:10px;color:var(--text-3);font-size:var(--fs-s)}
 .skill .top .icon-btn{margin-left:auto}
@@ -379,7 +382,7 @@ table.t td.num,table.t th.num{text-align:right}
 
 /* layers */
 .layer{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(14,15,24,.45);padding:24px}
-.dialog{width:min(560px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--surface);border-radius:var(--r-l);box-shadow:var(--shadow-pop);padding:22px 24px}
+.dialog{container:dialog/inline-size;width:min(560px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--surface);border-radius:var(--r-l);box-shadow:var(--shadow-pop);padding:22px 24px}
 .dialog:focus{outline:none}
 .dialog h3{margin:0 0 8px;font-size:var(--fs-xl)}
 .dialog p{margin:0 0 14px;color:var(--text-2)}
@@ -388,13 +391,12 @@ table.t td.num,table.t th.num{text-align:right}
 .dialog label.check{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:var(--fs-s)}
 .dialog label.check input{accent-color:var(--accent);width:16px;height:16px}
 .lightbox{max-width:min(1200px,100%);max-height:calc(100vh - 48px);border-radius:var(--r-l);box-shadow:var(--shadow-pop);background:var(--surface)}
-.menu{position:fixed;z-index:30;min-width:200px;padding:6px;border-radius:var(--r-l);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-pop)}
+.menu{position:fixed;z-index:30;min-width:200px;max-height:calc(100dvh - 16px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border-radius:var(--r-l);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-pop)}
 .menu button{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 10px;border:0;border-radius:var(--r);background:transparent;text-align:left;cursor:pointer;font-size:var(--fs-s)}
 .menu button:hover{background:var(--surface-2)}
 .menu button.danger{color:var(--bad)}
 .menu-note{max-width:min(300px,calc(100vw - 40px));margin:0 0 4px;padding:6px 10px 8px;border-bottom:1px solid var(--line);color:var(--text-2);font-size:var(--fs-xs);line-height:1.45;overflow-wrap:anywhere}
-.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:40;max-width:min(520px,calc(100vw - 32px));padding:10px 16px;border-radius:var(--r);background:var(--text);color:var(--surface);font-size:var(--fs-s);box-shadow:var(--shadow-pop)}
-html[data-width=wide] .view{max-width:1380px}
+.toast{position:fixed;left:calc(50% - var(--dock)/2);bottom:28px;transform:translateX(-50%);z-index:40;max-width:min(520px,calc(100vw - 32px));padding:10px 16px;border-radius:var(--r);background:var(--text);color:var(--surface);font-size:var(--fs-s);box-shadow:var(--shadow-pop)}
 .fleet-hud{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:16px;padding:10px 16px;border-radius:var(--r-l);background:var(--surface);border:1px solid var(--line);font-size:var(--fs-s);color:var(--text-2);box-shadow:var(--shadow)}
 .fleet-hud .fh-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .fleet-hud b{color:var(--text);font-variant-numeric:tabular-nums}
@@ -404,19 +406,18 @@ html[data-width=wide] .view{max-width:1380px}
 .advisor-card .adv-txt b{display:block;font-size:var(--fs-m);margin-bottom:2px}
 .advisor-card .adv-txt p{margin:0;font-size:var(--fs-s);color:var(--text-2)}
 .advisor-card .acts{display:flex;gap:8px;flex:none}
-@media(max-width:720px){.advisor-card{flex-direction:column;align-items:flex-start}}
 
-@media(max-width:860px){
-.app{grid-template-columns:1fr;background:none}
+${windowBelow('side')}{.app{grid-template-columns:minmax(0,1fr);background:none}}
+${below('pair')}{.onboard{grid-template-columns:1fr}}
+${below('hand')}{
+.advisor-card{flex-direction:column;align-items:flex-start}
 .detail-head{flex-direction:column}.detail-head .thumb{width:100%;max-width:420px}.detail-head .thumb-badge{width:64px;height:64px}
 .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-.onboard{grid-template-columns:1fr}
-.ins-hero,.ins-autos{grid-template-columns:repeat(2,minmax(0,1fr))}
-.ins-grid2,.ins-grid3{grid-template-columns:1fr}
+.client{flex-wrap:wrap;row-gap:8px}.client .txt{flex-basis:calc(100% - 120px)}.client .btn,.client .state{order:1;margin-left:58px}
+.tl::before{left:29px}.step{grid-template-columns:36px minmax(0,1fr);padding:10px 12px}.step-aside{grid-column:2;justify-content:space-between;flex-wrap:wrap}.step .when-col{text-align:left}.shot{width:100%;max-width:220px}
 }
-@media(max-width:560px){.client{flex-wrap:wrap;row-gap:8px}.client .txt{flex-basis:calc(100% - 120px)}.client .btn,.client .state{order:1;margin-left:58px}.ins-hero,.ins-autos{grid-template-columns:1fr}.need{flex-wrap:wrap}.tl::before{left:29px}.step{grid-template-columns:36px minmax(0,1fr);padding:10px 12px}.step-aside{grid-column:2;justify-content:space-between;flex-wrap:wrap}.step .when-col{text-align:left}.shot{width:100%;max-width:220px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* A finger needs 44 px, and a phone zooms into a field whose text is smaller than 16 px. */
 @media(pointer:coarse){.btn,.btn.sm,.copyline .btn,.icon-btn,.seg button{min-height:44px;min-width:44px}.input,.select,.search .input,.home-head .search .input{min-height:44px;font-size:var(--fs-l)}.home-head .search .input{border-radius:var(--round)}.setting .seg{flex-wrap:wrap}}
-${connectionsCss}${placesCss}${listCss}${homeCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}
+${pageCss}${dockCss}${connectionsCss}${placesCss}${listCss}${homeCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}${assistantCss}
 `;

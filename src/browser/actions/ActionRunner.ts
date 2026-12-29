@@ -14,26 +14,27 @@ import type { SignInOutcome } from '../login/SignInWatch.js';
 import { usage, WaymarkError } from '../../errors.js';
 import { primaryModifier } from '../../platform.js';
 import { dispatchTargetedAct, hasTargetQuery } from '../actTargeting.js';
-import { nearCentre } from '../perception/aimPoint.js';
+import type { AimSpec } from '../perception/aimPoint.js';
 import { ACCESSIBLE_NAME_SOURCE } from '../perception/captureScript.js';
 import { DEEP_DOM_SOURCE } from '../perception/deepDom.js';
 import { fieldOfHandle } from '../perception/fieldKind.js';
 import { mergeTargetQuery } from '../perception/isolatedTarget.js';
 import { evalInRefWorld, REGISTRY_SOURCE } from '../perception/refWorld.js';
-import { evaluateExpect, EXPECT_MS } from '../Expect.js';
+import { checkExpect, evaluateExpect, EXPECT_MS } from '../Expect.js';
 import { dragTo, release } from '../HumanDrag.js';
 import type { SharedAct } from '../session/sharedAccount.js';
 import { inputTurn } from '../input/inputTurn.js';
 import { watchWindows, type WindowWatch } from '../input/openedWindows.js';
 import type { ActionSafetyAssessment, ResolvedTargetFacts } from '../../core/safetyTypes.js';
 import { normalizeGeometry, requireButton, wheelDelta } from './actArgs.js';
+import type { AimedPoint } from './aimed.js';
 import { comboboxSelect } from './comboboxSelect.js';
-import { inspectEditableBeforeClick, prepareEditableSession, type CaretMode } from './editableTarget.js';
+import { focusedNow, inspectEditableBeforeClick, prepareEditableSession, type CaretMode } from './editableTarget.js';
 import { typeIntoFields } from './enterText.js';
 import { clearOfKeyboard, keyboardFollowsFocus, keyboardNote } from '../input/phoneKeyboard.js';
 import { canPressOpenPicker, executePressAction } from './pressAction.js';
 import { fillField } from './fillField.js';
-import { lookAtRef, pointOfRef } from './refLook.js';
+import { dropPointOf, lookAtRef, pointOfRef } from './refLook.js';
 import { scrollPage } from './scrollAction.js';
 import type { ActDialogs } from '../dialogs/DialogBroker.js';
 import type { PickerWatch } from '../media/Uploads.js';
@@ -53,7 +54,6 @@ import { Answering, isNoAnswer, type Patience } from '../session/answering.js';
 import { afterClick, DispatchLog, dispatchLogs, noteSending, noteSent } from '../session/dispatchLog.js';
 import { meters, newMeter, type InputMeter } from '../session/inputMeter.js';
 import type { PageDownloads } from '../session/PageDownloads.js';
-import type { PointerInput } from '../../core/options.js';
 import type { ActInput, ActOn, ResolvedPage, RuntimeState, ViewportPoint } from '../session/RuntimeState.js';
 
 interface PreAction extends Pick<GateCheckResult, 'confirmedBy' | 'editedValue' | 'draftEdited'> {
@@ -68,10 +68,10 @@ interface Afterwards { sentAt: number; setOff?: SetOff; picker?: PickerWatch; di
 const PICKER_MS = 220;
 /** A page may be busy for this many times the limit of an action before nobody waits for it any more: a computer under load gets through its work late. */
 const SILENT_TIMES = 3;
+/** How long after one dialog another one still belongs to it. */
+const NEXT_DIALOG_MS = 100;
 /** What finding a tab that opened may take when the page itself says nothing. */
 const OPENED_MS = 1000;
-/** Where to point, and how large what is there is, when an element says so. */
-type AimedPoint = ViewportPoint & Pick<PointerInput, 'target'>;
 /** What an agent is told of a saved sign-in it used. */
 const SIGN_IN_NOTES: Record<SignInOutcome, string> = {
   signed_in: 'Signed in with the saved sign-in.',
@@ -123,6 +123,7 @@ export class ActionRunner {
   private async actMetered(given: ActInput): Promise<unknown> {
     const raw = normalizeGeometry(given);
     checkRefs(raw);
+    checkExpect(raw.expect);
     requireButton(raw, this.s.actor);
     const isGuide = raw.kind === 'guide';
     // Safety modes govern calls made for agents. Waymark's own validated flows (scheduler recipes, challenge solving)
@@ -227,7 +228,7 @@ export class ActionRunner {
       throw isNoAnswer(error) ? notSent(error, report) : error;
     }
     const opened = await bounded(this.openedTabs(input, page, known), OPENED_MS).catch(() => []);
-    return { ok: true, ...unanswered(error, report, input.expect && { waitedMs: Date.now() - (afterwards.sentAt || start), context: after }), ...this.s.echo(resolved), traceId: event?.id ?? traceId, before, after, ...(opened.length ? { opened } : {}), ...(afterwards.dialogs?.seen.length ? { dialogsHandled: afterwards.dialogs.seen } : {}) };
+    return { ok: true, ...unanswered(error, report, input.expect && { waitedMs: Date.now() - (afterwards.sentAt || start), context: after }), ...this.s.echo(resolved), traceId: event?.id ?? traceId, before, after, ...(opened.length ? { opened } : {}), ...dialogsHandled(afterwards) };
   }
 
   /** The act itself. Wherever it goes on after nobody waits any more, `watch.check()` ends it before it writes anything down. */
@@ -305,20 +306,19 @@ export class ActionRunner {
     await windows?.arrived(() => this.s.pages.values(), this.s.windowTabs);
     const opened = await this.openedTabs(input, page, run.known);
     await afterwards.files?.settled();
-    if (opened.length) { const key = this.s.keyOf(currentActor()); if (key) this.s.lastOpened.set(key, opened[0].id); }
     return { dispatched, opened, position };
   }
 
   /** What became of the input, and everything the page did beside it. */
-  private async concluded(page: Page, input: ActOn, { pre, resolved, afterwards, watch }: ActRun, { dispatched, opened, moved, changes }: { dispatched: Dispatched; opened: OpenedTab[]; moved: boolean; changes?: { navigated?: unknown } }): Promise<object> {
-    const report = opened.length ? { opened, note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}${changes ? `; changes describe page ${input.page}` : ''}. To continue in the new tab, use page ${opened[0].id}.` } : {};
-    const expect = input.expect ? await evaluateExpect(page, input.expect, opened.length) : undefined;
+  private async concluded(page: Page, input: ActOn, { pre, resolved, afterwards, watch, known }: ActRun, { dispatched, opened, moved, changes }: { dispatched: Dispatched; opened: OpenedTab[]; moved: boolean; changes?: { navigated?: unknown } }): Promise<object> {
+    const expect = input.expect ? await evaluateExpect(page, input.expect, async () => opened.push(...await this.openedTabs(input, page, known))) : undefined;
     if (expect && !expect.passed) { this.endAtDeadline(); watch.endWaiting(); watch.check(); }
+    const report = opened.length ? { opened, note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}${changes ? `; changes describe page ${input.page}` : ''}. To continue in the new tab, use page ${opened[0].id}.` } : {};
     Object.assign(dispatched, await this.pickerOf(afterwards));
     const told = this.s.idleNotice(input.page);
     const changed = moved || opened.length > 0 || Boolean(afterwards.files?.any() || told.fileWindow || dispatched.fileChooserOpen || dispatched.signIn || changes?.navigated);
     const outcome = input.kind === 'copy' ? {} : concludeOutcome(await outcomeLogs.getStore()?.results(isInstant(input) ? 0 : undefined) ?? [], { changed, expect });
-    return { ...outcome, ...this.s.echo(resolved), ...report, ...dispatched, ...keyboardNote(page), ...(afterwards.dialogs?.seen.length ? { dialogsHandled: afterwards.dialogs.seen } : {}), ...told, ...(pre.confirmedBy ? { confirmedBy: pre.confirmedBy } : {}), ...(pre.draftEdited || pre.editedValue !== undefined ? { editedByUser: true } : {}), ...(expect ? { expect } : {}) };
+    return { ...outcome, ...this.s.echo(resolved), ...report, ...dispatched, ...keyboardNote(page), ...dialogsHandled(afterwards), ...told, ...(pre.confirmedBy ? { confirmedBy: pre.confirmedBy } : {}), ...(pre.draftEdited || pre.editedValue !== undefined ? { editedByUser: true } : {}), ...(expect ? { expect } : {}) };
   }
 
   /** A solver that starts for a call nobody waits for would work on a page somebody else has by then. */
@@ -328,10 +328,13 @@ export class ActionRunner {
   private async settle(page: Page, input: ActOn, beforeUrl: string, { sentAt, setOff, dialogs }: Afterwards): Promise<void> {
     const rest = settleInput(page, input.kind, beforeUrl, setOff, { settleMs: this.s.config.browser.settleMs, since: sentAt, instant: isInstant(input), brisk: briskInput() });
     const dialog = await Promise.race([rest.then(() => undefined), ...(dialogs ? [dialogs.unexpected] : [])]);
-    if (!dialog) return await keyboardFollowsFocus(page, 'settled');
-    const done = dialog.type === 'alert' ? 'It was acknowledged' : `It was ${dialog.answer}`;
-    throw new WaymarkError('UNEXPECTED_DIALOG', `The input was sent, and the page asked something: ${dialog.type} ${JSON.stringify(dialog.message)}. ${done}, and the page goes on. Look at the page (snapshot) before you go on${dialog.type === 'alert' ? '' : '; to give another answer, repeat the action with onDialog: "accept"'}.`, {
-      page: input.page, dialog: { type: dialog.type, message: dialog.message, answer: dialog.answer }, dispatched: 'all', outcome: 'observed'
+    if (!dialog || !dialogs) return await keyboardFollowsFocus(page, 'settled');
+    // A page that says something often asks something right after it, and that is what the caller has to know.
+    for (let known = 0; known < dialogs.tell().length;) { known = dialogs.tell().length; await new Promise(resolve => setTimeout(resolve, limitMs(NEXT_DIALOG_MS))); }
+    const all = dialogs.tell().map(({ type, message, answer }) => ({ type, message, answer })), asked = all.some(({ type }) => type !== 'alert');
+    const said = all.map(({ type, message, answer }) => `${type} ${JSON.stringify(message)} (${type === 'alert' ? 'acknowledged' : answer})`).join(', then ');
+    throw new WaymarkError('UNEXPECTED_DIALOG', `The input was sent, and the page asked something: ${said}. The page goes on. Look at the page (snapshot) before you go on${asked ? '; to give another answer, repeat the action with onDialog: "accept"' : ''}.`, {
+      page: input.page, dialog: all.find(({ type }) => type !== 'alert') ?? all[0], ...(all.length > 1 ? { dialogs: all } : {}), dispatched: 'all', outcome: 'observed'
     });
   }
 
@@ -386,7 +389,7 @@ export class ActionRunner {
       });
       await (input.kind === 'click' ? withPicker(act, !secondary) : act());
     } else if (input.kind === 'click' || input.kind === 'hover') {
-      const point: AimedPoint = input.at ? await clearOfKeyboard(page, async () => input.at!) : await this.pointOf(input.page, required(input.ref, 'ref'), input.offset);
+      const point: AimedPoint = input.at ? await clearOfKeyboard(page, async () => input.at!) : await this.pointOf(input.page, required(input.ref, 'ref'), { offset: input.offset });
       await recheck();
       const signIn = input.kind === 'click' && !secondary && input.ref ? await this.signIn(input.page, page, input.ref) : undefined;
       if (signIn) return { signIn: { outcome: signIn, note: SIGN_IN_NOTES[signIn] } };
@@ -409,10 +412,7 @@ export class ActionRunner {
       if (input.ref) await this.enterValue(input.page, page, input.ref, value, false, input);
       else await this.typeIntoTarget(input.page, page, undefined, value, false, input);
     } else if (input.kind === 'paste') {
-      await this.focusText(input.page, page, required(input.ref, 'ref'));
-      const text = input.value ?? await this.s.clipboard.read();
-      await noteSending();
-      await this.s.clipboard.invoke({ page, text });
+      await this.pasteInto(input.page, page, required(input.ref, 'ref'), async () => await this.s.clipboard.invoke({ page, text: input.value ?? await this.s.clipboard.read() }));
     } else if (input.kind === 'copy') {
       const locator = await this.s.ops.liveLocator(input.page, required(input.ref, 'ref'));
       await this.s.clipboard.write(await locator.inputValue().catch(async () => await locator.textContent() ?? ''));
@@ -467,7 +467,10 @@ export class ActionRunner {
       try { await this.s.tabOpenedHook?.(tab.id, actor, tab.page); } catch { /* badge only */ }
       opened.push({ id: tab.id, url: tab.url, title: tab.title });
     }
-    return opened.sort((a, b) => a.id - b.id);
+    opened.sort((a, b) => a.id - b.id);
+    const key = this.s.keyOf(actor);
+    if (key && opened.length) this.s.lastOpened.set(key, opened[0].id);
+    return opened;
   }
 
   private async assertTypingTarget(page: Page): Promise<void> {
@@ -493,11 +496,13 @@ export class ActionRunner {
     throw new Error(`Nothing to type into: ${focus.what ? `focus is on ${focus.what}` : 'nothing has focus'}. To enter text into a field, pass its ref (act kind "type" with ref; CLI: waymark type PAGE TEXT --ref eN), or click the field first; to send keys such as Enter or Tab, use press.`);
   }
 
-  private pointOf(pageId: number, ref: string, offset?: ViewportPoint): Promise<AimedPoint> { return clearOfKeyboard(this.s.page(pageId), () => pointOfRef(this.s, pageId, ref, offset)); }
+  /** `at`: a point of the element's own document to take if it hits the element. */
+  private pointOf(pageId: number, ref: string, at?: Pick<AimSpec, 'offset' | 'at'>): Promise<AimedPoint> { return clearOfKeyboard(this.s.page(pageId), () => pointOfRef(this.s, pageId, ref, at)); }
 
   private async drag(pageId: number, page: Page, input: ActOn): Promise<void> {
-    const start: AimedPoint = input.ref ? await this.pointOf(pageId, input.ref) : input.from!;
-    const end = typeof input.to === 'string' ? await this.dropPoint(pageId, input.to) : input.to ?? { x: start.x + (input.dx ?? 0), y: start.y + (input.dy ?? 0) };
+    let start: AimedPoint = input.ref ? await this.pointOf(pageId, input.ref) : input.from!;
+    const endFrom = async ({ x, y }: ViewportPoint) => typeof input.to === 'string' ? await dropPointOf(this.s, pageId, input.to) : input.to ?? { x: x + (input.dx ?? 0), y: y + (input.dy ?? 0) };
+    let end = await endFrom(start);
     const view = await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })') as { width: number; height: number };
     const outside = (pt: ViewportPoint) => pt.x < 0 || pt.y < 0 || pt.x > view.width || pt.y > view.height;
     const where = (pt: ViewportPoint) => `(${Math.round(pt.x)}, ${Math.round(pt.y)})`;
@@ -505,6 +510,8 @@ export class ActionRunner {
     if (outside(end)) throw usage(`The drag would end at ${where(end)}, outside the visible ${view.width}x${view.height} viewport${typeof input.to === 'string' ? ` (${input.to} is off screen)` : ''}. A drag cannot scroll while it holds: scroll so both ends are visible, or drag in shorter steps.`, { kind: 'drag', ref: 'e12', dx: 180 });
     if (pageInput(page) === 'touch') { await noteSending(); return executeContact(page, planTouchDrag(start, end)); }
     await this.s.pointerMove({ page, ...start }, 'click');
+    // The page can have moved while the pointer was on its way, and the pointer went after what it is to take hold of.
+    if (input.ref) { start = this.s.actor.position?.(page) ?? start; end = await endFrom(start); }
     const meter = meters.getStore();
     if (meter) meter.pointerPaths++;
     await noteSending();
@@ -518,35 +525,32 @@ export class ActionRunner {
     } catch (error) { await buttonUp(page).catch(() => undefined); throw error; }
   }
 
-  private async dropPoint(pageId: number, ref: string): Promise<ViewportPoint> {
-    const box = await (await this.s.ops.liveLocator(pageId, ref)).boundingBox({ timeout: this.s.timeout() });
-    if (!box) throw new Error(`Drop target ${ref} is not visible; take a snapshot to see what is on screen`);
-    return { x: box.x + nearCentre(box.width), y: box.y + nearCentre(box.height) };
-  }
-
-  private async focusText(pageId: number, page: Page, ref: string): Promise<void> {
-    const point = await this.pointOf(pageId, ref);
-    await this.s.pointerInvoke({ page, ...point });
+  /** A click on the element, and the text goes in where that has put the caret, if it has put it into the element at all. */
+  private async pasteInto(pageId: number, page: Page, ref: string, paste: () => Promise<void>): Promise<void> {
+    const frame = this.s.refFrames.get(pageId)?.get(ref), to = await this.pointOf(pageId, ref), before = await focusedNow(frame ?? page);
+    await this.s.pointerInvoke({ page, ...to });
+    const session = await prepareEditableSession(page, { locator: await this.s.ops.liveLocator(pageId, ref), frame, point: to.own, before, clear: false, caret: 'keep', timeoutMs: this.s.timeout() });
+    try { await noteSending(); await paste(); } finally { await session.dispose(); }
   }
 
   private async typeIntoTarget(pageId: number, page: Page, ref: string | undefined, value: string, clear: boolean, input: Pick<ActOn, 'speed' | 'typing' | 'caret'> & { secret?: true }): Promise<void> {
-    let point: AimedPoint | undefined;
+    let point: ViewportPoint | undefined, before: Awaited<ReturnType<typeof focusedNow>>;
     const instant = input.speed === 'instant';
     const caret: CaretMode = input.caret ?? 'end';
     const locator = ref ? await this.s.ops.liveLocator(pageId, ref) : undefined, frame = ref ? this.s.refFrames.get(pageId)?.get(ref) : undefined;
     if (ref) {
-      const check = await inspectEditableBeforeClick(locator!, caret, clear, this.s.timeout()).catch(() => ({ alreadyFocused: false, visible: false, inside: undefined, at: undefined, target: undefined }));
-      if (!check.visible || !check.alreadyFocused || clear) {
-        // The pointer works in the page, and a frame's own viewport begins somewhere else in it.
-        const box = frame && check.inside ? await locator!.boundingBox({ timeout: this.s.timeout() }) : undefined;
-        const to = !check.inside || frame && !box ? await this.pointOf(pageId, ref) : box ? { x: box.x + check.inside.x, y: box.y + check.inside.y } : check.at!;
-        await this.s.pointerInvoke({ page, x: to.x, y: to.y, target: check.target ?? (to as AimedPoint).target, instant });
-        point = check.at ?? (frame ? undefined : to);
+      const check = await inspectEditableBeforeClick(locator!, caret, clear, this.s.timeout()).catch(() => undefined);
+      if (!check?.visible || !check.alreadyFocused || clear) {
+        // Where the text ends, or wherever else the field can be hit: a bar that stays at the top may lie over it there.
+        const to = await this.pointOf(pageId, ref, { at: check?.at });
+        before = await focusedNow(frame ?? page);
+        await this.s.pointerInvoke({ page, ...to, instant });
+        point = to.own;
       }
     } else {
       await this.assertTypingTarget(page);
     }
-    const session = await prepareEditableSession(page, { locator, frame, point, clear, caret, timeoutMs: this.s.timeout() });
+    const session = await prepareEditableSession(page, { locator, frame, point, before, clear, caret, timeoutMs: this.s.timeout() });
     try {
       const check = await typeIntoFields(page, session, value, this.s.timeout(), (text, field) => this.s.typeText(page, text, { speed: input.speed, typing: input.typing, ...field, ...(input.secret ? { secret: input.secret } : {}) }));
       if (check.repaired) { const m = meters.getStore(); if (m) m.repaired = true; }
@@ -573,10 +577,9 @@ export class ActionRunner {
   private async choose(pageId: number, page: Page, ref: string, value: string): Promise<void> {
     const control = await this.handleOf(pageId, ref);
     try {
-      await comboboxSelect(page, control, value, {
+      await watchElement(control, await comboboxSelect(page, control, value, {
         timeoutMs: this.s.timeout(), pointerInvoke: arg => this.s.pointerInvoke(arg), typeText: (p, t) => this.s.typeText(p, t)
-      });
-      await watchElement(control, { check: 'option', want: value });
+      }));
     } finally { await control.dispose().catch(() => undefined); }
   }
 
@@ -586,6 +589,11 @@ export class ActionRunner {
     if (input.kind === 'paste' || input.kind === 'copy') return [this.s.clipboard.manifest];
     return [];
   }
+}
+
+function dialogsHandled({ dialogs }: Afterwards) {
+  const seen = dialogs?.tell();
+  return seen?.length ? { dialogsHandled: seen } : {};
 }
 
 function gestureDetail(page: Page, input: ActOn) {

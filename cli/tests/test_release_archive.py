@@ -92,6 +92,7 @@ class ReleaseArchive(unittest.TestCase):
             [wheel] = [name for name in archive.namelist() if name.endswith(".whl")]
             site = self.temp / "site"
             with zipfile.ZipFile(io.BytesIO(archive.read(wheel))) as offline:
+                self.assert_engine(offline)
                 offline.extractall(site)
                 without = self.temp / "without.whl"
                 with zipfile.ZipFile(without, "w") as lame:
@@ -130,11 +131,23 @@ class ReleaseArchive(unittest.TestCase):
         [wheel] = wheels.glob("*.whl")
         self.assertTrue(wheel.name.startswith(f"waymark_browser-{version}-"), wheel.name)
         with zipfile.ZipFile(wheel) as built:
+            self.assert_engine(built)
             names = set(built.namelist())
             entry_points = built.read(f"waymark_browser-{version}.dist-info/entry_points.txt").decode()
         self.assertIn("waymark_browser/cli.py", names)
         self.assertIn("waymark_browser/skills/waymark-browser/SKILL.md", names, "waymark install-skills works from it")
         self.assertIn("waymark = waymark_browser.cli:main", entry_points)
+
+    def assert_engine(self, wheel):
+        with zipfile.ZipFile(io.BytesIO(wheel.read("waymark_browser/update-engine.zip"))) as bundle:
+            self.assertEqual(set(release_archive.load_manifest()["updateEngine"]), {n for n in bundle.namelist() if not n.endswith("/")})
+        with tempfile.TemporaryDirectory() as folder:
+            wheel.extractall(folder)
+            code = ("import pathlib; from waymark_browser import auto_update as a\n"
+                    "with a._engine(pathlib.Path.cwd()) as (fleet, backend, stage):\n"
+                    "    assert backend.targets(pathlib.Path.cwd(), '1.0.0')[0]['state'] == 'blocked'\n")
+            done = subprocess.run([sys.executable, "-E", "-c", code], cwd=folder, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
 
 
 if __name__ == "__main__":

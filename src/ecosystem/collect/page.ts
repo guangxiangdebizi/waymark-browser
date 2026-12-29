@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Page, Request, Response } from 'playwright-core';
 import type { BrowserRuntime } from '../../browser/BrowserRuntime.js';
 import { isActiveChallengeStatus } from '../../browser/perception/readOutcome.js';
+import { whileAnswering } from '../../browser/session/answering.js';
 import type { ChallengeBroker } from '../../challenge/ChallengeBroker.js';
 import type { RowsPlace } from '../../core/plaza/sitePack.js';
 import type { FieldRule } from '../../core/plaza/values.js';
@@ -25,6 +26,10 @@ const RECHECK_MS = 2000;
 const STILL_MS = 7000, REFUSED_MS = 2500;
 /** Pictures and films come all the time and add nothing to a list. */
 const NEWS: ReadonlySet<string> = new Set(['document', 'script', 'xhr', 'fetch']);
+/** An address has at least this long to open, however little of the look is left. */
+const OPEN_MS = 5000;
+/** A page that says nothing for so long hangs. */
+const SILENT_MS = 15_000;
 /** What a cleared page may take to show itself before it is opened anew. */
 const AFTER_CLEARED_MS = 6000;
 /** Signs of a page's text; a law or a long document has fewer. */
@@ -131,10 +136,13 @@ export class RuntimeCollectPage implements CollectPage {
     page.on('requestfailed', finish);
     page.on('response', listen);
     try {
-      if (ask.warm && !this.warmed.has(ask.warm)) { this.warmed.add(ask.warm); await this.go(ask.warm, until, ask.answerMs); await sleep(1000 + Math.random() * 1500); }
-      const reached = await this.go(ask.url, until, ask.answerMs);
-      if (reached.unreachable) return { held: [], url: ask.url, unreachable: reached.unreachable };
-      return await this.watch(page, ask, until, answers, reached.status, activity);
+      // Playwright waits for ever for a page that is busy or goes on to an address that does not answer (#284). An opening has a limit of its own.
+      return await whileAnswering(page, { signal: ask.signal, documentBy: since => Math.max(until, since + OPEN_MS) + 1000, silentMs: SILENT_MS }, async () => {
+        if (ask.warm && !this.warmed.has(ask.warm)) { this.warmed.add(ask.warm); await this.go(ask.warm, until, ask.answerMs); await sleep(1000 + Math.random() * 1500); }
+        const reached = await this.go(ask.url, until, ask.answerMs);
+        if (reached.unreachable) return { held: [], url: ask.url, unreachable: reached.unreachable };
+        return await this.watch(page, ask, until, answers, reached.status, activity);
+      });
     } finally {
       page.off('response', listen);
       page.off('request', request);
@@ -146,7 +154,7 @@ export class RuntimeCollectPage implements CollectPage {
   /** The way there failed, which says nothing of the site. */
   private async go(url: string, until: number, answerMs?: number): Promise<{ status?: number; unreachable?: string }> {
     try {
-      const reached = await this.runtime.navigateAction(this.id, 'url', url, { deadlineMs: Math.max(5000, until - Date.now()), commitTimeoutMs: answerMs }) as { httpStatus?: number; outcome?: string };
+      const reached = await this.runtime.navigateAction(this.id, 'url', url, { deadlineMs: Math.max(OPEN_MS, until - Date.now()), commitTimeoutMs: answerMs }) as { httpStatus?: number; outcome?: string };
       if (reached.outcome === 'download') return { unreachable: 'the address is a file and not a page' };
       return { status: reached.httpStatus };
     } catch (error) {

@@ -1,11 +1,7 @@
 import type express from 'express';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
-import { saveSettings } from '../core/secrets/settingsSecrets.js';
-import { secretsOf } from '../core/secrets/instance.js';
-import { fromRoot } from '../core/paths.js';
+import { changeSettings } from '../core/settingsFile.js';
 import { DEFAULT_SAFETY, SAFETY_MODES, type SafetyMode, type SafetyOptions } from '../core/safetyTypes.js';
 import { WaymarkError } from '../errors.js';
 import { PendingConfirmStore } from '../tasks/PendingConfirmStore.js';
@@ -33,7 +29,7 @@ export function notAPerson(req: Pick<express.Request, 'get'>): string | undefine
 }
 
 /** The open questions, and a person's answers to them (#102). */
-function attachConfirmApi(app: express.Express, { runtime, sse, hooks }: { runtime: BrowserRuntime; sse: SseHub; hooks?: SafetyApiHooks }): void {
+function attachConfirmApi(app: express.Express, { runtime, sse, hooks }: { runtime: BrowserRuntime; sse: SseHub; hooks?: SafetyApiHooks }): PendingConfirmStore {
   const confirms = new PendingConfirmStore({ surface: () => runtime.guards?.confirmSurface });
   runtime.setConfirmPort?.(confirms);
   if (runtime.guards) runtime.guards.surfaceShown = () => confirms.offer();
@@ -65,21 +61,12 @@ function attachConfirmApi(app: express.Express, { runtime, sse, hooks }: { runti
       res.status(reason === 'settled' ? 409 : reason === 'unknown' ? 404 : 400).json({ error: error instanceof Error ? error.message : String(error), ...(error instanceof WaymarkError ? error.data : {}) });
     }
   }));
+  return confirms;
 }
 
-function persistSafety(config: AppConfig, next: Required<SafetyOptions>): void {
-  const file = fromRoot(config.settingsFile);
-  let current: Record<string, unknown> = {};
-  if (existsSync(file)) {
-    try { current = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>; } catch { current = {}; }
-  }
-  mkdirSync(dirname(file), { recursive: true });
-  current.safety = next;
-  saveSettings(secretsOf(config), file, current);
-}
-
-function parseSafetyUpdate(current: Required<SafetyOptions>, body: Record<string, unknown>): Required<SafetyOptions> {
-  const next: Required<SafetyOptions> = { ...current };
+/** What a request changes of the safety settings, checked. */
+function safetyChange(body: Record<string, unknown>): Partial<SafetyOptions> {
+  const next: Partial<SafetyOptions> = {};
   if (body.mode !== undefined) {
     if (typeof body.mode !== 'string' || !(SAFETY_MODES as readonly string[]).includes(body.mode)) {
       throw new Error(`Unsupported safety.mode "${String(body.mode)}" (use ${SAFETY_MODES.join(' | ')})`);
@@ -105,9 +92,9 @@ function parseSafetyUpdate(current: Required<SafetyOptions>, body: Record<string
 export function attachSafetyApi(
   app: express.Express,
   services: { config: AppConfig; runtime: BrowserRuntime; sse?: SseHub; hooks?: SafetyApiHooks }
-): void {
+): PendingConfirmStore | undefined {
   const { config, runtime, sse, hooks } = services;
-  if (sse) attachConfirmApi(app, { runtime, sse, hooks });
+  const confirms = sse && attachConfirmApi(app, { runtime, sse, hooks });
   const resolved = (): Required<SafetyOptions> => ({ ...DEFAULT_SAFETY, ...(config.safety ?? {}) });
 
   app.get('/api/safety', (_req, res) => {
@@ -116,9 +103,9 @@ export function attachSafetyApi(
 
   app.post('/api/safety', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
     try {
-      const next = parseSafetyUpdate(resolved(), (req.body ?? {}) as Record<string, unknown>);
+      const change = safetyChange((req.body ?? {}) as Record<string, unknown>), next = { ...resolved(), ...change };
+      changeSettings(config, settings => { settings.safety = { ...settings.safety, ...change }; });
       runtime.setSafetyConfig(next);
-      persistSafety(config, next);
       runtime.audit.record({ action: 'settings.safety', status: 'info', detail: { mode: next.mode, confirmTimeoutMs: next.confirmTimeoutMs } });
       hooks?.settingsChanged?.();
       res.json({ ok: true, config: next, status: runtime.safetyStatus?.() });
@@ -141,4 +128,5 @@ export function attachSafetyApi(
     runtime.resetLoopGuard(pageId);
     res.json({ ok: true, status: runtime.safetyStatus?.() });
   }));
+  return confirms;
 }

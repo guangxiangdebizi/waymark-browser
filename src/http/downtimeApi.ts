@@ -21,7 +21,9 @@ export function attachDowntime(app: Express, { config, runtime, hooks, store, pr
     begin(now = Date.now()): DowntimeReport | undefined {
       const gap = presence.begin();
       if (!gap) return undefined;
-      const missed = store ? store.due(now).map(id => store.get(id).name) : [];
+      let missed: string[] = [];
+      // To run again matters more than to say what was missed: the store may be busy while Waymark starts.
+      try { if (store) missed = store.due(now).map(id => store.get(id).name); } catch { console.warn('What was due meanwhile is not known: the store of the schedules is busy.'); }
       last = { ...gap, missed };
       const worth = gap.cause === 'died' || gap.cause === 'restart' && missed.length > 0;
       runtime.audit.record({ action: 'instance.resumed', actor: SYSTEM_ACTOR, status: gap.cause === 'closed' ? 'info' : 'failure', detail: { ...last, tell: worth } });

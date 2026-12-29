@@ -14,6 +14,7 @@ export type FieldValue = string | number | boolean;
 export type Fields = Record<string, FieldValue> | Array<{ ref: string; value: FieldValue }>;
 
 export interface TabsInput {
+  temporary?: boolean | number;
   action?: 'list' | 'new' | 'open' | 'close' | 'active' | 'activate' | 'claim' | 'release';
   page?: PageRef; url?: string; mine?: boolean; all?: boolean; profile?: string; groupId?: string; keepOnError?: boolean;
   filter?: { task?: 'mine'; error?: true; idleMinutes?: number }; exceptPage?: number;
@@ -21,6 +22,7 @@ export interface TabsInput {
   object?: string; covers?: string[];
 }
 export interface NavigateInput {
+  temporary?: boolean | number;
   url?: string; action?: 'url' | 'goto' | 'back' | 'forward' | 'reload'; page?: PageRef; newTab?: boolean; reuseTab?: boolean;
   readyWhen?: ReadyWhen; readinessMs?: number; profile?: string; keepOnError?: boolean; deadlineMs?: number; deadlineAt?: number;
 }
@@ -36,6 +38,7 @@ export interface SnapshotInput {
   scope?: 'all' | 'viewport'; maxElements?: number; rest?: string; detail?: Detail;
 }
 export interface ReadInput {
+  temporary?: boolean | number;
   page?: PageRef; format?: 'text' | 'markdown' | 'html'; limit?: number; offset?: number;
   /** Only the lines that match. */
   grep?: string;

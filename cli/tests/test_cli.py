@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import errno
 import hashlib
 import os
 import io
@@ -193,6 +194,24 @@ class CliTests(unittest.TestCase):
         code, out = self.run_cli("status", "--json")
         self.assertEqual(json.loads(out)["session"], "s1")
 
+    def test_what_every_command_takes_may_stand_after_its_second_word_too(self):
+        parser, seen = cli.build_parser(), []
+        groups = [(name, action) for name, command in parser._subparsers._group_actions[0].choices.items() for action in command._actions if isinstance(action, cli.argparse._SubParsersAction)]
+        for name, action in groups:
+            for word, nested in action.choices.items():
+                needs = [group._group_actions[-1].option_strings[0] for group in nested._mutually_exclusive_groups if group.required]
+                for option in nested._actions:
+                    if option.required:
+                        needs += option.option_strings[:1] + ([] if option.nargs == 0 else [(list(option.choices) if option.choices else ["1"])[0]])
+                args = parser.parse_args([name, word, *needs, "--json", "--url", "http://127.0.0.1:7", "--session", "daily"])
+                # `network rules explain --url` is the address to explain, as before.
+                self.assertEqual((args.json, args.url, args.session), (True, None if word == "rules" else "http://127.0.0.1:7", "daily"), f"{name} {word}")
+                self.assertFalse(parser.parse_args([name, word, *needs]).json)
+                seen.append(f"{name} {word}")
+        self.assertIn("recipes data", seen)
+        self.assertIn("schedules runs", seen)
+        self.assertIn("network nodes", seen)
+
     def test_open_url_does_not_clobber_global_url(self):
         code, out = self.run_cli("goto", "3", "https://example.com")
         self.assertEqual(json.loads(out)["args"], {"action": "url", "page": 3, "url": "https://example.com"})
@@ -222,10 +241,10 @@ class CliTests(unittest.TestCase):
         ]) + "\n")
         stdout = io.StringIO()
         bridge.serve(Client(self.url), stdin, stdout)
-        replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
-        self.assertEqual([r.get("id") for r in replies], [1, 2, None])
-        self.assertEqual(replies[1]["result"]["tools"][0]["name"], "tabs")
-        self.assertEqual(replies[2]["error"]["code"], -32700)
+        replies = {reply.get("id"): reply for reply in map(json.loads, stdout.getvalue().splitlines())}
+        self.assertEqual(replies.keys(), {1, 2, None})
+        self.assertEqual(replies[2]["result"]["tools"][0]["name"], "tabs")
+        self.assertEqual(replies[None]["error"]["code"], -32700)
 
     def test_bridge_reports_app_down_as_jsonrpc_error(self):
         stdout = io.StringIO()
@@ -518,6 +537,54 @@ class CliIssue6Tests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"new report")
             if os.name == "posix":
                 self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+
+    def test_a_folder_that_may_not_be_written_ends_the_command_at_once(self):
+        # Windows reports each name in such a folder as taken, and tempfile went on to the next one for ever.
+        with tempfile.TemporaryDirectory() as folder:
+            target, tried = os.path.join(folder, "shot.png"), []
+
+            def refused(name, *args, **kwargs):
+                tried.append(name)
+                if len(tried) > 3:
+                    raise AssertionError("it goes on trying")
+                raise PermissionError(errno.EACCES, "Permission denied", name)
+
+            with patch("os.open", side_effect=refused), self.assertRaises(PermissionError) as caught:
+                cli.write_output(target, [b"new"])
+            self.assertEqual((len(tried), caught.exception.filename), (1, target))
+
+    def test_an_output_that_cannot_be_written_is_one_line_with_the_name_that_was_given(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Client, "call", side_effect=lambda *_: {"base64": "bmV3"}):
+            self.run_cli("screenshot", "3", "--out", os.path.join(folder, "new", "folder", "shot.png"))
+            self.assertEqual((Path(folder) / "new" / "folder" / "shot.png").read_bytes(), b"new", "as download makes the folder")
+            code, _, err = self.main("screenshot", "3", "--out", folder)
+            self.assertEqual((code, err), (1, f"waymark: {folder}: This is a folder; add the name of the file\n"))
+
+    def test_a_command_that_cannot_work_is_one_line_and_exit_2(self):
+        for argv, said in ((["profiles", "--proxy", "direct"], "profile changes require --configure NAME"), (["profiles", "--configure", "work"], "--configure needs at least one setting")):
+            code, _, err = self.main(*argv)
+            self.assertEqual((code, len(err.splitlines())), (2, 1), err)
+            self.assertIn(said, err)
+
+    def test_a_reader_that_has_enough_is_no_failure_to_explain(self):
+        class Closed(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+            def fileno(self):
+                return self.file.fileno()
+
+        with tempfile.TemporaryFile() as file, patch.object(Client, "tools", return_value=[{"name": "read"}]):
+            closed = Closed()
+            closed.file = file
+            code, _, err = self.main("tools", stdout=closed)
+        self.assertEqual((code, err), (1, ""))
+
+    def main(self, *argv, stdout=None):
+        out, err = stdout or io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["--url", self.url, *argv])
+        return code, "" if stdout else out.getvalue(), err.getvalue()
 
     def test_invalid_screenshot_does_not_erase_the_previous_image(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -125,6 +125,7 @@ export class BrowserRuntime {
       getSafetyPolicy: () => this.slotProvider<ActionSafetyPolicy>('policy.safety'),
       getRiskDiscriminator: () => { try { return this.slotProvider<RiskDiscriminator>('discriminator.risk'); } catch { return undefined; } }
     });
+    this.lifecycle.guards = this.guards;
     this.guards.setShardCancelHook(scope => this.shard.cancel(scope));
     // Safety probes read a ref in the very Frame the executor will act in.
     this.guards.observation.setFrameResolver((pageId, ref) => this.s.refFrames.get(pageId)?.get(ref));
@@ -193,6 +194,7 @@ export class BrowserRuntime {
       fitViewport: page => this.lifecycle.fitViewport(page),
       register: (page, keep) => this.lifecycle.register(page, keep),
       unregister: (id, reason) => this.lifecycle.unregister(id, reason),
+      forget: id => this.lifecycle.forget(id),
       pageCrashed: id => this.lifecycle.pageCrashed(id),
       listPages: () => this.nav.listPages(),
       enter: async (r, i, o) => { const target = await this.resolver.enter(r, i, o); await this.s.signIns.settled(target.id); await this.guards.shared.saw(target.id); return target; },
@@ -201,7 +203,7 @@ export class BrowserRuntime {
       openForCaller: (via, p) => this.resolver.openForCaller(via, p),
       goto: (page, url, profile, options) => this.nav.goto(page, url, profile, options),
       newPage: (url, p, claim, navOptions) => this.nav.newPage(url, p, claim, navOptions),
-      closeTab: (id, sc) => this.nav.closeTab(id, sc),
+      closeTab: (id, sc, cause) => this.nav.closeTab(id, sc, cause),
       tabs: (a, r, u, o) => this.nav.tabs(a, r, u, o),
       markNavigated: (id, url) => this.perception.markNavigated(id, url),
       pageState: page => this.perception.pageState(page),
@@ -465,7 +467,7 @@ export class BrowserRuntime {
     return action === 'sources' ? this.auth.cookies(action, options) : this.viaProfile('cookies', options.profile, [action, options], () => this.auth.cookies(action, options));
   }
   authStatus(input: AuthCheckInput & { profile?: string } = {}) { return this.viaProfile('authStatus', input.profile, [input], () => this.auth.authStatus(input)); }
-  tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number; [LOCAL_PREVIEW]?: boolean } = {}): Promise<unknown> {
+  tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; temporary?: boolean | number; filter?: CloseFilter; exceptPage?: number; [LOCAL_PREVIEW]?: boolean } = {}): Promise<unknown> {
     // The list must always answer, and a tab can always be closed.
     return action === 'new' || action === 'active' ? this.ready(() => this.tabsNow(action, pageRef, url, options)) : this.tabsNow(action, pageRef, url, options);
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -198,6 +198,17 @@ test('client setup backs up original contents and never replaces a Waymark entry
   assert.equal(readFileSync(result.backup!, 'utf8'), original);
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).mcpServers, { existing: { url: 'http://localhost:1234/mcp' }, waymark: { url } });
   assert.equal(connectClient('cursor', 'http://localhost:1/mcp', targets).changed, false);
+});
+
+test('client setup changes the file behind a link and leaves the link', t => {
+  const root = temp(t), kept = join(root, 'dotfiles.json'), path = join(root, 'mcp.json');
+  writeFileSync(kept, '{"mcpServers":{}}');
+  try { symlinkSync(kept, path, 'file'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error; t.skip('this user may not make links on Windows'); return; }
+  const targets = [{ kind: 'cursor', field: 'mcpServers', root, path }], mcp = 'http://127.0.0.1:19418/mcp';
+  assert.equal(connectClient('cursor', mcp, targets).changed, true);
+  assert.equal(lstatSync(path).isSymbolicLink(), true);
+  assert.deepEqual(JSON.parse(readFileSync(kept, 'utf8')).mcpServers.waymark, { url: mcp });
 });
 
 test('client setup preserves JSONC comments and writes the Claude Code HTTP transport', t => {

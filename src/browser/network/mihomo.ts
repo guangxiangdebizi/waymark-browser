@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomicWriteFile } from '../../core/atomicWrite.js';
+import { isOwnLoopbackPort } from '../../core/auth/loopbackGuard.js';
 import { CoreError, codeIntegrityProbe, exitFailure, failure, spawnFailure, type PolicyProbe } from './coreFailure.js';
 
 export const sha256 = (value: Buffer) => createHash('sha256').update(value).digest('hex');
@@ -42,14 +43,20 @@ export async function atomicWrite(path: string, value: Buffer | string, mode = 0
   await atomicWriteFile(path, value, { mode });
 }
 
+/** Free ports. One that somebody here was given and does not listen on yet looks free to the system, and may not be given twice. */
 export async function loopbackPorts(count: number): Promise<number[]> {
-  const sockets = Array.from({ length: count }, () => createServer());
-  try {
-    return await Promise.all(sockets.map(socket => new Promise<number>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.listen(0, '127.0.0.1', () => resolve((socket.address() as { port: number }).port));
-    })));
-  } finally { await Promise.all(sockets.map(socket => new Promise<void>(resolve => socket.close(() => resolve())))); }
+  const found = new Set<number>();
+  while (found.size < count) {
+    const sockets = Array.from({ length: count - found.size }, () => createServer());
+    try {
+      const ports = await Promise.all(sockets.map(socket => new Promise<number>((resolve, reject) => {
+        socket.once('error', reject);
+        socket.listen(0, '127.0.0.1', () => resolve((socket.address() as { port: number }).port));
+      })));
+      for (const port of ports) if (!isOwnLoopbackPort(port)) found.add(port);
+    } finally { await Promise.all(sockets.map(socket => new Promise<void>(resolve => socket.close(() => resolve())))); }
+  }
+  return [...found];
 }
 
 export interface Core {

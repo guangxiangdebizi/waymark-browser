@@ -10,6 +10,18 @@ export interface RunFile { name: string; bytes: number }
 
 const RESULT = 'result.json';
 
+/** Brings a file the module names into the folder of the run, so that the record keeps it as it was then. Answers its name there. */
+export async function keepIn(folder: string, path: string): Promise<string> {
+  const from = isAbsolute(path) ? resolve(path) : resolve(folder, path);
+  if (!statSync(from).isFile()) throw new Error('not a file');
+  if (dirname(from) === resolve(folder)) return basename(from);
+  const wanted = sanitizeFileName(from), ending = extname(wanted), stem = wanted.slice(0, wanted.length - ending.length);
+  let name = wanted;
+  for (let n = 2; existsSync(join(folder, name)); n++) name = `${stem} (${n})${ending}`;
+  await copyFile(from, join(folder, name), constants.COPYFILE_FICLONE);
+  return name;
+}
+
 /**
  * What a run leaves beside its record, one folder for each run and each schedule in one of its own: `files/` with what
  * its module wrote (ctx.folder), and `result.json` with what it returned when that is too large for the record (#220).
@@ -47,17 +59,7 @@ export class RunFiles {
     return this.at(plan, run, 'files', name);
   }
 
-  /** Brings a file the module names into the folder of the run, so that the record keeps it as it was then. Answers its name there. */
-  async keep(plan: string, run: string, path: string): Promise<string> {
-    const folder = this.folder(plan, run), from = isAbsolute(path) ? resolve(path) : resolve(folder, path);
-    if (!statSync(from).isFile()) throw new Error('not a file');
-    if (dirname(from) === resolve(folder)) return basename(from);
-    const wanted = sanitizeFileName(from), ending = extname(wanted), stem = wanted.slice(0, wanted.length - ending.length);
-    let name = wanted;
-    for (let n = 2; existsSync(join(folder, name)); n++) name = `${stem} (${n})${ending}`;
-    await copyFile(from, join(folder, name), constants.COPYFILE_FICLONE);
-    return name;
-  }
+  async keep(plan: string, run: string, path: string): Promise<string> { return await keepIn(this.folder(plan, run), path); }
 
   async writeResult(plan: string, run: string, json: string): Promise<void> { await atomicWriteFile(this.at(plan, run, RESULT), json, { mode: 0o600 }); }
   /** All a run returned, or nothing when the file is gone. */

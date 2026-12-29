@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from ..app import find_app_dir, tool
@@ -28,6 +29,11 @@ def add_experiment_parser(sub: Any) -> None:
 
 
 def experiment_command(args: argparse.Namespace, app_dir: str, node: str) -> list[str]:
+    if args.matrix not in (None, "subtract", "add"):
+        # The runner works in the app's folder; the file is in that of the person who names it.
+        args.matrix = Path(args.matrix).expanduser().resolve()
+        if not args.matrix.is_file():
+            raise SystemExit(f"--matrix is subtract, add or a JSON file, and there is no {args.matrix}.")
     command = [node, f"{app_dir}/dist/app/experiment/main.js", args.operation]
     if args.file:
         command.append(args.file)

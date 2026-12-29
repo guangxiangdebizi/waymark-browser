@@ -95,6 +95,8 @@ export interface ResolvedTargetFacts {
   /** The addressed element, when `offset` lands on another element inside it (which the other facts describe). */
   host?: Pick<ResolvedTargetFacts, 'accName' | 'stableName' | 'visibleText' | 'isEditable'>;
   ref?: string;
+  /** What its row said when the caller last saw the page, and what it says now, when the page has put something else into it. */
+  row?: { was: string; now: string };
   tag?: string;
   role?: string;
   inputType?: string;

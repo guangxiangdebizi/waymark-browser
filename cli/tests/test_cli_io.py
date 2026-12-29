@@ -357,6 +357,20 @@ class CliIoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         self.assertEqual(self.sent(), {"page": 2, "ms": 10})
 
+    def test_a_file_that_cannot_be_read_is_one_line_with_what_to_do(self):
+        # Notepad's ANSI and Set-Content of Windows PowerShell write GBK on a Chinese Windows.
+        words = '{"page": 2, "text": "收件箱"}'.encode("gbk")
+        name, missing = self.file("ansi.json", words), self.file("ansi.json", words) + ".gone"
+        for source, said in ((name, "is not UTF-8 text (byte 22 is 0xca). Save it as UTF-8"), (missing, "No such file")):
+            for command in (["call", "read", "@" + source], ["type", "--text-file", source, "--ref", "e4"], ["cookies", "import", source], ["profiles", "--import", source]):
+                with self.subTest(command=command):
+                    result = self.process("--url", self.url, *command)
+                    text = result.stderr.decode("utf-8")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(len(text.splitlines()), 1, text)
+                    self.assertIn(source, text)
+                    self.assertIn(said, text)
+
     def test_stdio_bridge_writes_ascii_json(self):
         stdout = io.StringIO()
         message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read", "arguments": {"page": 2}}}

@@ -128,6 +128,7 @@ export interface RuntimeOps {
   fitViewport(page: Page): Promise<void>;
   register(page: Page, keep?: number): number;
   unregister(id: number, reason?: CloseReason | null): void;
+  forget?(id: number): void;
   pageCrashed(id: number): void;
   listPages(): Promise<PageSummary[]>;
   enter(pageRef: PageRef | undefined, intent: 'read' | 'write' | 'navigate', options?: { url?: string }): Promise<ResolvedPage>;
@@ -478,6 +479,8 @@ export class RuntimeState {
     const call = currentActor()?.call;
     if (call) this.endWork(call);
     if (this.unclaim(pageId)) this.onStatus?.();
+    // A tab that closed during the call was written about once more since.
+    if (this.pages?.has(pageId) === false) { this.ops.forget?.(pageId); return; }
     this.observedAt.set(pageId, Date.now());
     if (shownLines !== undefined) this.shown.set(pageId, shownLines);
   }

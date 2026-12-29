@@ -55,7 +55,16 @@
       + (shown.length ? `<dl class="cf-fields">${shown.map(fieldHtml).join('')}</dl>` : '');
   }
 
-  window.WaymarkConfirm = ({ api, toast, failed }) => {
+  /** The question itself, wherever it is asked: in the corner of a page, or in the conversation with the assistant. */
+  const asked = item => ({ title: titleOf(item), body: `<p class="cf-where">${esc(hostOf(item.url))}${item.taskName ? ` · ${esc(L.taskName(item.taskName))}` : ''}</p>
+        ${reasonsOf(item).map(reason => `<p class="cf-why">${esc(reason)}</p>`).join('')}${draftHtml(item)}` });
+
+  /** The next question stands where the last one stood. So long it cannot be answered: a press that began a moment ago,
+   *  the second one of a double click, was not meant for it. */
+  const READ_MS = 600;
+
+  /** `elsewhere(id)`: this question is asked in another place of the page already. */
+  window.WaymarkConfirm = ({ api, toast, failed, elsewhere = () => false }) => {
     const box = document.createElement('section');
     box.className = 'confirm-panel';
     box.hidden = true;
@@ -63,6 +72,8 @@
     document.body.append(box);
     /** What is on screen; it stays as it is, with the text the person is writing, while others come and go behind it. */
     let shown, due = 0, busy = false;
+    /** Answered here: a question asked for before that may still arrive. */
+    const over = new Set();
 
     const room = () => document.documentElement.style.setProperty('--confirm-h', box.hidden ? '0px' : box.offsetHeight + 'px');
     const clock = () => {
@@ -74,36 +85,35 @@
       if (shown?.requestId === item.requestId) { box.querySelector('.cf-more').textContent = more; return; }
       shown = item;
       due = performance.now() + item.remainingMs;
+      const { title, body } = asked(item);
       box.innerHTML = `<div class="cf-head"><span class="cf-dot"></span><b>${th("等你确认")}</b><span class="cf-more">${esc(more)}</span><span class="cf-time"></span></div>
-        <div class="cf-body"><h3>${esc(titleOf(item))}</h3>
-        <p class="cf-where">${esc(hostOf(item.url))}${item.taskName ? ` · ${esc(L.taskName(item.taskName))}` : ''}</p>
-        ${reasonsOf(item).map(reason => `<p class="cf-why">${esc(reason)}</p>`).join('')}${draftHtml(item)}</div>
-        <div class="cf-acts"><button class="btn" data-decide="deny">${th("拒绝")}</button><button class="btn" data-decide="deny-takeover">${th("拒绝，我自己来")}</button><button class="btn primary" data-decide="allow">${th("允许这一次")}</button></div>`;
+        <div class="cf-body"><h3>${esc(title)}</h3>${body}</div>
+        <div class="cf-acts" aria-disabled="true"><button class="btn" data-decide="deny">${th("拒绝")}</button><button class="btn" data-decide="deny-takeover">${th("拒绝，我自己来")}</button><button class="btn primary" data-decide="allow">${th("允许这一次")}</button></div>`;
       box.hidden = false;
+      setTimeout(acts => acts.removeAttribute('aria-disabled'), READ_MS, box.querySelector('.cf-acts'));
       clock();
       room();
     };
-    const refresh = async () => {
-      let pending;
+    const refresh = window.WaymarkPace(0, async () => {
       // A read-only visitor may not see these questions, and an older backend has none.
-      try { pending = (await api.get('/api/safety/pending')).pending; } catch { return; }
-      if (!Array.isArray(pending)) return;
+      const pending = (await api.get('/api/safety/pending')).pending?.filter(({ requestId }) => !over.has(requestId) && !elsewhere(requestId));
+      if (!pending) return;
       const front = pending.find(item => item.requestId === shown?.requestId) || pending[0];
       if (front) paint(front, pending.length);
       else { shown = undefined; box.hidden = true; box.replaceChildren(); room(); }
-    };
+    });
 
     box.addEventListener('click', async event => {
       const decision = event.target.closest('[data-decide]')?.dataset.decide;
-      if (!decision || !shown || busy) return;
+      if (!decision || !shown || busy || event.target.closest('[aria-disabled]')) return;
       const text = box.querySelector('#cf-text')?.value, before = shown.draftPreview?.[0]?.text;
       busy = true;
       try {
         await api.post(`/api/safety/pending/${encodeURIComponent(shown.requestId)}/decide`, { decision, ...(decision === 'allow' && text !== undefined && text !== before ? { editedValue: text } : {}) });
         toast(decision === 'allow' ? t("已允许这一次") : decision === 'deny' ? t("已拒绝，什么都没有发出去") : t("已拒绝，这个标签页归你了"));
-        shown = undefined;
+        over.add(shown.requestId); shown = undefined;
       } catch (error) {
-        if (error.status === 409 || error.status === 404) { toast(t("这个确认已经结束了")); shown = undefined; } else failed(error);
+        if (error.status === 409 || error.status === 404) { toast(t("这个确认已经结束了")); over.add(shown.requestId); shown = undefined; } else failed(error);
       } finally { busy = false; }
       refresh();
     });
@@ -112,4 +122,5 @@
     refresh();
     return { refresh };
   };
+  window.WaymarkConfirm.asked = asked;
 })();

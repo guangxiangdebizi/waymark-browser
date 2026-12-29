@@ -22,6 +22,8 @@ export interface Look {
   doors?: SitePack['doors'];
   mine?: (url: string) => boolean;
   timeoutMs: number;
+  /** The run: a look ends with it. */
+  signal?: AbortSignal;
   waitForAnswer?: boolean;
   pages?: number;
   cursor?: SiteRoute['cursor'];

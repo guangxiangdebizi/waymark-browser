@@ -15,6 +15,7 @@ import { allocateTab, waitForAdoption } from '../hygiene/ProfileParking.js';
 import { enforceProfileTabCap, findReusableTabForProfile } from '../hygiene/TabEvictor.js';
 import { assertMayClose, closedTabs, isAgent, othersTask, personsTab } from '../hygiene/tabOwners.js';
 import { settleDom } from '../actions/settle.js';
+import { untilOnShow } from '../perception/onShow.js';
 import { prepareRefWorld } from '../perception/refWorld.js';
 import { grepMatcher, message, waitPageClosed } from '../runtimeHelpers.js';
 import { fastPace } from './pauses.js';
@@ -23,8 +24,9 @@ import { bindingOf, closedOpenError, markFailedOpen, settleFailedOpen, type TabB
 import { commitWithReadiness, gotoCommitWithReadiness, navOutcome, safePageTitle, type CommitNavOptions, type NavOutcome, type NavResult } from './ReadinessWaiter.js';
 import { assertPageAccess, pageVisible, visibleTabs } from './pageAccess.js';
 import { noticing } from './looking.js';
-import type { ResolvedPage, RuntimeState } from './RuntimeState.js';
-import { reuseHint } from './reuseHint.js';
+import type { ParkedTab, ResolvedPage, RuntimeState } from './RuntimeState.js';
+import { assertOwn, declareTemporary } from '../hygiene/temporaryTabs.js';
+import { reuseHint, staysHint } from './reuseHint.js';
 import { closeExternalTab } from './unresponsive.js';
 import { saveNavigationDownload } from './tabDownload.js';
 import { refreshTabTitles } from './TabTitles.js';
@@ -52,12 +54,16 @@ export interface NavigateCallOptions extends DeadlineArgs {
   commitTimeoutMs?: number;
   /** Keep a tab this call opened when its address does not load (a task's tab closes by default). */
   keepOnError?: boolean;
+  /** Nobody needs the page later: it closes by itself, so many minutes after its last use (hygiene/temporaryTabs.ts). */
+  temporary?: boolean | number;
 }
 
 export class NavigationService {
   constructor(private readonly s: RuntimeState, private readonly lifecycle: {
     noteClosing(pageId: number, reason: any): void;
     closeReasonOf(actor: any, cause?: CloseCause): any;
+    endParked(tab: ParkedTab, reason: any): void;
+    dropRefs(id: number): void;
     rememberOpened(id: number, actor: any): void;
   }) {}
 
@@ -201,10 +207,8 @@ export class NavigationService {
     const parked = this.s.parked.get(pageId);
     if (parked && !this.s.pages.has(pageId)) {
       if (shouldClose && !shouldClose()) return { closed: 0 };
-      this.s.parked.delete(pageId);
-      this.s.tabOwnership.delete(pageId);
+      this.lifecycle.endParked(parked, this.lifecycle.closeReasonOf(currentActor(), cause));
       this.s.audit.record({ pageId, action: 'tabs.close', before: { url: parked.url, title: parked.title }, status: 'success' });
-      this.s.ops.persistWorkspace();
       return { closed: pageId };
     }
     const closing = this.s.page(pageId);
@@ -223,14 +227,14 @@ export class NavigationService {
     return { closed: pageId };
   }
 
-  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; filter?: CloseFilter; exceptPage?: number; [LOCAL_PREVIEW]?: boolean } = {}): Promise<unknown> {
+  async tabs(action: 'list' | 'new' | 'close' | 'active', pageRef?: PageRef, url?: string, options: { profile?: string; keepOnError?: boolean; temporary?: boolean | number; filter?: CloseFilter; exceptPage?: number; [LOCAL_PREVIEW]?: boolean } = {}): Promise<unknown> {
     await this.s.ops.launch();
     const source = currentActor()?.source;
     if (action !== 'list' && source !== 'local-ui' && !(source === 'system' && action === 'active')) this.s.assertNotPaused();
     if (action !== 'list') await this.s.ambient.yield();
     const profile = options.profile === undefined ? undefined : checkProfile(this.s.config, options.profile);
     if (profile !== undefined) assertProfileAccess(profile);
-    if (action === 'new') return await this.openTab(url, profile, options.keepOnError, options[LOCAL_PREVIEW] === true);
+    if (action === 'new') return await this.openTab(url, profile, options, options[LOCAL_PREVIEW] === true);
     if (action === 'active') return await this.activateTab(pageRef);
     if (action === 'close') return await this.closeTabsAction(pageRef, profile, options);
     const pages = visibleTabs(await this.listPages()).filter(page => profile === undefined || (page.profile ?? DEFAULT_PROFILE) === profile);
@@ -238,12 +242,13 @@ export class NavigationService {
     return pages;
   }
 
-  private async openTab(url: string | undefined, profile: string | undefined, keepOnError?: boolean, localPreview = false) {
+  private async openTab(url: string | undefined, profile: string | undefined, { keepOnError, temporary }: Pick<NavigateCallOptions, 'keepOnError' | 'temporary'>, localPreview = false) {
     const actor = currentActor(), before = bindingOf(this.s);
     let created: PageSummary & NavOutcome;
     try {
       created = await this.newPage(url ?? 'about:blank', profile, async id => {
         this.s.ownTab(id, actor);
+        if (actor?.taskId) declareTemporary(this.s, id, actor, temporary);
         if (actor) actor.pageUsed = id;
         this.lifecycle.rememberOpened(id, actor);
         const key = this.s.keyOf(actor);
@@ -264,7 +269,7 @@ export class NavigationService {
     const opened = { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
     if (actor?.taskId) {
       const challenge = url && created.outcome === undefined ? await this.s.settledHook(created.id) : undefined;
-      const note = reuseHint(this.s, created.id);
+      const note = staysHint(this.s, created.id) ?? reuseHint(this.s, created.id);
       return { ...describeTab(opened, this.s.tabOwnership.get(created.id), this.s.tasks), challenge, ...(note ? { note } : {}) };
     }
     return opened;
@@ -294,10 +299,13 @@ export class NavigationService {
       const { filter, exceptPage } = options;
       const closed: number[] = [], errors: Array<Record<string, unknown>> = [];
       const caller = currentActor(), kept = { otherTasks: [] as number[], user: [] as number[] };
-      for (const [id, page] of this.s.pages) {
-        if (id === exceptPage || page.isClosed() || profile && (this.s.pageProfiles.get(id) ?? DEFAULT_PROFILE) !== profile) continue;
+      // A suspended tab is as open as any other: it stands in the list, and comes back when it is used.
+      const open = [...[...this.s.pages].flatMap(([id, page]) => page.isClosed() ? [] : [[id, this.s.pageProfiles.get(id), this.s.tabOwnership.get(id)] as const]),
+        ...[...this.s.parked.values()].flatMap(tab => this.s.pages.has(tab.id) ? [] : [[tab.id, tab.profile, tab.ownership] as const])];
+      for (const [id, its, ownership] of open) {
+        if (id === exceptPage || profile && (its ?? DEFAULT_PROFILE) !== profile || !this.s.alive(id) && !this.s.parked.has(id)) continue;
         if (!await pageVisible(this.s, id)) continue;
-        if (!matchesCloseFilter(this.s.tabOwnership.get(id) ?? { lastUsed: this.s.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
+        if (!matchesCloseFilter(ownership ?? { lastUsed: this.s.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
         // "Idle for half an hour" is true of what others left open as well. That was not asked for (Z10).
         if (options.spared?.includes(id) || othersTask(this.s, id)) { kept.otherTasks.push(id); continue; }
         if (isAgent(caller) && personsTab(this.s, id)) { kept.user.push(id); continue; }
@@ -334,9 +342,14 @@ export class NavigationService {
     this.s.health?.assertEngineReady('navigate');
     if (action === 'url') await this.s.privilegedHook({ kind: 'navigate', url: url! });
     if (action === 'url' && (options.profile !== undefined || options.newTab)) this.s.egress.assert(options.profile === undefined ? DEFAULT_PROFILE : checkProfile(this.s.config, options.profile), url!);
-    const binding = bindingOf(this.s);
+    const binding = bindingOf(this.s), named = parsePageRef(pageRef);
+    // Before the call counts as somebody's use of the page.
+    if (options.temporary !== undefined && named.kind === 'id' && this.s.tabOwnership.has(named.id)) assertOwn(this.s, named.id, currentActor());
     const target = await this.resolveNavigationTarget(pageRef, action, url, options);
     try {
+      declareTemporary(this.s, target.id, currentActor(), options.temporary);
+      const stays = target.from === 'new-tab' ? staysHint(this.s, target.id) : undefined;
+      if (stays) target.note = target.note ? `${target.note} ${stays}` : stays;
       const result = await this.navigateTab(target, action, url, options, binding) as { outcome?: string; readyState?: string };
       if (result.outcome === 'partial' && usedUp()) throw deadlineError({ dispatched: 'all', page: target.id, committed: true, url: this.s.pages.get(target.id)?.url(), readyState: result.readyState });
       return result;
@@ -374,7 +387,7 @@ export class NavigationService {
         await (fastPace() ? settleDom(page, 80, this.s.config.browser.settleMs, true) : page.waitForTimeout(limitMs(this.s.config.browser.settleMs)));
       }
       this.s.ops.markNavigated(pageId, page.url());
-      this.s.refs.delete(pageId); this.s.refFrames.delete(pageId);
+      this.lifecycle.dropRefs(pageId);
       this.s.fresh.delete(pageId); this.s.pinnedPages.delete(pageId);
       shownLines = 2;
       const after = { url: page.url(), title: await safePageTitle(page, this.s.titles.get(pageId) ?? '') };
@@ -491,12 +504,11 @@ export class NavigationService {
 
   private async waitFrom(page: Page, spec: WaitSpec, timeout: number): Promise<boolean> {
     if (spec.kind === 'time') { const ms = Math.min(Number(spec.value), spec.timeout ?? Infinity), cut = timeLeft() < ms; await page.waitForTimeout(limitMs(ms)); return !cut; }
-    if (spec.kind === 'selector') return await page.waitForSelector(String(spec.value), { timeout }).then(() => true, () => false);
     if (spec.kind === 'url') {
-      const match = grepMatcher(String(spec.value));
+      const match = grepMatcher(String(spec.value), 'url');
       return match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false);
     }
-    return await page.getByText(String(spec.value)).first().waitFor({ timeout, state: spec.kind === 'noText' ? 'hidden' : 'visible' }).then(() => true, () => false);
+    return await untilOnShow(page, spec.kind, String(spec.value), timeout);
   }
 
   async waitOn<T>(pageId: number, work: (page: Page) => Promise<T>): Promise<T> {
@@ -505,7 +517,7 @@ export class NavigationService {
     this.s.waiting.add(pageId);
     this.s.painting.use(pageId);
     try { return await work(this.s.page(pageId)); }
-    finally { this.s.waiting.delete(pageId); this.s.observedAt.set(pageId, Date.now()); }
+    finally { this.s.waiting.delete(pageId); if (this.s.pages.has(pageId)) this.s.observedAt.set(pageId, Date.now()); }
   }
 
   async taskTabs(taskId?: string, profile?: string, mine?: boolean, options: { cachedTitles?: boolean } = {}) {
@@ -582,8 +594,7 @@ export class NavigationService {
     for (const [id, parked] of [...this.s.parked]) {
       if (parked.ownership?.taskId !== taskId) continue;
       if (!held && !parked.ownership.touched && parked.ownership.groupId) {
-        this.s.parked.delete(id);
-        closed.push(id);
+        if ((await runAs(SYSTEM_ACTOR, () => this.closeTab(id, () => this.s.parked.get(id) === parked, resolvedCause))).closed) closed.push(id);
       } else if (parked.ownership.groupId) {
         delete parked.ownership.groupId;
       }

@@ -53,6 +53,10 @@ export class PageDownloads {
 
   constructor(private readonly s: DownloadTabs) {}
 
+  get inProgress(): boolean {
+    return this.running.size > 0 || [...this.tabs.values()].some(tab => tab.arriving > 0);
+  }
+
   attach(page: Page): void {
     page.on('download', download => this.receive(page, fileOf(download)));
     if (this.listening) return;

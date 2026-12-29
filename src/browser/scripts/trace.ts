@@ -2,6 +2,7 @@ import type { AuditEvent } from '../../audit/AuditLog.js';
 import type { RefInfo, SnapshotResult } from '../../core/options.js';
 import type { BatchStep } from '../Batch.js';
 import { askedQuery, hasTargetQuery, type TargetQuery } from '../perception/isolatedTarget.js';
+import { STATE_FLAGS } from '../perception/captureScript.js';
 import { textTemplate, urlTemplate } from './template.js';
 
 /** The part of the ledger that induction reads. */
@@ -76,12 +77,13 @@ function queried(asked: Record<string, unknown>): { query: StepTarget; info?: Re
   return { query, ...(element && !query.selector && query.nth === undefined ? { info: { ...element, ref: '', snapshotId: '', ...(query.frame ? { frame: query.frame } : {}) } } : {}) };
 }
 
+const TICKED = new RegExp(`"? (checked|unchecked)(?: (?:${STATE_FLAGS.join('|')}))*$`);
 /** What a control shows in a snapshot, for a choice or a tick. A text field shows only that it is filled. */
 export function shownChoice(line: string | undefined): string | undefined {
   if (!line) return undefined;
   const selected = / selected=("(?:[^"\\]|\\.)*")/.exec(line);
   if (selected) { try { return JSON.parse(selected[1]) as string || undefined; } catch { return undefined; } }
-  const ticked = /"? (checked|unchecked)$/.exec(line);
+  const ticked = TICKED.exec(line);
   return ticked ? String(ticked[1] === 'checked') : undefined;
 }
 

@@ -6,6 +6,7 @@ import { isVisitorName } from '../../core/collectOptions.js';
 import { networkSettings, type NetworkOptions, type PublicList } from '../../core/networkSettings.js';
 import { secretsOf } from '../../core/secrets/instance.js';
 import { revealSettings, saveSettings } from '../../core/secrets/settingsSecrets.js';
+import { readSettingsFile } from '../../core/settingsFile.js';
 import { appliedSettingsFiles, settingsWriteTarget } from '../../core/settingsProvenance.js';
 import { profileVisible, assertProfileAccess, restrictedPrincipal } from '../../core/auth/access.js';
 import { refusal, usage, WaymarkError } from '../../errors.js';
@@ -119,8 +120,7 @@ function listed(s: RuntimeState, request: NetworkRequest) {
  */
 async function change(s: RuntimeState, edit: (network: Record<string, unknown>) => void, refresh: boolean): Promise<void> {
   const pool = poolOf(s), file = settingsWriteTarget(s.config), secrets = secretsOf(s.config);
-  const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown> : {};
-  const revealed = revealSettings(() => secrets, data, file);
+  const revealed = revealSettings(() => secrets, readSettingsFile(file), file);
   // `network` of this file replaces that of an earlier one as a whole, so what an earlier one says is carried over.
   const network = { ...((revealed.network ?? earlierNetwork(s, file)) as Record<string, unknown> | undefined) };
   edit(network);

@@ -107,13 +107,16 @@ export class LoginVault {
 
   private change<T>(edit: (accounts: SavedAccount[]) => T): Promise<T> {
     const work = this.queue.then(async () => {
-      const accounts = structuredClone(await this.read()), result = edit(accounts);
-      try {
-        await this.storage.ready();
-        await this.storage.write(this.file, JSON.stringify(vaultSchema.parse({ version: 2, accounts })));
-      } catch { throw new Error('LOGIN_VAULT_UNAVAILABLE'); }
-      this.cached = { mark: this.mark(), accounts };
-      return result;
+      for (;;) {
+        const mark = this.mark(), accounts = structuredClone(await this.read()), result = edit(accounts);
+        try {
+          await this.storage.ready();
+          // An engine shard has saved something in between: the change is made again on that.
+          if (!await this.storage.write(this.file, JSON.stringify(vaultSchema.parse({ version: 2, accounts })), () => this.mark() === mark)) continue;
+        } catch { throw new Error('LOGIN_VAULT_UNAVAILABLE'); }
+        this.cached = { mark: this.mark(), accounts };
+        return result;
+      }
     });
     this.queue = work.catch(() => undefined);
     return work;
@@ -185,6 +188,20 @@ export class LoginVault {
   /** A person chose this account of a site; it counts as the latest until another one signs in. */
   choose(id: string): Promise<void> {
     return this.edit(id, (account, now) => { account.signedInAt = now; delete account.paused; delete account.refusedAt; });
+  }
+
+  /** A person corrects the account name. If the account is there under that name already, the sign-in that worked last stays. */
+  async rename(id: string, name: unknown): Promise<void> {
+    const { data: user } = plain(512).trim().min(1).safeParse(name);
+    if (user === undefined) throw new Error('LOGIN_NAME');
+    await this.change(accounts => {
+      const account = accounts.find(item => item.id === id);
+      if (!account) throw new Error('LOGIN_VAULT_UNKNOWN');
+      const twin = accounts.find(item => item !== account && item.profile === account.profile && item.origin === account.origin && item.user === user);
+      account.user = user;
+      delete account.refusedAt;
+      if (twin) accounts.splice(accounts.indexOf(rank(twin) > rank(account) ? account : twin), 1);
+    });
   }
 
   remove(id: string): Promise<void> {

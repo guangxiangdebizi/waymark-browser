@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import errno
 import os
 import re
 import json
@@ -252,6 +253,12 @@ def run(args: argparse.Namespace) -> int:
     if args.command == "install-skills":
         from . import skill_install
         return skill_install.run(args)
+    if args.command == "update":
+        from . import auto_update
+        found, code = auto_update.run(args)
+        if not args.scheduled:
+            emit(found, True)
+        return code
     if args.command == "service":  # about every instance of this computer, so no route is chosen
         from . import service
         found, code = service.run(args)
@@ -285,7 +292,7 @@ def run(args: argparse.Namespace) -> int:
         if getattr(args, "doctor_cmd", None) == "fingerprint":
             from . import doctor_fingerprint
             return doctor_fingerprint.run_doctor_fingerprint(args.url, getattr(args, "profile", None), as_json, getattr(args, "compare_profile", None))
-        return app.doctor(args.app_dir, args.url, args.mcp_endpoint)
+        return app.doctor(args.app_dir, args.url, args.mcp_endpoint, as_json)
     if command == "clients":
         from .commands import clients_cmd
         result, lines, code = clients_cmd.run(args)
@@ -376,6 +383,7 @@ def run(args: argparse.Namespace) -> int:
     elif command == "recipes":
         from .commands.recipes_cmd import recipes
         emit(recipes(client, args, as_json), as_json)
+        return getattr(args, "exit_code", 0)
     elif command == "tasks":
         from urllib.parse import urlencode
         query = {key: value for key, value in vars(args).items() if key in {"status", "client", "q", "before", "limit"} and value is not None}
@@ -433,6 +441,7 @@ def run(args: argparse.Namespace) -> int:
         if args.approval: patch["approval"] = args.approval
         client.headers["X-Waymark-Local-Settings"] = "cli"
         if args.remove: emit(client.api(f"sign-ins/{args.remove}/remove", {}), True)
+        elif args.rename: emit(client.api(f"sign-ins/{args.rename}/rename", {"account": args.account or input("The whole account name: ")}), True)
         elif args.list_sign_ins and not patch: emit(client.api("sign-ins"), True)
         else: emit(client.api("login-settings", patch or None), True)
     elif command == "secrets":
@@ -599,7 +608,9 @@ def main(argv: list[str] | None = None) -> int:
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     try:
-        return run(args)
+        code = run(args)
+        sys.stdout.flush()
+        return code
     except WaymarkError as error:
         # Exit codes by error code (client.EXIT_CODES): 2 usage, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost.
         print(f"waymark: {error}", file=sys.stderr)
@@ -609,3 +620,10 @@ def main(argv: list[str] | None = None) -> int:
         return exit_code(error.code)
     except KeyboardInterrupt:
         return 130
+    except OSError as error:
+        # `waymark tools | head -1`: whoever read has enough. Windows also says "invalid argument" to that.
+        if isinstance(error, BrokenPipeError) or (error.errno == errno.EINVAL and error.filename is None):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains while it ends
+            return 1
+        print(f"waymark: {error.filename}: {error.strerror}" if error.filename else f"waymark: {error}", file=sys.stderr)
+        return 1

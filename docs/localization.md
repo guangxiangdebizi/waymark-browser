@@ -17,6 +17,7 @@ Only the language in use is loaded. Node reads its file on first use. A served p
 **Adding a language.** Add the code and its own name to `languages` in `src/app/shell/i18n.cjs`, add `<locale>.json` with every key, and run `npm test`. A language written right to left (Arabic, Hebrew, Persian, Urdu and others in `RTL`) sets `document.documentElement.dir = "rtl"` on every page that runs `applyStatic`; the stylesheets still use physical left/right in places, so check the layout before shipping one.
 
 - Use `t(message, values)` for text and native menus.
+- A word that changes with a number is written with both of its forms, singular first: `"{0} 个节点": "{0} {0:node|nodes}"`. The number is `{0}`, and the language's own rules choose (`Intl.PluralRules`; in French 0 is singular). Chinese, Japanese and Korean need nothing.
 - Use `th(message, values)` when inserting translated text into HTML. It escapes the result.
 - Static first-party page labels are translated once, before live data is rendered. Do not apply this pass to website content or audit payloads.
 - Use the active locale for date formatting. Keep API values and stored records language-neutral.

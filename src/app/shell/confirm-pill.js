@@ -13,13 +13,17 @@
   const btnDeny = document.getElementById('btn-deny');
   const btnTakeover = document.getElementById('btn-takeover');
   const btnAllow = document.getElementById('btn-allow');
+  const actions = btnAllow.parentElement;
+  /** The next question stands where the last one stood. So long it cannot be answered: a press that began a moment ago,
+   *  the second one of a double click or a key held down, was not meant for it. */
+  const READ_MS = 600;
 
   let current = null;
   let remainingMs = 30000;
   let totalMs = 30000;
   let paused = false;
   let settingDefaultFocus = false;
-  let tickTimer = null;
+  let tickTimer = null, readTimer = null;
   let lastTick = 0;
 
 
@@ -28,7 +32,7 @@
   }
 
   function emitDecision(decision) {
-    if (!current) return;
+    if (!current || (decision !== 'timeout' && actions.ariaDisabled)) return;
     const id = current.requestId;
     current = null;
     clearInterval(tickTimer);
@@ -105,6 +109,9 @@
     } else {
       queueEl.hidden = true;
     }
+    actions.ariaDisabled = 'true';
+    clearTimeout(readTimer);
+    readTimer = setTimeout(() => { actions.ariaDisabled = null; }, READ_MS);
     totalMs = Math.max(2000, Number(data.timeoutMs || 30000));
     remainingMs = totalMs;
     paused = false;
@@ -128,7 +135,7 @@
   btnTakeover.addEventListener('click', e => { if (e.isTrusted) emitDecision('deny-takeover'); });
   btnAllow.addEventListener('click', e => { if (e.isTrusted) emitDecision('allow'); });
   window.addEventListener('keydown', e => {
-    if (!e.isTrusted || !current) return;
+    if (!e.isTrusted || !current || e.repeat) return;
     if (e.key === 'Escape') { e.preventDefault(); emitDecision('deny'); }
     else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); emitDecision('allow'); }
   });

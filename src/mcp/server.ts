@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { ChallengeBroker } from '../challenge/ChallengeBroker.js';
-import { connectionOptions, IdentityRegistry, type Actor } from '../audit/Actor.js';
+import { connectionOptions, IdentityRegistry, underItsName, type Actor } from '../audit/Actor.js';
 import { LOCAL_PRINCIPAL, type Principal } from '../core/auth/policy.js';
 import { runtimeBuildInfo } from '../core/buildInfo.js';
 import type { EstimateAssumptions } from '../insights/Insights.js';
@@ -27,6 +27,7 @@ import { registerBatch } from './tools/batch.js';
 import { registerProfiles } from './tools/profiles.js';
 import { registerInstance } from './tools/instance.js';
 import { registerNetwork } from './tools/network.js';
+import { registerAutomations } from './tools/automations.js';
 import { registerSchedules } from './tools/schedules.js';
 import { registerScripts } from './tools/scripts.js';
 import { registerTabs } from './tools/tabs.js';
@@ -56,6 +57,7 @@ export interface McpOptions {
   windows?: ToolContext['windows'];
   behaviorTracker?: UiBehaviorTracker;
   schedules?: ToolContext['schedules'];
+  instance?: ToolContext['instance'];
   /** Which tools the client asked to load (#104). */
   toolProfile?: ReturnType<typeof requestedToolProfile>;
 }
@@ -73,11 +75,10 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   };
   const identities = options.identities ?? new IdentityRegistry();
   const actorFor = (extra?: RequestExtra): Actor => {
-    const actor = options.actor?.();
-    // The server knows who it is by its session; what the address and the headers ask for comes with each request.
-    const { headers, url } = extra?.requestInfo ?? {};
-    if (actor) return { ...actor, ...connectionOptions(headers, Object.fromEntries(url?.searchParams ?? [])), window: identities.resolve({ sessionId: actor.session }).window ?? actor.window };
-    return identities.resolve({ headers: extra?.requestInfo?.headers, url: extra?.requestInfo?.url, sessionId: extra?.sessionId });
+    // The server knows the client by its session; the name it goes by and what it asks for come with each request.
+    const actor = options.actor?.(), { headers, url } = extra?.requestInfo ?? {};
+    const said = identities.resolve({ headers, url, sessionId: actor?.session ?? extra?.sessionId });
+    return actor ? { ...underItsName(actor, said), ...connectionOptions(headers, Object.fromEntries(url?.searchParams ?? [])) } : said;
   };
   const wrap = createToolWrapper({
     runtime, prepare: () => (challenges as { prepare?: () => void }).prepare?.(),
@@ -86,7 +87,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   const context: ToolContext = {
     server: { registerTool }, runtime, wrap, tasks: options.tasks, skills: options.skills, memory: options.memory,
     windows: options.windows, help: options.help, desktop: options.desktop, assumptions: options.assumptions,
-    behaviorTracker: options.behaviorTracker, schedules: options.schedules, fullList: profile === 'full'
+    behaviorTracker: options.behaviorTracker, schedules: options.schedules, instance: options.instance, fullList: profile === 'full'
   };
   for (const register of [registerGrep, registerUpload, registerDiff, registerTabGroups, registerSkills,
     registerPdf, registerWindows, registerHistory, registerBatch, registerProfiles, registerScripts, registerTabs, registerAudit, registerUiConfigTool]) {
@@ -101,6 +102,7 @@ export function createMcpServer(runtime: BrowserRuntime, challenges: ChallengeBr
   registerTracesTools(context);
   registerNetwork(context);
   registerSchedules(context);
+  registerAutomations(context, challenges);
   registerInstance(context);
   // The full list goes out as the SDK writes it, so that it stays what clients have today.
   if (profile === 'full') return server;

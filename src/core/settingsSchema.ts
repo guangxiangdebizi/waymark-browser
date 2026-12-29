@@ -107,7 +107,7 @@ export const SETTINGS_SCHEMA = {
         directory: V, captureScreenshots: V, screenshotQuality: V, screenshotRetentionDays: V, retentionDays: V, redactUrls: V, mode: V, maxSegmentBytes: V, maxSegments: V,
         maxSnapshots: V, maxScreenshots: V, maxScreenshotBytes: V, flushIntervalMs: V
       }),
-      schedules: group<ScheduleOptions>({ pagesAtOnce: V, resultRetentionDays: V }), collecting: group<CollectOptions>({ atOnce: V, tries: V, keepRawDays: V }),
+      schedules: group<ScheduleOptions>({ pagesAtOnce: V, resultRetentionDays: V, finishedDays: V, healthHistoryRuns: V }), collecting: group<CollectOptions>({ atOnce: V, tries: V, keepRawDays: V }),
       netlog: group<NetlogOptions>({ enabled: V, retentionDays: V, maxMb: V, maxBodyKb: V, keepSignedIn: V }),
       insights: group<EstimateAssumptions>({
         charsPerToken: V, screenshotTokens: V, captchaTokensPerAttempt: V, captchaAttemptsWithoutOcr: V, humanSecondsPerCaptcha: V, sessionGapMinutes: V, thinkCapSeconds: V,

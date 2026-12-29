@@ -1,6 +1,7 @@
-import { connect as tcpConnect, type Socket } from 'node:net';
-import { connect as tlsConnect } from 'node:tls';
+import type { Socket } from 'node:net';
 import type { ProxyServer } from '../../profiles.js';
+import { dial, dialTls } from './dial.js';
+import { openSocks5Tunnel } from './socks5Client.js';
 
 /**
  * One half-open probe of an egress (issue #9): can this path carry a request to `url` right now? It speaks only the
@@ -33,15 +34,7 @@ export async function probeEgressPath(target: ProbeTarget): Promise<ProbeResult>
   }
 }
 
-function open(proxy: ProbeProxy, timeoutMs: number): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const options = { host: proxy.host, port: proxy.port };
-    const socket: Socket = proxy.scheme === 'https' ? tlsConnect({ ...options, servername: proxy.host }) : tcpConnect(options);
-    const timer = setTimeout(() => { socket.destroy(); reject(new Error('probe timed out connecting to the proxy')); }, timeoutMs);
-    socket.once(proxy.scheme === 'https' ? 'secureConnect' : 'connect', () => { clearTimeout(timer); resolve(socket); });
-    socket.once('error', error => { clearTimeout(timer); reject(error); });
-  });
-}
+const open = ({ scheme, host, port }: ProbeProxy, timeoutMs: number): Promise<Socket> => (scheme === 'https' ? dialTls : dial)(host.replace(/^\[|\]$/g, ''), port, timeoutMs);
 
 /** Write `request`, then collect bytes until `enough` says the answer is complete; the socket is always destroyed. */
 function exchange(socket: Socket, request: Buffer | string, enough: (data: Buffer) => boolean, timeoutMs: number): Promise<Buffer> {
@@ -82,21 +75,7 @@ async function socksProbe(proxy: ProbeProxy, address: string, timeoutMs: number)
     const reply = await exchange(await open(proxy, timeoutMs), request, data => data.length >= 8, timeoutMs);
     return { ok: reply[1] === 0x5a, detail: `SOCKS4 reply ${reply[1]}` };
   }
-  const socket = await open(proxy, timeoutMs);
-  return await new Promise((resolve, reject) => {
-    let stage = 0, data = Buffer.alloc(0);
-    const finish = (result?: { ok: boolean; detail: string }, error?: Error) => { clearTimeout(timer); socket.destroy(); if (result) resolve(result); else reject(error); };
-    const timer = setTimeout(() => finish(undefined, new Error('probe timed out waiting for the SOCKS proxy')), timeoutMs);
-    socket.on('data', (chunk: Buffer) => {
-      data = Buffer.concat([data, chunk]);
-      if (stage === 0 && data.length >= 2) {
-        if (data[1] !== 0) return finish({ ok: false, detail: 'the SOCKS proxy wants a sign-in method Waymark does not offer' });
-        stage = 1; data = Buffer.alloc(0);
-        socket.write(Buffer.concat([Buffer.from([5, 1, 0, 3, host.length]), host, Buffer.from([port >> 8, port & 255])]));
-      } else if (stage === 1 && data.length >= 2) finish({ ok: data[1] === 0, detail: `SOCKS5 reply ${data[1]}` });
-    });
-    socket.once('error', error => finish(undefined, error));
-    socket.once('close', () => finish(undefined, new Error('the SOCKS proxy closed the connection')));
-    socket.write(Buffer.from([5, 1, 0]));
-  });
+  // As the bridge does it for the pages, with the name and password of the account.
+  (await openSocks5Tunnel(proxy, url.hostname, port, timeoutMs)).destroy();
+  return { ok: true, detail: 'SOCKS5 connected' };
 }

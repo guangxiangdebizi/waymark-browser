@@ -391,14 +391,6 @@ export function usesProxy(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile
   return settings.fallback.kind === 'proxy' || settings.rules.some(rule => rule.server.kind === 'proxy');
 }
 
-/** Whether some proxy a profile can reach the network through asks for a user name (then requests need a way to answer it). */
-export function needsProxyLogin(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string): boolean {
-  const settings = profileSettings(config);
-  const own = settings.profiles.get(profile)?.proxy;
-  const servers = own ? [own] : [...settings.rules.map(rule => rule.server), settings.fallback];
-  return servers.some(server => server.kind === 'proxy' && Boolean(server.username));
-}
-
 /** The PAC answer for a server ("DIRECT", "PROXY host:port", "HTTPS host:port", "SOCKS5 host:port", "SOCKS4 host:port"). */
 export function pacAnswer(server: ProxyServer): string {
   if (server.kind !== 'proxy') return 'DIRECT';
@@ -449,17 +441,6 @@ export function describeServer(server: ProxyServer): string {
 
 /** A proxy address as typed, with any password masked (for messages about settings that did not parse). */
 export function redactProxyText(text: string): string { return text.replace(/(\/\/[^/@:]*):[^/@]*@/, '$1:***@'); }
-
-/** Sign-in details of every configured proxy that has them, by "host:port" (the browser asks for them by host and port). */
-export function proxyCredentials(config: Pick<AppConfig, 'profiles' | 'proxy'>): Map<string, { username: string; password: string }> {
-  const settings = profileSettings(config);
-  const result = new Map<string, { username: string; password: string }>();
-  const servers = [...[...settings.profiles.values()].map(profile => profile.proxy), ...settings.rules.map(rule => rule.server), settings.fallback];
-  for (const server of servers) {
-    if (server?.kind === 'proxy' && server.username) result.set(`${server.host}:${server.port}`, { username: server.username, password: server.password ?? '' });
-  }
-  return result;
-}
 
 /** The route, as reported to agents and in the ledger: never a password. */
 export function describeRoute(route: ProxyRoute): { proxy: string; via: string } {

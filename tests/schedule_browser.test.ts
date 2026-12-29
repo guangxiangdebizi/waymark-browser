@@ -52,7 +52,9 @@ test('scheduled collection isolates its Chromium tab, validates recipes and reco
     ] });
     await runtime.manageScripts({ action: 'save', name: 'write', steps: [{ kind: 'click', selector: '#submit' }] });
     assert.deepEqual(await scriptNames(runtime), ['listing']);
-    const result = await run(plan, signal);
+    const made: { browser?: string; script?: { name: string; sha256?: string } } = {}, result = await run(plan, signal, made);
+    assert.match(made.browser ?? '', /^(?:chrome|edge|chromium) \d+\.\d/, 'the record of the run says which browser read it');
+    assert.deepEqual(made.script, { name: 'listing', sha256: result.scriptHash });
     assert.equal(result.title, 'Test listing');
     assert.equal(result.metadata.views, 42);
     assert.equal(result.url, base + '/two');

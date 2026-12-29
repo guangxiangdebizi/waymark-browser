@@ -82,7 +82,7 @@ export function consoleLoad(scale: Scale) {
   });
   const count = (state: string) => tabs.filter(tab => tab.state === state).length;
   return {
-    theme: 'light', ui: { preset: 'standard', density: 'comfortable', consoleWidth: 'normal', modules: {} as Record<string, boolean> },
+    theme: 'light', ui: { preset: 'standard', density: 'comfortable', consoleWidth: 'auto', modules: {} as Record<string, boolean> },
     accounts, signIns, running, ended, requests, schedules, tabs, nodes, downloads, binned: [] as typeof schedules,
     summary: { now: ago(0), period: 'evening', working: running.length, savedSeconds: 48_000, secondsSaved: 48_000, savedTokens: 812_000, degraded: false, happeningNow: running, needsLook: requests, recent: ended.slice(0, 5), connected: [{ kind: 'claude-code', label: 'Claude Code' }] },
     tabList: { counts: { loaded: count('loaded'), suspended: count('suspended'), waiting: count('waiting') }, tabs, tasks: [...running, ...ended.slice(0, 9)].map(({ id, name, client, status }) => ({ id, name, client, status })) },

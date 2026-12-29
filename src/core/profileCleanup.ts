@@ -46,6 +46,13 @@ export function folderOf(config: StoreConfig, name: string, options = config.pro
   return profileDataDir({ ...config, proxy: undefined, profiles: { ...config.profiles, [name]: options ?? {} } }, name);
 }
 
+export const sameFolder = (one: string, other: string): boolean => !relative(resolve(one), resolve(other));
+/** The profile that the settings give this folder now. */
+export function userOf(config: StoreConfig, dir: string): string | undefined {
+  const known = { ...config, proxy: undefined };
+  return Object.keys(known.profiles ?? {}).find(name => sameFolder(profileDataDir(known, name), dir));
+}
+
 export interface CleanupResult { profile: string; removed: boolean; pending?: boolean; kept?: string; error?: string }
 const aside = (cleanup: Pick<PendingCleanup, 'dir' | 'id'>) => `${cleanup.dir}.purging-${cleanup.id}`;
 
@@ -54,9 +61,11 @@ export async function runCleanup(store: ProfileStore, config: StoreConfig, clean
   const done = (result: Omit<CleanupResult, 'profile'>): CleanupResult => { store.finishCleanup(cleanup.id); return { profile: cleanup.profile, ...result }; };
   if (!insideOwnRoots(config, cleanup.dir)) return done({ removed: false, kept: `${cleanup.dir} is a folder you chose, so Waymark leaves it; remove it yourself when you no longer need it` });
   const moved = aside(cleanup);
-  const place = [cleanup.dir, moved].find(path => existsSync(path) || directoryIdentity(path));
+  // A new profile of the same name may have a folder there while the one that was moved aside still waits.
+  const places = [cleanup.dir, moved].filter(path => directoryIdentity(path)), place = places.find(path => directoryIdentity(path) === cleanup.identity) ?? places[0];
   if (!place) return done({ removed: true });
-  const found = directoryIdentity(place);
+  const found = directoryIdentity(place), user = place === cleanup.dir ? userOf(config, place) : undefined;
+  if (user && found === cleanup.identity) return done({ removed: false, kept: `profile ${user} uses ${place} now` });
   if (!cleanup.identity || found !== cleanup.identity || !found.startsWith('dir:')) {
     const error = `${place} is not the folder that was trashed (it was replaced or is a link), so it was not removed`;
     store.failCleanup(cleanup.id, error);

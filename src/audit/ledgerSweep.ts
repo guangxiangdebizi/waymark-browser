@@ -75,14 +75,13 @@ export function findInLedger(directory: string, id: string): AuditEvent | undefi
   for (const segment of listLedgerSegments(directory).reverse()) {
     if (event) break;
     forEachLine(segment, line => {
-      if (!line.includes(token)) return;
       try {
         const row = JSON.parse(line) as AuditEvent;
         if (row.id === id) event = row;
         const link = row.action === 'trace.screenshot' ? row.detail as { eventId?: string; file?: string } | undefined : undefined;
         if (link?.eventId === id && link.file) file = link.file;
       } catch { /* torn line */ }
-    });
+    }, token);
   }
   if (event && file) event.screenshot = file;
   return event;

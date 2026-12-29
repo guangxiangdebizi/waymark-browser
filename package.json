@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.41.1",
+  "version": "0.42.0",
   "private": true,
   "description": "Waymark is a desktop browser for AI agents and people. Automate tasks with MCP, Python or the CLI. You can take over a tab and review each step. Waymark Range compares what websites see in Waymark and ordinary Chrome.",
   "license": "MIT",
@@ -85,7 +85,7 @@
     "test:input": "node scripts/run-e2e.mjs declared_controls drag react_input input_lanes external_lanes parallel_scroll downloads live_slider manual_view phone_runtime phone_window",
     "test:accounts": "node scripts/run-e2e.mjs profiles profiles:electron profiles_chrome server_profiles saved_sign_ins_electron isolated/persona_electron isolated/sync_electron host_login",
     "test:window": "node scripts/run-e2e.mjs desktop_start windows_shortcuts mirror_recovery:edge mirror_recovery:chrome address_bar exit_hangs no_window minimised_window shared_window inprocess inprocess:electron background_tabs background_tabs:auto background_painting desktop_console desktop_bounds_93 desktop_mainline_a desktop_preview skydive_ui runtime_recovery page_dialogs_electron idle_console_electron external_protocol content_origin access_electron electron_download page_downloads_electron saved_files_electron whole_read_electron direct_hosts_electron localization isolated/netlog_electron isolated/challenge_focus isolated/user_agent:electron isolated/task_memory:electron",
-    "test:pages": "node scripts/run-e2e.mjs console_tour reader_settings network_rules account_layout tabs_console tidy_settings safety_settings schedule_console schedule_results issue_220_console instances_console recipes_console recipe_schedule_console strategies_console sync_console profile_ui_92 live_arrange live_console live_view",
+    "test:pages": "node scripts/run-e2e.mjs console_tour layout assistant_console assistant_linked reader_settings network_rules account_layout tabs_console tidy_settings safety_settings schedule_console when_console life_console guidance schedule_results issue_220_console instances_console recipes_console mounted_console recipe_schedule_console strategies_console sync_console profile_ui_92 live_arrange live_console live_view",
     "test:schedules": "node scripts/run-e2e.mjs schedule_live schedule_pool collect",
     "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_e2e.ts electron && tsx tests/profiles_chrome_e2e.ts",
     "bench:memory": "tsx scripts/bench-memory.ts",

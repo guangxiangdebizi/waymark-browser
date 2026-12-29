@@ -37,6 +37,9 @@ class Patterns(CliIoTests):
         class Said:
             stdout = "C:/Program Files/Git/\n"
         self.assertIsNone(git_bash_root({}))
+        # cygpath answers in UTF-8, also where Git is in the folder of a user called Jörg.
+        says = [sys.executable, "-c", "import sys; sys.stdout.buffer.write('C:/Users/Jörg/Git/\\n'.encode('utf-8'))"]
+        self.assertEqual(git_bash_root({"MSYSTEM": "MINGW64"}, lambda _command, **more: subprocess.run(says, **more)), "C:/Users/Jörg/Git")
         self.assertEqual(git_bash_root({"MSYSTEM": "MINGW64"}, lambda *a, **k: Said), ROOT)
         def missing(*_a, **_k):
             raise FileNotFoundError

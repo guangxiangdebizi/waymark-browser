@@ -11,10 +11,29 @@ import { briskInput } from './inputPlan.js';
 /** A page nobody watches gets no trajectory; a provider the owner chose for the slot is asked all the same. */
 const direct = (actor: PointerActor) => briskInput() && actor.manifest.id === 'action.pointer.bezier';
 
+/** So often the pointer goes after a target that moves. A person gives up then as well. */
+const TURNS = 4;
+
+/**
+ * Moves through the provider, and on to where the target is by then: the pointer takes its time, and a page can lay itself
+ * out anew meanwhile (a late picture, a bar that opens). Returns the input for the point it has come to.
+ */
+async function arrive(actor: PointerActor, given: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<PointerInput> {
+  for (let input = given, turn = 1; ; turn++) {
+    await actor.move(input, purpose);
+    // What shows over the target now that the pointer is on it is what a hover is for.
+    const covered = (error: unknown) => { if (purpose === 'hover' && error instanceof WaymarkError && error.data.reason === 'occluded') return undefined; throw error; };
+    const now = input.signal?.aborted ? undefined : await input.follow?.().catch(covered);
+    if (!now || Math.abs(now.x - input.x) < 1 && Math.abs(now.y - input.y) < 1) return input;
+    if (turn === TURNS) throw new WaymarkError('TARGET_DRIFT', 'The target keeps moving, and the pointer did not reach it. It was not clicked. Wait a moment and try again.', { reason: 'moving' });
+    input = { ...input, ...now };
+  }
+}
+
 /** Moves the pointer through the provider, or puts it there at once where nobody watches the way. */
 export async function glidePointer(actor: PointerActor, input: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<void> {
   if (pageInput(input.page) === 'touch') throw new WaymarkError('USAGE', 'No hover on touch. Tap the control instead.');
-  if (!direct(actor) || purpose === 'ambient') return await actor.move(input, purpose);
+  if (!direct(actor) || purpose === 'ambient') { await arrive(actor, input, purpose); return; }
   await movePointer(input.page, input.x, input.y);
   actor.place?.(input.page, { x: input.x, y: input.y });
 }
@@ -31,7 +50,10 @@ export async function pressPointer(actor: PointerActor, input: PointerInput, she
         return tap(input.page, point);
       }
       if (input.instant || direct(actor)) { await clickPointer(input.page, input.x, input.y, 0, input.button); actor.place?.(input.page, { x: input.x, y: input.y }); }
-      else await actor.invoke({ ...input, signal: input.signal ?? callSignal() });
+      else {
+        const asked = { ...input, signal: input.signal ?? callSignal() };
+        await (actor.press && input.follow ? actor.press(await arrive(actor, asked, 'click')) : actor.invoke(asked));
+      }
     });
   } finally { release?.(); }
 }

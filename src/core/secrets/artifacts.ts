@@ -15,6 +15,9 @@ export const ENGINE_COOKIES = 'waymark-engine-cookies.enc';
 export const COOKIE_SNAPSHOTS: readonly string[] = [SESSION_COOKIES, PLAIN_SESSION_COOKIES, ENGINE_COOKIES, SYNC_JAR_FILE];
 /** Passphrases and passwords of the places profiles are synced to (#123). */
 export const SYNC_SECRETS = 'sync.enc';
+/** Passwords that schedules need (inputSecrets.ts). */
+export const INPUT_SECRETS = 'inputs.enc';
+export const ASSISTANT_CONNECTIONS = 'assistant.enc';
 export const POOL_NODES = 'nodes.enc';
 export const LOGIN_VAULT = 'waymark-login.bin';
 
@@ -37,6 +40,8 @@ export const ENCRYPTED_ARTIFACT_REGISTRY: readonly Artifact[] = [
   { kind: 'session-cookies', folders: ({ profileDirs }) => profileDirs, file: ENGINE_COOKIES },
   { kind: 'session-cookies', folders: ({ profileDirs }) => profileDirs, file: SYNC_JAR_FILE },
   { kind: 'sync', folders: ({ dataDir }) => [join(dataDir, 'secrets')], file: SYNC_SECRETS },
+  { kind: 'settings', folders: ({ dataDir }) => [join(dataDir, 'secrets')], file: INPUT_SECRETS },
+  { kind: 'settings', folders: ({ dataDir }) => [join(dataDir, 'secrets')], file: ASSISTANT_CONNECTIONS },
   // Up to 0.29 Electron's safeStorage sealed this file directly; LoginVault seals it again on its first use.
   { kind: 'login-vault', folders: ({ profileDirs }) => profileDirs, file: LOGIN_VAULT }
 ];

@@ -14,7 +14,7 @@ from waymark_browser.client import Client
 
 
 class DoctorVersionSkewTests(unittest.TestCase):
-    def _run_doctor(self, app_dir: Path, payload: dict | None, node: tuple = (22, 13, 0), record: dict | None = None):
+    def _run_doctor(self, app_dir: Path, payload: dict | None, node: tuple = (22, 13, 0), record: dict | None = None, *more: str):
         buf = io.StringIO()
         with patch.object(app, "find_app_dir", return_value=app_dir), \
              patch.object(app, "install_record", return_value=record or {}), \
@@ -23,7 +23,7 @@ class DoctorVersionSkewTests(unittest.TestCase):
              patch.object(app, "has_ddddocr", return_value=True), \
              patch.object(Client, "probe_health", return_value=payload), \
              contextlib.redirect_stdout(buf):
-            code = app.doctor(None, "http://127.0.0.1:9541")
+            code = cli.run(cli.build_parser().parse_args(["doctor", "--url", "http://127.0.0.1:9541", *more]))
         return code, buf.getvalue()
 
     def test_a_node_without_the_database_is_named(self):
@@ -33,6 +33,10 @@ class DoctorVersionSkewTests(unittest.TestCase):
             code, out = self._run_doctor(Path(tmp), None, node=(22, 12, 0))
             self.assertEqual(code, 1)
             self.assertIn("!!  Node.js", out)
+            code, out = self._run_doctor(Path(tmp), None, (22, 12, 0), None, "--json")
+            found = json.loads(out)
+            self.assertEqual((code, found["ok"]), (1, False))
+            self.assertIn({"name": "Node.js", "ok": False, "detail": "22.12.0"}, found["checks"])
 
     def test_doctor_warns_and_fails_when_daemon_version_differs_from_cli(self):
         with tempfile.TemporaryDirectory() as tmp:

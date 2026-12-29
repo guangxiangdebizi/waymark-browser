@@ -35,9 +35,10 @@ export function supportedPython(version) {
 }
 
 const quiet = (command, args) => spawnSync(command, args, { encoding: 'utf8', windowsHide: true });
-const loud = (command, args) => {
-  console.log('$ ' + [command, ...args].join(' '));
-  return spawnSync(command, args, { stdio: 'inherit', windowsHide: true }).status ?? 1;
+/** Our own words and those of installers go to stderr: the output belongs to the command that was asked for, and `... mcp` speaks JSON-RPC there. */
+const loud = (command, args, output = 2) => {
+  console.error('$ ' + [command, ...args].join(' '));
+  return spawnSync(command, args, { stdio: ['inherit', output, 'inherit'], windowsHide: true }).status ?? 1;
 };
 
 function findPython() {
@@ -50,7 +51,7 @@ function findPython() {
 
 function installPython() {
   if (!IS_WINDOWS) return null;
-  console.log('Python 3.9+ not found; installing Python 3.12 for this user with winget ...');
+  console.error('Python 3.9+ not found; installing Python 3.12 for this user with winget ...');
   loud('winget', ['install', '-e', '--id', 'Python.Python.3.12', '--scope', 'user', '--silent', '--accept-source-agreements', '--accept-package-agreements']);
   return findPython();
 }
@@ -88,7 +89,7 @@ export function main(argv = process.argv.slice(2)) {
     if (!pipInstall(python, `waymark-browser==${version}`)) return 1;
     upgraded = true;
   }
-  const cli = args => loud(python, ['-m', 'waymark_browser', ...args]);
+  const cli = args => loud(python, ['-m', 'waymark_browser', ...args], 'inherit');
   if (argv.length) return cli(argv);
   const state = appState(python);
   if (state === 2 && upgraded) console.log(`Waymark is running an older version. Run waymark stop, then waymark start to use ${version}.`);

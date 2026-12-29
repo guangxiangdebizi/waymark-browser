@@ -66,15 +66,15 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     // A stateless caller that declares itself, and one that does not.
     await rpc(base, callTool(4, 'tabs', { action: 'new', url: 'https://c.test/' }), { 'x-waymark-agent': 'workbuddy', 'x-waymark-session': 'wb-1', 'x-waymark-stateless': '1' });
     await rpc(base, callTool(5, 'tabs', { action: 'list' }), { 'user-agent': 'curl/8' });
-    // name_session can declare the agent for a stateless caller.
+    // name_session names the work, not who does it.
     await rpc(base, callTool(6, 'name_session', { name: 'nightly report', agent: 'gemini' }), { 'user-agent': 'my-script/1' });
     await rpc(base, callTool(7, 'tabs', { action: 'list' }), { 'user-agent': 'my-script/1' });
 
     const events = audit.all();
     const tabsNew = events.filter(e => e.action === 'tabs.new');
-    assert.deepEqual(tabsNew.map(e => e.actor?.agent), ['codex', 'codex', 'unknown']);
+    assert.deepEqual(tabsNew.map(e => e.actor?.agent), ['codex', 'codex', 'workbuddy']);
     assert.notEqual(tabsNew[0].actor?.session, tabsNew[1].actor?.session);
-    assert.equal(tabsNew[2].actor?.source, 'unknown');
+    assert.equal(tabsNew[2].actor?.source, 'declared');
     assert.equal(events.filter(e => e.action === 'agent.connected').length, 3);
     const calls = events.filter(e => e.action === 'mcp.call');
     assert.ok(calls.every(c => typeof (c.detail as any).responseChars === 'number'));

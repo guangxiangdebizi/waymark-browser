@@ -257,7 +257,7 @@ test('what the settings hold of the pool has a line among what an upgrade keeps,
   writeFileSync(file, JSON.stringify({ profiles: { a: {} }, network: { subscriptions: [OWN], publicLists: [{ url: LIST }], nodes: ['x'] } }));
   const { proxyRules: _rules, ...counted } = STATE_REGISTRY.find(({ id }) => id === 'settings')!.count!([file]);
   removeDir(dir);
-  const { WaymarkStored } = consoleOf('console-list.js', 'console-state.js');
+  const { WaymarkStored } = consoleOf('patch.js', 'console-list.js', 'console-state.js');
   const kept = (id: string, counts: object) => WaymarkStored.kept({ now: { items: [{ id, counts, place: '' }] }, upgrades: [] }) as string, none = kept('settings', {});
   assert.deepEqual(Object.keys(counted).filter(name => kept('settings', { [name]: 41 }) === none), [], 'add each to ROWS in console-state.js');
   assert.match(kept('collected', { collectedItems: 12519 }), /采集到的内容<\/dt><dd>12519 条/);

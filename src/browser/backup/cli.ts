@@ -16,7 +16,8 @@ const mode = flags.includes('--mode') && flags[flags.indexOf('--mode') + 1] === 
 const passphrase = () => { try { return readFileSync(0, 'utf8').replace(/\r?\n$/, '') || undefined; } catch { return undefined; } };
 try {
   if (!file || !['backup', 'restore'].includes(action)) throw new Error('Use: backup <file> [--portable] | restore <file> [--dry-run]');
-  const config = loadConfig(mode, { quiet: true });
+  // A restore is there for the day the settings do not read, too.
+  const config = loadConfig(mode, { quiet: true, settings: action === 'backup' });
   const result = action === 'backup'
     ? createBackup(config, file, flags.includes('--portable') ? { passphrase: passphrase() ?? '' } : {})
     : restoreBackup(config, file, { dryRun: flags.includes('--dry-run'), passphrase: flags.includes('--passphrase') ? passphrase() : undefined });

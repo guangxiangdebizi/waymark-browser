@@ -1,4 +1,5 @@
 import { abortableSleep, throwIfUserAborted } from '../core/abortRegistry.js';
+import type { RunContext } from './context.js';
 import type { Limit, Place, Refusal, Rest, VisitLedger } from './ledger.js';
 import { SiteDeadlock, type SitePacer, type Visitor } from './pacing.js';
 import { ScheduleError, SitePushback } from './plan.js';
@@ -17,6 +18,8 @@ export interface VisitRules {
   placeOf(url: string, profile: string): Place;
   /** Rests the site, or this type of its pages, for every schedule; answers until when. */
   pause(place: Place, refusal: Refusal): Rest;
+  /** Where the run notes what it is made with. */
+  made?: RunContext;
 }
 
 const LIMITS: Record<Limit, string> = {
@@ -73,7 +76,10 @@ export class RunVisits implements Visitor {
   pages = 0;
   private readonly been = new Map<string, Place>();
 
-  constructor(private readonly rules: VisitRules) {}
+  /** What the run is made with (context.ts): whoever learns some of it writes it here at once, so that it is known of a run that fails too. */
+  readonly made: RunContext;
+
+  constructor(private readonly rules: VisitRules) { this.made = rules.made ?? {}; }
 
   get name(): string | undefined { return this.rules.name; }
   /** Somebody has started the run by hand. */

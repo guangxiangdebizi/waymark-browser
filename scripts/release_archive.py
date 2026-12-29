@@ -151,6 +151,12 @@ def build_pure_python_wheel(entries: dict[str, tuple[bytes, bool]]) -> tuple[str
             continue
         wheel_entries[rel] = (data, is_exec)
     wheel_entries.update({f"waymark_browser/{name}": item for name, item in entries.items() if name.startswith("skills/")})
+    # The offline wheel replaces the CLI during a cutover. Its next tick must still work without a checkout.
+    paths = json.loads(entries.get("scripts/release-paths.json", (b"{}", False))[0]).get("updateEngine")
+    if paths:
+        engine = io.BytesIO()
+        _write_deterministic_zip(engine, {name: entries[name] for name in paths})
+        wheel_entries["waymark_browser/update-engine.zip"] = (engine.getvalue(), False)
     readme = entries["cli/README.md"][0].decode("utf-8").replace("\r\n", "\n") if "cli/README.md" in entries else ""
     meta_lines = [
         "Metadata-Version: 2.1",

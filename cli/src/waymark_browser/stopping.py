@@ -27,7 +27,8 @@ def alive(pid: int | None) -> bool:
     if not pid:
         return False
     if IS_WINDOWS:
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        # In the code page of consoles, which is not the one Python decodes with; the number is plain in every one.
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, errors="replace").stdout
         return str(pid) in (out or "")
     try:
         os.kill(pid, 0)

@@ -45,13 +45,16 @@ test('over MCP an AI signs in, sees no account and changes no setting', { timeou
   assert.equal([ANNA.user, ANNA.secret].some(value => JSON.stringify(seen.body).includes(value)), false);
 
   // An AI with a shell of its own is not the person.
-  for (const headers of [{}, { 'x-waymark-local-settings': 'cli', 'x-waymark-agent': 'claude-code' }]) for (const [path, body] of [['/api/sign-ins', { approval: 'auto' }], ['/api/login-settings', { enabled: false }], [`/api/sign-ins/${account.id}/remove`, {}]] as const)
+  for (const headers of [{}, { 'x-waymark-local-settings': 'cli', 'x-waymark-agent': 'claude-code' }]) for (const [path, body] of [['/api/sign-ins', { approval: 'auto' }], ['/api/login-settings', { enabled: false }], [`/api/sign-ins/${account.id}/remove`, {}], [`/api/sign-ins/${account.id}/rename`, { account: 'x' }]] as const)
     assert.equal((await w.api(path, body, headers as Record<string, string>)).status, 403, path);
   for (const tool of await ai.tools()) assert.doesNotMatch(tool, /sign.?in|login|password/i);
 
   assert.equal((await w.api('/api/sign-ins', { approval: 'sometimes' })).status, 400);
   assert.equal((await w.api('/api/login-settings', { approval: 'ask' })).body.approval, 'ask');
   assert.equal((await w.api(`/api/sign-ins/${account.id}/pause`, {})).body.accounts[0].paused, true);
+  assert.equal((await w.api(`/api/sign-ins/${account.id}/rename`, { account: 'cara.fixture@example.test' })).body.accounts[0].account, 'car***@example.test');
+  const nameless = await w.api(`/api/sign-ins/${account.id}/rename`, {});
+  assert.deepEqual([nameless.status, /whole name/.test(nameless.body.error)], [400, true]);
   assert.equal((await w.api('/api/sign-ins/nobody/remove', {})).status, 404);
   assert.equal((await w.api(`/api/sign-ins/${account.id}/show`, {})).status, 404);
   assert.deepEqual((await w.api(`/api/sign-ins/${account.id}/remove`, {})).body.accounts, []);

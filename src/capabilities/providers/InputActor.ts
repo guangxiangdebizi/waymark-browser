@@ -17,11 +17,15 @@ export class InputActor implements PointerActor {
   place(page: Page, point: { x: number; y: number }): void { this.positions.set(page, point); }
   async invoke(input: PointerInput): Promise<void> {
     await this.move(input);
-    if (input.signal?.aborted) {
-      if (input.signal.reason instanceof WaymarkError) throw input.signal.reason;
+    await this.press(input);
+  }
+
+  async press({ page, x, y, button, signal }: PointerInput): Promise<void> {
+    if (signal?.aborted) {
+      if (signal.reason instanceof WaymarkError) throw signal.reason;
       return;
     }
-    await clickPointer(input.page, input.x, input.y, this.integer(20, 65), input.button);
+    await clickPointer(page, x, y, this.integer(20, 65), button);
   }
 
   async move({ page, x, y, signal, target }: PointerInput): Promise<void> {

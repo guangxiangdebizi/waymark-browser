@@ -1,3 +1,5 @@
+import { below } from './tokensCss.js';
+
 /** The network rules (#388, console-rules.js): the road of now, the presets, the rules as steps, and their form. */
 export const rulesCss = `
 .nr{margin-top:var(--under)}
@@ -52,7 +54,7 @@ button.nr-body{cursor:pointer}button.nr-body:hover{background:var(--surface-2)}
 .nr-roads svg{color:var(--ok)}.nr-roads li:has(.bad) svg,.nr-roads .bad{color:var(--bad)}
 .px-run{flex:1 1 260px;min-width:0}.px-run i{display:block;height:6px;margin-top:6px;border-radius:var(--r-s);background:var(--surface-3);overflow:hidden}
 .px-run i b{display:block;height:100%;background:var(--accent)}
-@media(max-width:560px){
+${below('hand', '')}{
   .nr-rules li{flex-wrap:wrap;gap:4px 8px;padding:8px 8px 8px 10px}
   .nr-rules li:not(.rest) .nr-body{flex-basis:calc(100% - 40px)}.nr-rules li:not(.rest) .switch{margin-left:auto}
   .nr-rules .rest .select{flex-basis:100%}

@@ -1,7 +1,7 @@
 // Agent manager: agents -> sessions -> tabs -> steps, in the page's language (i18n.cjs).
 (function () {
   const esc = window.WaymarkCharts.esc;
-  const { t, locale } = window.WaymarkI18n;
+  const { t, at } = window.WaymarkI18n;
   const D = {
     title: t('管理中心'),
     subtitle: t('哪个 agent、哪个窗口、在哪些标签页里做了什么，每一步都可追溯'),
@@ -110,7 +110,7 @@
   const colorOf = agent => { if (!colors.has(agent)) colors.set(agent, `var(--series-${(colors.size % 8) + 1})`); return colors.get(agent); };
   const ago = ts => { const s = Math.max(0, (Date.now() - Date.parse(ts)) / 1000); return s < 60 ? f(D.ago.s, Math.round(s)) : s < 3600 ? f(D.ago.m, Math.round(s / 60)) : s < 86400 ? f(D.ago.h, Math.round(s / 3600)) : f(D.ago.d, Math.round(s / 86400)); };
   const durText = ms => ms < 60000 ? `${Math.round(ms / 1000)}s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
-  const time = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const time = ts => at(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const host = url => { try { return new URL(url).host; } catch { return url || ''; } };
   const initials = label => label.replace(/[^A-Za-z0-9一-鿿 ]/g, '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 
@@ -125,10 +125,14 @@
   let typing;
   $('#q').addEventListener('input', event => { clearTimeout(typing); typing = setTimeout(() => { state.q = event.target.value; loadTree(); }, 250); });
 
+  let asked = 0;
   async function loadTree() {
-    const query = new URLSearchParams({ days: String(state.days) });
+    const mine = ++asked, query = new URLSearchParams({ days: String(state.days) });
     if (state.q) query.set('q', state.q);
-    try { state.tree = await fetch('/api/agents?' + query).then(r => r.json()); } catch { return; }
+    let tree;
+    try { tree = await fetch('/api/agents?' + query).then(r => r.json()); } catch { return; }
+    if (mine !== asked) return; // an answer to what was searched for before
+    state.tree = tree;
     state.tree.agents.map(a => a.agent).sort().forEach(colorOf);
     if (state.session && !state.agent) state.agent = state.tree.agents.find(a => a.sessions.some(s => s.key === state.session))?.agent || '';
     renderAgents();
@@ -159,9 +163,13 @@
 
   async function loadDetail(key, push) {
     if (push) history.replaceState(null, '', `?session=${encodeURIComponent(key)}`);
-    const response = await fetch(`/api/sessions/${encodeURIComponent(key)}${state.idle ? '?idle=1' : ''}`);
+    const path = `/api/sessions/${encodeURIComponent(key)}${state.idle ? '?idle=1' : ''}`, response = await fetch(path), text = await response.text();
+    if (state.session !== key) return; // another one was chosen meanwhile
+    // It is read again every twenty seconds: what has not changed stays, with the words that are marked in it.
+    if (!push && state.drawn === path + text) return;
+    state.drawn = path + text;
     if (!response.ok) { $('#detail').innerHTML = `<div class="empty">${esc(D.none)}</div>`; return; }
-    state.detail = await response.json();
+    state.detail = JSON.parse(text);
     if (state.focusEvent) { state.open.add(state.focusEvent); }
     renderDetail();
     if (state.focusEvent) { document.querySelector(`[data-id="${CSS.escape(state.focusEvent)}"]`)?.scrollIntoView({ block: 'center' }); state.focusEvent = ''; }
@@ -185,7 +193,7 @@
       .filter((e, i, all) => !(e.status === 'started' && all.some(o => o.actor?.call && o.actor?.call === e.actor?.call && o.action === e.action && (o.status === 'success' || o.status === 'failure'))));
     $('#detail').innerHTML = `<div class="dh"><div class="item" style="padding:0;border:0;cursor:default"><div class="av" style="background:${colorOf(s.agent)};width:44px;height:44px;border-radius:14px;font-size:15px">${esc(initials(s.agentLabel))}</div></div>
       <div style="flex:1;min-width:0"><h2>${esc(s.label)}</h2><div class="muted" style="font-size:13px">${esc(s.agentLabel)} · <span class="tag ${esc(s.identity)}">${esc(D.identity)}: ${esc(D.ids[s.identity] || s.identity)}</span>${s.client ? ` <span class="tag">${esc(D.client)}: ${esc(s.client)}</span>` : ''}${s.window ? ` <span class="tag">${esc(D.window)}: ${esc(s.window)}</span>` : ''}${s.inferred ? ` <span class="tag">${esc(D.inferred)}</span>` : ''}</div>
-      <div class="muted" style="font-size:12px;margin-top:4px">${esc(new Date(s.start).toLocaleString())} → ${esc(new Date(s.end).toLocaleString())}</div></div></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">${esc(at(s.start))} → ${esc(at(s.end))}</div></div></div>
       <div class="facts"><div class="fact"><span>${D.duration}</span><b>${esc(durText(s.durationMs))}</b></div><div class="fact"><span>${D.actions}</span><b>${s.actions}</b></div><div class="fact"><span>${D.failures}</span><b>${s.failures}</b></div><div class="fact"><span>${s.tokensReported ? D.reported : D.tokens}</span><b>${(s.tokensReported ?? s.tokensEstimated).toLocaleString()}</b></div></div>
       <div class="tabs"><div class="tabc${state.tab ? '' : ' on'}" data-tab=""><b>${esc(D.allTabs)}</b><span>${esc(f(D.steps, timeline.length))}</span></div>${tabs.map(t => `<div class="tabc${state.tab === t.tab ? ' on' : ''}" data-tab="${esc(t.tab)}" title="${esc(t.lastUrl || '')}"><b>#${t.pageId} ${esc(t.lastTitle || host(t.lastUrl) || '')}</b><span>${esc(t.openedHere ? D.openedHere : t.openedBy ? f(D.openedBy, t.openedBy) : D.usedOnly)} · ${esc(f(D.steps, t.steps))}</span></div>`).join('')}</div>
       <div class="tools"><label><input type="checkbox" id="idle"${state.idle ? ' checked' : ''}> ${esc(D.idle)}</label><label><input type="checkbox" id="failonly"${state.failOnly ? ' checked' : ''}> ${esc(D.failOnly)}</label></div>

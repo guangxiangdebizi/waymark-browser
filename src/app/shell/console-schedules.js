@@ -4,10 +4,9 @@
   const { locale, t, th } = window.WaymarkI18n;
   const { esc, starter, stopper } = window.AgentLabels;
   const { ago, clock } = window.WaymarkList;
+  const When = window.WaymarkWhen;
   const apiRoot = '/api/schedules';
   const path = item => apiRoot + '/' + encodeURIComponent(item.id);
-  const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i));
-  const dayNames = weekdays.map(day => day.toLocaleDateString(locale, { weekday: 'short' }));
   const status = {
     running: ['working', t('运行中')], failed: ['failed', t('失败')],
     succeeded: ['done', t('已完成')], interrupted: ['waiting_human', t('运行中断')], skipped: ['stopped', t('已跳过')]
@@ -117,7 +116,7 @@
     if (round?.pages && !why) return [t('访问 {0} 页，{1} 页有新内容。', [round.pages, round.fresh]), round.failed ? t('{0} 页没有取到内容。', [round.failed]) : '', run.more ? t('时间到了，还有剩余。') : ''].filter(Boolean).join(' ');
     if (why || state === 'running') return why || '';
     // The record of an automation begins with its status, which the colour and the pill say already.
-    if (state !== 'succeeded') return (run.message || '').replace(/^(?:failed|stopped|interrupted): /, '');
+    if (state !== 'succeeded') return run.said || (run.message || '').replace(/^(?:failed|stopped|interrupted): /, '');
     if (summary || run.features) return '';
     if (rows !== undefined) return t('返回 {0} 行', [rows]);
     return run.mode === 'module' && run.result === undefined && !run.files ? t('模块运行完成，没有返回内容。') : run.mode === 'module' || run.mode === 'recipe' ? t('运行完成。') : run.message || '';
@@ -126,8 +125,11 @@
   /** Who set the run off, and who ended it by hand; an agent leads to its task. */
   function whoHtml({ startedBy, stoppedBy, trigger }) {
     const [, whole] = starter(startedBy), said = whole || (trigger === 'manual' ? t('手动') : ''), end = stopper(stoppedBy);
-    return [said && (startedBy?.task ? `<a href="#/history/${encodeURIComponent(startedBy.task)}">${esc(said)}</a>` : esc(said)), end && esc(end)].filter(Boolean).map(one => ' · ' + one).join('');
+    const to = startedBy?.task ? `#/history/${encodeURIComponent(startedBy.task)}` : startedBy?.schedule ? `#/schedules?open=${encodeURIComponent(startedBy.schedule)}` : '';
+    return [said && (to ? `<a href="${to}">${esc(said)}</a>` : esc(said)), end && esc(end)].filter(Boolean).map(one => ' · ' + one).join('');
   }
+  /** The files a run was for. */
+  const cameText = ({ arrived = [] }) => arrived.length ? t('来的文件：{0}', [arrived.slice(0, 5).map(When.lastOf).join(t('、')) + (arrived.length > 5 ? ` ${t('等 {0} 个', [arrived.length])}` : '')]) : '';
 
   /** Times that came and went without a run, so that nobody looks for their numbers. */
   function missedText({ missed, missedFrom, missedTo }, zone) {
@@ -143,6 +145,7 @@
       ${run.summary ? `<p class="sc-summary" translate="no">${esc(run.summary)}</p>` : ''}
       ${said ? `<div class="sc-text">${esc(said)}</div>` : ''}
       ${missedText(run, zone) ? `<div class="sub">${esc(missedText(run, zone))}</div>` : ''}
+      ${cameText(run) ? `<div class="sub" translate="no">${esc(cameText(run))}</div>` : ''}
       ${excerpt ? `<div class="sc-excerpt" translate="no">${excerpt.title ? `<b>${esc(excerpt.title)}</b>` : ''}<p>${esc(excerpt.text)}</p></div>` : ''}
       ${metadataHtml(f?.metadata, run.change, zone)}
       ${windowsHtml(run.windows)}
@@ -156,7 +159,10 @@
     SAME_MODULE: ({ schedule }) => t('到时间了，在等“{0}”结束：同一个模块不会同时运行两次。', [schedule]),
     MODULES_FULL: ({ limit }) => t('到时间了，正在排队：最多同时运行 {0} 个模块。', [limit]),
     SITE_IN_USE: ({ site }) => t('到时间了，在等另一个任务离开 {0}。', [site]),
-    LOW_MEMORY: ({ freeMb }) => t('到时间了，在等内存：现在只剩约 {0} MB 可用。别的模块结束后就会运行。', [Math.round(freeMb / 100) * 100])
+    LOW_MEMORY: ({ freeMb }) => t('到时间了，在等内存：现在只剩约 {0} MB 可用。别的模块结束后就会运行。', [Math.round(freeMb / 100) * 100]),
+    // Of one that waits for files (src/schedules/folderWatch.ts).
+    NO_FOLDER: ({ folder }) => t('现在读不到文件夹 {0}。读得到以后会接着看。', [folder]),
+    OWN_FILES: () => t('新文件像是它自己放进去的，所以隔一会儿再看，免得没完没了地运行。')
   };
   function waitingHtml({ waiting, asked }) {
     if (!waiting || !Object.hasOwn(waits, waiting.code)) return asked ? `<p class="sc-waiting">${th('排着队，有空位就运行')}</p>` : '';
@@ -177,27 +183,20 @@
     return `${esc(said?.name || recipe.id)}${about.length ? `<br><span translate="no">${esc(about.slice(0, 12).join(t('、')))}${about.length > 12 ? ` ${esc(t('等 {0} 个', [about.length]))}` : ''}</span>` : ''}${limitMinutes ? `<br>${th('最长 {0} 分钟', [limitMinutes])}` : ''}`;
   }
 
-  /** The zone of whoever reads here: the one from the settings, or that of this browser (#384). */
-  const deviceZone = () => window.WaymarkI18n.zone();
   /** MODULE_MINUTES and PAGE_MINUTES in src/schedules/plan.ts. */
   const moduleMinutes = 15, pageMinutes = 3;
   /** MAX_AGE_DAYS in src/schedules/rounds.ts. */
   const maxAgeDays = 14;
-  const deviceMinute = date => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
+  const link = ({ id, name }) => `<a href="#/schedules?open=${encodeURIComponent(id)}" translate="no">${esc(name)}</a>`;
+  /** Why one that comes after another schedule will not run: that one does not run itself. */
+  const strandedText = ({ follows, enabled }) => !follows || !enabled || follows.state === 'on' ? '' : follows.state === 'off' ? t('“{0}”已暂停。它不运行，这个任务也不会运行。', [follows.name])
+    : follows.state === 'trashed' ? t('“{0}”在回收站里，所以这个任务不会运行。', [follows.name]) : t('它原来跟着的任务已经不在，所以不会再运行。编辑它，另选一个。');
   function cadence(item) {
-    const { timezone, interval } = item;
-    if (!interval) {
-      const days = item.days.length === 7 ? t('每天') : item.days.map(n => dayNames[n - 1]).join(' ');
-      return `<div class="sc-clock" data-mode="calendar"><b>${esc(item.time)}</b> ${esc(days)} <span>${th('日历计划')} · ${esc(timezone)}</span></div>`;
-    }
-    const { every, unit, anchor } = interval;
-    const frequency = unit === 'days' ? every === 1 ? th('每 24 小时') : th('每 {0} 天', [every])
-      : every === 1 ? th('每小时') : th('每 {0} 小时', [every]);
-    return `<div class="sc-clock" data-mode="interval"><b>${frequency}</b> <span>${th('固定间隔')} · ${esc(timezone)}</span></div>
-      <div class="sub">${th('起始：{0}', [new Date(anchor).toLocaleString(locale, {
-        timeZone: timezone, dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23'
-      })])}</div>`;
+    const { timezone, interval, once, after, arrives, follows } = item, mode = interval ? 'interval' : once ? 'once' : after ? 'after' : arrives ? 'arrives' : 'calendar', stranded = strandedText(item);
+    const more = interval ? th('起始：{0}', [new Date(interval.anchor).toLocaleString(locale, { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })])
+      : arrives ? `<span translate="no">${esc(arrives.folder)}</span>` : stranded ? `<span class="why">${esc(stranded)}</span>` : follows?.state === 'on' ? link({ id: follows.schedule, name: follows.name }) : '';
+    return `<div class="sc-clock" data-mode="${mode}"><b>${esc(When.said(item))}</b>${after || arrives ? '' : ` <span>${esc(timezone)}</span>`}</div>${more ? `<div class="sub">${more}</div>` : ''}`;
   }
 
   const waitText = ({ waiting }) => waiting && Object.hasOwn(waits, waiting.code) ? waits[waiting.code](waiting) : '';
@@ -207,17 +206,22 @@
   };
   const targetOf = item => item.recipe ? [item.recipeSaid?.name, ...(item.recipeSaid?.about ?? [])].filter(Boolean).join(' ') : item.items ? [...new Set(item.items.map(({ url }) => new URL(url).hostname))].join(', ') : item.module || item.url || '';
   const siteOf = item => { if (item.recipe) return item.recipeSaid?.name || item.recipe.id; try { return new URL(item.items?.[0]?.url || item.url).hostname.replace(/^www\./, ''); } catch { return item.module || ''; } };
-  const planText = item => {
-    const { interval } = item;
-    if (!interval) return `${item.days.length === 7 ? t('每天') : item.days.map(n => dayNames[n - 1]).join(' ')} ${item.time}`;
-    return interval.unit === 'days' ? interval.every === 1 ? t('每 24 小时') : t('每 {0} 天', [interval.every]) : interval.every === 1 ? t('每小时') : t('每 {0} 小时', [interval.every]);
-  };
+  /** Its next time, or what it waits for. */
+  const nextHtml = ({ enabled, trash, nextAt, timezone, after, arrives, follows }) => !enabled || trash ? '<span class="sub">–</span>' : nextAt ? esc(clock(nextAt, timezone))
+    : after || arrives ? `<span class="sub">${esc(after ? t('等“{0}”', [follows?.name ?? t('另一个定时任务')]) : t('等新文件'))}</span>` : '<span class="sub">–</span>';
+  /** One that ran at its only time is not paused: it is done. */
+  const offText = ({ once, last }) => once && Date.parse(once) <= Date.now() && last ? t('已跑完') : t('已暂停');
+  const HEALTH = { new: t('样本不足'), steady: t('正常'), thin: t('结果变少'), slow: t('运行变慢'), stale: t('长期无更新'), failing: t('失败'), finished: t('已跑完'), paused: t('已暂停') };
+  const TIDY = { finished: t('已跑完'), paused: t('已暂停且 30 天未动'), duplicate: t('另有相同的定时任务'), failing: t('连续两周未成功') };
 
   /** The one line a person reads in the morning: why it waits, what came out, or why nothing did. */
   function gistHtml(item) {
     if (item.trash) return `<span class="sub">${th('运行记录都还在，可以还原。')}</span>`;
     const waiting = waitText(item), run = item.last;
     if (waiting || item.asked) return `<span class="soft">${esc(waiting || t('排着队，有空位就运行'))}</span>`;
+    if (strandedText(item)) return `<span class="why">${esc(strandedText(item))}</span>`;
+    if (item.tidy) return `<span title="${esc(item.health.why)}">${esc(TIDY[item.tidy.reason])}</span>`;
+    if (item.health && ['thin', 'slow', 'stale', 'failing'].includes(item.health.state)) return `<span class="why" title="${esc(item.health.why)}">${esc(item.health.why)}</span>`;
     if (!run) return `<span class="sub">${th('暂无运行记录')}</span>`;
     const [tone, , why] = verdict(run), { excerpt, features: f } = run, said = run.summary || conclusion(run, why);
     if (said) return `<span${tone === 'failed' ? ' class="why"' : ''}>${esc(said)}</span>`;
@@ -230,8 +234,9 @@
     const [tone, label] = verdict(last);
     return `<span class="wl-st ${tone}"><span class="ellipsis">${esc(label)}</span></span> <span class="sub">${esc(ago(last.latestAt || last.at))}</span>`;
   };
-  const wentWrong = ({ last }) => Boolean(last) && ['failed', 'waiting_human'].includes(verdict(last)[0]);
-  const active = item => item.last?.status === 'running' || Boolean(item.asked || waitText(item));
+  const wentWrong = ({ last, health }) => health ? ['thin', 'failing', 'stale'].includes(health.state) : Boolean(last) && ['failed', 'waiting_human'].includes(verdict(last)[0]);
+  /** What is about to run. One that watches a folder may wait for days. */
+  const active = item => item.last?.status === 'running' || Boolean(item.asked || waitText(item) && !item.arrives);
 
   /** What the console's list shows of schedules (console-list.js). `data()` is the last answer of the server. */
   function kindOf(ctx, data, run) {
@@ -243,17 +248,18 @@
       empty: `<div class="empty"><div class="ill">${ic('calendar')}</div><b>${th('还没有定时任务')}</b><p>${th('添加网址和运行时间即可开始。')}</p></div>`,
       columns: [
         { id: 'name', label: t('任务'), p: 0, slot: 'name', min: 190, width: 'minmax(190px,1.5fr)', sort: item => item.name,
-          cell: item => `<span class="ellipsis">${esc(item.name)}</span>${item.enabled || item.trash ? '' : `<span class="wl-tag">${th('已暂停')}</span>`}` },
+          cell: item => `<span class="ellipsis">${esc(item.name)}</span>${item.enabled || item.trash ? '' : `<span class="wl-tag">${esc(offText(item))}</span>`}${item.enabled && item.health && item.health.state !== 'new' ? `<span class="wl-tag" title="${esc(item.health.why)}">${esc(HEALTH[item.health.state])}</span>` : ''}` },
         { id: 'last', label: t('上次'), p: 0, slot: 'side', min: 150, width: 'fit-content(230px)', sort: item => item.last?.latestAt || item.last?.at, cell: lastHtml },
         { id: 'said', label: t('结论'), p: 1, slot: 'second', min: 190, width: 'minmax(190px,1.6fr)', cell: gistHtml },
         { id: 'next', label: t('下次'), p: 2, min: 110, width: 'fit-content(170px)', sort: item => item.enabled && !item.trash ? item.nextAt : undefined,
-          cell: item => item.enabled && item.nextAt && !item.trash ? esc(clock(item.nextAt, item.timezone)) : '<span class="sub">–</span>' },
-        { id: 'plan', label: t('安排'), p: 3, min: 110, width: 'fit-content(150px)', sort: planText, cell: item => esc(planText(item)) },
+          cell: nextHtml },
+        { id: 'plan', label: t('安排'), p: 3, min: 110, width: 'fit-content(150px)', sort: When.said, cell: item => esc(When.said(item)) },
         { id: 'account', label: t('账号'), p: 4, min: 90, width: 'fit-content(140px)', sort: item => accountOf(item, data()), cell: item => esc(accountOf(item, data())) }
       ],
       text: item => [item.name, targetOf(item), accountOf(item, data()), item.cohort, item.script].filter(Boolean).join(' '),
       filters: [
-        { id: 'failed', label: t('没跑成'), alarm: true, test: wentWrong },
+        { id: 'failed', label: t('需要查看'), alarm: true, test: wentWrong },
+        { id: 'tidy', label: t('可整理'), reveal: true, test: item => Boolean(item.tidy) },
         { id: 'active', label: t('运行或排队中'), test: active },
         { id: 'on', label: t('已启用'), test: item => item.enabled && !item.trash },
         { id: 'off', label: t('已暂停'), test: item => !item.enabled && !item.trash },
@@ -275,12 +281,15 @@
     if (items.length && items.every(item => item.trash)) return [RESTORE];
     const pause = { id: 'pause', label: t('暂停'), icon: 'pause', done: n => t('暂停了 {0} 个', [n]) }, resume = { id: 'resume', label: t('恢复'), icon: 'play', done: n => t('恢复了 {0} 个', [n]) };
     const on = items.filter(item => item.enabled).length, turn = !items.length ? [pause, resume] : on === items.length ? [pause] : !on ? [resume] : on * 2 >= items.length ? [pause, resume] : [resume, pause];
-    return [...turn, { id: 'run', label: t('有空位就运行'), icon: 'spin', done: n => t('{0} 个排上了队，有空位就运行', [n]) }, { id: 'trash', label: t('移到回收站'), icon: 'trash', danger: true, done: n => t('{0} 个移到了回收站', [n]) }];
+    const trash = { id: 'trash', label: t('移到回收站'), icon: 'trash', danger: true, done: n => t('{0} 个移到了回收站', [n]) };
+    const acts = [...turn, { id: 'run', label: t('有空位就运行'), icon: 'spin', done: n => t('{0} 个排上了队，有空位就运行', [n]) }];
+    if (items.length && items.every(row => row.tidy) && document.querySelector('.sc [data-show="tidy"][aria-pressed="true"]')) return [trash, ...acts];
+    return [...acts, trash];
   }
   function trashDetail(item, data) {
     return [{ key: 'acts', html: `<div class="wl-acts"><button type="button" class="btn sm" data-f="restore" data-do="restore">${th('还原')}</button><button type="button" class="btn sm danger" data-f="purge" data-do="purge">${th('彻底删除')}</button></div>` },
       { key: 'why', html: `<p>${esc(t('{0} 移到了回收站。在这里它不会运行，也不会自己消失；运行记录和文件都还在。', [stamp(item.trash.trashedAt)]))}</p>` },
-      { key: 'plan', html: `<dl class="wl-dl"><dt>${th('安排')}</dt><dd>${esc(planText(item))}</dd><dt>${th('账号')}</dt><dd>${esc(accountOf(item, data))}</dd></dl>` }];
+      { key: 'plan', html: `<dl class="wl-dl"><dt>${th('安排')}</dt><dd>${esc(When.said(item))}</dd><dt>${th('账号')}</dt><dd>${esc(accountOf(item, data))}</dd></dl>` }];
   }
 
   function detail(item, data, ic) {
@@ -291,11 +300,13 @@
     return [
       { key: 'acts', html: `<div class="wl-acts">${busy ? button('stop', t('停止运行'), 'btn primary') : button('run', t('立即运行'), 'btn primary')}${button('edit', t('编辑'), '', busy)}${button('toggle', item.enabled ? t('暂停') : t('恢复'), '', busy)}${button('more', t('更多操作'), 'icon-btn', false, ic('more'))}</div>` },
       waiting && { key: 'wait', html: waiting },
+      item.health && { key: 'health', html: `<section class="sc-health"><h3>${esc(HEALTH[item.health.state])}</h3>${esc(item.health.why)}${item.health.whatChanged ? `<p>${esc(item.health.whatChanged)}</p>` : ''}${item.tidy ? `<p class="sub">${esc(TIDY[item.tidy.reason])} ${item.tidy.twin ? link(data.items.find(p => p.id === item.tidy.twin) || { id: item.tidy.twin, name: item.tidy.twin }) : ''}</p>` : ''}</section>` },
       { key: 'last', html: `<section class="sc-item"><h3>${th('上次运行')}</h3><div class="sc-recent">${result(item.last, item.timezone, item.id, { ic, card: true })}</div></section>` },
       item.last?.before && { key: 'before', html: `<section class="sc-item"><h3>${th('上次成功')}</h3><div class="sc-recent sc-before">${result(item.last.before, item.timezone, item.id, { ic, card: true })}</div></section>` },
       { key: 'runs', html: `<section><h3>${th('运行记录')}</h3><div class="sc-runs"><p class="sub">${th('读取中…')}</p></div>${button('runs', t('打开完整记录'), 'btn sm', false, ic('history') + th('打开完整记录'))}</section>` },
       { key: 'plan', html: `<section><h3>${th('安排')}</h3>${cadence(item)}<dl class="wl-dl">
-        ${fact(t('下次运行'), item.enabled && item.nextAt ? `<time class="sc-next" datetime="${esc(item.nextAt)}">${esc(stamp(item.nextAt, item.timezone))}</time>` : th('已暂停'))}
+        ${fact(t('下次运行'), !item.enabled ? esc(offText(item)) : item.nextAt ? `<time class="sc-next" datetime="${esc(item.nextAt)}">${esc(stamp(item.nextAt, item.timezone))}</time>` : '')}
+        ${fact(t('接着运行'), item.followedBy?.map(link).join('<br>'))}
         ${item.recipe && !item.profile ? '' : fact(t('账号'), esc(accountOf(item, data)))}
         ${item.items ? fact(t('页面列表'), listHtml(item) + `<br>${th('每轮 {0} 页', [item.visits])}`) : item.recipe ? fact(t('自动化'), recipeHtml(item)) : item.module ? fact(t('工作流模块'), `<span translate="no">${esc(item.module)}</span><br>${th('最长 {0} 分钟', [item.limitMinutes ?? moduleMinutes])}`) : fact(t('网址'), `<span translate="no">${esc(item.url)}</span>${item.limitMinutes ? `<br>${th('最长 {0} 分钟', [item.limitMinutes])}` : ''}`)}
         ${item.module || item.recipe ? '' : fact(t('站内脚本'), item.script ? `<span translate="no">${esc(item.script)}</span>` : th('仅读取页面'))}
@@ -309,25 +320,28 @@
     const { runs } = item.last ? await api.get(path(item) + '/runs') : { runs: [] };
     const place = body.querySelector('.sc-runs');
     if (!shown() || !place?.isConnected) return;
-    place.innerHTML = runs.slice(0, 7).map(run => {
+    place.innerHTML = charts(runs) + (runs.slice(0, 7).map(run => {
       const [tone, label, why] = verdict(run), said = [run.summary || conclusion(run, why), missedText(run, item.timezone)].filter(Boolean).join(' ');
       return `<div class="sc-run"><span class="wl-st ${tone}">${esc(label)}</span><span class="ellipsis" title="${esc(said)}">${esc(said)}</span><small class="sub" title="${esc([starter(run.startedBy)[1], stopper(run.stoppedBy)].filter(Boolean).join(' · '))}">${esc(starter(run.startedBy)[0] || (run.trigger === 'manual' ? t('手动') : ''))}</small><time class="sub">${esc(stamp(run.latestAt || run.at, item.timezone))}</time></div>`;
-    }).join('') || `<p class="sub">${th('暂无运行记录')}</p>`;
+    }).join('') || `<p class="sub">${th('暂无运行记录')}</p>`);
   }
 
-  function intervalFields(interval) {
-    return `<fieldset class="sc-frequency" data-mode="interval">
-      <div class="sc-period">
-        <label>${th('间隔数量')}<input class="input" name="every" type="number" inputmode="numeric" min="1" step="1" required value="${esc(interval?.every ?? 6)}"></label>
-        <label>${th('单位')}<select class="select" name="unit"><option value="hours">${th('小时')}</option>
-          <option value="days"${interval?.unit === 'days' ? ' selected' : ''}>${th('天')}</option></select></label>
-      </div>
-      <label>${th('起始时间（时区 {0}）', [deviceZone()])}
-        <input class="input" name="anchor" type="datetime-local" step="60" max="9999-12-31T23:59" value="${interval ? deviceMinute(new Date(interval.anchor)) : ''}">
-        <small>${th('留空从保存时起算。过去的时间将顺延至下一次。1 天按 24 小时计算。')}</small>
-      </label>
-    </fieldset>`;
+  function charts(runs) {
+    const ended = runs.filter(run => run.status === 'succeeded').reverse();
+    const chart = (field, title, scale = 1) => {
+      const values = ended.map(run => run[field] / scale).filter(Number.isFinite);
+      if (values.length < 2) return '';
+      const top = Math.max(1, ...values);
+      const bars = ended.map(({ at, epoch, [field]: raw }, i) => {
+        const value = raw / scale, changed = epoch && ended[i - 1]?.epoch && epoch !== ended[i - 1].epoch;
+        const height = Number.isFinite(value) ? Math.round(32 * value / top) : 0;
+        return `<g><title>${esc(stamp(at))} · ${Number.isFinite(value) ? value : '–'}${epoch ? ' · ' + th('方法 {0}', [epoch]) : ''}</title>${changed ? `<path d="M${i * 5} 0v36" stroke="currentColor"/>` : ''}<rect x="${i * 5 + 1}" y="${34 - height}" width="3" height="${height}" fill="currentColor"/></g>`;
+      });
+      return `<div class="sub">${esc(title)} · 0–${esc(top.toLocaleString(locale))}</div><svg role="img" aria-label="${esc(title)}" width="100%" height="36" viewBox="0 0 ${bars.length * 5} 36" preserveAspectRatio="none">${bars.join('')}</svg>`;
+    };
+    return chart('rows', t('返回行数')) + chart('durationMs', t('耗时（秒）'), 1000);
   }
+
 
   /** The page to read and the account to read it in. */
   function pageFields(item, data) {
@@ -397,24 +411,12 @@
   }
 
   function editor(item, data) {
-    const zone = item?.timezone ?? deviceZone();
-    const days = dayNames.map((day, i) => `<label><input name="days" type="checkbox" value="${i + 1}"${!item || item.days.includes(i + 1) ? ' checked' : ''}><span>${esc(day)}</span></label>`).join('');
     return `<form class="sc-form" autocomplete="off">
         <label>${th('任务名称')}<input class="input" name="name" required maxlength="80" value="${esc(item?.name || '')}" placeholder="${th('例如：每日视频数据')}"></label>
         ${moduleFields(item, data)}
         ${listFields(item)}
         ${pageFields(item, data)}
-        <label>${th('调度方式')}<select class="select" name="mode"><option value="calendar">${th('日历计划')}</option>
-          <option value="interval"${item?.interval ? ' selected' : ''}>${th('固定间隔')}</option></select></label>
-        <fieldset class="sc-frequency" data-mode="calendar">
-        <div class="sc-time">
-          <label>${th('运行时间')}<input class="input" type="time" name="time" required value="${esc(item?.time || '07:40')}"></label>
-          <label>${th('时区')}<input class="input" list="sc-zones" name="timezone" required value="${esc(zone)}"></label>
-          <datalist id="sc-zones">${['UTC', ...Intl.supportedValuesOf('timeZone')].map(z => `<option value="${esc(z)}"></option>`).join('')}</datalist>
-        </div>
-        <fieldset><legend>${th('每周重复')}</legend><div class="sc-days">${days}</div></fieldset>
-        </fieldset>
-        ${intervalFields(item?.interval)}
+        ${When.html(item ? { text: When.sentence(item) } : {})}
         ${readingFields(item, data)}
         <label class="sc-check"><input type="checkbox" name="enabled" ${item?.enabled === false ? '' : 'checked'}>${th('启用定时运行')}</label>
         <div role="alert" hidden></div>
@@ -423,33 +425,14 @@
       </form>`;
   }
 
-  function readInterval(value, previous) {
-    const every = Number(value('every')), unit = value('unit');
-    if (!Number.isInteger(every) || every < 1) throw Error(t('请输入不小于 1 的整数。'));
-    const entry = value('anchor');
-    // Preserve the second occurrence of a repeated wall minute when editing across a DST fold.
-    const original = previous && new Date(previous.anchor);
-    const date = !entry ? new Date(Math.floor(Date.now() / 60_000) * 60_000)
-      : original && deviceMinute(original) === entry ? original : new Date(entry);
-    if (entry && (!Number.isFinite(+date) || deviceMinute(date) !== entry)) throw Error(t('该时间在本机时区不存在，请重新选择。'));
-    return { every, unit, anchor: date.toISOString() };
-  }
-
-  function readPlan(form, data, item) {
+  async function readPlan(form, data, item) {
     const raw = new FormData(form);
     const value = key => String(raw.get(key) || '').trim();
-    const plan = { name: value('name'), time: value('time'), timezone: value('timezone'),
-      days: raw.getAll('days').map(Number), enabled: raw.has('enabled') };
-    if (value('mode') === 'interval') {
-      plan.interval = readInterval(value, item?.interval);
-      plan.time = '00:00';
-      plan.days = [1, 2, 3, 4, 5, 6, 7];
-      plan.timezone = item?.timezone ?? deviceZone();
-    }
-    if (!plan.name || !plan.days.length) throw Error(t('请输入名称并选择至少一天。'));
-    try { new Intl.DateTimeFormat(locale, { timeZone: plan.timezone }); }
-    catch { throw Error(t('请选择有效的时区。')); }
-    return Object.assign(plan, value('kind') === 'module' ? readModule(value, item) : value('kind') === 'items' ? readList(value, data, item) : readPage(value, data));
+    if (!value('name')) throw Error(t('请填写“{0}”。', [t('任务名称')]));
+    const what = value('kind') === 'module' ? readModule(value, item) : value('kind') === 'items' ? readList(value, data, item) : readPage(value, data);
+    const when = await When.read(form);
+    if ((what.items || what.cohort) && !['days', 'every'].includes(When.kindIn(form))) throw Error(t('这种任务要一轮一轮地跑，只能选每天、每周或者每隔一段时间。'));
+    return { name: value('name'), enabled: raw.has('enabled'), ...when, ...what };
   }
 
   function minutesOf(value) {
@@ -513,13 +496,19 @@
     const sync = () => {
       const kind = form.elements.kind?.value ?? 'page';
       for (const fields of form.querySelectorAll('.sc-frequency')) {
-        fields.disabled = fields.hidden = fields.dataset.kind ? !fields.dataset.kind.split(' ').includes(kind) : fields.dataset.mode !== form.elements.mode.value;
+        fields.disabled = fields.hidden = !fields.dataset.kind.split(' ').includes(kind);
       }
       form.querySelector('[role=alert]').hidden = true;
     };
-    form.elements.mode.onchange = form.elements.unit.onchange = sync;
     if (form.elements.kind) form.elements.kind.onchange = sync;
     sync();
+    When.wire(form, { api, plan: item });
+    // The sentence has its own live feedback. Do not keep a rejected version below a corrected one.
+    const clearError = () => { form.querySelector('[role=alert]').hidden = true; };
+    form.addEventListener('input', clearError);
+    form.querySelector('.wh').addEventListener('click', event => {
+      if (event.target.closest('[data-when-say],[data-when-kind]')) clearError();
+    });
     form.querySelector('[data-sc="cancel"]').onclick = () => back();
     form.elements.name.focus({ preventScroll: true });
     form.onsubmit = async event => {
@@ -534,10 +523,10 @@
       try {
         alert.hidden = true;
         lock(true);
-        const plan = readPlan(form, data, item);
+        const plan = await readPlan(form, data, item);
         saved = await api.post(item ? path(item) : apiRoot, item ? { ...plan, revision: item.revision } : plan);
       } catch (error) {
-        alert.textContent = error.message;
+        alert.textContent = When.reason({ ...error.data, message: error.message });
         alert.hidden = false;
         lock(false);
         return;
@@ -613,6 +602,7 @@
     let revision = 0, timer, data = { items: [] };
     run.reload = load;
     const list = ctx.list(window.WaymarkList.create(ctx, kindOf(ctx, () => data, run)));
+    list.reload = load;
 
     async function load() {
       const ticket = ++revision;
@@ -621,6 +611,7 @@
         const fresh = await api.get(apiRoot + '?preview=1');
         if (!shown() || ticket !== revision) return;
         data = fresh;
+        ctx.practised?.(data.items.some(item => item.last?.status === 'succeeded'));
         list.update([...data.items, ...(data.trash || []).map(({ trashedAt, ...plan }) => ({ ...plan, trash: { trashedAt } }))]);
       } catch (error) {
         if (!shown() || ticket !== revision) return;
@@ -631,7 +622,7 @@
     }
     async function edit(item) {
       // An automation has a form of its own (console-recipe-form.js).
-      if (item?.recipe) { try { if (await window.WaymarkRecipeForm.edit(ctx, item)) await load(); } catch (error) { list.fail(error); } return; }
+      if (item?.recipe) { try { if (await window.WaymarkRecipeForm.edit(ctx, item)) await load(); } catch (error) { list.fail(error, true); } return; }
       showEditor(ctx, list.edit(item ? t('编辑定时任务') : t('新建定时任务'), item?.id), item, data, async id => {
         list.done();
         await load();
@@ -655,7 +646,7 @@
         if (action === 'remove') toast(t('已把 {0} 移到回收站', [item.name]), { label: t('撤销'), run: () => run('restore', item) });
         if (action === 'restore') toast(t('已还原 {0}', [item.name]));
       } catch (error) {
-        list.fail(error);
+        list.fail(new Error(When.reason({ ...error.data, message: error.message })), true);
         if (button?.isConnected) button.disabled = false;
         return;
       }
@@ -667,4 +658,6 @@
   };
   /** Why the last run came to nothing, for the lines on Home. */
   window.WaymarkSchedules.why = run => conclusion(run, verdict(run)[2]);
+  /** When it runs, in a few words. */
+  window.WaymarkSchedules.planText = When.said;
 })();

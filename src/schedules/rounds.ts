@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { abortableSleep } from '../core/abortRegistry.js';
 import { timerMs } from '../core/deadline.js';
 import { WaymarkError } from '../errors.js';
+import { onceFree } from './busy.js';
 import { choose, delayOf, learn, NEW, published, usualRate, type Candidate, type Choice, type Known, type Rules } from './adaptive.js';
 import { PageFailed } from './failure.js';
 import type { Place } from './ledger.js';
@@ -41,7 +42,7 @@ function entriesOf(store: ScheduleStore, job: ItemsJob): Entry[] {
  */
 function slotsUntil(plan: ItemsPlan, now: number, until: number): number[] {
   const slots: number[] = [], enough = Math.ceil(plan.items.length / plan.visits) + 1;
-  for (let at = now; plan.enabled && slots.length < enough && (at = nextSlot(plan, at)) <= until;) slots.push(at);
+  for (let at = now; plan.enabled && slots.length < enough && (at = nextSlot(plan, at) ?? Infinity) <= until;) slots.push(at);
   return slots;
 }
 
@@ -82,7 +83,7 @@ export interface Round { pageMs?: number; store: ScheduleStore; pacer: SitePacer
  */
 export async function visitRound(job: ItemsJob, { store, pacer, capture, now, signal, deadline, claim }: Round) {
   const entries = entriesOf(store, job), rules = rulesOf(store, job, now()), done = new Set<Entry>(), visits: Visit[] = [], profile = profileOf(job);
-  const pageMs = Math.max(PAGE_MS, (deadline - now()) / job.visits);
+  const pageMs = Math.max(PAGE_MS, (deadline - now()) / job.visits), keep = <T>(work: () => T) => onceFree(work, () => !signal.aborted);
   let more = false, last: unknown;
   while (visits.length < job.visits && !signal.aborted) {
     // Asked once for each site and not for each page: a list has thousands of these and a handful of those.
@@ -101,7 +102,7 @@ export async function visitRound(job: ItemsJob, { store, pacer, capture, now, si
     }
     if (at + LAST_START_MS > deadline) { more = true; break; }
     done.add(choice.candidate);
-    const visit = await visitItem(job, choice, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs }).catch(error => {
+    const visit = await visitItem(job, choice, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs, keep }).catch(error => {
       // A stop interrupts the round. Only the page's own failure or timeout should move it back in the queue.
       if (signal.aborted) return;
       last = error;
@@ -109,7 +110,7 @@ export async function visitRound(job: ItemsJob, { store, pacer, capture, now, si
     });
     if (!visit) break;
     choice.candidate.known = visit.known;
-    store.items.keep(job.id, choice.candidate.item.url, visit.known);
+    await keep(() => store.items.keep(job.id, choice.candidate.item.url, visit.known));
     visits.push(visit.row);
   }
   if (!signal.aborted && visits.length && visits.every(({ outcome }) => outcome !== 'content')) throw last;
@@ -126,22 +127,22 @@ function failed(choice: Choice<Entry>, at: number, error: unknown): { row: Visit
   return { row: rowOf(choice, at, { new: null, outcome }), known: { ...choice.candidate.known, tried: at } };
 }
 
-async function visitItem(job: ItemsJob, choice: Choice<Entry>, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs = PAGE_MS }: Round & { usual: number }): Promise<{ row: Visit; known: Known }> {
+async function visitItem(job: ItemsJob, choice: Choice<Entry>, { store, pacer, capture, now, signal, deadline, claim, usual, pageMs = PAGE_MS, keep }: Round & { usual: number; keep: <T>(work: () => T) => Promise<T> }): Promise<{ row: Visit; known: Known }> {
   const { item, place, site, known } = choice.candidate, profile = profileOf(job), leave = pacer.enter(place, now(), profile);
   try {
     const { items: _items, ...plan } = job, limit = AbortSignal.any([signal, AbortSignal.timeout(timerMs(Math.min(pageMs, Math.max(LAST_START_MS, deadline - now()))))]);
     const ended = new Promise<never>((_, reject) => limit.addEventListener('abort', () => reject(new ScheduleError('timeout')), { once: true }));
     ended.catch(() => undefined);
-    const sample = await Promise.race([capture({ ...plan, url: item.url, listing: true }, limit), ended]), at = now();
+    const sample = await Promise.race([capture({ ...plan, url: item.url, listing: true }, limit, claim.made), ended]), at = now();
     if (!sample.text.trim()) throw new ScheduleError('empty');
-    store.visits.accepted(place, profile, at);
+    await keep(() => store.visits.accepted(place, profile, at));
     const listing = sample.listing ?? { published: [] }, before = store.items.delay(site);
     const learnt = learn(known, at, { posts: published(listing.published, at), total: listing.total, print: printOf(sample.text) }, before, usual);
-    if (learnt.delay) store.items.keepDelay(site, learnt.delay);
+    if (learnt.delay) await keep(() => store.items.keepDelay(site, learnt.delay!));
     const newest = learnt.known.posts.at(-1);
     return { known: learnt.known, row: rowOf(choice, at, { new: learnt.fresh ?? null, ...(newest ? { newest: new Date(newest).toISOString() } : {}), outcome: 'content' }) };
   } catch (error) {
-    if (error instanceof SitePushback) store.pause(claim, now(), { reason: error.reason, profile }, place);
+    if (error instanceof SitePushback) await keep(() => store.pause(claim, now(), { reason: error.reason, profile }, place));
     throw error;
   } finally { leave(now()); }
 }

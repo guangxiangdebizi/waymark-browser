@@ -94,6 +94,27 @@ export interface CollectStep {
   /** Whether what it finds is worth a message. */
   tell?: string | boolean;
 }
+/** What a program is started with. `command`: it starts by itself, as an .exe does. */
+export const PROGRAM_RUNNERS = ['python', 'node', 'powershell', 'shell', 'command'] as const;
+export type ProgramRunner = typeof PROGRAM_RUNNERS[number];
+/** A fixed word, or an input: after its flag, once for each value of a list (`each`). An input left empty leaves out both, and a yes/no is its flag alone. */
+export type ProgramArg = string | { input: string; flag?: string; each?: boolean };
+/**
+ * Runs a program of this computer (src/ecosystem/programs/): a file the package carries, or a file of the person's own by
+ * its full path. Nobody can tell what a program does, so it is the only step of its phase, and never in one that only reads.
+ */
+export interface ProgramStep {
+  kind: 'program'; run: string; with: ProgramRunner; args: ProgramArg[];
+  /** The full path of the Python, Node or shell to use, where the usual one is not meant. */
+  interpreter?: string;
+  /** Where it starts; left out, the folder of the file. */
+  cwd?: string;
+  /** A person allowed the file as it was then, and it runs only so. Left out: as it is when it runs. */
+  sha256?: string;
+}
+export const programArgSchema: z.ZodType<ProgramArg> = z.union([z.string().max(4000), z.object({ input: z.string().regex(NAME), flag: z.string().regex(/^[^\s=]+$/, 'a flag is one word, such as --day').max(80).optional(), each: z.boolean().optional() }).strict()]);
+/** A file of this computer and not of the package. */
+export const isFullPath = (path: string): boolean => /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path);
 export type RecipeStep =
   | { kind: 'navigate'; url: string }
   | { kind: 'click' | 'check' | 'hover'; target: RecipeTarget; timeoutMs?: number }
@@ -109,6 +130,7 @@ export type RecipeStep =
   | { kind: 'read'; target: RecipeTarget; into: string; property?: 'text' | 'value' | 'checked' }
   | { kind: 'readList'; purpose: string; pack?: string; with?: Record<string, string>; into: string; max?: number; label?: string; expect?: ListExpect; onFail?: 'stop' | 'skip' }
   | CollectStep
+  | ProgramStep
   | { kind: 'fail'; message: string };
 export const stepSchema: z.ZodType<RecipeStep> = z.lazy(() => z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('navigate'), url: z.string().min(1).max(2000) }).strict(),
@@ -138,6 +160,8 @@ export const stepSchema: z.ZodType<RecipeStep> = z.lazy(() => z.discriminatedUni
     boards: z.string().max(200).optional(),
     posts: z.union([z.boolean(), z.string().max(200)]).optional(), topics: z.union([z.number().int().positive(), z.string().max(200)]).optional(),
     times: z.union([z.string().max(200), z.number()]).optional(), percent: z.union([z.string().max(200), z.number()]).optional(), heading: z.string().max(400).optional(), tell: z.union([z.string().max(200), z.boolean()]).optional() }).strict(),
+  z.object({ kind: z.literal('program'), run: z.string().min(1).max(1024), with: z.enum(PROGRAM_RUNNERS), args: z.array(programArgSchema).default([]),
+    interpreter: z.string().min(1).max(1024).refine(isFullPath, 'the full path of a program').optional(), cwd: z.string().min(1).max(1024).refine(isFullPath, 'the full path of a folder').optional(), sha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(),
   z.object({ kind: z.literal('fail'), message: z.string().min(1).max(400) }).strict()
 ])) as z.ZodType<RecipeStep>;
 
@@ -210,6 +234,15 @@ export function collectStepOf(recipe: Pick<Recipe, 'phases'>): CollectStep | und
   return found;
 }
 
+/** The programs a recipe runs, in the order of its phases. */
+export function programsOf(recipe: Pick<Recipe, 'phases'>): ProgramStep[] {
+  const found: ProgramStep[] = [];
+  eachStep(recipe, step => { if (step.kind === 'program') found.push(step); });
+  return found;
+}
+/** Whether it does nothing on a page: such a recipe opens none, and holds no profile. */
+export const onlyPrograms = (recipe: Pick<Recipe, 'phases'>): boolean => recipe.phases.every(({ prepare, steps }) => !prepare?.length && steps.every(({ kind }) => kind === 'program'));
+
 /** Steps that can change something on a site; a `read` phase has none of them. */
 const ACTS = new Set<RecipeStep['kind']>(['click', 'check', 'fill', 'type', 'select', 'press', 'upload']);
 
@@ -230,7 +263,17 @@ export function lintRecipe(recipe: Recipe): string[] {
     if (phase.effect === 'read' && ACTS.has(step.kind)) problems.push(`phase "${phase.name}" only reads, but has a ${step.kind} step: a click or an entry can change something, so it belongs in a phase whose effect is at least draft`);
     if (step.kind === 'forEach' && inputs[step.in.slice(7)]?.type !== 'array') problems.push(`phase "${phase.name}": forEach goes over ${step.in}, which is no list input`);
     if (step.kind === 'upload' && phase.effect === 'read') problems.push(`phase "${phase.name}" uploads, so its effect is at least draft`);
+    if (step.kind !== 'program') return;
+    if (phase.steps.length > 1 || phase.prepare?.length || phase.steps[0] !== step) problems.push(`phase "${phase.name}": a program is all its phase does`);
+    if (phase.effect === 'read') problems.push(`phase "${phase.name}" runs a program, and nobody can tell what that does, so its effect is at least draft`);
+    for (const arg of step.args) if (typeof arg === 'object') {
+      const field = inputs[arg.input];
+      if (!field) problems.push(`phase "${phase.name}": "${arg.input}" is not an input`);
+      else if (field.type === 'boolean' && !arg.flag) problems.push(`phase "${phase.name}": ${arg.input} is a yes/no, so it needs the flag that says yes`);
+      else if (field.type === 'array' && field.items.type === 'object') problems.push(`phase "${phase.name}": ${arg.input} is a table; a program reads it from WAYMARK_INPUTS`);
+    }
   });
+  if (onlyPrograms(recipe) && recipe.checks.length) problems.push('checks read a page, and this recipe opens none');
   return problems;
 }
 
@@ -350,7 +393,8 @@ export function keepableInputs(inputs: RecipeInputs, values: InputValues): Input
   return Object.fromEntries(Object.entries(values).map(([key, item]) => [key, secret.has(key) ? '[secret]' : item]));
 }
 
-const canonical = (item: unknown): string => JSON.stringify(item, (_key, inner) => inner && typeof inner === 'object' && !Array.isArray(inner)
+/** The same text for the same content, whatever order its fields were written in. */
+export const canonical = (item: unknown): string => JSON.stringify(item, (_key, inner) => inner && typeof inner === 'object' && !Array.isArray(inner)
   ? Object.fromEntries(Object.keys(inner).sort().map(key => [key, (inner as Record<string, unknown>)[key]])) : inner);
 
 /**

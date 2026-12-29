@@ -1,3 +1,5 @@
+import { below, windowBelow, windowFrom } from './tokensCss.js';
+
 /**
  * Several rows at once (#238, console-bulk.js): the boxes, the bar of what is chosen and what came of it. The bar stands
  * below the search beside a list, and above the bottom bar on a phone, where notices and questions keep clear of it.
@@ -11,7 +13,7 @@ export const bulkCss = `
 .wl-picked-n{padding:0 6px 0 2px;font-size:var(--fs-s);white-space:nowrap}
 .wl-picked-n small{color:var(--text-3);font-size:inherit}
 .wl-picked [data-bulk=none]{margin-left:auto}
-@media(min-width:861px){
+${windowFrom('side')}{
   .wl[data-picked] .wl-h{top:calc(var(--tool) + 2*var(--tool-pad) + 44px)}
   .wl[data-tight] .wl-picked{top:calc(2*var(--tool) + 10px + 2*var(--tool-pad))}.wl[data-tight][data-picked] .wl-h{top:calc(2*var(--tool) + 10px + 2*var(--tool-pad) + 44px)}
   .wl-bar[hidden]+.wl-picked{top:0}
@@ -36,7 +38,7 @@ export const bulkCss = `
 .wl[data-picking][data-narrow] .wl-c[data-slot=second]{grid-area:2/3}
 .wl[data-picking][data-near][data-narrow] .wl-table{grid-template-columns:32px fit-content(46%) minmax(0,1fr) 44px}
 .wl[data-picking][data-narrow] .wl-c[data-slot=act]{grid-area:1/4/3/5}
-@media(max-width:860px){
+${windowBelow('side')}{
   .wl .wl-picked{position:fixed;inset:auto 10px calc(var(--bar) + 8px);z-index:7;min-height:56px;padding:5px 6px 5px 14px;border:1px solid var(--line-2);border-radius:var(--r-l);background:var(--surface);box-shadow:var(--shadow-pop)}
   .wl[data-picked]{padding-bottom:72px}
   .wl-picked-n{flex:1 1 auto;min-width:0;overflow:hidden;line-height:1.25;white-space:normal}.wl-picked-n b,.wl-picked-n small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -44,9 +46,11 @@ export const bulkCss = `
   .wl .wl-picked [data-bulk=none]{margin-left:0}
   .toast{bottom:calc(var(--bar) + 14px + var(--pick-h))}
   .confirm-panel{bottom:var(--pick-h)}
+}
+${below('pair')}{
   .wl-result dl div{grid-template-columns:minmax(0,1fr)}
   .wl-result-top b{flex-basis:calc(100% - 60px)}.wl-result-top .btn{order:1}.wl-result dl{margin-top:10px}
 }
-@media(max-width:560px){html:has(.wl[data-picked]) .confirm-panel{bottom:calc(var(--bar) + 8px + var(--pick-h));max-height:calc(86vh - var(--bar) - var(--pick-h))}}
-@media(pointer:coarse){.wl-pick input{width:20px;height:20px}.wl .wl-picked .icon-btn{min-width:40px}}
+${windowBelow('sheet')}{html:has(.wl[data-picked]) .confirm-panel{bottom:calc(var(--bar) + 8px + var(--pick-h));max-height:calc(86vh - var(--bar) - var(--pick-h))}}
+@media(pointer:coarse){.wl-pick input{width:20px;height:20px}.wl .wl-picked .icon-btn{min-width:44px}}
 `;

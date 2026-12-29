@@ -35,6 +35,24 @@ test('server file names: RFC 5987 filename*, quoted, plain, or the address', () 
   assert.equal(fileNameFor(null, 'https://x.test/'), '');
 });
 
+test('server file names in the ways servers really write them', async () => {
+  const from = 'https://x.test/a', sent = (text: string, encoding: BufferEncoding = 'utf8') => Buffer.from(text, encoding).toString('latin1');
+  for (const [header, name] of [
+    [sent('attachment; filename="年度报告.pdf"'), '年度报告.pdf'], ['attachment; filename=%E6%8A%A5%E5%91%8A%201.pdf', '报告 1.pdf'], ['attachment; filename="=?UTF-8?B?5oql5ZGKLnBkZg==?="', '报告.pdf'],
+    ['attachment; filename="=?utf-8?Q?Gr=C3=B6=C3=9Fen_2026.csv?="', 'Größen 2026.csv'], ["attachment; filename=\"x.txt\"; filename*=ISO-8859-1'en'%A3%20rates.txt", '£ rates.txt'], ['attachment; filename="a \\"b\\"; c.txt"', 'a "b"; c.txt'],
+    ['attachment; filename="100% sure.txt"', '100% sure.txt'], ['attachment; filename="Preisliste %26 Rabatte.pdf"', 'Preisliste & Rabatte.pdf']
+  ]) assert.equal(fileNameFor(header, from, 'en-US'), name, header);
+  // Neither UTF-8 nor said what: the language of the computer tells, as it does in a browser.
+  const gbk = Buffer.from([0xb1, 0xa8, 0xb8, 0xe6]);
+  assert.equal(fileNameFor(`attachment; filename="${gbk.toString('latin1')}.xls"`, from, 'zh-CN'), '报告.xls');
+  assert.equal(fileNameFor(null, 'https://x.test/files/%B1%A8%B8%E6.xls', 'zh-CN'), '报告.xls');
+  assert.equal(fileNameFor(null, 'https://x.test/files/100%25.pdf', 'en-US'), '100%.pdf');
+  assert.equal(fileNameFor(null, 'https://x.test/files/50%-off.pdf', 'en-US'), '50%-off.pdf', 'an address that is not quite right still ends in a name');
+  const site = await serve((_req, res) => { res.setHeader('content-disposition', sent('attachment; filename="年度报告.pdf"')); res.end('x'); }), dir = folder();
+  try { assert.equal((await new DownloadStore({}, dir).fetch({ url: `http://127.0.0.1:${site.port}/export`, cookies: jar({}) })).name, '年度报告.pdf'); }
+  finally { await site.close(); await removeDir(dir); }
+});
+
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 async function serve(handler: Handler) {
   const server = createServer(handler);

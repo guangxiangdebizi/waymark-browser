@@ -15,13 +15,12 @@ import { prepareIdentityMode } from '../browser/persona/IdentityResolver.js';
 import { findEngineExecutable } from '../browser/engine/ExternalEngines.js';
 import {
   DEFAULT_PROFILE,
-  needsProxyLogin,
   pacUrl,
   prepareProfileEngineMode,
   profileDataDir,
   profileSettings,
-  proxyCredentials,
   proxyPlan,
+  requiresLocalBridge,
   resolveEnginePolicy,
   type ConcreteEngine,
 } from '../profiles.js';
@@ -44,14 +43,12 @@ export interface SessionManagerDeps {
 }
 
 /**
- * Manages Electron per-profile sessions, proxy application, proxy auth challenges, and network session resets
- * across OS sleep/resume or Wi-Fi changes (issues #15, #16).
+ * Manages Electron per-profile sessions, proxy application, and network session resets across OS sleep/resume or Wi-Fi
+ * changes (issues #15, #16).
  */
 export class SessionProxyManager {
   private readonly profileSessions = new Map<string, ProfileSessionEntry>();
   private readonly anonymous = new Map<string, Promise<Session>>();
-  private credentials: Map<string, { username: string; password: string }>;
-  private readonly proxyAsks = new Map<string, number[]>();
   private readonly personaApplier: PersonaApplier;
   private systemProxyAnswer?: string;
   readonly profileCookies: ReturnType<typeof profileCookieOps>;
@@ -59,33 +56,19 @@ export class SessionProxyManager {
   readonly netFetch: typeof fetch;
 
   constructor(private readonly deps: SessionManagerDeps) {
-    this.credentials = proxyCredentials(deps.config);
     this.personaApplier = new PersonaApplier({
       config: deps.config,
       profileOfSession: store => [...this.profileSessions].find(([, entry]) => entry.session === store)?.[0],
       usesElectron: profile => this.usesElectron(profile),
       poolRegion: deps.selectedPoolRegion,
       poolNode: deps.selectedPoolNode,
-      proxyLogin: info => this.proxyLogin(info),
       audit: deps.audit,
     });
     const getSession = (profile: string) => this.profileSession(profile);
     const apply = (store: Session, profile: string) => this.applyProxy(store, profile);
     this.profileCookies = profileCookieOps(getSession);
-    this.netFetchFor = profileFetch(getSession, apply, p => needsProxyLogin(deps.config, p), info => this.proxyLogin(info), this.anonymous);
+    this.netFetchFor = profileFetch(getSession, apply, this.anonymous);
     this.netFetch = this.netFetchFor(DEFAULT_PROFILE);
-  }
-
-  private proxyLogin(authInfo: { isProxy: boolean; host: string; port: number }): { username: string; password: string } | undefined {
-    if (!authInfo.isProxy) return undefined;
-    const key = `${authInfo.host.toLowerCase().replace(/^\[|\]$/g, '')}:${authInfo.port}`;
-    const found = this.credentials.get(key);
-    if (!found) return undefined;
-    const now = Date.now();
-    const recent = (this.proxyAsks.get(key) ?? []).filter(at => now - at < 30_000);
-    recent.push(now);
-    this.proxyAsks.set(key, recent);
-    return recent.length > 3 ? undefined : found;
   }
 
   async resolveSystemProxy(): Promise<void> {
@@ -95,11 +78,16 @@ export class SessionProxyManager {
     }
   }
 
+  /**
+   * What needs the bridge in Chrome needs it here as well: a session has no setting for "as the system says, but not for
+   * these", and it asks for the name and password of a proxy by host and port alone. Two accounts that rent their exits
+   * from one gateway have both in common, and one of them left through the exit of the other.
+   */
   async applyProxy(store: Session, profile: string): Promise<void> {
     const plan = proxyPlan(this.deps.config, profile, this.systemProxyAnswer), around = plan.direct ? { proxyBypassRules: bypassList(plan.direct) } : {};
-    // "As the system says, but not for these" is no setting a session has, so the bridge asks the system for each connection.
-    if (plan.mode === 'system' && plan.direct) await store.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${await sharedProxyBridgePool().ensurePort(`window ${profile}`, plan)}`, ...around });
-    else if (plan.mode === 'system') await store.setProxy({ mode: 'system' });
+    const bridge = sharedProxyBridgePool(), owner = `window ${profile}`;
+    if (requiresLocalBridge(plan)) { await store.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${await bridge.ensurePort(owner, plan)}`, ...around }); return; }
+    if (plan.mode === 'system') await store.setProxy({ mode: 'system' });
     else if (plan.mode === 'direct') await store.setProxy({ mode: 'direct' });
     else if (plan.mode === 'fixed') {
       const host = plan.server.host.includes(':') ? `[${plan.server.host}]` : plan.server.host;
@@ -109,10 +97,10 @@ export class SessionProxyManager {
     } else if (plan.mode === 'pac') {
       await store.setProxy({ mode: 'pac_script', pacScript: pacUrl(plan.script) });
     }
+    await bridge.closeProfile(owner);
   }
 
   async reconfigure(name: string): Promise<void> {
-    this.credentials = proxyCredentials(this.deps.config);
     const twin = this.anonymous.get(name);
     this.anonymous.delete(name);
     if (twin) await (await twin).closeAllConnections();
@@ -190,7 +178,6 @@ export class SessionProxyManager {
    * the affected ones itself; closing all of them would also cut downloads that still run over the other interface.
    */
   async resetNetworkSessions(mode: 'resume' | 'network_change'): Promise<void> {
-    this.proxyAsks.clear();
     await this.resolveSystemProxy();
     await Promise.allSettled([...this.profileSessions.entries()].map(async ([profile, entry]) => {
       await this.applyProxy(entry.session, profile).catch(() => undefined);
@@ -212,12 +199,6 @@ export class SessionProxyManager {
     void app.whenReady().then(() => authorizeOwnPages(uiSession(), this.deps.config.server));
     // A session of its own that nothing ever sets, so what it answers is the system's proxy as Chromium reads it.
     useSystemProxy(async url => { await app.whenReady(); return await session.fromPartition('waymark-system-proxy').resolveProxy(url); });
-    app.on('login', (event, _contents, _details, authInfo, callback) => {
-      const answer = this.proxyLogin(authInfo);
-      if (!answer) return;
-      event.preventDefault();
-      callback(answer.username, answer.password);
-    });
   }
 
   personaReady(contents: WebContents): Promise<void> { return this.personaApplier.ready(contents); }

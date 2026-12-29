@@ -152,6 +152,13 @@ export class SecretStore {
     return key;
   }
 
+  /** The key with this id as another list of keys names it: that of a backup, made before the list here was lost or its key was changed. */
+  keyFrom(id: string, entry: KeyEntry | undefined): Buffer {
+    const key = entry && /^[0-9a-f]{16}$/.test(id) ? this.load(id, entry) : `The key ${id} is in no list of keys.`;
+    if (typeof key === 'string') throw unavailable(key);
+    return key;
+  }
+
   /** The key, or why its key store did not give it. */
   private load(id: string, { backend, wrapped }: KeyEntry): Buffer | string {
     let key: Buffer | undefined;

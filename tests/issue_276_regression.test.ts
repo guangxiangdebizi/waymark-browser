@@ -40,7 +40,7 @@ test('#276: the console, the message and the record say the same, in every langu
   for (const locale of languageCodes) {
     const I = createTranslator(locale), page: any = { WaymarkI18n: I, document: { addEventListener: () => undefined }, addEventListener: () => undefined, URL, Intl };
     page.window = page;
-    for (const file of ['labels.js', 'console-list.js', 'console-schedules.js']) vm.runInNewContext(readFileSync(`src/app/shell/${file}`, 'utf8'), page);
+    for (const file of ['labels.js', 'patch.js', 'console-list.js', 'console-when.js', 'console-schedules.js']) vm.runInNewContext(readFileSync(`src/app/shell/${file}`, 'utf8'), page);
     if (locale !== 'zh-CN') for (const key of [...Object.values(FAILURES), SITE_BROKEN, PAGE_REFUSED]) assert.ok(I.has(key), `${locale}: ${key}`);
     for (const code of [...Object.keys(FAILURES), 'HTTP_502', 'HTTP_404']) {
       const run = { status: 'failed', code, netError: code.startsWith('HTTP') ? undefined : 'ERR_X', message: 'the words of the record' }, said = failureText(I.t, run);
@@ -109,8 +109,10 @@ test('#276: a site that is down, an address that does not exist and a computer w
   const gone = createServer(); await new Promise<void>(done => gone.listen(0, '127.0.0.1', done));
   const { port } = gone.address() as { port: number }; await new Promise(done => gone.close(done));
   assert.deepEqual(await run(`http://127.0.0.1:${port}/`), ['UNREACHABLE', 'ERR_CONNECTION_REFUSED']);
-  assert.deepEqual(await run('http://no-such-host.invalid/'), ['NAME_NOT_RESOLVED', 'ERR_NAME_NOT_RESOLVED']);
   const { id } = await runtime.tabs('new') as { id: number }, context = (await runtime.getPage(id)).context();
+  // Some DNS proxies return their own 502 page even for .invalid. Inject the network error at the browser boundary.
+  await context.route('http://no-such-host.invalid/**', route => route.abort('namenotresolved'));
+  assert.deepEqual(await run('http://no-such-host.invalid/'), ['NAME_NOT_RESOLVED', 'ERR_NAME_NOT_RESOLVED']);
   await context.setOffline(true);
   assert.deepEqual(await run('http://127.0.0.1/'), ['OFFLINE', 'ERR_INTERNET_DISCONNECTED']);
 });

@@ -95,6 +95,7 @@
     const name = by?.name, whole = { console: t("你在控制台启动"), cli: t("你在命令行启动") };
     return ({
       clock: () => [t("到点"), t("到点自动运行")], 'catch-up': () => [t("补跑"), t("错过了时间，之后补跑")],
+      after: () => [t("接着"), t("“{0}”结束后自动运行", [name || t("另一个定时任务")])], files: () => [t("新文件"), t("来了 {0} 个文件，自动运行：{1}", [by.count ?? 1, name || ''])],
       person: () => [t("你"), whole[by.via] || t("你启动的")], agent: () => [name || 'AI', t("{0} 启动", [name || 'AI'])],
       trigger: () => [name || t("程序"), name ? t("用“{0}”的令牌启动", [name]) : by.via === 'cli' ? t("由命令行程序启动") : t("由这台电脑上的程序启动")]
     }[by?.by] || (() => ['', '']))();
@@ -185,20 +186,21 @@
     }
   }
 
-  function when(ts) {
+  const relative = new Intl.RelativeTimeFormat(I.locale, { numeric: 'always' });
+  /** How long ago; from an hour on the time, with its day unless that is today's or stands above (`underDay`). */
+  function when(ts, underDay) {
     const time = Date.parse(ts);
     const diff = (Date.now() - time) / 1000;
     if (diff < 10) return t("刚刚");
-    const relative = new Intl.RelativeTimeFormat(I.locale, { numeric: 'always' });
     if (diff < 60) return relative.format(-Math.floor(diff), 'second');
     if (diff < 3600) return relative.format(-Math.floor(diff / 60), 'minute');
-    return new Date(time).toLocaleTimeString(I.locale, { hour12: false });
+    return I.at(time, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', ...(underDay || I.day(time) === I.day(Date.now()) ? {} : { month: 'short', day: 'numeric' }) });
   }
   function dayLabel(ts) {
-    const date = new Date(ts);
-    if (date.toDateString() === new Date().toDateString()) return t("今天");
-    if (date.toDateString() === new Date(Date.now() - 864e5).toDateString()) return t("昨天");
-    return date.toLocaleDateString(I.locale, { month: 'long', day: 'numeric', weekday: 'short' });
+    const day = I.day(ts), today = I.day(Date.now());
+    if (day === today) return t("今天");
+    if (day === new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10)) return t("昨天");
+    return I.at(ts, { month: 'long', day: 'numeric', weekday: 'short' });
   }
 
   // Drops "started" rows that already have a matching completion, so each action shows once. Input is newest first.

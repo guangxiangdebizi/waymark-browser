@@ -533,7 +533,7 @@ def graphics_rows(client: Client) -> list:
     return [("Graphics", f"{problem['count']} unexpected exits in 7 days. {card or 'Driver unknown'}. Try updating the driver or improving cooling.", False)]
 
 
-def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None) -> int:
+def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None, as_json: bool = False) -> int:
     version = node_version()
     unreadable = None
     try:
@@ -577,4 +577,4 @@ def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None
     if sys.platform.startswith("linux"):
         display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         rows.append(("Display", display or "none - use xvfb-run on servers", bool(display)))
-    return print_doctor_rows(rows, steps)
+    return print_doctor_rows(rows, steps, as_json)

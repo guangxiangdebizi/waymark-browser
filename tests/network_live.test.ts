@@ -163,7 +163,7 @@ test('between reads of the feeds only nodes in use are checked, and others when 
     assert.deepEqual(s.checked, ['US A']);
     delays['US A'] = undefined;
     await s.pool.start();
-    assert.deepEqual(s.checked, ['US A', 'US A', 'US B'], 'its region only');
+    assert.deepEqual(s.checked, ['US A', 'US A', 'US B', 'US A'], 'its region only, and its own once more before the account leaves it');
     assert.equal(s.at('p'), 'US B');
   } finally { await s.done(); }
 });

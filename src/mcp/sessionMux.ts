@@ -5,27 +5,41 @@ import type { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/se
 
 type RpcId = string | number;
 type WriteCb = (error?: Error | null) => void;
-export type MuxTransport = Pick<StreamableHTTPServerTransport, 'handleRequest'>;
+export type MuxTransport = Pick<StreamableHTTPServerTransport, 'handleRequest'> & Partial<Pick<StreamableHTTPServerTransport, 'send' | 'closeSSEStream'>>;
+/** What came in one POST: how many of its requests still owe an answer, and whether one was cancelled and never gets any. */
+interface Post { owed: number; cancelled: boolean }
+/** A request without an answer so far: the id the transport knows it by, and the client's own. */
+interface Call { id: RpcId; given: RpcId; post: Post }
 const idKey = (id: RpcId) => `${typeof id}:${String(id)}`;
+const newId = () => `__wm_mux_${randomUUID()}`;
 const isRpcRequest = (v: unknown): v is Record<string, unknown> & { id: RpcId; method: string } =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v) && typeof (v as { method?: unknown }).method === 'string' &&
   (typeof (v as { id?: unknown }).id === 'string' || typeof (v as { id?: unknown }).id === 'number');
 const toBuffer = (chunk: unknown, enc?: BufferEncoding): Buffer => Buffer.isBuffer(chunk) ? chunk :
   chunk instanceof Uint8Array ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength) : Buffer.from(String(chunk), typeof enc === 'string' ? enc : 'utf8');
 
-function prepareBody(body: unknown, inFlight: Set<string>) {
-  const acquired: string[] = [], surrogates = new Map<string, RpcId>();
+const isCancellation = (v: unknown): v is { params: { requestId: RpcId } } =>
+  (v as { method?: unknown } | null)?.method === 'notifications/cancelled' && ['string', 'number'].includes(typeof (v as { params?: { requestId?: unknown } }).params?.requestId);
+
+function prepareBody(body: unknown, inFlight: Map<string, Call>) {
+  const calls: Call[] = [], surrogates = new Map<string, RpcId>(), cancelled: Call[] = [], post: Post = { owed: 0, cancelled: false };
+  const take = (id: RpcId, given: RpcId) => { const call = { id, given, post }; inFlight.set(idKey(id), call); calls.push(call); post.owed++; };
+  /** With the id in use twice nobody can say which call is meant, and the wrong one would end without an answer: then neither is. */
+  const aim = (item: { params: { requestId: RpcId } }) => {
+    const { requestId } = item.params, meant = [...inFlight.values()].filter(call => idKey(call.given) === idKey(requestId));
+    if (meant.length === 1) cancelled.push(meant[0]);
+    return meant.length ? { ...item, params: { ...item.params, requestId: meant.length === 1 ? meant[0].id : newId() } } : item;
+  };
   const rewrite = (item: unknown): unknown => {
+    if (isCancellation(item)) return aim(item);
     if (!isRpcRequest(item)) return item;
-    const key = idKey(item.id);
-    if (!inFlight.has(key)) { inFlight.add(key); acquired.push(key); return item; }
-    const surrogate = `__wm_mux_${randomUUID()}`;
-    inFlight.add(idKey(surrogate)); acquired.push(idKey(surrogate));
+    if (!inFlight.has(idKey(item.id))) { take(item.id, item.id); return item; }
+    const surrogate = newId();
+    take(surrogate, item.id);
     surrogates.set(surrogate, item.id);
     return { ...item, id: surrogate };
   };
-  if (Array.isArray(body)) { const mapped = body.map(rewrite); return { body: surrogates.size ? mapped : body, acquired, surrogates }; }
-  return { body: rewrite(body), acquired, surrogates };
+  return { body: Array.isArray(body) ? body.map(rewrite) : rewrite(body), calls, surrogates, cancelled };
 }
 
 function restoreIds(value: unknown, surrogates: Map<string, RpcId>): boolean {
@@ -119,16 +133,48 @@ function attachResponseRewriter(res: ServerResponse, surrogates: Map<string, Rpc
 }
 
 export function createSessionMux() {
-  const flights = new WeakMap<MuxTransport, Set<string>>();
+  const flights = new WeakMap<MuxTransport, Map<string, Call>>();
+  /**
+   * An id is taken until the answer is there. A call goes on when its connection ends (MCP), so with the id free from then
+   * on its late answer went out as the answer to the next call that had the same one.
+   */
+  const flightsOf = (transport: MuxTransport) => {
+    let inFlight = flights.get(transport);
+    if (inFlight) return inFlight;
+    flights.set(transport, inFlight = new Map());
+    const send = transport.send?.bind(transport), calls = inFlight;
+    if (send) transport.send = async (message, options) => {
+      const call = 'method' in message ? undefined : calls.get(idKey(message.id!));
+      try { await send(message, options); } finally { if (call) settle(transport, call); }
+    };
+    return inFlight;
+  };
+  /**
+   * A cancelled request gets no answer (MCP), and the SDK ends a stream with the last answer it owes: the connection of
+   * every call that was stopped or timed out stayed open until the session ended.
+   */
+  const settle = (transport: MuxTransport, call: Call, cancelled = false) => {
+    const inFlight = flightsOf(transport), { id, post } = call;
+    if (inFlight.get(idKey(id)) !== call) return;
+    inFlight.delete(idKey(id));
+    post.owed--;
+    post.cancelled ||= cancelled;
+    if (!post.owed && post.cancelled) transport.closeSSEStream?.(id);
+  };
   return {
     async handle(transport: MuxTransport, req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void> {
-      const inFlight = flights.get(transport) ?? (() => { const s = new Set<string>(); flights.set(transport, s); return s; })();
-      const { body: nextBody, acquired, surrogates } = prepareBody(body, inFlight);
-      let released = false;
-      const release = () => { if (!released) { released = true; for (const key of acquired) inFlight.delete(key); } };
-      if (acquired.length) { res.once('close', release); res.once('finish', release); }
+      const { body: nextBody, calls, surrogates, cancelled } = prepareBody(body, flightsOf(transport));
+      const release = () => { for (const call of calls) settle(transport, call); };
+      // Also for what the transport refuses, which nothing else answers.
+      if (calls.length) res.once('finish', release);
       if (surrogates.size) attachResponseRewriter(res, surrogates);
-      try { await transport.handleRequest(req, res, nextBody); } catch (err) { release(); throw err; }
+      try {
+        const handled = transport.handleRequest(req, res, nextBody);
+        // A body that has requests too is only done when those are answered.
+        if (!calls.length) await handled;
+        for (const call of cancelled) settle(transport, call, true);
+        await handled;
+      } catch (err) { release(); throw err; }
     }
   };
 }

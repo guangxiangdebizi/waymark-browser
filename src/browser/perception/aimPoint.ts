@@ -1,19 +1,31 @@
 import type { Locator } from 'playwright-core';
 import { pageSeed } from '../../core/experiment.js';
-import { usage } from '../../errors.js';
-import { HIT_SOURCE } from './targetPool.js';
+import { usage, WaymarkError } from '../../errors.js';
+import { DEEP_DOM_SOURCE } from './deepDom.js';
+import { HIT_SOURCE, TAKES_SOURCE } from './hitTest.js';
+import { BOX_SOURCE } from './visibility.js';
 
 export interface Point { x: number; y: number }
 export interface AimSpec {
   seed?: number;
   /** Exact point, in CSS pixels from the top left corner of the target's box. */
   offset?: Point;
+  /** A point of the element's own viewport that is taken as long as it hits the element. */
+  at?: Point;
+  /** The pointer has come to `at`. */
+  came?: boolean;
+  /** Bring it into the middle of the window first, whatever it looks like from its own document. */
+  centre?: boolean;
+  /** Take it where it is, and scroll nothing. */
+  still?: boolean;
   /** The wheel delta about to be sent, see WHEEL_SOURCE. */
   wheel?: Point;
 }
 /** `x`/`y` are relative to the top left corner of the target's box, which is `width` x `height`. */
 export interface Aim extends Point {
   width: number; height: number; onTarget: boolean; inView: boolean;
+  /** Not on target: what takes the click there instead. */
+  cover?: string;
   /** wheel: the way from the target to the scroller: so many parents up, or these child indexes down. */
   via?: { up: number; down: Array<number | 'shadow'> };
   /** wheel: the scroller is already at its end that way, so a wheel would move what is behind it. */
@@ -23,18 +35,12 @@ export interface Aim extends Point {
 /** How far from the centre a click may stray. A share of the box alone puts clicks on a wide host far off its middle. */
 export const MAX_JITTER_PX = 16;
 
-/** A coordinate near the middle of a side of `size` pixels: at most a fifth of the side and MAX_JITTER_PX off centre. */
-export function nearCentre(size: number): number {
-  return size / 2 + (Math.random() * 2 - 1) * Math.min(MAX_JITTER_PX, size * 0.2);
-}
-
 /** Shared by both aims: `spots(box)` lists points of a box to try, jittered ones near the middle first, then a grid outwards. */
-const SPOTS_SOURCE = `
-    ${HIT_SOURCE}
+const SPOTS_SOURCE = `${DEEP_DOM_SOURCE}${BOX_SOURCE}${HIT_SOURCE}
     let drawn = spec.seed;
     // With a seed (an experiment, #199) the same points come out again.
     const draw = () => drawn === undefined ? Math.random() : (drawn = Math.imul(drawn, 1664525) + 1013904223 >>> 0) / 4294967296;
-    const inside = (x, y, b) => x >= b.left && y >= b.top && x < b.right && y < b.bottom;
+    const holds = (x, y, b) => x >= b.left && y >= b.top && x < b.right && y < b.bottom;
     const view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
     const clip = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
     const size = b => Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
@@ -47,32 +53,54 @@ const SPOTS_SOURCE = `
       return [0, 1, 2].map(() => [cx + stray(w), cy + stray(h)]).concat(grid);
     };
     const reply = (x, y, onTarget) => {
-      const r = el.getBoundingClientRect();
-      return { x: x - r.left, y: y - r.top, width: r.width, height: r.height, onTarget, inView: inside(x, y, view) };
+      const r = boundsOf(el);
+      return { x: x - r.left, y: y - r.top, width: r.width, height: r.height, onTarget, inView: holds(x, y, view) };
     };`;
+
+/** What lies over a target, in few words. Nothing that was typed is in them: they go into an error, and with it to the ledger. */
+export const COVER_SOURCE = `hit => {
+    if (!hit || hit === document.documentElement || hit === document.body) return '';
+    const text = (hit.getAttribute('aria-label') || (hit.matches('input,textarea,select') || hit.isContentEditable ? '' : hit.innerText) || '').replace(/\\s+/g, ' ').trim().slice(0, 40);
+    return '<' + hit.localName + '>' + (text ? ' ' + JSON.stringify(text) : '');
+  }`;
 
 /**
  * Picks where in `el` the pointer goes. The middle of a box is not always the element (a wrapped link, a corner
  * covered by a badge), so the jittered point is hit tested and, when something else is there, the nearest points of a
- * grid are tried. With nothing to hit (covered, pointer-events: none) the centre is returned with onTarget false.
+ * grid are tried. When none of them is the element, something covers it: the centre is returned with onTarget false.
  */
 export const AIM_SOURCE = `(el, spec) => {
-    ${SPOTS_SOURCE}
-    const owns = hit => Boolean(hit) && (within(el, hit) || Array.from(el.labels || []).some(label => within(label, hit)));
+    ${SPOTS_SOURCE}${TAKES_SOURCE}
+    const coverOf = ${COVER_SOURCE}, owns = hit => takes(el, hit, spec.came);
+    if (spec.at && !spec.offset && holds(spec.at.x, spec.at.y, view) && owns(hitAt(spec.at.x, spec.at.y))) return reply(spec.at.x, spec.at.y, true);
+    const answer = (x, y) => { const hit = hitAt(x, y), on = owns(hit); return on ? reply(x, y, true) : { ...reply(x, y, false), cover: coverOf(hit) }; };
     if (spec.offset) {
-      const at = () => { const r = el.getBoundingClientRect(); return { x: r.left + spec.offset.x, y: r.top + spec.offset.y }; };
+      const at = () => { const r = boundsOf(el); return { x: r.left + spec.offset.x, y: r.top + spec.offset.y }; };
       for (let n = el.parentElement; n; n = n.parentElement) {
         const p = at(), b = n === document.scrollingElement ? view : n.getBoundingClientRect();
-        if (!inside(p.x, p.y, b)) n.scrollBy({ left: p.x < b.left || p.x >= b.right ? p.x - (b.left + b.right) / 2 : 0, top: p.y < b.top || p.y >= b.bottom ? p.y - (b.top + b.bottom) / 2 : 0, behavior: 'instant' });
+        if (!holds(p.x, p.y, b)) n.scrollBy({ left: p.x < b.left || p.x >= b.right ? p.x - (b.left + b.right) / 2 : 0, top: p.y < b.top || p.y >= b.bottom ? p.y - (b.top + b.bottom) / 2 : 0, behavior: 'instant' });
       }
       const p = at();
-      return { ...reply(p.x, p.y, owns(hitAt(p.x, p.y))), ...spec.offset };
+      return { ...answer(p.x, p.y), ...spec.offset };
     }
-    const whole = el.getBoundingClientRect();
-    const boxes = Array.from(el.getClientRects()).sort((a, b) => size(clip(b, view)) - size(clip(a, view)));
+    const whole = boundsOf(el), boxes = boxesOf(el).sort((a, b) => size(clip(b, view)) - size(clip(a, view)));
     const seen = clip(boxes[0] || whole, view), tries = spots(size(seen) ? seen : whole);
-    const hit = tries.find(([x, y]) => owns(hitAt(x, y)));
-    return hit ? reply(...hit, true) : reply(...tries[0], false);
+    return answer(...tries.find(([x, y]) => owns(hitAt(x, y))) || tries[0]);
+  }`;
+
+/** The same, with the element brought into the middle of the window first when it cannot be hit where it is. */
+export const AIM_IN_VIEW_SOURCE = `(el, spec) => {
+    const aimAt = ${AIM_SOURCE};
+    ${DEEP_DOM_SOURCE}${BOX_SOURCE}
+    // What has no box itself cannot be scrolled to, but the first thing in it that has one can.
+    const boxed = n => { const r = n.getBoundingClientRect(); if (r.width && r.height) return n; for (const child of flatChildren(n)) { const found = child.nodeType === 1 && boxed(child); if (found) return found; } return null; };
+    let aim = spec.centre || spec.offset && !spec.at ? undefined : aimAt(el, spec);
+    if (!aim || !spec.still && (!aim.onTarget || !aim.inView)) {
+      const r = boundsOf(el);
+      if (!spec.offset || spec.centre || r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) (boxed(el) || el).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      aim = aimAt(el, spec);
+    }
+    return aim;
   }`;
 
 /**
@@ -126,6 +154,12 @@ export const compiled = <A extends unknown[], T>(source: string) => new Function
 export async function evaluateOn<T>(locator: Locator, source: string, arg: unknown, timeout: number): Promise<T> {
   return await locator.evaluate(compiled<[Element, unknown], T>(source), { ...arg as object, seed: pageSeed() }, { timeout }) as T;
 }
+
+/** An act goes to the element that was meant or nowhere: what lies over it would take the click. */
+export function checkCover(aim: Pick<Aim, 'onTarget' | 'cover'>, of?: { page?: number; ref?: string }): void {
+  if (!aim.onTarget) throw coveredError(aim.cover, of);
+}
+export const coveredError = (cover?: string, of: { page?: number; ref?: string } = {}): WaymarkError => new WaymarkError('TARGET_DRIFT', `${cover ? `The target is covered by ${cover}, which would take the click` : 'Nothing takes a click where the target is: it is switched off, or an open dialog keeps the page from it'}. It was not clicked. Look at the page (snapshot, screenshot) before you go on.`, { ...of, reason: 'occluded' });
 
 export function checkOffset(aim: Aim, offset: Point): void {
   const size = `${Math.round(aim.width)}x${Math.round(aim.height)}`;

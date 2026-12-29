@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
 from . import identity
-from .client import Client, WaymarkError, is_loopback
+from .client import USUAL_TIMEOUT, Client, WaymarkError, is_loopback
 
 
 # How long the app keeps an idle connection, when its answer does not say so (KEEP_ALIVE_MS in src/server.ts).
@@ -37,7 +37,7 @@ class WaymarkClient(Client):
     """
 
     def __init__(self, url: str | None = None, *, agent: str | None = None, session: str | None = None,
-                 window: str | None = None, timeout: float = 120.0, token: str | None = None, job: str | None = None):
+                 window: str | None = None, timeout: float = USUAL_TIMEOUT, token: str | None = None, job: str | None = None):
         if not url:
             from . import routing
             args = SimpleNamespace(command="call", url=url, agent=agent, session=session, window=window)
@@ -86,7 +86,7 @@ class WaymarkClient(Client):
             answer = super()._request(*args, **kwargs)
             self._last_used = time.monotonic()
             return answer
-        except Exception:
+        except BaseException:  # Ctrl+C as well: its answer must not be taken for that of the next call
             # A partially sent command might already have had side effects. Only the next call reconnects.
             self.close()
             raise

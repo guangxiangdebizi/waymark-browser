@@ -23,8 +23,8 @@ export const ROUTE_POLICY_TABLE: Readonly<Record<string, RouteRule>> = {
   'POST /mcp': anyToken, 'GET /mcp': anyToken, 'DELETE /mcp': anyToken,
 
   // Schedules: the store checks the profile of each plan.
-  'GET /api/schedules': readOwn, 'GET /api/pacing': readOwn, 'GET /api/schedules/:id/runs': readOwn, 'GET /api/schedules/:id/runs/:run': readOwn, 'GET /api/schedules/:id/runs/:run/files/:name': readOwn,
-  'POST /api/schedules': actOwn, 'POST /api/schedules/:id': actOwn, 'POST /api/schedules/:id/review': actOwn,
+  'GET /api/schedules': readOwn, 'GET /api/schedules/tidy': readOwn, 'GET /api/pacing': readOwn, 'GET /api/schedules/:id/runs': readOwn, 'GET /api/schedules/:id/runs/:run': readOwn, 'GET /api/schedules/:id/runs/:run/files/:name': readOwn,
+  'POST /api/schedules': actOwn, 'POST /api/schedules/when': readOwn, 'POST /api/schedules/:id': actOwn, 'POST /api/schedules/:id/review': actOwn,
   'POST /api/jobs': actOwn, 'POST /api/schedules/:id/run': actOwn, 'POST /api/schedules/:id/stop': actOwn, 'POST /api/schedules/:id/seen': actOwn, 'POST /api/schedules/:id/enabled': actOwn, 'POST /api/schedules/:id/remove': actOwn, 'POST /api/schedules/:id/restore': actOwn, 'POST /api/schedules/:id/purge': actOwn,
   'GET /api/tracks': read, 'GET /api/tracks/:id': read, 'POST /api/tracks': act, 'POST /api/tracks/pool': act,
 
@@ -44,6 +44,9 @@ export const ROUTE_POLICY_TABLE: Readonly<Record<string, RouteRule>> = {
   'GET /api/recipes': read, 'GET /api/recipes/:id': read, 'GET /api/recipes/runs': read, 'GET /api/recipes/runs/:run': read, 'GET /api/recipes/runs/:run/screenshots/:file': read, 'GET /api/recipes/collected': read,
   'POST /api/recipes/:id/run': act, 'POST /api/recipes/runs/:run/resume': act, 'POST /api/recipes/runs/:run/stop': act,
   'POST /api/recipes/:id/install': admin, 'POST /api/recipes/:id/schedule': act, 'POST /api/recipes/schedules/:id/grant': act, 'POST /api/recipes/from-script': admin,
+  // A script is code, and to read one is to read a file of this computer.
+  'POST /api/recipes/inspect': admin, 'POST /api/recipes/add': admin, 'GET /api/recipes/:id/draft': admin, 'DELETE /api/recipes/:id': admin, 'POST /api/recipes/removed/:removed/restore': admin,
+  'GET /api/recipes/runs/:run/log': read, 'GET /api/recipes/runs/:run/files/:name': read,
   'GET /api/profiles': readOwn, 'GET /api/profiles/health': readOwn,
   'GET /api/profiles/:name/memory': readOwn, 'PATCH /api/profiles/:name/memory': actOwn, 'DELETE /api/profiles/:name/memory': actOwn,
   'POST /api/profiles/:name/park': profilesOwn, 'PATCH /api/profiles/:name': profilesOwn,
@@ -97,6 +100,14 @@ export const ROUTE_POLICY_TABLE: Readonly<Record<string, RouteRule>> = {
   // Programs of this computer only, which the routes check: the Waymarks that share a window have no token of each other.
   'POST /api/window/show': 'public', 'POST /api/window/yield': 'public',
   'GET /api/restart': admin, 'POST /api/restart/quit': admin,
+  // The local console only: the handlers also refuse scoped tokens (including admin) and require a person for writes.
+  'GET /api/assistant': admin, 'GET /api/assistant/local': admin, 'POST /api/assistant/current': admin,
+  'POST /api/assistant/connections/recognise': admin, 'POST /api/assistant/connections/test': admin, 'POST /api/assistant/connections': admin,
+  'PATCH /api/assistant/connections/:id': admin, 'DELETE /api/assistant/connections/:id': admin, 'POST /api/assistant/connections/:id/restore': admin,
+  'GET /api/assistant/conversations': admin, 'POST /api/assistant/conversations': admin, 'GET /api/assistant/conversations/:id': admin,
+  'POST /api/assistant/conversations/:id/messages': admin, 'POST /api/assistant/conversations/:id/stop': admin, 'POST /api/assistant/conversations/:id/again': admin,
+  'POST /api/assistant/conversations/:id/answer': admin, 'PATCH /api/assistant/conversations/:id': admin, 'DELETE /api/assistant/conversations/:id': admin,
+  'POST /api/assistant/conversations/:id/restore': admin, 'GET /api/assistant/conversations/:id/parts/:part': admin, 'GET /api/assistant/conversations/:id/export': admin,
   'POST /api/copilot/:pageId/ticket': admin,
   'GET /api/copilot/tabs': admin,
   'GET /api/copilot/:pageId/meta': admin, 'GET /api/copilot/:pageId/frame': admin, 'POST /api/copilot/:pageId/act': admin,

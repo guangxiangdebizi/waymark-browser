@@ -65,6 +65,8 @@ function checkNew(input: NewToken): { name: string; scopes: Scope[]; profiles: s
 
 export class TokenStore {
   private db?: DatabaseSync;
+  /** By id. */
+  private readonly lent = new Map<string, { hash: Buffer; record: TokenRecord; until: number }>();
 
   /** The file is made with the first token: a Waymark that uses none leaves no trace of this. */
   constructor(private readonly file: string, private readonly now: () => number = Date.now) {}
@@ -98,6 +100,13 @@ export class TokenStore {
     return { token, record: toRecord(this.row(id)!) };
   }
 
+  /** A token for a program Waymark starts itself. It is in memory only, and ends with the program, or with this process. */
+  lend(input: NewToken & { ttlMs: number }): { token: string; end(): void } {
+    const { name, scopes, profiles } = checkNew(input), token = mintToken(), id = tokenIdOf(token)!, created = this.now(), until = created + input.ttlMs;
+    this.lent.set(id, { hash: hashToken(token), until, record: { id, name, scopes, profiles, createdAt: iso(created)!, expiresAt: iso(until) } });
+    return { token, end: () => { this.lent.delete(id); } };
+  }
+
   list(): TokenRecord[] {
     return ((this.open(false)?.prepare('SELECT * FROM tokens ORDER BY created DESC, id').all() ?? []) as Row[]).map(toRecord);
   }
@@ -108,15 +117,25 @@ export class TokenStore {
     return row && toRecord(row);
   }
 
+  private verifyLent(token: string, { hash, record, until }: { hash: Buffer; record: TokenRecord; until: number }): Lookup {
+    if (!sameHash(hash, hashToken(token))) return { ok: false, code: 'TOKEN_INVALID' };
+    if (until <= this.now()) return { ok: false, code: 'TOKEN_EXPIRED', tokenId: record.id };
+    return { ok: true, record, principal: { kind: 'token', tokenId: record.id, name: record.name, scopes: record.scopes, profiles: record.profiles, expiresAt: until } };
+  }
+
   /** The hash a health proof is made with. A revoked or expired token has one too: its client then sends it, and is told what became of it. */
   proofHash(id: string): Buffer | undefined {
+    const lent = this.lent.get(id);
+    if (lent) return lent.hash;
     const row = this.row(id);
     return row && Buffer.from(row.hash);
   }
 
   /** An unknown token and a wrong secret look the same; "revoked" and "expired" are told only to who holds the token. */
   verify(token: string): Lookup {
-    const id = tokenIdOf(token), row = id ? this.row(id) : undefined;
+    const id = tokenIdOf(token), lent = id ? this.lent.get(id) : undefined;
+    if (lent) return this.verifyLent(token, lent);
+    const row = id ? this.row(id) : undefined;
     if (!row || !sameHash(Buffer.from(row.hash), hashToken(token))) return { ok: false, code: 'TOKEN_INVALID' };
     if (row.revoked !== null) return { ok: false, code: 'TOKEN_REVOKED', tokenId: row.id };
     const now = this.now();

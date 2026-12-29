@@ -59,12 +59,15 @@
    - 空闲访问回来时页面若已重建，旧 `ref` 作废，不会按路径盖到新元素上。运行时重启后接管旧标签页，会从文档里存的最后一个编号往下发（`refRegistry.ts`）。
    - 交互元素先按自身声明认定：HTML 控件、ARIA 控件 role、可编辑区域（`contenteditable` 不论写没写值）。没有声明的 `div`/`span` 按结构认定：自己挂了按下类事件监听（经 CDP 读取）、可用 Tab 聚焦，或光标在它身上变成手形且命中测试确认点得到。嵌套时取最内层有证据的元素；面板统一监听的列表按行列出；整页的委托监听和遮罩不算。规则不看文字、类名或站点，这些元素的 role 显示为 `clickable`。代码在 `src/browser/perception/clickables.ts` 和 `clickListeners.ts`。
    - 开放的 Shadow DOM 是页面的一部分：快照、`read`/`grep`、文字和选择器查询、安全闸、上传都穿过它，动作一侧的检查也一样：`expect` 的文字和选择器、`act select` 找选项（选项列表可以在另一个 shadow root 里）、`readyWhen: {readable: true}`、循环保护比较的页面文字，按页面上看到的结构（插槽、宿主）取名和判断包含关系。选择器在文档和每个 shadow root 内各自匹配，一条选择器不能跨过边界。封闭的 shadow root 读不到。遍历代码只有一份，在 `src/browser/perception/deepDom.ts`。
+   - 一个元素看不看得见，按它实际排版所在的盒子判断，不只看父元素：`fixed`、`absolute` 的菜单和顶层元素不受中间那些裁剪框限制；自己没有盒子的控件，位置就是它里面内容的位置。快照、查询和落点都由 `src/browser/perception/visibility.ts` 一处判断。
    - 同一个上传框里的多个隐藏文件输入框标出次序和各自独有的标识，如 `(upload: 上传封面; 2 of 2: replace)`、`folder`。按查询上传时先比较各输入框的 `accept` 与文件类型，合适的只有一个就用它，并列才返回 `AMBIGUOUS_TARGET`；`nth` 仍按全部匹配项计数。上传路径白名单在这之前检查。
    - 没有 CDP 的引擎（Firefox）读不到监听器，只剩光标、`tabindex` 和 `onclick` 属性三种证据。
    - 一条验证码分成几个单字格时，一次 `type` 或 `fill` 就能填完：当前格已满，页面因为这次按键把焦点移到同一组里紧跟着的空格，输入就跟过去；其他原因引起的焦点移动照旧拉回来。哪些格属于一组只看上限、大小和位置（`src/browser/perception/splitFields.ts`），格里的内容按密文处理，快照、结果和账本都不写。
-   - 标签怎么称呼控件只有一处回答（`src/browser/perception/labelText.ts`）：快照、按名称查找、`read` 取字段和安全闸用同一段代码。标签把控件包在里面时，控件自己的选项和内容不算名称；标签里的另一个下拉框只算选中的那一项；另一个文本框里填的内容不算，因为名称会写进账本，而账本从不记录填写的值。
+   - 标签怎么称呼控件只有一处回答（`src/browser/perception/labelText.ts`）：快照、按名称查找、`read` 取字段和安全闸用同一段代码。标签把控件包在里面时，控件自己的选项和内容不算名称；标签里的另一个下拉框只算选中的那一项；另一个文本框里填的内容不算，因为名称会写进账本，而账本从不记录填写的值。没有渲染出来的文字不进名称，各占一块的文字之间用空格隔开。
    - 填一个字段的方式只由字段的种类决定，与怎么指到它无关：`ref`、选择器、角色加名称、当前焦点、`batch` 和存下来的脚本，都走 `src/browser/actions/fillField.ts`；一个元素代表哪个字段、属于哪一种，只由 `src/browser/perception/fieldKind.ts` 回答。日期、时间、颜色和滑块整个设值，字段不收的值在发出任何输入之前就拒绝，并说明该怎么写。
    - 可编辑区域显示为 `textbox … empty` 或 `filled value="…"`；正文只给调用方看，账本只记 `filled`。
+   - 每行还写明人看得到的状态：`checked`、`mixed`、`unchecked`、`selected`、`current`、`pressed`、`disabled`、`read-only`、`invalid`，滑块的范围，多选列表的全部已选项。自定义下拉框显示的是它的值，不是键盘正停在的那一项。
+   - 同一角色、同一名称的控件（如每行的 `Delete` 按钮），隔离世界另外记着调用方上次看到页面时那一行写了什么（`src/browser/perception/rowContext.ts`）。页面把别的数据放进了这一行时，按 `ref` 操作返回 `TARGET_DRIFT`，`expected` 和 `actual` 说明原来是谁、现在是谁；只提醒一次，再发一次就是认定现在这一行。动作结果里的变化不算调用方重新看过，完整快照才算。
 2. `act` 只接收 `ref` 与语义参数；填写值和 OCR 答案不进入审计正文。
 
    > **2026-12-27 · 0.40.2** — `src/mcp/tools/actions.ts` 中的 `act` 还支持按查询和坐标指定目标，适用动作见下文。
@@ -200,7 +203,11 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 
 - 文字查询（`text`，不带 `selector`）只算真正承载文字的最内层元素，不论它是什么标签：外层包裹容器不参与竞争；文字在按钮、链接或带控件 role 的元素里时，目标是这个控件；`label` 代表它的输入框；标题、单元格这类纯文字和控件同名时，指的是控件。互相独立的同名元素仍返回 `AMBIGUOUS_TARGET`。规则在 `src/browser/perception/targetPool.ts`，执行器和安全闸用同一份。
 - 快照里列出的名字都能用来找到那个元素。快照还会按图标、图片和旁边的文字取名，并且知道谁挂了点击监听，这些靠文字查不出来。所以每次采集在存 `ref` 的那个世界里留下一份“照原样再看一遍”的函数（`registry.look`，不持有任何元素）；普通查找没有结果，或同一段文字出现在几处时，用它按现在的页面重新取名再比对。两份查找都没有结果才返回 `TARGET_NOT_FOUND`。
+- 同一个名称既对上看得见的、又对上收起来的（如小屏菜单），指看得见的那个。
 - `click`/`hover` 默认点在目标中央附近（偏离不超过 16 px，并确认命中目标）。`offset {x, y}`（别名 `position`）从目标左上角算，精确落点；`at {x, y}` 是视口坐标，不带目标。这两种落点由安全闸评估该点上的元素，移动指针前再核对一次；落在 iframe 里时无法评估，返回 `USAGE`，改用 iframe 内元素的 ref。
+- 盖在目标上面的东西不会被当成目标点下去：先找目标露出来的部分，再把它滚到窗口中间；仍被盖住就返回 `TARGET_DRIFT`（`reason: "occluded"`）并说明是什么盖住了它。铺满卡片的链接算作卡片里的文字，透明的输入框算作它下面的样子（`src/browser/perception/hitTest.ts` 的 `TAKES_SOURCE`）。指针到达后再看一次，目标挪走了就跟过去，最多四次。`ref`、查询、iframe、下拉选项和上传按钮都按这一条。
+- 按键、文字和粘贴只进指定的元素，否则哪里都不进：只读、停用或不能获得焦点的，输入前就报错；点击后由页面转交焦点的那个输入框算数。只有开头结尾都在、中间丢了字母或数字时才重新输入；变空的框可能已经发出、变成标签，或者交给了自己绘制文字的编辑器。
+- `select` 先比完整名称，再比选项里单独的一段文字、整词、词的开头；同一档有几个就返回 `AMBIGUOUS_TARGET`。只用属于这个控件的列表，在它自己的 frame 里找；只渲染可见行的列表先走完一遍，才接受部分匹配。选中的名称与要求的不同时，`outcomeNote` 写明选了哪一项。
 - `click` 的 `button: "right"` 打开页面自己的右键菜单，默认 `left`。目标可以是 ref、查询或视口坐标，`batch` 步骤一样；安全闸照常评估，dry-run、账本和确认提示都写明右键。菜单出现后用 `snapshot` 查看，选菜单项是另一次点击，另行评估。指针提供器没有声明该按键时返回 `UNSUPPORTED`，不会改成左键。桌面窗口在 agent 右击期间不弹出给人用的原生菜单。
 - `scroll` 有 `dx`/`dy` 时按像素滚动（可为负），否则按 `direction` 和 `amount`。带 `ref` 或查询时滚动该元素、它里面的滚动区，或它所在的滚动容器，结果的 `scrolled` 是实际移动的像素；到头时为 0，不会带动后面的页面。不带目标时滚轮作用在指针所在处，`scrolled` 是那里的滚动容器（含 shadow root 和 iframe 内的）与页面合计移动的像素。循环保护把不为 0 的 `scrolled` 算作进展，来回滚动时也比较容器停在哪里。
 - `act`、`batch` 步骤和保存脚本时，不认识的参数返回 `USAGE`，不执行。以前保存的脚本照常运行，没用到的字段列在 `ignoredFields`。
@@ -218,6 +225,7 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 - `act`、`batch` 的 `changes: false` 表示动作之后不再为 `changes` 重新捕获页面，也不给元素编 ref；回复里没有 `changes`。整个连接的默认值用 MCP 地址的 `?changes=off` 或请求头 `X-Waymark-Changes: off` 设定，单次调用可以改回。循环保护照常工作：此时它比较控件状态（名称、值、勾选、展开等）的哈希，只读，值不离开页面。
 - `act`、`batch`、`wait`、`navigate` 接受 `deadlineMs`（从现在起的毫秒数）或 `deadlineAt`（1970 年以来的毫秒数），二选一。调用里每个等待和 Playwright 操作都取“运行时上限”和“剩余时间”中较小的一个；到点后不再发出任何输入。
 - 到点返回 `TIMEOUT`，`deadline: true`，`dispatched` 说明发出了多少：`none` 什么都没发，`part` 发了一部分（`clicks`、`fieldsDone` 是已完成的数量），`all` 已全部发出、只是后面的观察被截断，`unknown` 正在发出而没有回应。`batch` 仍返回逐步结果，停在到点的那一步，后面的步骤不执行，`stopOnFailure: false` 也一样。
+- 动作发出一部分后因别的原因失败，也带 `dispatched`、`clicks`、`fieldsDone`；没有 `dispatched` 就是什么都没发出。
 - `navigate` 到点时：地址还没提交就停止加载并返回 `committed: false`，不计入出口健康；已提交但仍在加载则返回 `committed: true`。代码在 `src/core/deadline.ts` 和 `src/browser/session/dispatchLog.ts`。
 
 拖动：
@@ -237,7 +245,7 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 | agent 的标签页、后台标签页、agent 正在操作的标签页 | 立即按 `UNATTENDED_ANSWER` 回答：`alert` 确认，`confirm`/`prompt` 拒绝，`beforeunload` 允许离开。用户放在后台的标签页例外：有未保存内容时留在原页 |
 | 用户自己在前台的标签页（含已接管的） | 在标签页上方显示 Waymark 自己的提示框，页面收到用户的回答；切走标签页时按上一行处理 |
 
-- 动作自己引出的弹窗由这次动作负责：`act` 和 `batch` 的步骤可以带 `onDialog: "accept" | "dismiss"`（`prompt` 另带 `promptText`），结果里 `dialogsHandled` 列出回答过的；没带就按上表回答，动作立即以 `UNEXPECTED_DIALOG` 结束，并说明弹窗的类型、文字和给出的回答，页面照常可用。`beforeunload` 不算在内。
+- 动作自己引出的弹窗由这次动作负责：`act` 和 `batch` 的步骤可以带 `onDialog: "accept" | "dismiss"`（`prompt` 另带 `promptText`），结果里 `dialogsHandled` 列出回答过的；没带就按上表回答，动作以 `UNEXPECTED_DIALOG` 结束，并说明每个弹窗的类型、文字和给出的回答（一句提示后面常常跟着一个问题），页面照常可用。动作因别的原因失败时，它遇到的弹窗写在下一次结果里。`beforeunload` 不算在内。
 - 其余时候弹出的，agent 下一次操作该标签页的结果带 `dialogs`：最近 5 个的 `type`、`message`（最多 200 字）、`answer`（`accepted`/`dismissed`/`closed`）、`by`（`policy`/`user`）和时间，更早的只计数在 `dialogsDropped`。每个弹窗只告知一次。
 - 用户正在回答时，agent 对该标签页的调用返回 `HUMAN_TAKEOVER`，不替用户作答。
 - 账本动作是 `page.dialog`，每个弹窗一条，附来源站点；用户在 `prompt` 里输入的文字只记长度。同一标签页同一站点一分钟超过 60 个时放慢回答，其余合并成一条并记次数 `repeated`；用户可以勾选不再显示。

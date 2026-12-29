@@ -8,6 +8,7 @@ import { atomicWriteFileSync } from '../../core/atomicWrite.js';
 import { POOL_NODES } from '../../core/secrets/artifacts.js';
 import { secretsOf } from '../../core/secrets/instance.js';
 import { readOptional, type SecretStore } from '../../core/secrets/SecretStore.js';
+import { giveFarHostsTime } from './dial.js';
 import { nodeExits } from './exits.js';
 import type { NodeCache } from './nodeStore.js';
 import { NetworkPool, type NodeChange } from './Pool.js';
@@ -24,6 +25,7 @@ function listCache(root: string): NodeCache {
 }
 
 export function createNetworkPool(config: AppConfig, log: NonNullable<ConstructorParameters<typeof NetworkPool>[3]>['log']): NetworkPool {
+  giveFarHostsTime();
   const selectors = new Map<string, string>();
   for (const [profile, { proxy }] of profileSettings(config).profiles) if (proxy?.kind === 'pool') selectors.set(profile, proxy.selector);
   const root = join(dirname(resolve(config.settingsFile)), 'network');

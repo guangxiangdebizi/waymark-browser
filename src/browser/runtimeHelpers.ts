@@ -89,16 +89,27 @@ export function matchesSite(url: string, patterns: string[] | undefined): boolea
   });
 }
 
-const BETWEEN_SLASHES = /^\/(.+)\/([a-z]*)$/;
+/**
+ * A pattern is written /like this/i, and so is an address: /orders/new. Only what a RegExp takes are flags. Where every
+ * character before them stands for itself, no flag but `i` would change what is found, so /shop/us is a path too.
+ */
+function slashed(text: string): { source: string; flags: string } | undefined {
+  const [, source, flags] = /^\/(.+)\/([a-z]*)$/.exec(text) ?? [];
+  if (source === undefined || !/^(?!.*(.).*\1)[dgimsuvy]*$/.test(flags)) return undefined;
+  return /[\\^$.*+?()[\]{}|]/.test(source) || /^(g?i?|ig)$/.test(flags) ? { source, flags: flags.replace(/[gy]/g, '') } : undefined;
+}
+export const isPattern = (text: string): boolean => slashed(text) !== undefined;
+
 /** #375: nothing was found, and what was looked for reads like a pattern. Most people expect one of something called grep. */
-export const literalPatternNote = (pattern: string): string | undefined => !BETWEEN_SLASHES.test(pattern) && /\||\.[*+]|\\[dwsb]|\[.+\]/.test(pattern)
+export const literalPatternNote = (pattern: string): string | undefined => !isPattern(pattern) && /\||\.[*+]|\\[dwsb]|\[.+\]/.test(pattern)
   ? `No line contains ${JSON.stringify(pattern)} as it is written. For a regular expression put it between slashes: ${JSON.stringify(`/${pattern}/i`)}.` : undefined;
 
-export function grepMatcher(pattern: string): (line: string) => boolean {
-  const literal = BETWEEN_SLASHES.exec(pattern);
+/** `name`: what the caller calls the text, for the error. */
+export function grepMatcher(pattern: string, name = 'grep'): (line: string) => boolean {
+  const literal = slashed(pattern);
   if (literal) {
     let regex: RegExp;
-    try { regex = new RegExp(literal[1], literal[2].replace(/[gy]/g, '')); } catch (error) { throw usage(`Invalid grep pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
+    try { regex = new RegExp(literal.source, literal.flags); } catch (error) { throw usage(`Invalid ${name} pattern ${pattern}: ${error instanceof Error ? error.message : error}`); }
     return line => regex.test(line);
   }
   const needle = pattern.toLowerCase();

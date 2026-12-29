@@ -15,7 +15,7 @@ function eventsUrl() {
   params.set('ambient', q('f-ambient').checked || action === 'mouse.ambient' ? '1' : '0');
   return '/api/audit/events?' + params.toString();
 }
-function timeOf(ts) { return new Date(ts).toLocaleTimeString(I.locale, { hour12: false }); }
+function timeOf(ts) { return I.at(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
 function renderEvents(events) {
   var rows = L.collapseStarted(events).filter(function (e) { return e.action !== 'tabs.list' || q('f-action').value === 'tabs'; });
   q('count').textContent = t("显示 ") + rows.length + t(" 条");
@@ -65,26 +65,30 @@ function renderStatus(s) {
   q('pause').textContent = s.paused ? t("恢复 AI") : t("暂停 AI");
   q('pause').className = s.paused ? 'btn primary' : 'btn';
   q('health').firstChild.className = 'dot ' + (s.paused ? 'warn' : 'ok');
-  q('health-text').textContent = 'MCP 127.0.0.1 · ' + (s.paused ? t("AI 已暂停 · ") : '') + new Date().toLocaleTimeString(I.locale, { hour12: false });
+  q('health-text').textContent = 'MCP 127.0.0.1 · ' + (s.paused ? t("AI 已暂停 · ") : '') + timeOf(Date.now());
   q('t-today').textContent = s.todayActions;
   q('t-session').textContent = s.session;
   var pending = s.challenges.filter(function (j) { return ['human_required', 'ai_recovery_required', 'detected'].indexOf(j.status) >= 0; }).length;
   q('t-ch').textContent = pending;
   renderChallenges(s.challenges);
 }
+var asked = 0, drawn = 0;
 function load() {
-  var today = new Date().toISOString().slice(0, 10);
+  var mine = ++asked, today = I.day(Date.now());
   return Promise.all([json(eventsUrl()), json('/api/status'), json('/api/audit/events?limit=500&status=failure&ambient=0')]).then(function (r) {
+    if (mine < drawn) return; // an answer to what was searched for before
+    drawn = mine;
     renderStatus(r[1]);
     renderEvents(r[0]);
-    q('t-fail').textContent = r[2].filter(function (e) { return e.timestamp.indexOf(today) === 0; }).length;
+    q('t-fail').textContent = r[2].filter(function (e) { return I.day(e.timestamp) === today; }).length;
   });
 }
 function detail(id) {
   selected = id;
   document.querySelectorAll('.row').forEach(function (el) { el.classList.toggle('sel', el.dataset.id === id); });
   json('/api/audit/events/' + encodeURIComponent(id)).then(function (d) {
-    var e = d.event, rows = [[t("动作"), L.describe(e, ctx).what], [t("时间"), new Date(e.timestamp).toLocaleString(I.locale, { hour12: false })], [t("会话"), e.session], [t("状态"), L.STATUS_LABEL[e.status] || e.status], [t("标签页"), e.pageId != null ? '#' + e.pageId : '—']];
+    if (selected !== id) return;
+    var e = d.event, rows = [[t("动作"), L.describe(e, ctx).what], [t("时间"), I.at(e.timestamp, { hour12: false })], [t("会话"), e.session], [t("状态"), L.STATUS_LABEL[e.status] || e.status], [t("标签页"), e.pageId != null ? '#' + e.pageId : '—']];
     if (e.before && e.before.url) rows.push([t("操作前"), (e.before.title ? e.before.title + ' · ' : '') + e.before.url]);
     if (e.after && e.after.url) rows.push([t("操作后"), (e.after.title ? e.after.title + ' · ' : '') + e.after.url]);
     if (e.durationMs != null) rows.push([t("耗时"), e.durationMs + ' ms']);

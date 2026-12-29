@@ -102,6 +102,10 @@
 
   const matches = query => { const all = query.toLowerCase().split(/\s+/).filter(Boolean); return SETTINGS.filter(one => all.every(word => one.text.includes(word))); };
 
+  /** The page that is shown, or was last: one listener for all visits, or every visit would leave its page behind. */
+  let turned;
+  PHONE.addEventListener('change', () => turned?.());
+
   window.WaymarkSettings = async ctx => {
     const { api, ic, S } = ctx;
     let state = read(ctx.query), root, asked = {}, shown = '';
@@ -110,6 +114,7 @@
     const $ = selector => root?.querySelector(selector);
 
     if (S.settings) known.settings ??= S.settings;
+    let saves = 0;
     /** Answers where the rest of the console reads them. */
     function heard(name, data) {
       known[name] = data;
@@ -117,7 +122,14 @@
       else if (name === 'ui' && data) ctx.applyUiConfig(data);
       else if (name === 'notifications') S.notifications = data;
     }
-    const ask = name => asked[name] ??= api.get(SOURCES[name].path).then(answer => heard(name, SOURCES[name].pick ? SOURCES[name].pick(answer) : answer), error => { if (name === 'settings') throw error; heard(name, null); });
+    function ask(name) {
+      const since = saves;
+      return asked[name] ??= api.get(SOURCES[name].path).then(answer => {
+        // Asked before something was saved, answered after it: that is how it was, so it is asked again.
+        if (since !== saves) { delete asked[name]; return ask(name); }
+        return heard(name, SOURCES[name].pick ? SOURCES[name].pick(answer) : answer);
+      }, error => { if (name === 'settings') throw error; heard(name, null); });
+    }
     /** An older Waymark has no answer to some questions; what is theirs is not shown. */
     const there = one => !one.from || (SOURCES[one.from].late ? known[one.from] !== null : Boolean(known[one.from])) && !one.none?.(known[one.from]) && !(one.slot && !slotOf(one)) && !(one.needs && !known[entry(one.needs).from]);
 
@@ -245,6 +257,7 @@
       const source = SOURCES[one.from], body = one.write ? one.write(value) : { [one.key]: value };
       try {
         const answer = await api.post(source.save, body), data = source.take ? source.take(answer) : answer;
+        saves++;
         heard(one.from, { ...known[one.from], ...body, ...(data && typeof data === 'object' ? data : {}) });
         if (one.id === 'ambient-mouse') known.settings.ambientMouse = { ...known.settings.ambientMouse, enabled: value };
         ctx.toast(one.said?.(value) || t('已保存'));
@@ -308,8 +321,7 @@
     root.addEventListener('change', event => { change(event).catch(ctx.failed); });
     root.addEventListener('click', event => { click(event).catch(ctx.failed); });
     $('.set-search input').addEventListener('input', event => look({ q: event.target.value.trim() }));
-    const turned = () => { if (ctx.active()) draw(); else PHONE.removeEventListener('change', turned); };
-    PHONE.addEventListener('change', turned);
+    turned = () => { if (ctx.active()) draw(); };
     ctx.list({
       follow(query) {
         if (!root.isConnected) return false;

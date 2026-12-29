@@ -1,12 +1,12 @@
 # Tool profiles: how many tools a client loads
 
-An MCP client loads the description of every tool before its first call, and most send all of them to the model on every turn. Waymark has 39 tools, and an agent that reads and operates pages uses about a dozen. A tool profile is the set of tools a connection lists; what a smaller one leaves out is [found and called on demand](#tools-on-demand), so no profile takes an ability away. (It has nothing to do with browser profiles, the separate cookie jars that a tool's `profile` argument picks.)
+An MCP client loads the description of every tool before its first call, and most send all of them to the model on every turn. Waymark has 40 tools, and an agent that reads and operates pages uses about a dozen. A tool profile is the set of tools a connection lists; what a smaller one leaves out is [found and called on demand](#tools-on-demand), so no profile takes an ability away. (It has nothing to do with browser profiles, the separate cookie jars that a tool's `profile` argument picks.)
 
 | Profile | Tools | For |
 |---|---:|---|
 | `core` | 14 | Read and operate pages: `act`, `tabs`, `navigate`, `snapshot`, `read`, `grep`, `batch`, `wait`, `screenshot`, `upload`, `download`, `request_human_help`, `await_human_help`; and `discover` for the rest |
 | `extended` | 26 | **Recommended for coding agents, and what Waymark writes when it sets up a client.** Also `auth_status`, `cookies`, `challenge`, `evaluate`, `pdf`, `windows`, `tab_groups`, `scripts`, `skills`, `diff`, `whoami`, `name_session` |
-| `full` (default of an address without a profile) | 39 | Replaces `skills` with `save_skill`, `list_skills` and `mark_skill_run`. Omits `discover`. Adds `profiles`, `network`, `schedules`, `instance`, `capabilities`, `plugins`, `audit`, `history`, `stats`, `traces`, `ui_config`, `report_usage` |
+| `full` (default of an address without a profile) | 40 | Replaces `skills` with `save_skill`, `list_skills` and `mark_skill_run`. Omits `discover`. Adds `profiles`, `network`, `schedules`, `automations`, `instance`, `capabilities`, `plugins`, `audit`, `history`, `stats`, `traces`, `ui_config`, `report_usage` |
 
 `npm run bench:tokens -- --schemas` measures the schema sizes. The table of tools and the budget of each profile are in `src/mcp/toolProfiles.ts`.
 

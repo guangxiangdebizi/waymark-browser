@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
 import type { Page, Response } from 'playwright-core';
 import type { BrowserRuntime } from '../../browser/BrowserRuntime.js';
+import { exitsOf } from '../../browser/network/exits.js';
 import { stillStands } from '../../browser/perception/readOutcome.js';
 import { holdProfile } from '../../browser/hygiene/runHolds.js';
+import { whileAnswering } from '../../browser/session/answering.js';
+import { callSignal } from '../../core/callSignal.js';
 import type { TargetWay } from '../../core/plaza/sitePack.js';
 import { WaymarkError } from '../../errors.js';
+import { openedIn } from '../../schedules/browser.js';
+import { oneCountry } from '../../schedules/context.js';
 import type { AutomationRunner } from '../runner.js';
 import type { ActKind, ElementState, RecipeDriver, RecipePage, RowsRead, RowsSpec } from './driver.js';
 
@@ -21,6 +26,8 @@ import type { ActKind, ElementState, RecipeDriver, RecipePage, RowsRead, RowsSpe
 export type RecipeGuard = Pick<AutomationRunner, 'guardWrite' | 'guardAfter'>;
 
 const STATE_PATH = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/;
+/** A page has this long for a look at it where the step does not say, and for a picture, which is only evidence. */
+const LOOK_MS = 15_000, PICTURE_MS = 5000;
 
 /** A pack's way to find something, as the act primitive's query; a label is the accessible name. */
 const query = (way: TargetWay) => ({ ...(way.selector ? { selector: way.selector } : {}), ...(way.text ? { text: way.text } : {}), ...(way.role ? { role: way.role } : {}),
@@ -42,23 +49,33 @@ class RuntimePage implements RecipePage {
 
   private page(): Promise<Page> { return this.runtime.getPage(this.id); }
 
+  /**
+   * Work on the page that has no limit of its own: Playwright waits for ever for a page that is busy, or that goes on to an
+   * address which does not answer (#284). It ends with the time of its step, and when the run is stopped.
+   */
+  private async within<T>(timeoutMs: number, work: (page: Page) => Promise<T>): Promise<T> {
+    const page = await this.page(), left = Math.max(1000, timeoutMs), until = Date.now() + left;
+    return await whileAnswering(page, { signal: callSignal(), documentBy: () => until, silentMs: left }, () => work(page));
+  }
+
   async url(): Promise<string> { return (await this.page()).url(); }
 
   navigate(url: string, timeoutMs: number) { return this.go(url, timeoutMs, true); }
 
   /** A list read leaves refusals to the site's pacer and the pack's refusal rules, so it skips the risk check. */
   private async go(url: string, timeoutMs: number, guarded: boolean) {
+    const until = Date.now() + timeoutMs;
     const reached = await this.runtime.navigateAction(this.id, 'url', url, { deadlineMs: timeoutMs }) as { url?: string; final?: string; httpStatus?: number; challenge?: unknown; outcome?: string };
     if (reached.outcome === 'download') throw new WaymarkError('NAVIGATION_FAILED', `${url} is a file, not a page. The run stopped here.`, { reason: 'NAVIGATED_TO_DOWNLOAD' });
     // A challenge is the runner's to report to the site's pacer (it ends the visit); the risk check sees the rest. One that was solved on the way is none (#327).
     const challenge = stillStands(reached.challenge);
-    if (guarded && !challenge) await this.guard?.guardAfter(this.profile, { url: reached.final ?? reached.url ?? url, title: await quietly(async () => (await this.page()).title()) });
+    if (guarded && !challenge) await this.guard?.guardAfter(this.profile, { url: reached.final ?? reached.url ?? url, title: await quietly(() => this.within(until - Date.now(), page => page.title())) });
     return { url: reached.final ?? reached.url ?? url, status: reached.httpStatus, challenge };
   }
 
   async act(kind: ActKind, way: TargetWay | undefined, value: string | undefined, timeoutMs: number, content = false) {
     if (kind === 'check') {
-      if ((await this.probe(way!)).checked) return;
+      if ((await this.probe(way!, timeoutMs)).checked) return;
       kind = 'click';
     }
     const writes = kind !== 'hover', url = await this.url();
@@ -68,17 +85,19 @@ class RuntimePage implements RecipePage {
     await this.guard?.guardAfter(this.profile, { url: await this.url() });
   }
 
-  async upload(way: TargetWay, files: string[]) {
+  async upload(way: TargetWay, files: string[], timeoutMs: number) {
     await this.guard?.guardWrite(this.profile, { kind: 'upload', url: await this.url() });
-    await this.runtime.upload(this.id, undefined, files, { find: query(way) });
+    await this.within(timeoutMs, () => this.runtime.upload(this.id, undefined, files, { find: query(way) }));
   }
 
-  async probe(way: TargetWay): Promise<ElementState> {
-    const page = await this.page(), element = locate(page, way);
-    if (!await quietly(() => element.count()).then(count => (count ?? 0) > 0)) return { found: false };
-    const [visible, enabled, checked, text, value] = await Promise.all([quietly(() => element.isVisible()), quietly(() => element.isEnabled()),
-      quietly(() => element.isChecked({ timeout: 500 })), quietly(() => element.innerText({ timeout: 1000 })), quietly(() => element.inputValue({ timeout: 500 }))]);
-    return { found: true, visible, enabled, checked, text: text?.trim(), value };
+  async probe(way: TargetWay, timeoutMs = LOOK_MS): Promise<ElementState> {
+    return await this.within(timeoutMs, async page => {
+      const element = locate(page, way);
+      if (!await quietly(() => element.count()).then(count => (count ?? 0) > 0)) return { found: false };
+      const [visible, enabled, checked, text, value] = await Promise.all([quietly(() => element.isVisible()), quietly(() => element.isEnabled()),
+        quietly(() => element.isChecked({ timeout: 500 })), quietly(() => element.innerText({ timeout: 1000 })), quietly(() => element.inputValue({ timeout: 500 }))]);
+      return { found: true, visible, enabled, checked, text: text?.trim(), value };
+    });
   }
 
   async readRows(url: string, spec: RowsSpec, { timeoutMs, max, selectors = [] }: { timeoutMs: number; max: number; selectors?: string[] }): Promise<RowsRead> {
@@ -93,9 +112,11 @@ class RuntimePage implements RecipePage {
     if (spec.response) page.on('response', listen);
     try {
       const reached = await this.go(url, timeoutMs, false);
-      const rows = spec.response ? await this.fromResponse(() => captured, spec.path, until) : spec.state ? await this.fromState(page, spec.state, until, max + 1) : { rows: [] as unknown[] };
-      const matched = (await Promise.all(selectors.map(async selector => (await quietly(() => page.locator(selector).count()) ?? 0) > 0 ? selector : ''))).filter(Boolean);
-      return { rows: rows.rows.slice(0, max), ...(rows.rows.length > max ? { more: true as const } : {}), url: reached.url, status: captured?.status ?? reached.status, challenge: reached.challenge, title: await quietly(() => page.title()), matched, ...('code' in rows && typeof rows.code === 'number' ? { code: rows.code } : {}) };
+      return await this.within(until - Date.now(), async () => {
+        const rows = spec.response ? await this.fromResponse(() => captured, spec.path, until) : spec.state ? await this.fromState(page, spec.state, until, max + 1) : { rows: [] as unknown[] };
+        const matched = (await Promise.all(selectors.map(async selector => (await quietly(() => page.locator(selector).count()) ?? 0) > 0 ? selector : ''))).filter(Boolean);
+        return { rows: rows.rows.slice(0, max), ...(rows.rows.length > max ? { more: true as const } : {}), url: reached.url, status: captured?.status ?? reached.status, challenge: reached.challenge, title: await quietly(() => page.title()), matched, ...('code' in rows && typeof rows.code === 'number' ? { code: rows.code } : {}) };
+      });
     } finally { if (spec.response) page.off('response', listen); }
   }
 
@@ -120,7 +141,7 @@ class RuntimePage implements RecipePage {
   }
 
   async screenshot(): Promise<Buffer | undefined> {
-    const shot = await quietly(() => this.runtime.screenshot(this.id, { format: 'png' })) as { path?: string } | undefined;
+    const shot = await quietly(() => this.within(PICTURE_MS, () => this.runtime.screenshot(this.id, { format: 'png' }))) as { path?: string } | undefined;
     return shot?.path ? readFileSync(shot.path) : undefined;
   }
 }
@@ -136,6 +157,10 @@ export function runtimeDriver(runtime: BrowserRuntime, guard?: RecipeGuard): Rec
       const { id } = await runtime.tabs('new', undefined, undefined, { profile }) as { id: number };
       tabs.set(run, id);
       return new RuntimePage(runtime, id, profile, guard);
+    },
+    madeWith(profile, origins) {
+      const book = exitsOf(runtime.getConfig()), exit = oneCountry(origins.map(origin => book?.countryOf(book.keyOf(profile, origin))));
+      return { ...openedIn(profile), ...(exit ? { exit } : {}) };
     },
     async close(run, keep) {
       const id = tabs.get(run);

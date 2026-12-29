@@ -8,7 +8,7 @@ Sign in to a website once, on its own page. Waymark keeps the account and passwo
 
 1. Sign in on the page as usual, in a Waymark window or from your phone. There is nothing to press afterwards.
 2. Later an AI meets the sign-in page of that site in the same profile, and signs in.
-3. **Console → Accounts → Sign-ins** (**Settings → Saved sign-ins** has the switches; also **More → Saved sign-ins** in the desktop window) lists each site, the masked account, when it was last used and by which task. Pause or delete one there. With several accounts for a site, the one you signed in with last is used; **Use this one** picks another.
+3. **Console → Accounts → Sign-ins** (**Settings → Saved sign-ins** has the switches; also **More → Saved sign-ins** in the desktop window) lists each site, the masked account, when it was last used and by which task. Pause or delete one there. With several accounts for a site, the one you signed in with last is used; **Use this one** picks another. **Correct the name** is for an account that was saved under a wrong one, as up to 0.41.0 when a site asked for a mailed code on the same page.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -23,13 +23,15 @@ waymark passwords
 waymark passwords --approval ask
 waymark passwords --auto-save off
 waymark passwords --list
+waymark passwords --rename ID     # asks for the whole account name
 waymark passwords --remove ID
 ```
 
 ## What is kept
 
 - A sign-in that worked: the form is gone, and the site has set a new session cookie or stored a new session. It does not matter who typed it. A wrong password, a sign-up, a form that sets a new password and a one-time code are never kept.
-- If the site then asks for a code, the sign-in is kept once you have entered the code.
+- If the site then asks for a code, the sign-in is kept once you have entered the code. The account is the one that stood beside the password when you sent it; the code never takes its place.
+- The password is the one that was typed. Some sites replace it on the page with a hash before they send it; that hash is not kept.
 - A changed password replaces the old one when it has worked.
 - One entry belongs to one profile and one exact origin. `https://example.com` and `https://login.example.com` are two. The Chrome, Edge and Electron engines of a profile share it.
 - Anonymous profiles keep nothing. Deleting a profile for good deletes its sign-ins; as long as it is in the trash they stay.

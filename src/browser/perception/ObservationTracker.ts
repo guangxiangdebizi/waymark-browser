@@ -7,8 +7,8 @@ import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './deepDom.js';
 import { evalInIsolatedWorld, focusedFrame, frameOf, hasTargetQuery, mergeTargetQuery } from './isolatedTarget.js';
 import { evalInRefWorld, REGISTRY_SOURCE } from './refWorld.js';
 import { CONTROL_SOURCE } from './targetPool.js';
-import { buildTargetFactsExpr } from './targetFacts.js';
-import type { ActOn } from '../session/actTypes.js';
+import { buildTargetFactsExpr, toldRowExpr } from './targetFacts.js';
+import { POINTED, type ActOn } from '../session/actTypes.js';
 
 export interface RefFingerprint {
   ref: string;
@@ -218,7 +218,15 @@ export class ObservationTracker {
         });
       }
     }
-    if (live.found && live.occluded) {
+    if (input.ref && live.row && !['scroll', 'copy'].includes(input.kind)) {
+      const { was, now } = live.row, name = live.accName || live.name;
+      await evalInRefWorld(frameOf(page, this.frameOf(pageId, input.ref)), toldRowExpr(input.ref)).catch(() => undefined);
+      throw new WaymarkError('TARGET_DRIFT', `Ref ${input.ref}${name ? ` (${JSON.stringify(name.slice(0, 60))})` : ''} stood beside ${JSON.stringify(was)}, and the page has put something else into that place: ${JSON.stringify(now)}. Nothing was sent. Take a fresh snapshot, or repeat the action if this is the one you mean.`, {
+        page: pageId, ref: input.ref, reason: 'recycled_dom_node', expected: was, actual: now
+      });
+    }
+    // A pointer finds the part of its target that is free, and is not sent where there is none (checkCover).
+    if (live.found && live.occluded && (input.offset || !POINTED.has(input.kind))) {
       throw new WaymarkError('TARGET_DRIFT', `Target for ${input.kind} is occluded by another element at its click point.`, {
         page: pageId, ref: input.ref, reason: 'occluded'
       });

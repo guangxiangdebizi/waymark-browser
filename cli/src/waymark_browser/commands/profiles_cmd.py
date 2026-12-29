@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any, Callable
+
+from ..cli_input import read_text
+from ..whole_file import write_output
 
 LIFECYCLE = ("create", "duplicate", "delete", "trash", "restore", "purge", "groups", "set_group", "templates", "save_template",
              "remove_template", "export", "import_file", "list_extensions", "install_extension", "remove_extension")
@@ -38,7 +40,7 @@ def wants_lifecycle(args: Any) -> bool:
 
 
 def read_json(path: str) -> Any:
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
+    text = read_text(path)
     try:
         return json.loads(text)
     except json.JSONDecodeError as error:
@@ -80,7 +82,7 @@ def run_lifecycle(client: Any, args: Any, emit: Callable[[Any, bool], None]) -> 
     payload = lifecycle_payload(args)
     result = client.call("profiles", payload)
     if payload["action"] == "export" and args.export != "-":
-        Path(args.export).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_output(args.export, [json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8", "backslashreplace")])
         emit({"exported": len(result.get("profiles") or []), "file": args.export}, True)
         return 0
     emit(result, True)

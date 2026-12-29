@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { ASSISTANT_CONNECTIONS } from '../src/core/secrets/artifacts.js';
+import { Connections } from '../src/assistant/connections.js';
+import { secretsOf } from '../src/core/secrets/instance.js';
+import { accessServer } from './fixtures/accessServer.js';
+import { startModelServer } from './fixtures/modelServer.js';
+
+test('a local provider drives real MCP calls; people alone decide and keys stay out of chat, logs and exports (#423)', { timeout: 120_000 }, async t => {
+  const previous = process.env.WAYMARK_KEY_BACKEND;
+  process.env.WAYMARK_KEY_BACKEND = 'file';
+  t.after(() => { if (previous === undefined) delete process.env.WAYMARK_KEY_BACKEND; else process.env.WAYMARK_KEY_BACKEND = previous; });
+  const s = await accessServer(), provider = await startModelServer();
+  let open = true;
+  t.after(async () => { if (open) await s.close(); await provider.close(); });
+  const root = dirname(s.config.settingsFile), key = 'sk-' + randomUUID(), custom = randomUUID();
+  provider.key = key;
+  const call = async (path: string, body?: unknown, expected = 200, method?: string) => {
+    const reply = await s.send('/api/assistant' + path, { body, method, headers: { 'x-waymark-local-settings': 'console' } });
+    assert.ok(!reply.text.includes(key) && !reply.text.includes(custom), path + ': secrets must not be returned');
+    assert.equal(reply.status, expected, path + ': ' + reply.text.slice(0, 500));
+    return reply.body;
+  };
+  assert.equal((await s.send('/api/assistant/connections/recognise', { body: { text: 'anything' } })).status, 403);
+  const token = (await s.send('/api/tokens', { body: { scopes: ['admin'] } })).body.token;
+  assert.ok(token);
+  assert.equal((await s.send('/api/assistant', { token })).status, 403, 'even an admin token is an agent');
+  assert.equal((await call('')).current, null);
+  const { ticket, found } = await call('/connections/recognise', { text: JSON.stringify({ baseUrl: provider.url + '/v1', apiKey: key, model: 'stand-in' }) });
+  assert.equal(found.length, 1);
+  assert.equal(found[0].keyEnd, key.slice(-4));
+  assert.equal(provider.asked.length, 0);
+  provider.next({ calls: [{ name: 'waymark_ping', input: { word: 'ping' } }] });
+  const setup = await call('/connections', { ticket, pick: 0, headers: { 'x-project': custom } });
+  assert.equal(setup.test.tools, true);
+  assert.equal(setup.test.model, 'stand-in');
+  assert.ok(provider.asked[0].headers['x-project'] === custom);
+  const saved = setup.connection.id;
+  assert.equal((await call('')).current.connection, saved);
+  await call('/connections/' + saved, { baseUrl: 'https://example.invalid/v1' }, 409, 'PATCH');
+  provider.list = { data: [{ id: 'stand-in' }, { id: 'alternate' }] };
+  const choices = await call('/connections/test', { id: saved, listOnly: true });
+  assert.deepEqual(choices.models, setup.test.models, 'reuse the models from the last verified connection');
+  assert.equal(provider.asked.length, 1, 'opening the model chooser never generates an answer');
+  await call('/connections', { id: saved, name: 'Rejected edit', key: randomUUID() }, 409);
+  assert.equal((await call('')).connections[0].name, setup.connection.name);
+  await call('/conversations', { text: 'Paste ' + key }, 400);
+  assert.equal(provider.asked.length, 1);
+  const reread = new Connections(secretsOf(s.config));
+  assert.ok(reread.ready(null, null)?.connection.key === key);
+  reread.close();
+
+  provider.next({ calls: [{ name: 'automations', input: { action: 'list' } }] }, { text: 'Ready. ' + key + ' ' + custom });
+  const { conversation } = await call('/conversations', { text: 'List my automations' }, 201);
+  const path = '/conversations/' + conversation.id;
+  const state = async (wanted: string) => {
+    let current = await call(path);
+    const start = Date.now();
+    while (current.conversation.state !== wanted) {
+      if (current.conversation.state !== 'working' || Date.now() - start > 30_000) break;
+      current = await call(path + '?after=' + current.seq + '&wait=2');
+    }
+    current = await call(path);
+    assert.equal(current.conversation.state, wanted, JSON.stringify(current.parts).slice(-1000));
+    return current.parts as Array<Record<string, any>>;
+  };
+  let parts = await state('idle');
+  assert.ok(provider.asked[1].tools.includes('automations'));
+  const listed = parts.find(p => p.kind === 'did')!;
+  assert.equal(listed.state, 'done', listed.output);
+  assert.match(listed.output, /automations/);
+  assert.equal((await call(path + '/parts/' + listed.id)).whole, true);
+  await call(path + '/export?format=json');
+  await call(path + '/export?format=md');
+  assert.equal((await call(path + '?after=' + (await call(path)).seq)).parts.length, 0);
+
+  provider.next({ calls: [{ name: 'tabs', input: { action: 'list' } }] }, { text: 'Declined.' });
+  await call(path + '/messages', { text: 'What pages are open?' }, 202);
+  parts = await state('waiting');
+  const ask = parts.at(-1)!;
+  assert.equal(ask.what, 'confirm');
+  const requests = provider.asked.length;
+  await call('/connections', { id: saved, model: 'alternate' }, 409);
+  await call('/connections/' + saved, { model: 'alternate' }, 409, 'PATCH');
+  assert.equal(provider.asked.length, requests, 'editing a busy connection is refused before testing');
+  assert.equal((await s.send('/api/assistant' + path + '/answer', { token, headers: { 'x-waymark-local-settings': 'console' }, body: { part: ask.id, decision: 'allow' } })).status, 403);
+  assert.equal((await s.send('/api/assistant' + path + '/answer', { body: { part: ask.id, decision: 'allow' } })).status, 403);
+  await call(path + '/answer', { part: ask.id, decision: 'refuse' });
+  parts = await state('idle');
+  assert.ok(parts.some(p => p.kind === 'did' && p.state === 'refused'));
+  await call(path + '/answer', { part: ask.id, decision: 'allow' }, 409);
+
+  const script = { name: 'check.mjs', content: 'console.log("checked");' };
+  provider.next({ calls: [{ name: 'automations', input: { action: 'add', script } }] }, { text: 'Approve the script.' }, { text: 'Installed.' });
+  await call(path + '/messages', { text: 'Add a check script.' }, 202);
+  parts = await state('waiting');
+  const install = parts.find(p => p.kind === 'asks' && p.state === 'open')!;
+  assert.equal(install.what, 'script');
+  assert.equal(install.shows.text, script.content);
+  assert.deepEqual(parts.find(p => p.id === install.for)?.things, [], 'no link to an absent automation or second script preview');
+  assert.ok((await s.send('/api/plaza')).body.requests.some((r: any) => r.id === install.request));
+  const accepted = await s.send('/api/plaza/requests/' + install.request + '/approve', { body: {} });
+  assert.equal(accepted.status, 200);
+  parts = await state('idle');
+  assert.equal(parts.find(p => p.id === install.id)?.state, 'allowed');
+  assert.ok(parts.some(p => p.code === 'allowed-elsewhere' && p.values.part === install.id));
+  provider.next({ calls: [{ name: 'automations', input: { action: 'schedule', id: accepted.body.id, when: 'every day 08:00' } }] }, { text: 'Scheduled.' });
+  await call(path + '/messages', { text: 'Every day at eight.' }, 202);
+  parts = await state('waiting');
+  const plan = parts.find(p => p.kind === 'asks' && p.state === 'open')!;
+  assert.match(plan.says, /every day 08:00/);
+  await call(path + '/answer', { part: plan.id, decision: 'allow' });
+  parts = await state('idle');
+  const scheduled = parts.find(p => p.kind === 'did' && p.action === 'schedule')!;
+  assert.equal(scheduled.state, 'done', scheduled.output);
+  assert.equal((await call('')).facts.schedules, 1);
+  provider.next({ calls: [{ name: 'automations', input: { action: 'add', script: { ...script, name: 'second.mjs' } } }] },
+    { text: 'Approve the second script.' }, { text: 'Done.' });
+  await call(path + '/messages', { text: 'Propose a second script.' }, 202);
+  const next = (await state('waiting')).find(p => p.kind === 'asks' && p.state === 'open')!;
+  assert.equal(next.what, 'script');
+  await call(path + '/answer', { part: next.id, decision: 'allow' });
+  const second = await state('idle');
+  assert.equal(second.find(p => p.id === next.id)?.state, 'allowed');
+  assert.ok(!second.some(p => p.code === 'allowed-elsewhere' && p.values.part === next.id));
+  assert.ok(!(await s.send('/api/plaza')).body.requests.some((r: any) => r.id === next.request));
+  provider.next({ calls: [{ name: 'automations', input: { action: 'schedule', id: accepted.body.id, when: 'every day 10:00' } }] });
+  await call(path + '/messages', { text: 'Set another time.' }, 202);
+  const stale = (await state('waiting')).find(p => p.kind === 'asks' && p.state === 'open')!;
+  await call(path + '/stop', {});
+  await call(path + '/answer', { part: stale.id, decision: 'allow' }, 409);
+  assert.equal((await call('')).facts.schedules, 1);
+  for (const { body } of provider.asked) {
+    const text = JSON.stringify(body);
+    assert.ok(!text.includes(key) && !text.includes(custom), 'An echoed key must not be sent as conversation history');
+  }
+  assert.equal(s.runtime.tasks!.active().length, 0, 'completed turns must not leave tasks working on Home');
+  await call(path, {}, 200, 'DELETE');
+  await call(path, undefined, 404);
+  await call(path + '/restore', {});
+  assert.equal((await call('')).conversations.length, 1);
+  const other = await call('/connections', { baseUrl: provider.url + '/v1', key, model: 'alternate', untested: true });
+  const beforeList = provider.asked.length;
+  const uncached = await call('/connections/test', { id: other.connection.id, listOnly: true });
+  assert.deepEqual(uncached.models.map(({ id }: { id: string }) => id), ['stand-in', 'alternate']);
+  assert.equal(provider.asked.length, beforeList, 'listing models without a cache uses only a catalog request');
+  const edited = await call('/connections', { id: saved, name: 'Renamed' });
+  assert.equal(edited.connection.name, 'Renamed');
+  assert.equal(edited.connection.model, setup.connection.model, 'partial edits preserve the tested model');
+  assert.ok(provider.asked.at(-1)!.headers['x-project'] === custom);
+  assert.equal((await call('')).current.connection, other.connection.id, 'editing another connection must not select it');
+  await call('/connections/' + other.connection.id, {}, 200, 'DELETE');
+  await call('/connections/' + saved, {}, 200, 'DELETE');
+  assert.equal((await call('')).current, null);
+  await call('/connections/' + saved + '/restore', {});
+  assert.equal((await call('')).current.connection, saved);
+  await s.close();
+  open = false;
+  assert.ok(existsSync(join(root, 'secrets', ASSISTANT_CONNECTIONS)));
+  for (const relative of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+    const file = join(root, relative);
+    if (statSync(file).isFile()) {
+      const content = readFileSync(file);
+      assert.ok(!content.includes(key) && !content.includes(custom), 'Plaintext provider credential in ' + relative);
+    }
+  }
+});

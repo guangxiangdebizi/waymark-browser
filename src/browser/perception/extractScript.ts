@@ -112,7 +112,7 @@ const VALUE_SOURCE = `
       if (box && attr === 'value') return [el.value.slice(0, MAX)];
       if ('value' in el && /^(input|textarea|select)$/.test(el.localName) && (!attr || attr === 'value')) {
         if (secretField(el)) return [null, 'its value is never shown'];
-        const value = el.localName === 'select' ? one(el.selectedOptions[0]?.label) : el.value;
+        const value = el.localName === 'select' ? Array.from(el.selectedOptions, option => one(option.label)).join(', ') : el.value;
         return value ? [value.slice(0, MAX)] : [null, 'the field is empty'];
       }
       if (attr) {
@@ -160,6 +160,7 @@ export const extractScript = (after: number, each: ItemSpec | undefined, fields:
     registry.seq = Math.max(registry.seq, ${after});
     const part = ${JSON.stringify(part ?? null)}, holder = part && registry.at.get(part.ref)?.deref(), page = holder === (document.scrollingElement || document.documentElement);
     const corner = holder && !page ? holder.getBoundingClientRect() : { left: 0, top: 0 }, down = holder ? holder.scrollTop : 0;
+    knowLabels(deepAll(document, el => el.localName === 'label'));
     const every = each ? find(document, each) : document.body ? [document.body] : [];
     const all = !holder || page ? every : every.filter(el => inside(holder, el)), elsewhere = every.length - all.length;
     const found = all.filter(el => !each || shown(el)).filter(el => !each || !el.matches(ROWS) || !tableOf(el)?.headers.has(el)).filter(el => !part || part.from === undefined || el.getBoundingClientRect().bottom - corner.top + down >= part.from);

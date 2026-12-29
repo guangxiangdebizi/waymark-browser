@@ -39,7 +39,8 @@ export interface RecipePage {
   /** One way to find the target. Throws TARGET_NOT_FOUND when nothing matches, so the runner can try the next way. `content`: the recipe says that the value is a text for readers. */
   act(kind: ActKind, way: TargetWay | undefined, value: string | undefined, timeoutMs: number, content?: boolean): Promise<void>;
   upload(way: TargetWay, files: string[], timeoutMs: number): Promise<void>;
-  probe(way: TargetWay): Promise<ElementState>;
+  /** `timeoutMs`: how long a page that does not answer is waited for. What is not there is answered at once. */
+  probe(way: TargetWay, timeoutMs?: number): Promise<ElementState>;
   /** Opens `url` and reads rows as `spec` says; `selectors` are looked for on the page as well. */
   readRows(url: string, spec: RowsSpec, options: { timeoutMs: number; max: number; selectors?: string[] }): Promise<RowsRead>;
   screenshot(): Promise<Buffer | undefined>;
@@ -53,6 +54,8 @@ export interface RecipeDriver {
   hold(profile: string, run: string): () => void;
   /** The run's own tab in that profile. A second call after the tab was lost opens a new one. */
   open(profile: string, run: string): Promise<RecipePage>;
+  /** The browser of a profile, and the country it reaches these sites from, as far as they are known. Nothing is asked for it. */
+  madeWith?(profile: string, origins: readonly string[]): { browser?: string; exit?: string };
   /** The run is over. `keep`: its tab stays for the person who looks at it or goes on with the run. Answers with the tab that stays. */
   close?(run: string, keep: boolean): Promise<number | undefined>;
 }

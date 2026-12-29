@@ -11,6 +11,9 @@ export type ActKind =
   | 'click' | 'fill' | 'press' | 'scroll' | 'hover'
   | 'paste' | 'copy' | 'select' | 'type' | 'drag' | 'guide';
 
+/** Kinds that send the pointer to their target. The others read it, or work on it without pointing at it. */
+export const POINTED: ReadonlySet<ActKind> = new Set(['click', 'hover', 'type', 'fill', 'paste']);
+
 export type ActInput = TargetQuery & DeadlineArgs & {
   page?: PageRef;
   kind: ActKind;

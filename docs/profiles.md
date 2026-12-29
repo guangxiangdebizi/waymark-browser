@@ -134,7 +134,8 @@ On restart, saved agent tabs keep their IDs without loading the sites. The first
 
 - `navigate` with `profile` uses the session's current tab when it is in that profile, and otherwise opens a new tab in it (the result's `note` says so). A tab given by `page` must already be in that profile: a tab never changes profile, and the call fails with `USAGE` instead.
 - Tabs of a named profile list it as `profile` in `tabs`; tabs of `default` do not carry the field, as before.
-- Everything a tab opens stays in its profile: a `target=_blank` link, `window.open`, and "open link in new tab", "open image in new tab", "duplicate tab" and the selection search in the window's menus. The new-tab button and Ctrl+T open a `default` tab.
+- Everything a tab opens stays in its profile: a `target=_blank` link, `window.open`, and "open link in new tab", "open image in new tab", "duplicate tab" and the selection search in the window's menus. The new-tab button and Ctrl+T open a `default` tab. The button says so while the tab in front belongs to another profile, and the arrow beside it opens one in that profile.
+- **All tabs** in the window (Ctrl+Shift+A) names the profile of every tab once there is more than one. Type its label or its name to find its tabs, or choose it beside the search.
 - `download` uses the cookies and the network of the tab's profile. `auth_status` checks one profile per call (default when left out); with profiles declared its result has `profile` and the list of `profiles`.
 - In the window every tab of a named profile has a stripe in the profile's colour and its label in front of the title.
 - `waymark profiles` lists the two observed public exit IPs for each profile. The side panel shows the same check for the current tab's profile. It flags a mismatch and tells you when a system TUN can affect direct routes.
@@ -310,9 +311,9 @@ For a harness that must own a run's network and workers, a profile can start iso
 - With the Chrome driver (`npm start`, Playwright launching Chrome) each named profile is a Chrome profile of its own in the same place, launched when it is first used.
 - **Delete** (`waymark profiles --delete NAME`, the console's **Move to trash**, `DELETE /api/profiles/NAME`, `profiles {"action": "delete"}`) moves a profile to the trash. It is refused while the profile has open or parked tabs or a person works in it (`PROFILE_BUSY`, HTTP 409): close them or hand it back first. The profile leaves the settings file; its folder, sign-ins and settings, group and external id are kept. The console does this, a group and another exit for [several accounts at once](several-at-once.md).
 - **Restore** (`--restore NAME`, **Restore** in the console's trash) puts it back as it was. Waymark notes what the folder is when it is trashed (device, inode, birth time). If the folder was moved, replaced or made a link since, restore and purge are refused with `PROFILE_DIR_CHANGED` and nothing changes.
-- **Purge** (`--purge NAME`, **Delete for good**) removes the profile and its folder in two steps: the store notes the folder first, then the folder is moved aside and removed. If that fails (a file held by another program), the next start tries again, on that folder only. A folder you chose with `userDataDir` outside Waymark's own profile folders is never removed; Waymark says so and leaves it.
+- **Purge** (`--purge NAME`, **Delete for good**) removes the profile and its folder in two steps: the store notes the folder first, then the folder is moved aside and removed. If that fails (a file held by another program), the next start tries again, on that folder only, and so does a new profile of that name before it is made: it never starts with what the one before left. A folder that a profile in the settings uses is not removed. A folder you chose with `userDataDir` outside Waymark's own profile folders is never removed; Waymark says so and leaves it.
 - `--trash` lists the trash and folders still to be removed.
-- A trashed name stays reserved, including for `configure`. Restore or purge it before reusing the name. If the browser cannot close, the profile stays in settings.
+- A trashed name stays reserved, including for `configure`. Restore or purge it before reusing the name. If the browser cannot close, the profile stays in settings. A profile that is put back into the settings file by hand, with the same folder, leaves the trash.
 - Removing a profile from the settings file by hand still works: its data stays, as before. Renaming a profile makes a new, empty one: move the old folder to the new name first (or set `userDataDir` to the old folder).
 
 ## On another computer
@@ -377,5 +378,5 @@ Each agent works in its own tabs as before; the profile is a property of the tab
 
 ## Limits
 
-- The Chrome driver cannot answer a proxy that asks for a user name, and Waymark's own requests (download, auth_status probes) there use Node's network, which knows no proxy: a request whose address goes through a proxy, a redirect included, is refused rather than sent directly (`download` with `USAGE`, `auth_status` in the `error` of that site; its mode `cookies` needs no request). The desktop app has neither limit.
+- Without the desktop app (the Chrome driver), Waymark's own requests (download, auth_status probes) use Node's network, which knows no proxy: a request whose address goes through a proxy, a redirect included, is refused rather than sent directly (`download` with `USAGE`, `auth_status` in the `error` of that site; its mode `cookies` needs no request). The desktop app has no such limit.
 - Each profile is a Chromium storage partition, so the memory it takes grows with the tabs open in it, like any tab.

@@ -83,7 +83,7 @@ export class EgressNavigation {
   }
 
   identity(profile: string, url: string): EgressIdentity | undefined {
-    try { return egressIdentityFor(this.deps.config, profile, url, this.deps.healthNode?.(profile) ?? this.deps.poolNode(profile)); } catch { return undefined; }
+    try { return egressIdentityFor(this.deps.config, profile, url, this.deps.healthNode?.(profile) ?? this.deps.poolNode(profile), this.exits.seal); } catch { return undefined; }
   }
 
   /** Throws EGRESS_DEGRADED (in well under a millisecond) when the egress this navigation would use is degraded. */

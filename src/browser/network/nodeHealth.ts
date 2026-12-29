@@ -1,5 +1,6 @@
 import type { Core } from './mihomo.js';
 import type { PoolNode } from './subscriptions.js';
+import { host as computer } from '../../platform.js';
 
 import { ProbeGate, RoadControl } from './healthJobs.js';
 
@@ -20,7 +21,7 @@ export class NodeHealth {
     this.control = new RoadControl(gate);
   }
 
-  /** `delay` is null after a check the node did not answer. */
+  /** `delay` is null after a check the node did not answer. `at` is of the clock that nobody sets (uptimeMs in platform.ts). */
   of(id: string): { delay: number | null; at: number } | undefined { return this.delays.get(id); }
 
   /** The nodes that answered their last check, fastest first; with `since`, only of checks from then on. */
@@ -94,7 +95,7 @@ export class NodeHealth {
     };
     const delay = await read(id);
     // Of a core that has ended meanwhile no answer comes, and that says nothing about the node.
-    if (!gone()) this.delays.set(id, { delay, at: Date.now(), turn: ++this.turns });
+    if (!gone()) this.delays.set(id, { delay, at: computer.uptimeMs(), turn: ++this.turns });
     for (const look of [...this.waiting]) look();
     if (scan && !gone()) await this.control.sample(id, delay, read);
   }

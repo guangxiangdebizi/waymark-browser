@@ -143,7 +143,7 @@ Subscriptions and profile proxies can also be written in the local settings file
 | `network.nodes` | Nodes of your own, up to 256: share links, or Clash proxies as JSON text. Sealed like subscriptions. What a link asks for and Waymark has no use for is named when it is added (`ignored`). A link that says that nobody checks the certificate of its server (`insecure=1`, `skip-cert-verify`) goes in only with `insecure: true`, or with **Add anyway** in the console: whoever is on the way to that server could read what goes there. For subscriptions and public lists certificates are always checked; `nodes` shows such a node with `certificate: "refused"`. |
 | `network.publicLists` | [Lists that anybody can read](#lists-that-anybody-can-read): `[{"url": "https://…", "latest": 20}]`. Nothing in them is secret, so they are not sealed. An address that is among the subscriptions as well is a public list and nothing else. |
 | `network.refreshMinutes` | Minutes between two readings of a subscription or a list (default `60`), as long as anybody uses the pool. Waymark can start with the last valid node list when the provider is unavailable. |
-| `network.failover` | `off` by default. `same-region` permits another healthy node in the assigned region when the selected node fails its health check. Waymark records a change as `network.node_changed`. A website's response does not trigger a node change. |
+| `network.failover` | `off` by default. `same-region` permits another healthy node in the assigned region when the selected node fails its health check, and fails it again while others answer. Waymark records a change as `network.node_changed`. A website's response does not trigger a node change. |
 | `network.nodeRegions` | Map node names to region codes. An explicit entry overrides the node's `region`/`country` or flag. Waymark does not switch to another region if the node's region is unknown. |
 | `network.checkEgress` | `true` by default. Set `false` to stop the public IP checks, also those that find out where the nodes of the pool leave. |
 | `network.checkDns` | `true` by default. The check also asks `edns.ip-api.com` which resolver looks up names for a running profile behind a proxy. Set `false` to leave this out. |
@@ -163,7 +163,7 @@ Run `waymark profiles`, or select a tab and read **Network egress** in the side 
 
 A site sees one address, however many profiles are behind it. So Waymark treats profiles that leave from the same address as one: the limits per site, the gap between pages and the pauses after a refusal count for all of them together. Another profile adds no visits.
 
-Waymark finds this out from the exit check. Two local ports that lead to the same address are one exit; so are two profiles with the same proxy. The addresses are kept only as salted hashes. `waymark profiles`, the `profiles` and `network` tools and the page **Accounts & proxies** name the others in `sharedExit`:
+Waymark finds this out from the exit check. Two local ports that lead to the same address are one exit; so are two profiles with the same proxy and the same login there. Another user name or password at one gateway is an exit of its own, unless both are seen at one address. The addresses are kept only as salted hashes. `waymark profiles`, the `profiles` and `network` tools and the page **Accounts & proxies** name the others in `sharedExit`:
 
 ```json
 "sharedExit": { "id": "3f0c9a51d2be", "with": ["shop-2"], "measured": true, "overLimit": true }
@@ -189,11 +189,9 @@ Everything of the tab and its profile: page loads, the page's own requests, WebS
 
 ## Proxies that ask for a user name
 
-`http://user:password@host:port` (or `https://...`). Waymark answers the proxy's request for credentials itself, by host and port, for tabs and for its own requests; a proxy that keeps refusing the answer is not asked again for 30 s, so a wrong password fails the request instead of looping. Chromium does not support credentials for SOCKS proxies; such a setting is refused at startup.
+`http://user:password@host:port`, `https://...` or `socks5://...`. A profile with such a proxy has a local bridge of its own, a port on `127.0.0.1` that its tabs and Waymark's own requests for it go through in every engine. The bridge signs in to the proxy with the name and password of that profile. So several profiles can rent their exits from one gateway, with the same host and port and only another user name, and each leaves through its own. The bridge knows the `Basic` sign-in, and user name and password for SOCKS5; when the proxy refuses them the request fails with `407`, and nothing goes direct. SOCKS4 has no passwords, so such a setting is refused at startup.
 
 User name and password are sealed at the next start ([secret store](secret-store.md)); the settings file then holds a reference. The password is never written to the ledger, the app log, `profiles`, `tabs`, `status` or error messages: those show `http://user:***@host:port`.
-
-Behind such a proxy, Waymark's own requests that carry no cookies (an `auth_status` comparison without cookies) go through a cookie-free twin of the profile's session, so the proxy can be answered without sending the profile's cookies; and they go without a `Referer` header, which Chromium refuses to resend after a proxy's sign-in request.
 
 ## When the proxy fails
 
@@ -211,4 +209,4 @@ A rule list compiles to a PAC script. A PAC script cannot say "use the system pr
 
 ## The Chrome driver
 
-With the Chrome driver (Playwright launching Chrome) proxies go in as Chrome switches (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`), per profile. Two limits there: rules that fall back to the system proxy need `proxy.default`, and a proxy that asks for a user name is refused (Chrome would need Playwright's `httpCredentials`, which also answer every site that asks). Waymark's own requests there use Node's network without a proxy; an address that the settings send through a proxy is refused with `USAGE` instead of being fetched directly.
+With the Chrome driver (Playwright launching Chrome) proxies go in as Chrome switches (`--proxy-server`, `--proxy-pac-url`, `--no-proxy-server`), per profile; a proxy that asks for a user name is behind the profile's bridge there as well. One limit: rules that fall back to the system proxy need `proxy.default`. Waymark's own requests there use Node's network without a proxy; an address that the settings send through a proxy is refused with `USAGE` instead of being fetched directly.

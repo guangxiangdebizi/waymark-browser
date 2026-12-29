@@ -40,6 +40,7 @@
 ## 定时采集
 
 - [跟踪价格、帖子、关键词、榜单或网页改动](strategies.zh-CN.md)
+- [把自己的脚本变成自动化](mounting.zh-CN.md)
 - [填写参数、安排任务、核对结果](recipes.md)（英文）
 - [创建、暂停和复查定时任务](scheduled-workflows.zh-CN.md)
 - [把重复的步骤保存成脚本](scripts.zh-CN.md)

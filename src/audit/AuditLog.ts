@@ -8,7 +8,8 @@ import { inThread } from '../core/thread.js';
 import { currentActor, SYSTEM_ACTOR, type Actor } from './Actor.js';
 import { AuditWriter, DEFAULT_WRITER_OPTIONS, listLedgerSegments, pendingLines, readFileTailLines } from './AuditWriter.js';
 import type { AuditEvent } from './AuditEvent.js';
-import { countsAsStep, forEachLine, forEachLineAsync, type LedgerOutput, LedgerWindow } from './ledgerRead.js';
+import { countsAsStep, forEachLine, forEachLineAsync, type LedgerCut, type LedgerOutput, LedgerWindow } from './ledgerRead.js';
+import { LedgerFollower } from './ledgerFollow.js';
 import type { findInLedger, holdsOlder, sweepLedger, sweepScreens } from './ledgerSweep.js';
 
 export type { AuditEvent };
@@ -67,6 +68,7 @@ export class AuditLog {
   private completeInMemory = true;
   private labels = new Map<string, string>();
   private cache = new Map<string, { sig: string; events: AuditEvent[]; timer: NodeJS.Timeout }>();
+  private readonly follower = new LedgerFollower({ latestSequence: () => this.sequence, tail: () => this.recent, fill: (window, since, having) => this.fill(window, since, having) });
   private today = { day: '', count: 0 };
   private sweeping: Promise<unknown> = Promise.resolve();
   readonly run = randomUUID().slice(0, 8);
@@ -141,7 +143,7 @@ export class AuditLog {
     const midnight = Date.parse(`${day}T00:00:00.000Z`);
     let missed = 0;
     for (const seg of listLedgerSegments(this.directory)) {
-      if (statSync(seg).mtimeMs >= midnight) await forEachLineAsync(seg, line => { if (countsAsStep(line, day, before)) missed++; });
+      if (statSync(seg).mtimeMs >= midnight) await forEachLineAsync(seg, line => { if (countsAsStep(line, day, before)) missed++; }, `"timestamp":"${day}`);
     }
     if (this.today.day === day) this.today.count += missed;
   }
@@ -310,8 +312,9 @@ export class AuditLog {
     return window.events;
   }
 
-  async read(since = '', filter?: (event: AuditEvent) => boolean): Promise<AuditEvent[]> {
-    return this.scan(since, filter);
+  /** `having`: words that every entry `filter` takes is written with (entryWith). The others are passed over without being parsed. */
+  async read(since = '', filter?: (event: AuditEvent) => boolean, having?: string): Promise<AuditEvent[]> {
+    return this.scan(since, filter, undefined, having);
   }
 
   /** Stream each distinct event in order. No later screenshot links are attached to already visited rows. */
@@ -319,21 +322,30 @@ export class AuditLog {
     await this.scan(since, undefined, visitor);
   }
 
-  private async scan(since: string, filter?: (event: AuditEvent) => boolean, output?: LedgerOutput): Promise<AuditEvent[]> {
-    const window = new LedgerWindow(since, filter, output);
-    if (this.coversSince(since)) {
-      for (const item of this.recent) if (!since || item.timestamp >= since) window.push(item.screenshot ? item : { ...item });
-      return window.events;
-    }
-    // One tick: which files, the lines not on disk yet, and the active file itself, which a rotation may rename while this reads.
-    const segments = this.segmentsSince(since), pending = pendingLines(this.directory);
-    const sig = since && !filter && output === undefined ? this.signature(segments) : undefined;
+  private async scan(since: string, filter?: (event: AuditEvent) => boolean, output?: LedgerOutput, having?: string): Promise<AuditEvent[]> {
+    const segments = this.coversSince(since) ? undefined : this.segmentsSince(since);
+    const sig = segments && since && !filter && output === undefined ? this.signature(segments) : undefined;
     const cached = sig ? this.cache.get(since) : undefined;
     if (cached && cached.sig === sig) return cached.events;
+    const window = new LedgerWindow(since, filter, output);
+    await this.fill(window, since, having, segments);
+    const events = window.events;
+    if (sig) this.remember(since, sig, events);
+    return events;
+  }
+
+  /** Puts everything from `since` on into a window: from memory when all of it is there (no `segments`), else from these files. */
+  private async fill(window: LedgerWindow, since: string, having?: string, segments = this.coversSince(since) ? undefined : this.segmentsSince(since)): Promise<void> {
+    if (!segments) {
+      for (const item of this.recent) if (!since || item.timestamp >= since) window.push(item.screenshot ? item : { ...item });
+      return;
+    }
+    // One tick: which files, the lines not on disk yet, and the active file itself, which a rotation may rename while this reads.
+    const pending = pendingLines(this.directory);
     const active = segments.at(-1) === this.eventsPath ? openSync(this.eventsPath, 'r') : undefined;
     try {
       for (const seg of active === undefined ? segments : segments.slice(0, -1)) {
-        await forEachLineAsync(seg, line => window.add(line)).catch((error: NodeJS.ErrnoException) => {
+        await forEachLineAsync(seg, line => window.add(line), having).catch((error: NodeJS.ErrnoException) => {
           if (error?.code !== 'ENOENT' || error.syscall !== 'open' || error.path !== seg) throw error;
         });
       }
@@ -341,11 +353,27 @@ export class AuditLog {
       if (active !== undefined) closeSync(active);
       throw error;
     }
-    if (active !== undefined) await forEachLineAsync(active, line => window.add(line));
+    if (active !== undefined) await forEachLineAsync(active, line => window.add(line), having);
     for (const line of pending) window.add(line);
-    const events = window.events;
-    if (sig) this.remember(since, sig, events);
-    return events;
+  }
+
+  /** As `read`, for whoever asks for the same entries again and again; `key` names them (ledgerFollow.ts). */
+  follow(key: string, since: string, filter: (event: AuditEvent) => boolean, having?: string): Promise<AuditEvent[]> {
+    return this.follower.entries(key, since, filter, having);
+  }
+
+  /** How much of the files `read` would go through; nothing when memory has it all. */
+  bytesSince(since: string): number {
+    return this.coversSince(since) ? 0 : this.segmentsSince(since).reduce((bytes, file) => bytes + (statSync(file, { throwIfNoEntry: false })?.size ?? 0), 0);
+  }
+
+  /** For work that takes all entries from `since` on: `name` of `module` gets the ledger as it is now (ledgerRead.ts eventsOf), in a thread of its own. */
+  async aside<Work extends (cut: LedgerCut, ...args: never[]) => unknown>(module: string, name: string, since: string, ...args: Parameters<Work> extends [LedgerCut, ...infer Rest] ? Rest : never): Promise<Awaited<ReturnType<Work>>> {
+    // One tick, as in fill().
+    const files = this.segmentsSince(since), pending = pendingLines(this.directory);
+    const active = files.at(-1) === this.eventsPath ? openSync(files.pop()!, 'r') : undefined;
+    try { return await inThread<Work>(module, name, ...[{ since, files, pending, ...(active === undefined ? {} : { active }) }, ...args] as unknown as Parameters<Work>); }
+    finally { if (active !== undefined) closeSync(active); }
   }
 
   private remember(since: string, sig: string, events: AuditEvent[]): void {
@@ -403,6 +431,7 @@ export class AuditLog {
   private forget(cutoff: string, oldest: string | undefined, day: string, stepsOfDay: number): void {
     for (const entry of this.cache.values()) clearTimeout(entry.timer);
     this.cache.clear();
+    this.follower.clear();
     this.recent = this.recent.filter(event => event.timestamp >= cutoff);
     if (this.today.day === day) this.today.count = Math.max(0, this.today.count - stepsOfDay);
     if (oldest === undefined || this.recent.length > 0 && this.recent[0].timestamp < oldest) this.completeInMemory = true;

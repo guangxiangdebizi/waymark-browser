@@ -39,8 +39,8 @@ const WORDS = {
 
 /** What stands in the form about when and whether it runs. */
 const stands = (page: Page) => page.evaluate(() => ({
-  mode: document.querySelector<HTMLInputElement>('[name="rc-often"]:checked')?.value, time: document.querySelector<HTMLInputElement>('[data-time]')!.value, every: document.querySelector<HTMLInputElement>('[data-every]')!.value,
-  days: [...document.querySelectorAll<HTMLInputElement>('[data-day]:checked')].map(day => Number(day.value)).join(''), name: document.querySelector<HTMLInputElement>('[data-name]')?.value, allowed: document.querySelector<HTMLInputElement>('[data-grant]')?.checked
+  when: document.querySelector<HTMLInputElement>('[data-when]')!.value,
+  name: document.querySelector<HTMLInputElement>('[data-name]')?.value, allowed: document.querySelector<HTMLInputElement>('[data-grant]')?.checked
 }));
 
 let round = 0;
@@ -61,21 +61,24 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   await page.locator('[data-rc="schedule"][data-id="studio.publish-video"]').click();
   await page.waitForSelector('.rc-form');
   same('the text beside the box', await page.locator('.rc-grant + p').innerText(), say.hint);
-  await page.fill('[data-time]', '07:45');
-  await page.locator('.rc-days summary').click();
-  for (const day of [6, 7]) await page.locator(`.rc-days label:has([data-day][value="${day}"])`).click();
+  await page.fill('[data-part=time]', '07:45');
+  for (const day of [6, 7]) await page.locator(`.sc-days label:has([data-part=day][value="${day}"])`).click();
+  const first = await page.inputValue('[data-when]');
+  assert.match(first, /07:45/);
   await page.locator('.rc-grant').click();
   await save.click();
   await wrong.waitFor();
-  same('a time of the day after a mistake', await stands(page), { mode: 'daily', time: '07:45', every: '6', days: '12345', allowed: true });
+  same('a time of the day after a mistake', await stands(page), { when: first, allowed: true });
+  await page.waitForFunction(() => document.querySelectorAll('[data-part=day]:checked').length === 5);
   await look(page, `${tag}-schedule-kept`, english, phone, false);
   await page.fill('[data-field="video"]', '/uploads/lyon.mp4');
-  await page.fill('[data-every]', '0');
+  const invalid = english ? 'every 0 minutes' : '每 0 分钟';
+  await page.fill('[data-when]', invalid);
   await save.click();
   await wrong.waitFor();
-  same('an interval that cannot be', await stands(page), { mode: 'every', time: '07:45', every: '0', days: '12345', allowed: true });
+  same('an interval that cannot be', await stands(page), { when: invalid, allowed: true });
   await page.fill('[data-field="title"]', `Winter market (${tag})`);
-  await page.fill('[data-every]', '1000');
+  await page.fill('[data-when]', english ? 'every 1000 hours' : '每 1000 小时');
   await page.locator('.rc-grant').click();
   await save.click();
   const fields = page.locator('.dialog .rc-form [data-field]');
@@ -86,17 +89,21 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
 
   // Changed: the name, the time and the grant outlive a mistake too.
   await edit(made.id);
-  same('the form of the schedule', await stands(page), { mode: 'every', time: '09:00', every: '1000', days: '1234567', name: made.name, allowed: false });
+  same('the form of the schedule', await stands(page), { when: english ? 'every 1000 hours' : '每 1000 小时', name: made.name, allowed: false });
   await page.fill('[data-name]', `Market ${round}`);
-  await page.locator('.rc-way input[value="daily"]').check();
-  await page.fill('[data-time]', '');
+  await page.locator('[data-when-kind="days"]').click();
+  await page.fill('[data-part=time]', '');
   await page.locator('.rc-grant').click();
   await save.click();
   await wrong.waitFor();
-  same('no time at all', await stands(page), { mode: 'daily', time: '', every: '1000', days: '1234567', name: `Market ${round}`, allowed: true });
-  await page.fill('[data-time]', '08:15');
+  same('no time at all', await stands(page), { when: '', name: `Market ${round}`, allowed: true });
+  await page.fill('[data-when]', english ? 'every day 08:15' : '每天 08:15');
   await look(page, `${tag}-schedule-changed`, english, phone, false);
+  // The form closes before validation and persistence finish. Read the schedule only after its write was acknowledged.
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === '/api/schedules/' + encodeURIComponent(made.id));
   await save.click();
+  assert.ok((await saved).ok(), tag + ': save failed');
   await page.waitForSelector('.dialog', { state: 'detached' });
   const granted = (await plans()).find(plan => plan.id === made.id)!;
   same('saved with the grant', [granted.name, granted.time, granted.interval ?? null, granted.recipe.grant?.effect, granted.recipe.grant?.by], [`Market ${round}`, '08:15', null, 'publish', 'console']);

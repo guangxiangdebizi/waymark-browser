@@ -20,6 +20,7 @@ export type UiBehaviorEventType = typeof UI_BEHAVIOR_EVENTS[number];
 
 export interface UiBehaviorEvent {
   ts: string;
+  release?: string;
   type: UiBehaviorEventType;
   target?: string;
   concurrentTabs?: number;
@@ -132,9 +133,29 @@ export class UiBehaviorTracker {
     }
   }
 
-  record(input: unknown): UiBehaviorEvent | undefined {
+  /** Shared across the browsers of one installation. Only server-supplied versions enter the record. */
+  visit(input: unknown, release: string) {
+    const now = this.now();
+    const sanitized = sanitizeEvent(input, now);
+    if (sanitized?.type !== 'console_route' || !sanitized.target) return;
+    const { target } = sanitized;
+    const prior = this.events.filter(e => e.type === 'console_route' && Date.parse(e.ts) <= now && Date.parse(e.ts) >= now - RETENTION_MS);
+    const here = prior.filter(e => e.target === target);
+    const last = prior.at(-1), previous = here.at(-1);
+    this.record(sanitized, release);
+    // Five visits is the existing console default. A return on a different day is stronger evidence than refreshes.
+    const days = new Set(here.map(e => e.ts.slice(0, 10))).size;
+    const stage = !here.length ? 'new' : days > 1 || here.length >= 5 ? 'settled' : 'familiar';
+    const awaySince = last && now - Date.parse(last.ts) >= 3 * 86_400_000 ? last.ts : undefined;
+    const upgraded = previous && previous.release !== release && /^0\.42\./.test(release) &&
+      (!previous.release || /^0\.(?:[0-9]|[1-3]\d|4[01])\./.test(previous.release));
+    return { stage, visits: here.length, days, awaySince, ...(upgraded ? { news: '0.42' } : {}) };
+  }
+
+  record(input: unknown, release?: string): UiBehaviorEvent | undefined {
     const event = sanitizeEvent(input, this.now());
     if (!event) return undefined;
+    if (release && event.type === 'console_route') event.release = release;
     this.events.push(event);
     if (this.events.length > MAX_ENTRIES) {
       this.events = this.events.slice(-MAX_ENTRIES);

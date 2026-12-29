@@ -12,6 +12,15 @@ export const SET_TYPES = ['date', 'time', 'datetime-local', 'month', 'week', 'co
 export type FieldKind = 'text' | 'set' | 'tick' | 'choice' | 'file';
 export interface FieldFacts { kind: FieldKind; tag: string; type: string; role: string; checked: boolean }
 
+/** Browser-side. `isTextField(el)`: a field that keys write into. `takesText(el)`: it does now, as also an editor that keeps its text itself (EditContext) does. */
+export const TAKES_TEXT_SOURCE = `
+    const NOT_WRITTEN = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden'];
+    const isTextField = el => el.localName === 'textarea' || el.localName === 'input' && !NOT_WRITTEN.includes(el.type);
+    const takesText = el => el instanceof HTMLElement && (el.isContentEditable || Boolean(el.editContext) || isTextField(el) && !el.disabled && !el.readOnly);`;
+/** Browser-side. `focused()`: what has the focus in this document, in whatever open shadow root; null when it is nothing but the page. */
+export const FOCUSED_SOURCE = `
+    const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el && el !== document.body && el !== document.documentElement ? el : null; };`;
+
 /**
  * Browser-side; the one answer to which field an element stands for and how that is filled, however the caller named it.
  * Needs DEEP_DOM_SOURCE.

@@ -10,6 +10,7 @@ import type { Core } from './mihomo.js';
 import { tell, usableNodes, type coreConfig } from './poolConfig.js';
 import type { RoadPlan } from './roads.js';
 import type { HealthJobs } from './healthJobs.js';
+import { host as computer } from '../../platform.js';
 
 const textOf = ({ proxy }: PoolNode) => JSON.stringify(proxy);
 /** One word for what strangers have written, the same until any of them changes something. Empty where there is nothing of theirs. */
@@ -44,8 +45,8 @@ export class PoolCatalog {
   crashed(nodes: PoolNode[], refreshMs: number) {
     // Twice within the time between two readings, with the same lists of strangers in it: each time cuts the accounts off, so they go on without them.
     const lists = theirsIn(nodes), { ended } = this;
-    if (lists && ended.lists === lists && Date.now() - ended.at < refreshMs) this.setApart(nodes, refreshMs);
-    this.ended = { lists, at: Date.now() };
+    if (lists && ended.lists === lists && computer.uptimeMs() - ended.at < refreshMs) this.setApart(nodes, refreshMs);
+    this.ended = { lists, at: computer.uptimeMs() };
   }
 
   nodes(applied: PoolNode[], sources: string[], refreshMs: number): PoolNode[] {
@@ -58,7 +59,7 @@ export class PoolCatalog {
     const marked = [...own, ...feeds.length || own.length ? feeds : cached].map(({ shared: _before, ...node }): PoolNode => node.feed !== undefined && lists.has(node.feed) ? { ...node, shared: true } : node);
     const all = distinctNodes(withoutIntruders(marked)), good = this.refused.size ? all.filter(node => !this.refused.has(textOf(node))) : all;
     if (good.length < all.length) this.refused = new Set(all.map(textOf).filter(text => this.refused.has(text)));
-    const mine = Date.now() < this.apart.until ? good.filter(node => !node.shared) : [];
+    const mine = computer.uptimeMs() < this.apart.until ? good.filter(node => !node.shared) : [];
     return mine.length && theirsIn(good) === this.apart.lists ? mine : good;
   }
 
@@ -86,7 +87,7 @@ export class PoolCatalog {
   /** Leaves out what strangers wrote until they write something else, where the person has nodes of their own. */
   private setApart(nodes: PoolNode[], forMs = Infinity): void {
     if (!nodes.some(node => !node.shared)) return;
-    this.apart = { lists: theirsIn(nodes), until: Date.now() + forMs };
+    this.apart = { lists: theirsIn(nodes), until: computer.uptimeMs() + forMs };
     this.tellRefused(nodes.filter(node => node.shared));
   }
 
@@ -119,7 +120,7 @@ export class PoolCatalog {
         ...(proxy['skip-cert-verify'] ? { certificate: 'unchecked' as const } : node.asksUnchecked ? { certificate: 'refused' as const } : {}),
         ...(subscription ? { subscription } : {}), ...(publicList ? { publicList } : {}),
         ...(tested ? { freshness: jobs.freshness(id, !!seen) } : {}),
-        ...(seen ? { delay: seen.delay, checkedAt: new Date(seen.at).toISOString() } : {}), usedBy: users.get(id) ?? [] };
+        ...(seen ? { delay: seen.delay, checkedAt: new Date(Date.now() - (computer.uptimeMs() - seen.at)).toISOString() } : {}), usedBy: users.get(id) ?? [] };
     });
   }
 }

@@ -36,7 +36,7 @@ export function parsePageRef(value: unknown): ParsedPageRef {
   throw usage(`Invalid page ${JSON.stringify(value)}: ${PAGE_REF_HINT}.`, { page: 3 });
 }
 
-export type CloseCause = 'explicit' | 'tidy_on_finish' | 'tidy_on_idle' | 'stop_task' | 'evict' | 'tidy_by_person' | 'browser_unresponsive' | 'browser_ended';
+export type CloseCause = 'explicit' | 'tidy_on_finish' | 'tidy_on_idle' | 'stop_task' | 'evict' | 'tidy_by_person' | 'temporary' | 'browser_unresponsive' | 'browser_ended';
 
 /** Why a tab went away. `key` (the closing caller's session key) stays inside the runtime. */
 export interface CloseReason {
@@ -91,6 +91,7 @@ export function closedMessage(tomb: Tombstone, now = Date.now()): string {
     : by.cause === 'tidy_on_finish' ? ' automatically (auto-closed by tidyOnFinish)'
     : by.cause === 'stop_task' ? ' automatically (closed when its task was stopped)'
     : by.cause === 'evict' ? ' automatically (evicted by tab hygiene)'
+    : by.cause === 'temporary' ? ' automatically (it was opened as temporary, and nobody had used it for that long)'
     : '';
   const who = by.kind === 'user' ? (by.cause === 'tidy_by_person' ? ' by the user, who tidied up the tabs of finished tasks' : ' by the user')
     : by.kind === 'agent' ? (autoCause || ` by ${by.agent && by.agent !== 'unknown' ? `agent ${by.agent}` : 'an agent'}`)

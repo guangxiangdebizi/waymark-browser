@@ -2,6 +2,17 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## v0.42.0 - From a script to a scheduled job
+
+- **[Windows updates](docs/rollout-routing.md#automatic-updates-between-jobs-windows).** After a manual upgrade to 0.42.0, registered Windows instances can opt in to verified stable releases. Busy instances wait; a failed switch attempts to restore the previous build. Installer-only installations still update manually.
+
+- **[Add a script](docs/mounting.md).** Drop a file or paste a path, command or source. Review its input form before running it, follow progress, inspect output, and restore a removed automation with its schedules. A script proposed by an agent waits for a person to review it.
+- **[Schedules](docs/scheduled-workflows.md).** Preview a sentence in English or Chinese, run once, follow another job, or wait for files to settle. Compare results produced by the same method, see unusual counts and durations, and review cleanup suggestions. A clock jump no longer triggers immediate removal of older results.
+- **[Assistant](docs/assistant.md).** Connect a model from the console and use Waymark's MCP tools without a separate client. Review requested actions in the conversation. Provider credentials are stored separately from chat history.
+- **Console.** The page adapts to the space left beside the assistant. Help follows recent use across devices connected to this installation. Change it under Settings → General → Page guidance.
+- **Reliability.** Active controls survive live updates. Task detail avoids rereading the entire ledger on every step. A moved or replaced page target is checked again before an action. Temporary tabs can be given an idle lifetime.
+- **Recovery.** Removing a script no longer discards some schedules when another is busy. An unsuccessful connection test keeps your previous settings. Opening the model picker does not run a generation.
+
 ## v0.41.1 - Pages stay open when their picture fails
 
 - **A page stays open when only its picture in Waymark fails.** With Edge or Chrome as the engine, the Waymark window shows each page through a view of its own. When that view crashed, Waymark took it for a crash of the page and closed it a few seconds later, with whatever had been typed. Now the view alone is started again, and the page, its tab and the text in it stay. If the view fails again there is a button to reconnect. The audit records the reason and the exit code.

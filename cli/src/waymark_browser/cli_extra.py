@@ -26,7 +26,7 @@ def run_extra(command: str, args: Any, client: Any, who: Any, as_json: bool, emi
         result = {"waymark": server_view, "cli": local}
         emit(result if as_json else f"agent    {server_view.get('label')} ({server_view.get('agent')}, identified by {server_view.get('identifiedBy')})\n"
              f"session  {server_view.get('session') or '-'}{' / ' + server_view['sessionLabel'] if server_view.get('sessionLabel') else ''}\n"
-             f"window   {server_view.get('window') or '-'}" + (f"\nhint     {server_view['hint']}" if server_view.get("hint") else ""), as_json)
+             f"window   {server_view.get('window') or '-'}" + (f"\nhint     {server_view['hint']}" if server_view.get("hint") and who.source != "tty" else ""), as_json)
     elif command == "name":
         arguments = {"name": args.label}
         if args.summary:

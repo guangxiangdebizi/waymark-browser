@@ -254,7 +254,7 @@ test('GET ...?format= answers with a file under the name of the plan, and withou
     assert.equal(response.headers.get('content-disposition'), `attachment; filename="____.${format}"; filename*=UTF-8''%E6%AF%8F%E6%97%A5%E4%BB%B7%E6%A0%BC.${format}`);
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   }
-  assert.match(await (await fetch(`${url}/api/schedules/${id}/runs/${claim.run}?format=csv`)).text(), /a\r\n'=1\r\n$/);
+  assert.match(await (await fetch(`${url}/api/schedules/${id}/runs/${claim.run}?format=csv`)).text(), /a,waymark\.epoch,waymark\.waymark,[^\r\n]*\r\n'=1,1,/);
   assert.equal((await (await fetch(`${url}/api/schedules/${id}/runs`)).json()).runs.length, 1);
   const refused = await fetch(`${url}/api/schedules/${id}/runs?format=exe`);
   assert.deepEqual([refused.status, refused.headers.get('content-disposition')], [400, null]);

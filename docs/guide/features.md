@@ -1,6 +1,8 @@
-# Waymark 0.41.1 feature reference
+# Waymark 0.42.0 feature reference
 
 Find a job, the control or tool that does it, and the conditions that can stop it.
+
+**New in 0.42.0:** [Add a local script](../mounting.md) · [Schedule by time, file or previous job](../scheduled-workflows.md) · [Connect the assistant](../assistant.md) · [Opt in to Windows updates](../rollout-routing.md#automatic-updates-between-jobs-windows)
 
 **English** · [简体中文](features.zh-CN.md) · [Documentation](../README.md)
 

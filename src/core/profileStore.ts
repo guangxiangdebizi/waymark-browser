@@ -188,12 +188,14 @@ export class ProfileStore {
   trashedProfiles(): TrashedProfile[] { return this.all('SELECT * FROM trashed_profiles ORDER BY trashed_at DESC').map(ProfileStore.trashed); }
   trashedProfile(name: string): TrashedProfile | undefined { const row = this.one('SELECT * FROM trashed_profiles WHERE name = ?', name); return row && ProfileStore.trashed(row); }
 
-  /** Back to the list, with its record as it was. */
-  untrash(name: string): TrashedProfile {
+  /** Back to the list, with its record as it was. `live`: the settings have it already, so it comes without a key that went to another profile. */
+  untrash(name: string, live = false): TrashedProfile {
     return this.transaction(() => {
       const entry = this.trashedProfile(name);
       if (!entry) throw new Error(`There is no profile ${JSON.stringify(name)} in the trash.`);
-      if (entry.externalId && this.byExternalId(entry.externalId)) throw new Error(`Profile ${this.byExternalId(entry.externalId)!.name} has its external id now.`);
+      const holder = entry.externalId ? this.byExternalId(entry.externalId) : undefined;
+      if (holder && !live) throw new Error(`Profile ${holder.name} has its external id now.`);
+      if (holder) delete entry.externalId;
       this.run('DELETE FROM trashed_profiles WHERE name = ?', name);
       this.register(name, { ...(entry.group ? { group: entry.group } : {}), ...(entry.externalId ? { externalId: entry.externalId } : {}) });
       return entry;

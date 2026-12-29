@@ -34,7 +34,7 @@
     if (row.tasks.length) return ['working', t('AI 正在用')];
     return row.openTabs ? ['done', t('开着')] : ['', t('没在用')];
   }
-  const dayOf = at => { try { return new Date(at).toLocaleDateString(locale, { month: 'short', day: 'numeric' }); } catch { return at; } };
+  const dayOf = at => { try { return window.WaymarkI18n.at(at, { month: 'short', day: 'numeric' }); } catch { return at; } };
   const wants = row => !row.trash && Boolean(row.workflowStopped || row.sync?.needsPerson || row.signIns.some(item => item.refusedAt));
   const shares = row => row.route?.sharedExit && (row.route.sharedExit.overLimit || /^(?:pool:|proxy$)/.test(row.route.route || ''));
   const button = (act, label, cls = '') => `<button class="btn sm ${cls}" data-f="${act}" data-do="${act}">${esc(label)}</button>`;
@@ -286,6 +286,10 @@
     };
   }
 
+  /** The list that is shown, or was last: one listener for all visits. */
+  let synced;
+  window.addEventListener('waymark-sync', () => synced?.());
+
   window.WaymarkAccounts = async ctx => {
     const { api } = ctx;
     let state;
@@ -334,8 +338,7 @@
       }
     };
     async function run(act, row, button) { try { await ACTIONS[act](row, button); } catch (error) { complain(error); } }
-    const heard = () => { if (!ctx.active()) window.removeEventListener('waymark-sync', heard); else if (document.querySelector('#layer').hidden) load().catch(() => undefined); };
-    window.addEventListener('waymark-sync', heard);
+    synced = () => { if (ctx.active() && document.querySelector('#layer').hidden) load().catch(() => undefined); };
     await load();
   };
 })();

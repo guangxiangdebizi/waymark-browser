@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -41,6 +42,27 @@ def read() -> dict:
 def launch_script(port: int) -> Path:
     """What scripts/upgrade_windows.py keeps pointing at the release the instance runs."""
     return app.home() / "instances" / str(port) / ("launch.cmd" if IS_WINDOWS else "launch.sh")
+
+
+def release_of(script: Path) -> Path | None:
+    """The folder of the release that a start script runs: where it goes first (instance_files.py, project_instances.py)."""
+    try:
+        found = re.search(r'^cd /d "(.+)"\s*$' if IS_WINDOWS else r"^cd (.+)$", script.read_text(encoding="utf-8"), re.MULTILINE)
+        return Path(found[1].replace("%%", "%") if IS_WINDOWS else shlex.split(found[1])[0]) if found else None
+    except (OSError, ValueError):
+        return None
+
+
+def own_configuration(port: int) -> tuple[Path | None, Path] | None:
+    """The release and the configuration file of the instance at this port, if it has a configuration of its own."""
+    script = launch_script(port)
+    if (script.parent / "config.json").is_file():
+        return release_of(script), script.parent / "config.json"
+    for name in installed_apps.names():
+        found = installed_apps.resolve(name)
+        if found and found[0] == port:
+            return found[2], installed_apps.folders(name)[1] / "config.json"
+    return None
 
 
 def command_of(script: Path) -> list[str]:
@@ -151,12 +173,14 @@ def install(ports: list[int] | None) -> dict:
     home = os.environ.get("WAYMARK_HOME")
     entry = {"label": LABEL, "name": "Start Waymark after a sign-in", "at": "sign-in", "env": {"WAYMARK_HOME": home} if home else {},
              "command": [os_schedules.quiet_python(), "-m", "waymark_browser", "service", "start", *(["--home", home] if home else [])], "system": host.name}
+    before = read()
     # The list first: launchd runs a new entry at once.
     remember(targets=targets, entry=entry, starts={})
     try:
         entry["files"] = host.install(entry)
     except WaymarkError:
-        remember(targets=[], entry=None)
+        # An entry of an earlier install is there still, such as one an administrator made, and starts what is listed here.
+        remember(targets=before.get("targets", []), entry=before.get("entry"), starts=before.get("starts", {}))
         raise
     remember(entry=entry)
     return status()

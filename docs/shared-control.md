@@ -90,7 +90,7 @@ Your own clicks and typing never wait for a claim. **Home** in the console and `
 
 ### One job, many connections
 
-A script that opens a new connection for every call looks like a new task each time. Give the job a name, and all its calls are one task with one set of tabs and claims: `?job=nightly-report` in the MCP address, the header `X-Waymark-Job`, `waymark --job nightly-report ...` or `WAYMARK_JOB`. The task ends when no call has come for the idle time.
+A script that opens a new connection for every call looks like a new task each time. Give the job a name, and all its calls are one task with one set of tabs and claims: `?job=nightly-report` in the MCP address, the header `X-Waymark-Job`, `waymark --job nightly-report ...` or `WAYMARK_JOB`. The task ends when no call has come for the idle time. Without a name each call leaves its page behind, unless it opens it with [`temporary`](memory.md#what-is-left-and-tidying-it-up).
 
 ### Several programs with one name
 

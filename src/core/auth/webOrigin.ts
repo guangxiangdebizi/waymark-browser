@@ -27,7 +27,7 @@ export type WebRefusal = { kind: 'host' | 'origin'; error: string };
 export function refuseWebRequest(facts: WebRequestFacts): WebRefusal | undefined {
   const { path, host, ownHost, origin, fetchSite } = facts;
   if (host !== ownHost && !(PROBES.has(path) && host === `localhost:${ownHost.slice(ownHost.lastIndexOf(':') + 1)}`)) {
-    return { kind: 'host', error: 'Unexpected Host for loopback service' };
+    return { kind: 'host', error: `Unexpected Host for loopback service. Use http://${ownHost}` };
   }
   const foreign = origin !== undefined ? origin !== `http://${ownHost}` : FOREIGN_SITES.has(fetchSite ?? '');
   if (!foreign) return undefined;

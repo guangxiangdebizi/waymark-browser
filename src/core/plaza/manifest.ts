@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { beyondForeignLimits } from './foreignLimits.js';
 import { uiSlotCardSchema } from './uiSlots.js';
 import { sitePackSchema } from './sitePack.js';
-import { highestEffect, lintRecipe, RECIPE_EFFECTS, recipePermissions, recipeSchema } from './recipe.js';
+import { highestEffect, isFullPath, lintRecipe, programsOf, RECIPE_EFFECTS, recipePermissions, recipeSchema } from './recipe.js';
 
 /**
  * One package format for the plaza (#125): automations (what job to do), capability providers (how the browser does a
@@ -98,20 +98,27 @@ export const manifestSchema = z.object({
   for (const other of PACKAGE_KINDS.filter(kind => kind !== value.kind)) {
     if ({ automation: value.automation, capability: value.capability, 'site-pack': value.sitePack }[other]) ctx.addIssue({ code: 'custom', message: `a ${value.kind} package has no ${other} section` });
   }
+  for (const { run } of value.automation?.recipe ? programsOf(value.automation.recipe) : []) {
+    if (!isFullPath(run) && !value.files.includes(run)) ctx.addIssue({ code: 'custom', path: ['files'], message: `the program ${run} is not among the files of the package` });
+  }
 });
 export type PackageManifest = z.infer<typeof manifestSchema>;
 
 /** Reads a manifest, with every problem named. `own`: made on this computer, so the limits for somebody else's do not apply (foreignLimits.ts). */
 export function parseManifest(raw: unknown, where: string, { own = false } = {}): PackageManifest {
   const parsed = manifestSchema.safeParse(raw);
-  const problems = !parsed.success ? parsed.error.issues.map(issue => `${issue.path.join('.') || 'manifest'}: ${issue.message}`) : own ? [] : beyondForeignLimits(parsed.data);
+  const problems = !parsed.success ? parsed.error.issues.map(issue => `${issue.path.join('.') || 'manifest'}: ${issue.message}`) : own ? [] : [...beyondForeignLimits(parsed.data), ...elsewhere(parsed.data)];
   if (parsed.success && !problems.length) return parsed.data;
   throw new Error(`${where}: ${problems.join('; ')}`);
 }
 
-/** Code is whatever Waymark would have to run rather than read: a module or a command. */
+/** A stranger's package runs what it brings along, whose hash a person has trusted, and nothing else on this computer. */
+const elsewhere = ({ automation }: PackageManifest): string[] => (automation?.recipe ? programsOf(automation.recipe) : []).flatMap(({ run, interpreter, cwd }) => [run, interpreter ?? '', cwd ?? ''].filter(isFullPath))
+  .map(path => `automation.recipe: ${path} is a place on somebody's computer, and a package from somebody else runs only the files it brings`);
+
+/** Code is whatever Waymark would have to run rather than read: a module, a command or a program. */
 export function hasCode(manifest: PackageManifest): boolean {
-  return Boolean(manifest.automation?.module || manifest.capability?.module || manifest.capability?.command);
+  return Boolean(manifest.automation?.module || manifest.capability?.module || manifest.capability?.command || manifest.automation?.recipe && programsOf(manifest.automation.recipe).length);
 }
 
 /** The permissions a package needs at least, whatever it declares: code, its slot, remote egress. */

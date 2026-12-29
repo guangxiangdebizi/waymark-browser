@@ -3,6 +3,7 @@ import { DEEP_DOM_SOURCE } from './deepDom.js';
 import { LABEL_SOURCE } from './labelText.js';
 import { OPEN_DIALOGS_SOURCE } from './openDialogs.js';
 import { REF_SOURCE } from './refRegistrySource.js';
+import { ROW_SOURCE } from './rowContext.js';
 import { SPLIT_FIELD_SOURCE } from './splitFields.js';
 import { UPLOAD_SLOT_SOURCE } from './uploadSlots.js';
 import { VISIBLE_SOURCE } from './visibility.js';
@@ -36,6 +37,9 @@ export const SECRET_FIELD_SOURCE = `${SPLIT_FIELD_SOURCE}      // Fields whose v
       };
 `;
 
+/** What a snapshot line can say of a control after its value or tick. */
+export const STATE_FLAGS = ['selected', 'current', 'pressed', 'not pressed', 'disabled', 'read-only', 'invalid'] as const;
+
 const snapshotPrelude = `(() => {
 ${DEEP_DOM_SOURCE}
 ${VISIBLE_SOURCE}
@@ -44,15 +48,40 @@ ${ACCESSIBLE_NAME_SOURCE}${SECRET_FIELD_SOURCE}      const VALUE_LIMIT = 60;
         const chars = Array.from(value);
         return chars.length > VALUE_LIMIT ? JSON.stringify(chars.slice(0, VALUE_LIMIT).join('') + '…') + ' (' + chars.length + ' chars)' : JSON.stringify(value);
       };
+      const says = (el, name) => (el.getAttribute('aria-' + name) || '').toLowerCase();
+      const tickOf = (el) => {
+        const own = el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type);
+        if (!own && !/^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/.test((el.getAttribute('role') || '').toLowerCase())) return '';
+        const tick = own ? el.indeterminate ? 'mixed' : String(el.checked) : says(el, 'checked');
+        return tick === 'true' ? ' checked' : tick === 'mixed' ? ' mixed' : ' unchecked';
+      };
+      // What a person sees by its look: the open tab, a button that is held down, one that is switched off (STATE_FLAGS).
+      const flagsOf = (el) => [
+        [says(el, 'selected') === 'true', 'selected'], [/^(true|page|step|location|date|time)$/.test(says(el, 'current')), 'current'],
+        [says(el, 'pressed') === 'true', 'pressed'], [says(el, 'pressed') === 'false', 'not pressed'],
+        [el.matches(':disabled') || says(el, 'disabled') === 'true' || getComputedStyle(el).cursor === 'not-allowed', 'disabled'],
+        [el.matches('input,textarea') && el.readOnly || says(el, 'readonly') === 'true', 'read-only'], [/^(true|grammar|spelling)$/.test(says(el, 'invalid')), 'invalid']
+      ].map(([on, flag]) => on ? ' ' + flag : '').join('');
+      const someOf = (texts) => texts.slice(0, 15).map(text => JSON.stringify(text)).join(', ') + (texts.length > 15 ? ', +' + (texts.length - 15) + ' more' : '');
+      // The list a choice names or holds. Of the others on the page the nearest that is open is its own, or the only one while it is closed.
+      const listOf = (el) => {
+        const named = (says(el, 'controls') || says(el, 'owns')) && byId(el, el.getAttribute('aria-controls') || el.getAttribute('aria-owns')), own = named || el.querySelector('[role="listbox"]');
+        if (own) return own;
+        const lists = deepAll(document, n => n.matches('[role="listbox"]')), at = el.getBoundingClientRect();
+        if (says(el, 'expanded') !== 'true') return lists.length === 1 && !visible(lists[0]) && deepAll(document, n => n.matches('[role="combobox"],[aria-haspopup="listbox"]')).length === 1 ? lists[0] : null;
+        const far = list => { const r = list.getBoundingClientRect(); return Math.hypot(Math.max(0, r.left - at.right, at.left - r.right), Math.max(0, r.top - at.bottom, at.top - r.bottom)); };
+        return lists.filter(visible).sort((a, b) => far(a) - far(b))[0] || null;
+      };
       // [what the agent is shown, what the ledger keeps]: the ledger never gets a field's value.
-      const stateOf = (el) => {
+      const stateOf = (el) => valueOf(el).map(state => state + flagsOf(el));
+      const valueOf = (el) => {
         if (el instanceof HTMLSelectElement) {
           const options = Array.from(el.options).filter(o => !o.disabled).map(o => clean(o.label || o.text)).filter(Boolean);
-          const shown = options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '');
-          const state = ' selected=' + JSON.stringify(clean(el.selectedOptions[0]?.label || '')) + ' options=[' + shown + ']';
+          const state = ' selected=' + (someOf(Array.from(el.selectedOptions, o => clean(o.label))) || '""') + ' options=[' + someOf(options) + ']';
           return [state, state];
         }
-        if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) return el.checked ? [' checked', ' checked'] : [' unchecked', ' unchecked'];
+        const tick = tickOf(el);
+        if (tick) return [tick, tick];
         if ((el instanceof HTMLInputElement && !['button', 'submit', 'reset', 'image'].includes(el.type)) || el instanceof HTMLTextAreaElement) {
           if (el instanceof HTMLInputElement && el.type === 'file') {
             const accept = clean(el.getAttribute('accept') || '');
@@ -60,23 +89,21 @@ ${ACCESSIBLE_NAME_SOURCE}${SECRET_FIELD_SOURCE}      const VALUE_LIMIT = 60;
             return [(el.value ? ' filled (value hidden)' : ' empty') + meta, (el.value ? ' filled' : ' empty') + meta];
           }
           if (!el.value) return [' empty', ' empty'];
-          return [secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(el.value), ' filled'];
+          return [secretField(el) ? ' filled (value hidden)' : ' filled value=' + shownValue(el.value) + (el.type === 'range' ? ' (' + (el.min || 0) + ' to ' + (el.max || 100) + ')' : ''), ' filled'];
         }
         // Custom ARIA combobox/listbox widget: show the selected value and options like a <select>, reading the options
-        // from the associated listbox (aria-controls/aria-owns, or an open [role="listbox"]) so a snapshot lists them (#6).
+        // from its listbox so a snapshot lists them (#6). The option the keys are on at the moment is not chosen yet.
         const role = (el.getAttribute('role') || '').toLowerCase();
         if (role === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox') {
-          const active = el.getAttribute('aria-activedescendant');
-          const own = el.querySelector('[role="listbox"]');
-          const picked = (active && byId(el, active)?.textContent) || (own ? '' : (el.value || el.textContent || ''));
-          const selected = clean(picked || el.getAttribute('data-value') || '');
-          const listId = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
-          const list = (listId && byId(el, listId)) || own || document.querySelector('[role="listbox"]');
-          const options = list ? Array.from(list.querySelectorAll('[role="option"]')).map(o => clean(o.getAttribute('aria-label') || o.textContent)).filter(Boolean) : [];
-          const expandedC = el.getAttribute('aria-expanded');
-          const opts = options.length ? ' options=[' + options.slice(0, 15).map(o => JSON.stringify(o)).join(', ') + (options.length > 15 ? ', +' + (options.length - 15) + ' more' : '') + ']' : (expandedC ? ' expanded=' + expandedC : '');
-          const state = ' selected=' + JSON.stringify(selected) + opts;
+          const list = listOf(el), rows = list ? Array.from(list.querySelectorAll('[role="option"]')) : [], textOf = row => clean(row.getAttribute('aria-label') || flatText(row));
+          const chosen = rows.find(row => says(row, 'selected') === 'true'), text = el.value || textIn(el, [list], null, false) || chosen && textOf(chosen) || el.getAttribute('data-value') || '';
+          const options = rows.map(textOf).filter(Boolean), expanded = says(el, 'expanded');
+          const state = ' selected=' + JSON.stringify(clean(text)) + (options.length ? ' options=[' + someOf(options) + ']' : expanded ? ' expanded=' + expanded : '');
           return [state, state];
+        }
+        if (/^(slider|spinbutton)$/.test(role) && says(el, 'valuenow')) {
+          const text = clean(el.getAttribute('aria-valuetext') || ''), now = says(el, 'valuenow');
+          return [' filled value=' + JSON.stringify(text || now) + (el.hasAttribute('aria-valuemax') ? ' (' + (says(el, 'valuemin') || 0) + ' to ' + says(el, 'valuemax') + ')' : ''), ' filled'];
         }
         const expanded = el.getAttribute('aria-expanded');
         return expanded ? [' expanded=' + expanded, ' expanded=' + expanded] : ['', ''];
@@ -185,9 +212,13 @@ const DESCRIBE_SOURCE = `
 /** The part of a document that is on screen, in its own viewport's pixels. A frame can be scrolled half out of the page. */
 export interface Clip { left: number; top: number; right: number; bottom: number }
 
-/** after: the last ref number used on the tab. New refs go on from there, so a ref names one element across documents and frames. */
-export const CAPTURE_SOURCE = `(after, bounds) => ${snapshotPrelude}${captureHelpers}
+/**
+ * after: the last ref number used on the tab. New refs go on from there, so a ref names one element across documents and
+ * frames. fresh: the caller gets to see all of it, see ROW_SOURCE.
+ */
+export const CAPTURE_SOURCE = `(after, bounds, fresh) => ${snapshotPrelude}${captureHelpers}
 ${REF_SOURCE}
+${ROW_SOURCE}
 ${CLICKABLE_SOURCE}
 ${UPLOAD_SLOT_SOURCE}
 ${EDITOR_SOURCE}
@@ -195,6 +226,7 @@ ${DESCRIBE_SOURCE}
 ${OPEN_DIALOGS_SOURCE}
       const internal = '[data-waymark-internal],#waymark-agent-pointer,#waymark-guide-host';
       const describeAll = (all, heard) => {
+        knowLabels(all);
         const entries = new Map(), listed = new Set(), marks = uploadMarks(all.filter(el => el.matches(FILE_INPUT)));
         for (const el of all) {
           if (!el.matches(${JSON.stringify(CONTROL_SELECTOR)}) || el.closest(internal)) continue;
@@ -209,16 +241,17 @@ ${OPEN_DIALOGS_SOURCE}
       const capture = () => {
         registry.seq = Math.max(registry.seq, after);
         for (const [ref, held] of registry.at) if (!held.deref()) registry.at.delete(ref);
-        const all = deepAll(document), entries = describeAll(all, registry.heard);
+        const all = deepAll(document), entries = standing(() => describeAll(all, registry.heard));
         registry.look = lookAgain(registry.heard);
         registry.heard = new WeakSet();
         const clip = bounds || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
         const onScreen = el => {
-          let r = el.getBoundingClientRect();
+          let r = boundsOf(el);
           for (let n = el; n && r.width <= 1 && r.height <= 1; n = composedParent(n)) r = n.getBoundingClientRect(); // a hidden file input is where its box is
           return r.right > clip.left && r.bottom > clip.top && r.left < clip.right && r.top < clip.bottom;
         };
         const dialogs = openDialogs(all).filter(({ el }) => !el.closest(internal));
+        noteRows(Array.from(entries.values(), ({ target, role, name, link }) => ({ el: target, key: role + '|' + (name || link || '') })), fresh);
         const items = all.filter(el => entries.has(el)).map(el => {
           const { target, ...entry } = entries.get(el), dialog = dialogs.length ? dialogOf(target, dialogs) : -1;
           return { ref: refFor(target), ...entry, onScreen: onScreen(target), ...(dialog >= 0 ? { dialog } : {}) };

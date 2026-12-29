@@ -124,6 +124,17 @@ test('#137: another port is asked for its address before it is given to a profil
   assert.deepEqual(asked, ['7002', '7003', '7009']);
 });
 
+test('accounts with logins of their own at one gateway share an exit only where both were seen at one address', t => {
+  const gateway = (login: string) => ({ proxy: `http://${login}@127.0.0.1:7001` }), url = 'https://shop.example/list';
+  const { config, book } = rig(t, { profiles: { a: gateway('user-1:pw'), b: gateway('user-2:pw'), c: gateway('user:pw-3'), twin: gateway('user-2:pw') } });
+  const shared = () => Object.fromEntries([...sharedExits(config, book)].map(([name, exit]) => [name, exit.with])), exits = () => new Set(['a', 'b', 'c', 'twin'].map(name => book.idOf(book.keyOf(name, url)))).size;
+  assert.deepEqual([shared(), exits()], [{ b: ['twin'], twin: ['b'] }, 3], 'the same login is the same exit');
+  for (const [name, ip] of [['a', ABROAD], ['b', '203.0.113.21'], ['c', '203.0.113.22']]) book.note(name, geo(ip, ip));
+  assert.deepEqual([shared(), exits()], [{ b: ['twin'], twin: ['b'] }, 3], 'three addresses were seen');
+  book.note('c', geo(ABROAD, ABROAD));
+  assert.deepEqual([shared().a, exits()], [['c'], 2], 'the gateway sends both out at one address');
+});
+
 test('#137: the check can be left out with the other address checks', async t => {
   const { book, give, asked } = rig(t, { network: { checkEgress: false }, leavesFrom: { 7001: ABROAD, 7002: ABROAD } });
   await give('first', port(7001)); book.note('first', geo(ABROAD, ABROAD));

@@ -58,11 +58,17 @@ export interface TabOwnership {
   error?: 'NAVIGATION_FAILED';
   touched?: boolean;
   lastUsed: number;
+  /** Minutes without use after which the page may go once its task is over: its caller called it temporary (hygiene/temporaryTabs.ts). */
+  temporary?: number;
+  /** A temporary page that held something when its time was up is not asked again before this. */
+  askAgainAt?: number;
 }
 
 export interface TaskTab extends PageSummary {
   taskId: string | null; groupId: string | null; error: 'NAVIGATION_FAILED' | null; ownerLabel: string;
   taskName?: string; sessionLabel?: string; groupName?: string; color?: string; groupCollapsed?: boolean;
+  /** It closes by itself, this many minutes after its last use (TabOwnership). */
+  temporary?: number;
 }
 
 export interface CloseFilter { task?: 'mine'; error?: true; idleMinutes?: number }
@@ -104,6 +110,7 @@ export function describeTab(page: PageSummary, ownership: TabOwnership | undefin
   return {
     ...page, taskId: ownership?.taskId ?? null, groupId: ownership?.groupId ?? null,
     error: ownership?.error ?? null, ownerLabel: task?.client.label ?? 'User',
+    ...(ownership?.temporary !== undefined && !ownership.touched ? { temporary: ownership.temporary } : {}),
     ...(task ? { taskName: task.name, sessionLabel: task.name } : {}),
     ...(task && ownership?.groupId ? groupStyle(task) : {})
   };

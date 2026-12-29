@@ -15,6 +15,7 @@ import { fakeSecretStore, filesWith } from './fixtures/secretStores.js';
 import { NetworkPool } from '../src/browser/network/Pool.js';
 import type { LaunchCore } from '../src/browser/network/mihomo.js';
 import { Turns } from '../src/browser/network/turns.js';
+import { clocks } from './fixtures/clocks.js';
 import { clash, poolLab, waitFor } from './fixtures/poolLab.js';
 
 const feed = `
@@ -180,22 +181,21 @@ test('#220 a subscription keeps all its nodes, also the ones behind the 512th', 
 });
 
 test('#357: a source that fails is asked again soon, then less and less often, and the others keep their time', async t => {
-  let now = 1_700_000_000_000;
-  const clock = t.mock.method(Date, 'now', () => now), hour = 3_600_000, turns = new Turns(5000);
+  const clock = clocks(t), hour = 3_600_000, turns = new Turns(5000);
   const read = (source: string, good: boolean) => turns.take(source, async () => good);
   await read('good', true);
   await read('bad', false);
   const asked: number[] = [];
   // Once a minute the pool looks whose turn it is, here for six hours.
   for (let minute = 1; minute <= 360; minute++) {
-    now += 60_000;
+    clock.pass(60_000);
     assert.equal(turns.due('good', hour), minute >= 60);
     if (turns.due('bad', hour)) { asked.push(minute); await read('bad', false); }
   }
   assert.deepEqual(asked, [1, 2, 3, 4, 6, 9, 15, 26, 48, 91, 151, 211, 271, 331], 'a minute later at first, and in the end once in an interval');
   await read('bad', true);
   assert.equal(turns.due('bad', hour), false, 'one that can be read again has the time of the others');
-  clock.mock.restore();
+  t.mock.restoreAll();
 
   // The same in a pool: one provider is gone while the pool starts, and comes back.
   const other = 'https://second.example/sub', web: Record<string, string | undefined> = { [url]: clash('US 1|us.example') };

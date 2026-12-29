@@ -4,7 +4,7 @@ const layers = [
   { name: 'capabilities', path: '^src/(?:capabilities|sync/storage)/' },
   { name: 'browser', path: '^src/browser/' },
   { name: 'desktop', path: '^src/desktop/' },
-  { name: 'domain', path: '^src/(?:(?:tasks|schedules|challenge|insights|ecosystem|channels)/|sync/(?!storage/))' },
+  { name: 'domain', path: '^src/(?:(?:tasks|schedules|challenge|insights|ecosystem|channels|assistant)/|sync/(?!storage/))' },
   { name: 'adapters', path: '^src/(?:(?:mcp|http|web)/|server\\.ts$)' },
   { name: 'entry', path: '^src/(?:app/|index\\.ts$)' },
 ];

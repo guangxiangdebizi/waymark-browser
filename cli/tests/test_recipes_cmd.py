@@ -16,8 +16,9 @@ class FakeClient:
     def __init__(self, answers):
         self.answers, self.calls = answers, []
 
-    def api(self, path, body=None):
-        self.calls.append((path, body))
+    def api(self, path, body=None, method=None):
+        self.calls.append((f"{method} {path}" if method else path, body))
+        path = self.calls[-1][0]
         for prefix, answer in self.answers:
             if path.startswith(prefix):
                 return answer(body) if callable(answer) else answer
@@ -50,6 +51,40 @@ class RecipesCommandTest(unittest.TestCase):
         recipes(client, self.parse("run", "creators.works-tracker", "--limit-minutes", "600", "--no-wait"), True)
         recipes(client, self.parse("schedule", "creators.works-tracker", "--limit-minutes", "600"), True)
         self.assertEqual([body["limitMinutes"] for _, body in client.calls if body], [600, 600])
+
+    def test_a_script_becomes_an_automation_in_one_command(self):
+        draft = {"name": "Stock", "description": "Looks at a shop.", "source": {"path": "x"}, "with": "python", "args": [], "effect": "draft",
+                 "inputs": {"type": "object", "properties": {"day": {"type": "integer", "default": 7}, "shop": {"type": "string", "description": "Its address"}}, "required": ["shop"]},
+                 "notes": [{"code": "PACKAGES_MISSING", "text": "The Python on this computer does not have: httpx."}]}
+        done = {"run": "r1", "recipe": {"id": "mine.stock", "version": "1.0.0"}, "profile": "default", "status": "succeeded", "programs": {"run": {}}, "rows": {"count": 1},
+                "report": {"summary": "3 are low", "blocks": [{"type": "table", "rows": [{"item": "shoes", "left": 2}], "total": 1}]}, "files": [{"name": "a.csv", "bytes": 1200}]}
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "stock it.py"
+            script.write_text("print(1)", "utf-8")
+            client = FakeClient([("recipes/inspect", draft), ("recipes/add", {"id": "mine.stock", "version": "1.0.0"}), ("recipes/mine.stock/run", {**done, "status": "running"}), ("recipes/runs/r1", done)])
+            out = recipes(client, self.parse("add", str(script), "--name", "Low stock", "--input", "shop=https://a.example", "--limit-minutes", "5", "--run"), False)
+            self.assertEqual(client.calls[0], ("recipes/inspect", {"path": str(script.resolve())}))
+        given = client.calls[1][1]
+        self.assertEqual((given["via"], given["draft"]["name"], given["draft"]["limitMinutes"], given["draft"]["inputs"]["properties"]["shop"]["default"]), ("cli", "Low stock", 5, "https://a.example"))
+        for said in ("shop (text, needed", "! The Python on this computer does not have: httpx.", "Added: mine.stock 1.0.0", "3 are low", "shoes · left 2", "Files: a.csv (1,200 bytes)", "waymark recipes log r1"):
+            self.assertIn(said, out)
+        with self.assertRaises(SystemExit):
+            recipes(FakeClient([("recipes/inspect", draft)]), self.parse("add", "x.py", "--input", "size=1"), False)
+        checked = FakeClient([("recipes/inspect", draft)])
+        self.assertIn("It wants to be told:", recipes(checked, self.parse("add", "python D:\\kit\\run.py --day 3", "--check"), False))
+        self.assertEqual(checked.calls, [("recipes/inspect", {"path": "python D:\\kit\\run.py --day 3"})])
+
+    def test_a_script_is_scheduled_in_words_read_line_by_line_and_taken_away(self):
+        draft = {"name": "Stock", "source": {"path": "x"}, "inputs": {"properties": {}}, "when": "every day 08:30"}
+        client = FakeClient([("recipes/inspect", draft), ("recipes/add", {"id": "mine.stock", "version": "1.0.0"}), ("recipes/mine.stock/schedule", {"id": "s1"}), ("schedules", {"items": []})])
+        recipes(client, self.parse("add", "x.py"), True)
+        self.assertIn(("recipes/mine.stock/schedule", {"when": "every day 08:30", "via": "cli"}), client.calls)
+        recipes(client, self.parse("schedule", "mine.stock", "--when", "every 2 hours"), True)
+        self.assertEqual([body for path, body in client.calls if path.endswith("/schedule")][-1], {"inputs": {}, "when": "every 2 hours", "via": "cli"})
+        log = FakeClient([("recipes/runs/r1/log", {"text": "08:30:01 one\n08:30:02 ! two\n", "more": 1000})])
+        self.assertEqual(recipes(log, self.parse("log", "r1"), False), "… 1,000 bytes before this\n08:30:01 one\n08:30:02 ! two")
+        gone = FakeClient([("DELETE recipes/mine.stock", {"id": "mine.stock", "schedules": ["s1"]})])
+        self.assertIn("with 1 of its schedules", recipes(gone, self.parse("remove", "mine.stock"), False))
 
     def test_resume_after_a_look_says_what_was_seen(self):
         client = FakeClient([("recipes/runs/r1/resume", RECEIPT)])
@@ -99,7 +134,7 @@ class RecipesCommandTest(unittest.TestCase):
         out = recipes(FakeClient(answers), self.parse("schedule", "watch.pages", "--input", "links=https://a.example"), False)
         lines = out.splitlines()
         self.assertRegex(lines.pop(1), r"^  every day at 09:00 \(Asia/Shanghai\); next: (2026-12-27 09:00$|" + here(plan["nextAt"]) + r" by the clock of this computer \(UTC[+-]\d{4}\)$)")
-        self.assertEqual(lines, ["Scheduled: Pages: Terms", "  It runs while Waymark is open.",
+        self.assertEqual(lines, ["Scheduled: Pages: Terms", "  It runs while Waymark is open.", "  First reading: at that time, or now with: waymark schedules run s1",
                                             "  What it finds: waymark schedules runs s1", "  No chat or phone is set up for alerts. Open Settings → Notifications in the console."])
         plan["interval"] = {"every": 6, "unit": "hours"}
         plan["recipeSaid"]["tell"] = False

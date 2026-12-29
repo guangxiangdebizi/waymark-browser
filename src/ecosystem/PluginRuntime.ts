@@ -6,6 +6,7 @@ import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { followTrustedModules } from '../core/liveSettings.js';
 import { WaymarkError } from '../errors.js';
+import type { RunBefore, RunTrigger } from '../schedules/trigger.js';
 import { breakerFor, type CircuitBreaker } from './CircuitBreaker.js';
 import { AutomationRunner, type WorkflowRunResult } from './runner.js';
 import { assertTrusted, discoverWorkflows, importTrusted, readWorkflow, type LoadedWorkflow, type SkippedManifest, type TrackKind, type WorkflowManifest, type WorkflowStepSpec } from './workflowManifests.js';
@@ -20,6 +21,10 @@ export interface WorkflowRunContext {
   deadline?: number;
   /** A folder of this run, for files its result names. A schedule keeps it with the record of the run; otherwise it is a temporary one. */
   readonly folder: string;
+  /** Of a schedule that comes after another one: the run of that one, with what it returned (docs/scheduled-workflows.md). */
+  before?: RunBefore;
+  /** Of a schedule that waits for files: those that came, with their full paths. */
+  files?: string[];
 }
 export type { StepExecutionTrace, WorkflowRunResult } from './runner.js';
 export { sampleLogNormalMs } from './runner.js';
@@ -82,12 +87,12 @@ export class PluginRuntime {
   }
 
   /** Runs a trusted code module and gives back what it returns. `runtime` stands in for this one, e.g. to pace its visits. */
-  async runModule(workflow: LoadedWorkflow, opts: { dryRun?: boolean; runtime?: BrowserRuntime; signal?: AbortSignal; deadline?: number; trusted?: string[]; folder?: () => string } = {}): Promise<unknown> {
+  async runModule(workflow: LoadedWorkflow, opts: { dryRun?: boolean; runtime?: BrowserRuntime; signal?: AbortSignal; deadline?: number; trusted?: string[]; folder?: () => string } & RunTrigger = {}): Promise<unknown> {
     const { manifest } = workflow, dryRun = Boolean(opts.dryRun);
     // A plaza package was checked by the registry against the hash a person trusted (`trusted`).
     const run = await importTrusted(workflow, opts.trusted ?? this.trustedModules()) as (ctx: WorkflowRunContext) => Promise<unknown>;
     let folder: string | undefined;
-    return await run({ get folder() { return folder ??= opts.folder?.() ?? mkdtempSync(join(tmpdir(), 'waymark-run-')); }, runtime: opts.runtime ?? this.runtime, manifest, dryRun, profileFor: t => this.runner.selectProfile(manifest, t), dwell: () => this.runner.dwell(manifest, dryRun), ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.deadline ? { deadline: opts.deadline } : {}) });
+    return await run({ get folder() { return folder ??= opts.folder?.() ?? mkdtempSync(join(tmpdir(), 'waymark-run-')); }, runtime: opts.runtime ?? this.runtime, manifest, dryRun, profileFor: t => this.runner.selectProfile(manifest, t), dwell: () => this.runner.dwell(manifest, dryRun), ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.deadline ? { deadline: opts.deadline } : {}), ...(opts.before ? { before: opts.before } : {}), ...(opts.files ? { files: opts.files } : {}) });
   }
 
   selectProfile(manifest: WorkflowManifest, track: TrackKind): string { return this.runner.selectProfile(manifest, track); }

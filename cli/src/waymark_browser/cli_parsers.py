@@ -135,6 +135,15 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p = sub.add_parser("schedules", help="manage recurring site workflows on this instance")
     actions = p.add_subparsers(dest="operation", required=True)
     actions.add_parser("list")
+    when = actions.add_parser("when", help="what Waymark makes of a sentence about the time, and the next three times; nothing is saved", epilog=examples(
+        'waymark schedules when "every weekday at 8:30"',
+        'waymark schedules when "tomorrow at 9" --timezone Europe/Berlin',
+        "waymark schedules when 'after \"Fetch prices\" succeeds'       # or: whenever \"Fetch prices\" ends",
+        'waymark schedules when "when a new csv arrives in ~/Downloads"',
+        'waymark schedules when "每 15 分钟"'))
+    when.add_argument("text", metavar="WORDS")
+    when.add_argument("--timezone", help="whose clock (default: the time zone Waymark is set to)")
+    when.add_argument("--for", dest="id", metavar="ID", help="as a new time for this schedule")
     pace = actions.add_parser("pace", help="which of these sites may be visited next, and when")
     pace.add_argument("sites", nargs="*", metavar="SITE", help="example.com or an address (default: the sites of the last day)")
     pace.add_argument("--profile", metavar="NAME", help="the profile that would go there (default when omitted)")
@@ -168,9 +177,10 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
         if op != "create":
             action.add_argument("id")
         if op in ("create", "edit"):
-            action.add_argument("--file", required=True, help="plan JSON or - for stdin")
+            action.add_argument("--file", required=op == "create", help="plan JSON or - for stdin")
+            action.add_argument("--when", metavar="WORDS", help="when it runs, in words, instead of the times in the file: \"every day 08:30\", \"tomorrow at 9\", 'after \"Fetch prices\"'. Try yours with `schedules when`" + ("" if op == "create" else ". Without --file everything else stays"))
         if op == "edit":
-            action.add_argument("--revision", required=True, help="revision from schedules list")
+            action.add_argument("--revision", help="revision from schedules list; needed with --file")
         if op == "runs":
             action.add_argument("--run", help="read one run with all that its module returned")
             action.add_argument("--format", choices=TABLE_FORMATS, help="save the runs, or the rows they returned, as a file in Waymark's downloads folder")
@@ -405,6 +415,8 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", dest="out", help="write JSONL records to this file")
     add_tokens_parser(sub)
     add_backup_parsers(sub)
+    from .auto_update import add_parser as add_update_parser
+    add_update_parser(sub)
     add_service_parser(sub)
     add_clients_parser(sub)
     add_sync_parser(sub)
@@ -435,4 +447,11 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--autostart", action="store_true", help="start the app if it is not running")
     p.add_argument("--profile", dest="tool_profile", choices=["core", "extended", "full"],
                    help="tools to load: core (read and operate pages), extended (recommended for coding agents), full (default)")
+    # And after the second word (`waymark recipes data --json`), for the commands that have one.
+    for command in sub.choices.values():
+        for words in (action for action in command._actions if isinstance(action, argparse._SubParsersAction)):
+            for nested in words.choices.values():
+                for option in common._actions:
+                    if not nested._option_string_actions.keys() & set(option.option_strings):
+                        nested._add_action(option)
     return parser

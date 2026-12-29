@@ -1,13 +1,14 @@
 import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import type { ProxyPlan, ProxyServer } from '../../profiles.js';
 import {
-  basicAuthHeader, hasConflictingHostHeader, HOP_BY_HOP, parseAuthority, parseForwardUrl,
+  basicAuthHeader, hasConflictingHostHeader, parseAuthority, parseForwardUrl,
   parsePacAnswerServer, resolveBridgeRoute, sanitizeForwardHeaders, UpstreamStatusError, type ConcreteProxy
 } from './proxyBridgeCodec.js';
 import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
+import { dial, dialTls } from './dial.js';
+import { HEADER_BYTES, proxyServer, responseHeaders } from './localProxy.js';
 import { openSocks5Tunnel, Socks5Error } from './socks5Client.js';
 import { systemProxyFor } from './systemProxy.js';
 
@@ -21,6 +22,7 @@ interface ProfileBridge {
   server: http.Server;
   port: number;
   plan: ProxyPlan;
+  /** Both ends of every tunnel, and what plain requests go out by; they close with the profile. */
   sockets: Set<net.Socket>;
 }
 
@@ -44,32 +46,8 @@ function installExitHook(): void {
   });
 }
 
-function connectRawSocket(host: string, port: number, useTls: boolean, timeoutMs: number): Promise<net.Socket> {
-  return new Promise((resolve, reject) => {
-    const cleanHost = host.replace(/^\[|\]$/g, '');
-    const socket: net.Socket = useTls
-      ? tls.connect({ host: cleanHost, port, ...(net.isIP(cleanHost) ? {} : { servername: cleanHost }) })
-      : net.connect({ host: cleanHost, port });
-    const event = useTls ? 'secureConnect' : 'connect';
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.off(event, onReady);
-      socket.off('error', onError);
-      socket.off('close', onClose);
-      if (err) { socket.destroy(); reject(err); } else resolve(socket);
-    };
-    const onReady = () => finish();
-    const onError = (err: Error) => finish(new UpstreamStatusError(502, `Upstream connect failed: ${err.message}`));
-    const onClose = () => finish(new UpstreamStatusError(502, 'Upstream closed before connect'));
-    const timer = setTimeout(() => finish(new UpstreamStatusError(502, 'Upstream connect timed out')), timeoutMs);
-    timer.unref?.();
-    socket.once(event, onReady);
-    socket.once('error', onError);
-    socket.once('close', onClose);
-  });
+async function connectRawSocket(host: string, port: number, useTls: boolean, timeoutMs: number): Promise<net.Socket> {
+  return await (useTls ? dialTls : dial)(host.replace(/^\[|\]$/g, ''), port, timeoutMs).catch((err: Error) => { throw new UpstreamStatusError(502, `Upstream connect failed: ${err.message}`); });
 }
 
 async function openHttpProxyTunnel(
@@ -132,7 +110,7 @@ async function routeNow(plan: ProxyPlan, host: string, address: string): Promise
 }
 
 function sendSocketStatus(socket: net.Socket, status: number, text: string): void {
-  if (!socket.destroyed && socket.writable) socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  if (!socket.destroyed && socket.writable) socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
   else socket.destroy();
 }
 
@@ -148,31 +126,33 @@ function statusFromError(err: unknown): { code: number; text: string } {
   return { code: 502, text: 'Bad Gateway' };
 }
 
-function pipeBidirectional(client: net.Socket, upstream: net.Socket, tracked: Set<net.Socket>, onDone: () => void): void {
-  tracked.add(client);
-  tracked.add(upstream);
-  let finished = false;
-  let closedCount = 0;
-  const release = () => {
-    if (finished) return;
-    finished = true;
-    tracked.delete(client);
-    tracked.delete(upstream);
-    onDone();
-  };
-  const abortBoth = () => { if (!client.destroyed) client.destroy(); if (!upstream.destroyed) upstream.destroy(); release(); };
-  const onClose = (peer: net.Socket) => (hadError: boolean) => {
-    closedCount++;
-    if (hadError && !peer.destroyed) peer.destroy();
-    if (closedCount >= 2 || peer.destroyed) release();
-  };
-  client.on('error', abortBoth);
-  upstream.on('error', abortBoth);
-  client.once('close', onClose(upstream));
-  upstream.once('close', onClose(client));
-  client.pipe(upstream, { end: true });
-  upstream.pipe(client, { end: true });
-  upstream.resume();
+/** `done` once both ends are closed. */
+function joinEnds(client: net.Socket, upstream: net.Socket, done: () => void): void {
+  let open = 2;
+  for (const side of [client, upstream]) side.on('error', () => { client.destroy(); upstream.destroy(); }).once('close', () => { if (!--open) done(); });
+  // What the browser still says to a site that is gone leads nowhere. Unread, it would hide that the browser goes as well.
+  upstream.once('close', () => client.resume());
+  client.pipe(upstream);
+  upstream.pipe(client);
+}
+
+function hold(entry: ProfileBridge, socket: net.Socket): void {
+  entry.sockets.add(socket);
+  socket.once('close', () => entry.sockets.delete(socket));
+}
+
+/** One plain request and its answer. How long the site thinks is its own business; the connection ends with the browser's interest in it. */
+function exchange(req: http.IncomingMessage, res: http.ServerResponse, socket: net.Socket, path: string, headers: http.OutgoingHttpHeaders): void {
+  const upReq = http.request({ method: req.method, path, headers: { connection: 'keep-alive', ...headers }, maxHeaderSize: HEADER_BYTES, createConnection: () => socket });
+  res.once('close', () => { upReq.destroy(); socket.destroy(); });
+  upReq.on('error', err => { const { code, text } = statusFromError(err); sendHttpStatus(res, code, text); });
+  upReq.once('response', upRes => {
+    if (upRes.statusCode === 407) { sendHttpStatus(res, 407, 'Proxy Authentication Required'); return; }
+    // An answer that does not wait for the end of the question ends the connection, or the rest would be taken for the next request.
+    res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, { ...responseHeaders(upRes), ...(req.complete ? {} : { connection: 'close' }) });
+    upRes.on('error', () => res.destroy()).pipe(res);
+  });
+  req.pipe(upReq);
 }
 
 /**
@@ -219,8 +199,9 @@ export class ProxyBridgePool {
 
   private async startBridge(profile: string, plan: ProxyPlan, port: number): Promise<number> {
     const entry: ProfileBridge = { server: undefined as unknown as http.Server, port: 0, plan, sockets: new Set() };
-    const server = http.createServer((req, res) => { void this.handleHttp(entry, req, res); });
+    const server = proxyServer();
     entry.server = server;
+    server.on('request', (req, res) => { void this.handleHttp(entry, req, res); });
     server.on('connect', (req, socket, head) => { void this.handleConnect(entry, req, socket as net.Socket, head); });
     server.on('clientError', (_err, socket) => { sendSocketStatus(socket as net.Socket, 400, 'Bad Request'); });
     await new Promise<void>((resolve, reject) => {
@@ -243,7 +224,9 @@ export class ProxyBridgePool {
   }
 
   private async handleConnect(entry: ProfileBridge, req: http.IncomingMessage, client: net.Socket, head: Buffer): Promise<void> {
-    client.on('error', () => { if (!client.destroyed) client.destroy(); });
+    client.on('error', () => client.destroy());
+    // Whoever still waits for the proxy goes with the profile as well.
+    hold(entry, client);
     if (hasConflictingHostHeader(req.rawHeaders)) { sendSocketStatus(client, 400, 'Bad Request'); return; }
     const authority = parseAuthority(req.url);
     if (!authority) { sendSocketStatus(client, 400, 'Bad Request'); return; }
@@ -252,12 +235,13 @@ export class ProxyBridgePool {
     const route = await routeNow(entry.plan, authority.host, `https://${authority.formatted}/`);
     if (!route) { release(); sendSocketStatus(client, 502, 'Bad Gateway'); return; }
     try {
-      const opened = await this.openTunnel(route, authority);
-      if (client.destroyed || !client.writable) { opened.socket.destroy(); release(); return; }
+      const { socket, leftover } = await this.openTunnel(route, authority);
+      if (client.destroyed || !client.writable) { socket.destroy(); release(); return; }
+      hold(entry, socket);
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (opened.leftover.length) client.write(opened.leftover);
-      if (head.length) opened.socket.write(head);
-      pipeBidirectional(client, opened.socket, entry.sockets, release);
+      if (leftover.length) client.write(leftover);
+      if (head.length) socket.write(head);
+      joinEnds(client, socket, release);
     } catch (err) {
       release();
       const { code, text } = statusFromError(err);
@@ -281,57 +265,25 @@ export class ProxyBridgePool {
     if (!headers) { sendHttpStatus(res, 400, 'Bad Request'); return; }
     const release = this.acquireSlot();
     if (!release) { sendHttpStatus(res, 503, 'Service Unavailable'); return; }
-    const route = await routeNow(entry.plan, parsed.host, `${parsed.url.origin}/`);
-    if (!route) { release(); sendHttpStatus(res, 502, 'Bad Gateway'); return; }
-    try { await this.forwardHttp(entry, route, req, res, parsed, headers, release); }
-    catch (err) { release(); const { code, text } = statusFromError(err); sendHttpStatus(res, code, text); }
-  }
-
-  private async forwardHttp(
-    entry: ProfileBridge, route: ProxyServer, req: http.IncomingMessage, res: http.ServerResponse,
-    parsed: { url: URL; host: string; port: number }, headers: http.OutgoingHttpHeaders, release: () => void
-  ): Promise<void> {
-    let upReq: http.ClientRequest;
-    if (route.kind === 'direct') {
-      const mod = parsed.url.protocol === 'https:' ? https : http;
-      upReq = mod.request({ host: parsed.host, port: parsed.port, method: req.method, path: parsed.url.pathname + parsed.url.search, headers, timeout: this.connectTimeoutMs });
-    } else if (route.kind === 'proxy' && (route.scheme === 'http' || route.scheme === 'https')) {
-      const auth = basicAuthHeader(route);
-      const outHeaders: http.OutgoingHttpHeaders = { ...headers, ...(auth ? { 'proxy-authorization': auth } : {}) };
-      const mod = route.scheme === 'https' ? https : http;
-      upReq = mod.request({ host: route.host.replace(/^\[|\]$/g, ''), port: route.port, method: req.method, path: parsed.url.href, headers: outHeaders, timeout: this.connectTimeoutMs });
-    } else if (route.kind === 'proxy' && route.scheme === 'socks5') {
-      const tunnel = await openSocks5Tunnel(route, parsed.host, parsed.port, this.connectTimeoutMs);
-      if (req.destroyed || res.destroyed) { tunnel.destroy(); release(); return; }
-      entry.sockets.add(tunnel);
-      tunnel.once('close', () => entry.sockets.delete(tunnel));
-      const isHttps = parsed.url.protocol === 'https:';
-      const mod = isHttps ? https : http;
-      const createConnection = () => isHttps ? tls.connect({ socket: tunnel, ...(net.isIP(parsed.host) ? {} : { servername: parsed.host }) }) : tunnel;
-      upReq = mod.request({ host: parsed.host, port: parsed.port, method: req.method, path: parsed.url.pathname + parsed.url.search, headers: { ...headers, connection: 'close' }, createConnection, timeout: this.connectTimeoutMs });
-    } else {
-      throw new UpstreamStatusError(502, 'Unsupported HTTP forwarding route');
-    }
-    this.wireHttpExchange(req, res, upReq, release);
-  }
-
-  private wireHttpExchange(req: http.IncomingMessage, res: http.ServerResponse, upReq: http.ClientRequest, release: () => void): void {
     res.once('close', release);
-    res.once('finish', release);
-    req.once('aborted', () => { upReq.destroy(); release(); });
-    upReq.on('timeout', () => { upReq.destroy(new UpstreamStatusError(502, 'Upstream HTTP request timed out')); });
-    upReq.on('error', err => { const { code, text } = statusFromError(err); sendHttpStatus(res, code, text); release(); });
-    upReq.on('response', upRes => {
-      if (upRes.statusCode === 407) { upRes.resume(); upRes.destroy(); sendHttpStatus(res, 407, 'Proxy Authentication Required'); release(); return; }
-      const responseHeaders: http.OutgoingHttpHeaders = {};
-      for (const [key, value] of Object.entries(upRes.headers)) {
-        if (value !== undefined && !HOP_BY_HOP.has(key.toLowerCase())) responseHeaders[key] = value;
-      }
-      res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, responseHeaders);
-      upRes.pipe(res);
-      upRes.on('error', () => { if (!res.destroyed) res.destroy(); release(); });
-    });
-    req.pipe(upReq);
+    const route = await routeNow(entry.plan, parsed.host, `${parsed.url.origin}/`);
+    if (!route) { sendHttpStatus(res, 502, 'Bad Gateway'); return; }
+    try {
+      const socket = await this.openRequest(route, parsed);
+      if (res.destroyed) { socket.destroy(); return; }
+      hold(entry, socket);
+      // An HTTP proxy is told the whole address and finds the site itself.
+      const asks = route.kind === 'proxy' && route.scheme !== 'socks5', auth = asks ? basicAuthHeader(route) : undefined;
+      exchange(req, res, socket, asks ? parsed.url.href : parsed.url.pathname + parsed.url.search, { ...headers, ...(auth ? { 'proxy-authorization': auth } : {}) });
+    } catch (err) { const { code, text } = statusFromError(err); sendHttpStatus(res, code, text); }
+  }
+
+  /** A connection for one request, to the site or to the proxy that asks it. None is used twice: whoever saw two accounts on one connection would know that they belong together. */
+  private async openRequest(route: ProxyServer, { url, host, port }: { url: URL; host: string; port: number }): Promise<net.Socket> {
+    const ms = this.connectTimeoutMs;
+    if (route.kind === 'proxy' && (route.scheme === 'http' || route.scheme === 'https')) return await connectRawSocket(route.host, route.port, route.scheme === 'https', ms);
+    const { socket } = await this.openTunnel(route, { host, port, formatted: '' });
+    return url.protocol === 'https:' ? tls.connect({ socket, ...(net.isIP(host) ? {} : { servername: host }) }) : socket;
   }
 
   async closeProfile(profile: string): Promise<void> {

@@ -1,12 +1,15 @@
 import { enterText, press, pressShortcut, insertText } from '../../capabilities/execution/CdpExecutor.js';
-import type { Locator, Page } from 'playwright-core';
-import { usage } from '../../errors.js';
+import type { ElementHandle, Locator, Page } from 'playwright-core';
+import { usage, WaymarkError } from '../../errors.js';
 import { pageInput } from '../input/device.js';
-import { compiled, type Point } from '../perception/aimPoint.js';
+import { compiled } from '../perception/aimPoint.js';
+import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
+import { FOCUSED_SOURCE, TAKES_TEXT_SOURCE } from '../perception/fieldKind.js';
 import { resolveIsolatedTarget, type TargetQuery } from '../perception/isolatedTarget.js';
-import { HIT_SOURCE } from '../perception/targetPool.js';
+import { CONTROL_SOURCE } from '../perception/targetPool.js';
 import { noteSending } from '../session/dispatchLog.js';
 import { prepareEditableSession, type CaretMode } from './editableTarget.js';
+import { elementOfQuery } from './queryLocator.js';
 
 export interface PressActionOptions {
   locator?: Locator;
@@ -45,40 +48,44 @@ export function normalizeKeyChord(rawKey: string): { chord: string; isSelectAll:
   return { chord: [...mods, normTail].join('+'), isSelectAll: !hasShift && hasPrimary && normTail === 'a' };
 }
 
+type FocusTook = 'field' | 'own' | 'around' | 'none' | 'kept';
 /**
- * Focuses what is at the point, or the nearest thing around it that takes the focus, as a click there would. It may be
- * in an open shadow root: its host would not take the key (#164).
+ * Gives the focus to the control that `el` is or is a piece of, or whose label it is; else, as a click there would, to the
+ * nearest thing around it that takes the focus, or to nothing. A key goes to whatever has the focus, so a field that had
+ * it before must not keep it. `field`: a text goes in there. `kept`: the page has given the focus back to somebody else.
  */
-const FOCUS_AT = compiled<[Point], void>(`at => {${HIT_SOURCE}
-    for (let el = hitAt(at.x, at.y); el; el = el.parentElement || el.getRootNode().host) {
-      if (el instanceof HTMLElement) el.focus({ preventScroll: true });
-      if (el.getRootNode().activeElement === el) return;
+const FOCUS_ON = compiled<[Element, boolean], FocusTook>(`(el, presses) => {${DEEP_DOM_SOURCE}${DEEP_TEXT_SOURCE}${CONTROL_SOURCE}${FOCUSED_SOURCE}${TAKES_TEXT_SOURCE}
+    const give = n => { if (n && n.focus && focused() !== n) n.focus({ preventScroll: true }); return focused(); };
+    const label = closestDeep(el, 'label');
+    for (const n of [el, label && label.control, controlOf(el)]) {
+      const now = n && give(n);
+      if (now && inside(n, now)) return takesText(now) ? 'field' : 'own';
     }
+    // Enter or Space would press something else, so the focus stays where it is.
+    if (presses) return 'none';
+    for (let n = composedParent(el); n && n !== document.body && n !== document.documentElement; n = composedParent(n)) if (give(n) === n) return 'around';
+    const left = focused();
+    if (left) left.blur(); else window.focus();
+    return focused() ? 'kept' : 'none';
   }`);
 
-async function focusPressTarget(page: Page, options: PressActionOptions): Promise<void> {
-  const caret = options.caret ?? 'end';
-  if (options.locator) {
-    const editable = await options.locator.evaluate(el => {
-      if (!(el instanceof HTMLElement)) return false;
-      return el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'hidden'].includes(((el as HTMLInputElement).type || '').toLowerCase()));
-    }, undefined, { timeout: options.timeoutMs }).catch(() => false);
-    if (editable) {
-      const session = await prepareEditableSession(page, { locator: options.locator, clear: false, caret, timeoutMs: options.timeoutMs });
-      await session.dispose();
-      return;
+/** The focus goes to what is named, and the caret of a field to where it is wanted. */
+async function focusPressTarget(page: Page, key: string, options: PressActionOptions): Promise<void> {
+  const { locator, targetQuery: query, timeoutMs, caret = 'end' } = options;
+  if (!locator && !query) return;
+  // Says what is wrong with a query that names nothing, or several things.
+  if (query && !locator) await resolveIsolatedTarget(page, query, timeoutMs);
+  const target = locator ? await locator.elementHandle({ timeout: timeoutMs }) : await elementOfQuery(page, query!, '(el => el)');
+  if (!target) throw new WaymarkError('TARGET_NOT_FOUND', 'The target went away before the key was pressed. Nothing was sent; take a fresh snapshot.');
+  try {
+    const took = await (target as ElementHandle<Element>).evaluate(FOCUS_ON, canPressOpenPicker(key));
+    if (took === 'field') {
+      const session = await prepareEditableSession(page, { target: target as ElementHandle<Element>, clear: false, caret, timeoutMs });
+      return await session.dispose();
     }
-    await options.locator.focus({ timeout: options.timeoutMs });
-    return;
-  }
-  if (options.targetQuery) {
-    const hit = await resolveIsolatedTarget(page, options.targetQuery, options.timeoutMs);
-    const { frame, x, y } = hit.own, pt = { x, y };
-    // First the focus: another field that still has it would be taken for the one that is meant.
-    await frame.evaluate(FOCUS_AT, pt).catch(() => undefined);
-    const session = await prepareEditableSession(page, { frame, point: pt, clear: false, caret, timeoutMs: options.timeoutMs });
-    await session.dispose();
-  }
+    if (took === 'kept') throw usage(`The page keeps the focus on another field, where ${key} would go. Nothing was pressed.`);
+    if (took !== 'own' && canPressOpenPicker(key)) throw usage(`This element takes no focus, so ${key} cannot reach it. Nothing was pressed. Click it instead.`, { kind: 'click', ref: 'e12' });
+  } finally { await target.dispose().catch(() => undefined); }
 }
 
 async function isNonBodyFocused(page: Page): Promise<boolean> {
@@ -182,7 +189,7 @@ export async function executePressAction(page: Page, key: string, options: Press
   if (pageInput(page) === 'touch' && key.length > 1 && key.includes('+')) {
     throw usage('Keyboard shortcuts are unavailable on touch. Tap a control or use text entry.');
   }
-  await focusPressTarget(page, options);
+  await focusPressTarget(page, key, options);
   const chars = [...key];
   if (chars.length === 1 && key.codePointAt(0)! > 0x7f) {
     try { await options.assertTypingTarget(page); } catch (err) {

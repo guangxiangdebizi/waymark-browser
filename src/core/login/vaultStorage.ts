@@ -16,7 +16,8 @@ export interface VaultStorage {
   /** Rejects when nothing could be sealed or opened now. */
   ready(): Promise<void>;
   read(file: string): Promise<{ text: string; reseal: boolean } | undefined>;
-  write(file: string, text: string): Promise<void>;
+  /** False, and nothing written, when `current` says that the file is another one by now. No other process of Waymark writes between the two. */
+  write(file: string, text: string, current: () => boolean): Promise<boolean>;
 }
 
 async function readOptional(file: string): Promise<Buffer | undefined> {
@@ -41,10 +42,12 @@ export function cipherStorage(cipher: Cipher): VaultStorage {
       const { result, shouldReEncrypt } = await cipher.decryptStringAsync(bytes);
       return { text: result, reseal: shouldReEncrypt };
     },
-    async write(file, text) {
+    async write(file, text, current) {
       const bytes = await cipher.encryptStringAsync(text);
       if (!Buffer.isBuffer(bytes) || !bytes.length) throw new Error('unavailable');
+      if (!current()) return false;
       await atomicWriteFile(file, bytes, { mode: 0o600 });
+      return true;
     }
   };
 }
@@ -64,6 +67,12 @@ export function sealedStorage(store: SecretStore, before?: Cipher): VaultStorage
       const value = await old.read(file);
       return value && { ...value, reseal: true };
     },
-    async write(file, text) { store.write(file, 'login-vault', text); }
+    async write(file, text, current) {
+      return store.exclusive(() => {
+        if (!current()) return false;
+        store.write(file, 'login-vault', text);
+        return true;
+      });
+    }
   };
 }

@@ -30,7 +30,7 @@
     if (url.startsWith('waymark:')) return t('Waymark 生成的');
     return /^(?:blob:)?https?:/.test(url) ? C.host(url.replace(/^blob:/, '')) : '';
   }
-  const time = iso => new Date(iso).toLocaleTimeString(window.WaymarkI18n.locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const time = iso => window.WaymarkI18n.at(iso, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sizeOf = row => row.status === 'running' || row.status === 'not_saved' ? '' : bytes(row.bytes);
   const fileOf = row => `/api/downloads/${encodeURIComponent(row.id)}/file`;
   const gone = () => t('文件会从运行 Waymark 的电脑上删掉，不能恢复。');

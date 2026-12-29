@@ -1,6 +1,7 @@
 import type { Browser, CDPSession } from 'playwright-core';
 import { SYSTEM_ACTOR } from '../../audit/Actor.js';
 import type { AuditLog } from '../../audit/AuditLog.js';
+import { entryWith } from '../../audit/ledgerRead.js';
 import type { AppConfig } from '../../core/options.js';
 
 type Card = { card?: string; driver?: string; date?: string };
@@ -80,7 +81,7 @@ export function attachedGraphics(config: AppConfig, browser: Browser) {
 /** Only on demand. The seven-day window is part of the diagnostic, not a retention rule. */
 export async function graphicsReport(audit: AuditLog) {
   const days = 7;
-  const events = await audit.read(new Date(Date.now() - days * 86_400_000).toISOString(), e => e.action === ACTION);
+  const events = await audit.read(new Date(Date.now() - days * 86_400_000).toISOString(), e => e.action === ACTION, entryWith('action', ACTION));
   if (events.length < 2) return undefined;
   const { card, driver, date } = (events.at(-1)?.detail ?? {}) as Card;
   return { count: events.length, days, card, driver, date };

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { atomicWriteFileSync } from '../../core/atomicWrite.js';
 import { eachInTurn } from '../../core/files.js';
 import type { Found } from '../../core/notifications.js';
 import type { InputValues, RecipeEffect } from '../../core/plaza/recipe.js';
 import { WaymarkError } from '../../errors.js';
+import type { RunContext } from '../../schedules/context.js';
+import { RunFiles } from '../../schedules/runFiles.js';
 
 /**
  * The run journal of recipes (#94): one file per run, written before and after every phase. It is what a rerun reads to
@@ -23,13 +25,16 @@ export interface PhaseRecord { status: 'running' | 'done' | 'failed' | 'gated' |
 /** Written before an irreversible phase starts; `done` once it finished, `seen` when a rerun looked and found it had happened. */
 export interface IntentRecord { at: string; state: 'intended' | 'done' | 'seen'; looked?: { at: string; seen: boolean } }
 export interface CheckResult { field: string; phase: string; expected: unknown; actual: unknown; ok: boolean; screenshot?: string }
+/** A program that ran: the file as it was at that moment, so that a change between two runs is seen, and how it ended. */
+export interface ProgramRecord { file: string; sha256: string; exit?: number | null; ms: number }
 export interface SiteTally { due: number; read: number; failed: number; refused: number; works: number; routes: Record<string, number>; missed: string[]; newest?: string }
 
 export interface RunRecord {
   id: string;
   /** The same work: recipe version, profile and inputs (recipe.ts idempotencyKey). */
   key: string;
-  recipe: { id: string; version: string; hash: string; effects: RecipeEffect };
+  /** `name`: what it was called then, for the time when it is gone. */
+  recipe: { id: string; version: string; hash: string; effects: RecipeEffect; name?: string };
   profile: string;
   inputs: InputValues;
   /** The highest effect this run may take: `draft` unless a person allowed more for it. */
@@ -54,19 +59,25 @@ export interface RunRecord {
   checks: CheckResult[];
   screenshots: string[];
   rows?: { count: number; file: string };
-  /** What a collecting run found (#330), in a sentence. Its tables are in the file beside the record, as every list of runs reads all the records. `found`: what the person asked to be told of. */
-  report?: { summary: string; hits: number; found?: Found[] };
-  /** Of a collecting run: pages read of those to read, and whose is read now. */
+  /** What a collecting run found (#330), or what a program left, in a sentence. Its tables are in the file beside the record, as every list of runs reads all the records. `found`: what the person asked to be told of. */
+  report?: { summary: string; hits: number; comparedWith?: string; found?: Found[] };
+  /** Of a collecting run: pages read of those to read, and whose is read now. Of a program: what it says of itself. */
   counted?: { done: number; total: number; now?: string };
   /** The item each forEach is at, by step: begun, and not done yet. */
   taking?: Record<string, string>;
   /** Of a scheduled reading: in which order the runs before it came to the items, by step (turns.ts). */
   before?: Record<string, string[]>;
   sites?: Record<string, SiteTally>;
+  /** What it is made with, as far as that is known: to compare it with another one (schedules/context.ts). */
+  context?: RunContext;
+  /** By phase. What they said is in the log beside the record (docs/mounting.md). */
+  programs?: Record<string, ProgramRecord>;
+  /** Where its programs left files, when that is not beside the record: the run of a schedule has a folder of its own. */
+  folder?: string;
   /** The site that showed something else instead, such as a captcha, for as long as the run's tab stands there. `page`: this tab was left open for whoever started the run. */
   stands?: { origin: string; page?: number };
-  /** `field`: the one whose text was refused. */
-  error?: { message: string; code?: string; reason?: string; field?: string };
+  /** `field`: the one whose text was refused. `about`: what the reason is about, in parts, for a page that says it in the person's language. */
+  error?: { message: string; code?: string; reason?: string; field?: string; about?: Record<string, string | number> };
   /** What a person can do next, in words. */
   next?: string;
   events: Array<{ at: string; text: string }>;
@@ -85,8 +96,9 @@ const REPORT = 'report.json';
 export class RecipeJournal {
   /** Tests stop a journal to stand for a process that was killed: nothing more reaches the disk. */
   frozen = false;
+  private readonly left: RunFiles;
 
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string) { this.left = new RunFiles(dirname(dir)); }
 
   private file(id: string): string {
     if (!ID.test(id)) throw new WaymarkError('USAGE', `"${id}" is no run id.`, { reason: 'RUN_ID' });
@@ -178,6 +190,16 @@ export class RecipeJournal {
   report(id: string): unknown {
     const file = join(this.file(id).slice(0, -5), REPORT);
     return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as unknown : undefined;
+  }
+
+  /** The folder of a run beside its record: pictures, rows, the report, the log. */
+  folderOf(id: string): string { return this.file(id).slice(0, -5); }
+  /** What the programs of a run left behind: `files/` beside its record, or in the folder its schedule has for it. */
+  filesOf({ id, folder }: Pick<RunRecord, 'id' | 'folder'>) {
+    this.file(id);
+    // …/<schedule>/<run>/files
+    const [store, plan, run] = folder ? [new RunFiles(dirname(dirname(dirname(folder)))), basename(dirname(dirname(folder))), basename(dirname(folder))] : [this.left, basename(this.dir), id];
+    return { folder: () => store.folder(plan, run), list: () => store.list(plan, run), file: (name: string) => store.file(plan, run, name) };
   }
 
   /**

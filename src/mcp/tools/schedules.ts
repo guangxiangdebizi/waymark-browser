@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { TableFormat } from '../../core/tableExport.js';
 import { usage, WaymarkError } from '../../errors.js';
-import { ScheduleError } from '../../schedules/plan.js';
+import { ScheduleError, ScheduleRefused } from '../../schedules/plan.js';
 import { invalidField } from '../../schedules/service.js';
 import type { ScheduleService } from '../../schedules/service.js';
 import { COLLECTED_KINDS } from '../../ecosystem/collect/service.js';
@@ -10,7 +10,7 @@ import { saveTable, tableFormat } from '../tables.js';
 import { runExamples } from '../toolArguments.js';
 import type { ToolContext } from './context.js';
 
-const EXAMPLE = { name: 'Daily check', enabled: true, url: 'https://example.com', time: '09:00', timezone: 'Asia/Shanghai', days: [1, 2, 3, 4, 5, 6, 7] };
+const EXAMPLE = { name: 'Daily check', url: 'https://example.com', when: 'every day at 9:00' };
 
 function recipeService(runtime: ToolContext['runtime']) {
   const service = existingRecipes(runtime);
@@ -51,11 +51,11 @@ async function runRecipeOnce(runtime: ToolContext['runtime'], plan: Record<strin
 
 export function registerSchedules({ server, runtime, wrap, schedules }: ToolContext) {
   server.registerTool('schedules', {
-    description: 'Visits and modules Waymark runs itself. list: plans, and the scripts, modules and profiles one may name. create {plan}, edit {id, plan}, enable, disable, run, remove (trash), restore. runs {id}, run_result {id, run}; format saves a file; review {id, run, decision}. Ready-made strategies watch hot lists, accounts, words, prices and pages without an account: run {plan: {recipe: {id: "watch.accounts", inputs}}}; plugins plaza_search {name: "watch."} lists them. collected {sites, plan: {kind: "lists", text, of, since}}: what they read so far, with format as a file. pace {sites, profile}: when each may be visited next. Groups: pool {pool, enable}, track, tracks, track_result {id, round}.',
+    description: 'Visits and modules Waymark runs itself. list: plans and choices. tidy: suggestions only; changes nothing. create {plan}, edit {id, plan}, enable, disable, run, remove (trash), restore. runs {id}, run_result {id, run}; format saves a file; review {id, run, decision}. Ready-made strategies watch hot lists, accounts, words, prices and pages: run {plan: {recipe: {id: "watch.accounts", inputs}}}; plugins plaza_search {name: "watch."} lists them. collected {sites, plan: {kind: "lists", text, of, since}}: what they read, with format as a file. pace {sites, profile}: when each may be visited next. Groups: pool {pool, enable}, track, tracks, track_result {id, round}.',
     inputSchema: {
-      action: z.enum(['list', 'create', 'edit', 'enable', 'disable', 'run', 'remove', 'restore', 'pace', 'runs', 'run_result', 'review', 'pool', 'track', 'tracks', 'track_result', 'collected']).optional(),
+      action: z.enum(['list', 'tidy', 'create', 'edit', 'enable', 'disable', 'run', 'remove', 'restore', 'pace', 'runs', 'run_result', 'review', 'pool', 'track', 'tracks', 'track_result', 'collected']).optional(),
       id: z.string().optional(),
-      plan: z.record(z.string(), z.unknown()).optional().describe('name, enabled, time HH:MM, timezone, days [1-7], and url (optional script, profile, instruction), module or items [{name, url}] with visits; optional interval {unit, every, anchor}. edit: revision too.'),
+      plan: z.record(z.string(), z.unknown()).optional().describe("name, when, and url (optional script, profile, instruction), module or items [{name, url}] with visits. when is a sentence: weekdays at 9; in 2 hours; after 'Prices'; new *.xlsx in D:/in. Optional enabled, timezone. edit: revision too, or when alone."),
       run: z.string().optional(), format: tableFormat, decision: z.enum(['adopt', 'reject']).optional(),
       pool: z.record(z.string(), z.unknown()).optional(), enable: z.boolean().optional(),
       sites: z.array(z.string()).optional(), profile: z.string().optional(),
@@ -69,6 +69,7 @@ export function registerSchedules({ server, runtime, wrap, schedules }: ToolCont
     const exported = (plan: string, run?: string) => { const { file, profile } = service.exported(plan, args.format, run); return saveTable(runtime, file, 'schedules', profile); };
     try {
       switch (action) {
+        case 'tidy': return await service.tidy();
         case 'create': return await service.save(args.plan ?? {});
         case 'edit': return await service.save(args.plan ?? {}, id());
         case 'enable': case 'disable': return await service.enable(id(), action === 'enable');
@@ -91,6 +92,7 @@ export function registerSchedules({ server, runtime, wrap, schedules }: ToolCont
       }
     } catch (error) {
       if (error instanceof z.ZodError) throw usage(invalidField(error), { action: 'create', plan: EXAMPLE });
+      if (error instanceof ScheduleRefused) throw new WaymarkError('USAGE', error.message, { ...error.told, reason: error.code });
       if (error instanceof ScheduleError) throw usage(error.message);
       throw error;
     }

@@ -153,6 +153,18 @@ test('traditional Chinese is a language of its own, and an RTL catalog turns the
   assert.deepEqual(root, { lang: 'fr', dir: 'ltr' });
 });
 
+test('a word goes with its number, by the rules of the language', () => {
+  for (const [locale, one, some, none] of [['en', '1 hour', '3 hours', '0 hours'], ['de', '1 Stunde', '3 Stunden', '0 Stunden'], ['es', '1 hora', '3 horas', '0 horas'], ['fr', '1 heure', '3 heures', '0 heure'], ['zh-CN', '1 小时', '3 小时', '0 小时'], ['ja', '1 時間', '3 時間', '0 時間']]) {
+    assert.deepEqual([1, 3, 0].map(count => createTranslator(locale).t('{0} 小时', [count])), [one, some, none], locale);
+  }
+  const en = createTranslator('en');
+  assert.deepEqual([en.t('导出这次的 {0} 行', [1]), en.t('导出这次的 {0} 行', [5])], ['Export this row', 'Export these 5 rows']);
+  assert.equal(en.t('{0} 字符 · {1} 行 · {2} 个数字', ['1,204', 1, 2]), '1,204 characters · 1 line · 2 numbers', 'each word by its own number');
+  // A text that is filled in elsewhere keeps its place for the number, and its plural.
+  assert.equal(en.t('{0} 字'), '{0} characters');
+  for (const locale of I.codes) for (const key of keys) assert.doesNotMatch(createTranslator(locale).t(key, [1, 1, 1, 1, 1, 1]), /\{\d/, `${locale}: ${key}`);
+});
+
 test('language fallback and escaped interpolation keep page data inert', () => {
   const en = createTranslator('invalid');
   assert.equal(en.t('暂停 AI'), 'Pause AI');

@@ -1,8 +1,8 @@
 import type { Page } from 'playwright-core';
 import { timeLeft } from '../core/deadline.js';
-import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './perception/deepDom.js';
 import { evalInIsolatedWorld } from './perception/isolatedTarget.js';
-import { bounded } from './runtimeHelpers.js';
+import { holds, LAST_LOOK_MS, looksAt } from './perception/onShow.js';
+import { bounded, grepMatcher } from './runtimeHelpers.js';
 
 export interface ExpectSpec {
   url?: string;
@@ -29,59 +29,37 @@ export interface ExpectReport {
   view?: { width: number; height: number; pointer: 'fine' | 'coarse' };
 }
 
-function regexOrContains(actual: string, expected: string): boolean {
-  const m = /^\/(.+)\/([a-z]*)$/.exec(expected);
-  if (m) {
-    try { return new RegExp(m[1], m[2].replace(/[gy]/g, '')).test(actual); } catch { return false; }
-  }
-  return actual.toLowerCase().includes(expected.toLowerCase());
-}
+const placeMatchers = ({ url, title }: ExpectSpec) => ({ url: url === undefined ? undefined : grepMatcher(url, 'expect.url'), title: title === undefined ? undefined : grepMatcher(title, 'expect.title') });
+/** A pattern that is none is refused before anything is sent. Afterwards it would look like an act that did not work. */
+export function checkExpect(spec: ExpectSpec | undefined): void { if (spec) placeMatchers(spec); }
 
-async function runChecksOnce(page: Page, spec: ExpectSpec, openedCount: number): Promise<ExpectCheckResult[]> {
-  const checks: ExpectCheckResult[] = [];
-  const { result: snap } = await evalInIsolatedWorld<{ url: string; title: string; text: string; selectorOk: boolean }>(
-    page,
-    undefined,
-    `(() => {
-      ${DEEP_DOM_SOURCE}
-      ${DEEP_TEXT_SOURCE}
-      const sel = ${JSON.stringify(spec.selector ?? null)};
-      const shows = el => {
-        if (!el) return false;
-        const st = getComputedStyle(el), r = el.getBoundingClientRect();
-        return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-      };
-      // As in a target query, a selector is matched within the document and within each open shadow root (#164).
-      const selectorOk = Boolean(sel) && openRoots(document).some(root => shows(root.querySelector(sel)));
-      return {
-        url: String(location.href || ''),
-        title: String(document.title || ''),
-        text: document.body ? deepText(document.body) : '',
-        selectorOk
-      };
-    })()`
-  );
-  if (spec.url !== undefined) checks.push({ kind: 'url', passed: regexOrContains(snap.url, spec.url), actual: snap.url });
-  if (spec.title !== undefined) checks.push({ kind: 'title', passed: regexOrContains(snap.title, spec.title), actual: snap.title });
-  if (spec.text !== undefined) checks.push({ kind: 'text', passed: snap.text.toLowerCase().includes(spec.text.toLowerCase()) });
-  if (spec.noText !== undefined) checks.push({ kind: 'noText', passed: !snap.text.toLowerCase().includes(spec.noText.toLowerCase()) });
-  if (spec.selector !== undefined) checks.push({ kind: 'selector', passed: snap.selectorOk });
-  if (spec.opened !== undefined) checks.push({ kind: 'opened', passed: spec.opened ? openedCount > 0 : openedCount === 0, actual: String(openedCount) });
+/** Tabs opened so far, asked at every look: a page may ask its server first and open the tab with the answer. */
+export type OpenedSoFar = () => number | Promise<number>;
+
+async function runChecksOnce(page: Page, spec: ExpectSpec, opened: OpenedSoFar, withinMs: number): Promise<ExpectCheckResult[]> {
+  const { text, noText, selector } = spec, place = placeMatchers(spec), checks: ExpectCheckResult[] = [];
+  const settled: Parameters<typeof looksAt>[2] = main => (text === undefined || holds(main, text)) && (noText === undefined || holds(main, noText)) && (selector === undefined || main[0].found || main[0].wrongSelector);
+  const looks = await looksAt(page, selector, settled, withinMs), [{ url, title, wrongSelector }] = looks;
+  if (place.url) checks.push({ kind: 'url', passed: place.url(url), actual: url });
+  if (place.title) checks.push({ kind: 'title', passed: place.title(title), actual: title });
+  if (text !== undefined) checks.push({ kind: 'text', passed: holds(looks, text) });
+  if (noText !== undefined) checks.push({ kind: 'noText', passed: !holds(looks, noText) });
+  if (selector !== undefined) checks.push({ kind: 'selector', passed: looks.some(look => look.found), ...(wrongSelector ? { actual: `${JSON.stringify(selector)} is not a CSS selector` } : {}) });
+  if (spec.opened !== undefined) { const count = await opened(); checks.push({ kind: 'opened', passed: spec.opened ? count > 0 : count === 0, actual: String(count) }); }
   return checks;
 }
 
 /** How long a check goes on when nobody says otherwise. */
 export const EXPECT_MS = 3000;
-/** What one look may take although the time is up: a check without any time is still made once. */
-const LAST_LOOK_MS = 500;
 
-export async function evaluateExpect(page: Page, spec: ExpectSpec, openedCount = 0): Promise<ExpectReport> {
+export async function evaluateExpect(page: Page, spec: ExpectSpec, opened: OpenedSoFar = () => 0): Promise<ExpectReport> {
   const started = Date.now();
   const budget = Math.max(0, Math.min(Number(spec.timeoutMs ?? EXPECT_MS), timeLeft()));
   let lastChecks: ExpectCheckResult[] = [];
   for (;;) {
     // A page that does not answer is a check that did not pass, and not a reason to go past the time (#284).
-    lastChecks = await bounded(runChecksOnce(page, spec, openedCount), Math.max(LAST_LOOK_MS, budget - (Date.now() - started))).catch(() => [{ kind: 'page', passed: false }]);
+    const within = Math.max(LAST_LOOK_MS, budget - (Date.now() - started));
+    lastChecks = await bounded(runChecksOnce(page, spec, opened, within), within).catch(() => [{ kind: 'page', passed: false }]);
     if (lastChecks.every(c => c.passed)) {
       return { passed: true, waitedMs: Date.now() - started, checks: lastChecks };
     }

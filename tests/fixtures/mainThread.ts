@@ -37,16 +37,16 @@ export const walksOfSource = (): string[] => ([...sourceFiles('src', isTypeScrip
 /** Every one there is, by the reason it holds up nobody. A new one gets its reason here, or `inThread` (core/thread.ts), or the promises of node:fs. */
 export const WALKS_ALLOWED: ReadonlyArray<{ why: string; at: readonly string[] }> = [
   { why: 'Runs in a thread of its own, or in the command line.', at: [
-    'audit/ledgerSweep.ts findInLedger: forEachLine', 'audit/ledgerSweep.ts holdsOlder: forEachLine', 'audit/ledgerSweep.ts sweepFolder: readdirSync', 'audit/ledgerSweep.ts sweepLedger: forEachLine',
+    'audit/ledgerRead.ts eventsOf: forEachLine', 'audit/ledgerSweep.ts findInLedger: forEachLine', 'audit/ledgerSweep.ts holdsOlder: forEachLine', 'audit/ledgerSweep.ts sweepFolder: readdirSync', 'audit/ledgerSweep.ts sweepLedger: forEachLine',
     'browser/backup/archiveSpec.ts filesOfFolder: readdirSync', 'browser/backup/exporter.ts createBackup: rmSync', 'browser/backup/restorer.ts finish: rmSync',
     'browser/backup/restorer.ts restoreBackup: rmSync', 'browser/backup/restorer.ts stage: rmSync', 'core/files.ts removeNow: rmSync',
     'browser/cookies/leveldb.ts readLevelDb: readdirSync', 'browser/cookies/sourceFiles.ts copyOut: rmSync', 'browser/cookies/sourceFiles.ts filesIn: readdirSync',
-    'schedules/watched.ts changedSince: readdirSync', 'core/state/inventory.ts unknownFiles: readdirSync', 'core/state/registry.ts STATE_REGISTRY: readdirSync', 'core/state/registry.ts names: readdirSync'] },
+    'schedules/watched.ts changedSince: readdirSync', 'schedules/folderLook.ts lookInto: readdirSync', 'core/state/inventory.ts unknownFiles: readdirSync', 'core/state/registry.ts STATE_REGISTRY: readdirSync', 'core/state/registry.ts names: readdirSync'] },
   { why: 'At the start, before anybody is answered.', at: [
-    'app/windowsShortcuts.ts followShortcuts: readdirSync', 'app/windowsShortcuts.ts standsWithOthers: readdirSync', 'core/state/copies.ts copyAll: readdirSync', 'core/state/copies.ts copyAll: rmSync', 'core/state/copies.ts copyState: readdirSync',
+    'app/windowsShortcuts.ts followShortcuts: readdirSync', 'app/windowsShortcuts.ts standsWithOthers: readdirSync', 'core/state/copies.ts copyAll: readdirSync', 'core/state/copies.ts copyAll: rmSync', 'core/state/copies.ts copiesIn: readdirSync',
     'core/state/copies.ts copyState: rmSync', 'core/state/copies.ts digest: readdirSync', 'tasks/TaskStore.ts files: readdirSync'] },
   { why: 'Reads the names of one folder with an entry for each profile, browser, instance, site, package, skill, icon of the start menu or 10 MB of ledger.', at: [
-    'app/windowsShortcuts.ts shareStartMenuIcon: readdirSync', 'browser/auth/ProfileImport.ts putBack: readdirSync', 'browser/cookies/readerBrowser.ts databaseFolders: readdirSync',
+    'app/windowsShortcuts.ts shareStartMenuIcon: readdirSync', 'browser/auth/ProfileImport.ts putBack: readdirSync', 'core/atomicWrite.ts settleWrites: readdirSync', 'browser/cookies/readerBrowser.ts databaseFolders: readdirSync',
     'core/instances.ts installedPorts: readdirSync', 'ecosystem/plaza/extractions.ts own: readdirSync',
     'audit/AuditWriter.ts listRotatedSegments: readdirSync', 'browser/cookies/browserDiscovery.ts discoverSources: readdirSync', 'browser/engine/providers/builtin.ts playwrightChromium: readdirSync',
     'browser/extensions/ExtensionStore.ts list: readdirSync', 'browser/extensions/extensionLaunch.ts browserBrand: readdirSync', 'browser/persona/IdentityResolver.ts hasBrowsingData: readdirSync',

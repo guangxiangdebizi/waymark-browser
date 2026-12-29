@@ -79,10 +79,43 @@
       // A key used with spaces around it (' · 元素 {0}') keeps them.
       return has(trimmed) ? key.match(/^\s*/)[0] + text(trimmed) + key.match(/\s*$/)[0] : key;
     }
+    let plural;
+    /** `{0}` is a value, and `{0:tab|tabs}` the word that goes with that number in this language. */
     function t(key, values = []) {
-      return shortcutText(lookup(String(key)), platform).replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match);
+      return shortcutText(lookup(String(key)), platform)
+        .replace(/\{(\d+):((?:[^{}|]|\{\d+\})*)\|((?:[^{}]|\{\d+\})*)\}/g, (_match, index, one, other) => (plural ??= new Intl.PluralRules(locale)).select(Number(values[index])) === 'one' ? one : other)
+        .replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match);
     }
-    return { locale, platform, dir: direction(locale), has, t, th: (key, values) => escapeHtml(t(key, values)) };
+    return { locale, platform, dir: direction(locale), has, t, th: (key, values) => escapeHtml(t(key, values)), ...clocks(locale, options.timezone) };
+  }
+
+  /**
+   * The clock of the reader (#384): the zone that was chosen in the settings, or that of this browser. Every time a page
+   * shows goes through `at`, and every "today" through `day`, so that they are the same in the console, a report and a file.
+   */
+  function clocks(locale, chosen = () => '') {
+    // Making a formatter takes some fifty times as long as using it, and a list writes hundreds of times at every drawing.
+    const made = new Map();
+    let own, until = 0;
+    function write(value, language, how) {
+      const key = language + JSON.stringify(how), date = new Date(value);
+      if (!made.has(key)) made.set(key, new Intl.DateTimeFormat(language, how));
+      return Number.isNaN(Number(date)) ? String(date) : made.get(key).format(date);
+    }
+    function zone() {
+      const wanted = chosen();
+      // The computer may travel while the page is open.
+      if (!wanted && Date.now() > until) { own = Intl.DateTimeFormat().resolvedOptions().timeZone; until = Date.now() + 60_000; }
+      return wanted || own;
+    }
+    const WHOLE = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' };
+    return {
+      zone,
+      /** As toLocaleString: without a word on what to show, the day and the time. */
+      at: (value, how = {}) => write(value, locale, { timeZone: zone(), ...(Object.keys(how).every(name => /^(hour12|hourCycle|timeZone)$/.test(name)) ? WHOLE : {}), ...how }),
+      /** The day it is then, as 2026-12-28. */
+      day: (value, timeZone = zone()) => write(value, 'en-CA', { timeZone })
+    };
   }
 
   function applyStatic(document, translator) {
@@ -125,12 +158,7 @@
     // file: pages are told the language in ?lang= (the shell by desktopMain.ts); a file: preview without it uses <html lang>.
     const locale = (root.location.protocol === 'file:' && query.get('lang')) || root.document.documentElement.lang;
     // Only the desktop shell (a file: page) is told the platform, by desktopMain.ts; served pages keep the text as written.
-    Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined));
-    // The clock of the reader (#384): the zone that was chosen in the settings, or that of this browser. Every time a page
-    // shows goes through `at`, so that it is the same one in the console, a report and a file.
-    const chosen = root.document.documentElement.dataset.timezone || undefined;
-    api.zone = () => chosen ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-    api.at = (value, options = {}) => new Date(value).toLocaleString(api.locale, { ...(chosen ? { timeZone: chosen } : {}), ...options });
+    Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined, { timezone: () => root.document.documentElement.dataset.timezone }));
     root.WaymarkI18n = api;
     applyStatic(root.document, api);
   }

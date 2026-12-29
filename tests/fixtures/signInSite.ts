@@ -20,6 +20,16 @@ const fetchForm = (after: string) => `
     if (reply.ok) { ${after} } else document.querySelector('#say').textContent = 'Incorrect email or password.';
   };`;
 
+/** The script of a page of several steps in one document, which hides what it has asked and keeps it filled. `last` signs in. */
+const steps = (last: number) => `let step = 1;
+  document.querySelector('[name=code]').placeholder = new URLSearchParams(location.search).get('say') || 'Enter the code we sent to your email';
+  document.querySelector('#go').onclick = async () => {
+    const values = Object.fromEntries([...document.querySelectorAll('input')].map(el => [el.name, el.value]));
+    if (step === ${last}) { const reply = await fetch('/api/session', { method: 'POST', body: JSON.stringify(values) }); if (reply.ok) location.href = '/home'; else document.querySelector('#say').textContent = 'Incorrect.'; return; }
+    await fetch('/public'); step++;
+    for (const el of document.querySelectorAll('[data-step]')) el.style.display = el.dataset.step === String(step) ? '' : 'none';
+  };`;
+
 /** Pages that ask for an account the ways today's sites do. `/who` says who is signed in. */
 const PAGES: Record<string, string> = {
   '/classic': `<h1>Welcome back</h1><form method="post" action="/session?from=classic">${field('email', 'email', 'autocomplete="username"')}${field('password', 'password', 'autocomplete="current-password"')}<button>Sign in</button></form><a href="/public">Read as a guest</a>`,
@@ -34,6 +44,14 @@ const PAGES: Record<string, string> = {
       ${fetchForm("location.href = '/home';")} }, 300); };</script>`,
   '/code': `<div id="app"><h2>Sign in</h2>${field('email', 'email')}${field('password', 'password')}<button id="go">Sign in</button><p id="say" role="alert"></p></div>
     <script>${fetchForm(`document.querySelector('#app').innerHTML = '<h2>Check your phone</h2><label>Verification code <input name="otp" autocomplete="one-time-code"></label><button>Go on</button>';`)}</script>`,
+  // #409: the code from a mail is asked for in the same document, with the password still in it.
+  '/mailed': `<h2>Sign in</h2><div data-step="1">${field('text', 'email', 'placeholder="账号"')}${field('password', 'password')}</div><div data-step="2" style="display:none"><input name="code"></div><button id="go">Sign in</button><p id="say" role="alert"></p><script>${steps(2)}</script>`,
+  '/steps': `<h2>Sign in</h2><div data-step="1">${field('text', 'email')}</div><div data-step="2" style="display:none"><input name="code"></div><div data-step="3" style="display:none"><input type="password" name="password"></div><button id="go">Next</button><p id="say" role="alert"></p><script>${steps(3)}</script>`,
+  '/codefirst': `<h2>Sign in</h2><input name="code" placeholder="Enter the code we sent to your email"><button id="go">Continue</button>`,
+  // An account that is a number, with a picture to copy between it and the password.
+  '/student': `<h1>统一身份认证登录</h1><form method="post" action="/session">学号 <input name="email" placeholder="学号"> 图形验证码 <input name="captcha" placeholder="验证码"> 密码 <input type="password" name="password"><button>登录</button></form>`,
+  // Sends a hash, and puts it where the password was typed.
+  '/hashed': `<h1>Sign in</h1><form method="post" action="/session?from=hashed" onsubmit="this.password.value = btoa(this.password.value)">${field('text', 'email')}${field('password', 'password')}<button>Sign in</button></form>`,
   '/signup': `<h1>Create your account</h1><form method="post" action="/register">${field('email', 'email')}${field('password', 'password', 'autocomplete="new-password"')}${field('password', 'repeat', 'autocomplete="new-password"')}<button>Sign up</button></form>`,
   '/public': `<h1>Prices</h1><button onclick="document.title='added'">Add to list</button><aside>${field('email', 'email')}${field('password', 'password')}<button id="go">Sign in</button><p id="say"></p></aside><script>${fetchForm("location.href = '/home';")}</script>`
 };
@@ -68,7 +86,9 @@ export async function signInSite(): Promise<SignInSite> {
     const url = new URL(req.url ?? '/', 'https://localhost');
     res.setHeader('cache-control', 'no-store');
     if (url.pathname === '/session') {
-      if (signIn(Object.fromEntries(new URLSearchParams(await body(req))), res)) { res.writeHead(303, { location: '/home' }).end(); return; }
+      const values = Object.fromEntries(new URLSearchParams(await body(req)));
+      if (url.searchParams.get('from') === 'hashed') values.password = Buffer.from(values.password, 'base64').toString();
+      if (signIn(values, res)) { res.writeHead(303, { location: '/home' }).end(); return; }
       html(res, `<p role="alert">Wrong password. Try again.</p>${PAGES['/classic']}`); return;
     }
     if (url.pathname === '/api/session') { const ok = signIn(JSON.parse(await body(req)), res); setTimeout(() => res.writeHead(ok ? 200 : 401).end('{}'), 200); return; }

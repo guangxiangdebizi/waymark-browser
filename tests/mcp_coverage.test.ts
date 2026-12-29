@@ -11,9 +11,31 @@ import { createMcpServer } from '../src/mcp/server.js';
  * A route that is missing here fails the test, so a new feature decides about MCP when it is made.
  */
 const COVERAGE: Record<string, string> = {
+  'GET /api/schedules/tidy': 'schedules.tidy',
+  'GET /api/assistant': 'person: chooses who receives messages and holds the provider key',
+  'GET /api/assistant/local': 'person: chooses who receives messages and holds the provider key',
+  'POST /api/assistant/current': 'person: chooses who receives messages and holds the provider key',
+  'POST /api/assistant/connections/recognise': 'person: chooses who receives messages and holds the provider key',
+  'POST /api/assistant/connections/test': 'person: chooses who receives messages and holds the provider key',
+  'POST /api/assistant/connections': 'person: chooses who receives messages and holds the provider key',
+  'PATCH /api/assistant/connections/:id': 'person: chooses who receives messages and holds the provider key',
+  'DELETE /api/assistant/connections/:id': 'person: chooses who receives messages and holds the provider key',
+  'POST /api/assistant/connections/:id/restore': 'person: chooses who receives messages and holds the provider key',
+  'GET /api/assistant/conversations': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations': 'person: owns the private conversation and its lifecycle',
+  'GET /api/assistant/conversations/:id': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations/:id/messages': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations/:id/stop': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations/:id/again': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations/:id/answer': 'person: only the owner may answer a request for consent',
+  'PATCH /api/assistant/conversations/:id': 'person: owns the private conversation and its lifecycle',
+  'DELETE /api/assistant/conversations/:id': 'person: owns the private conversation and its lifecycle',
+  'POST /api/assistant/conversations/:id/restore': 'person: owns the private conversation and its lifecycle',
+  'GET /api/assistant/conversations/:id/parts/:part': 'person: owns the private conversation and its lifecycle',
+  'GET /api/assistant/conversations/:id/export': 'person: owns the private conversation and its lifecycle',
   'GET /api/network': 'network.status', 'POST /api/network': 'network.assign',
   'GET /api/pacing': 'schedules.pace',
-  'GET /api/schedules': 'schedules.list', 'POST /api/schedules': 'schedules.create', 'POST /api/schedules/:id': 'schedules.edit',
+  'GET /api/schedules': 'schedules.list', 'POST /api/schedules': 'schedules.create', 'POST /api/schedules/when': 'schedules.create', 'POST /api/schedules/:id': 'schedules.edit',
   'POST /api/schedules/:id/enabled': 'schedules.enable', 'POST /api/schedules/:id/run': 'schedules.run', 'POST /api/schedules/:id/seen': 'person: has looked at a failure', 'POST /api/schedules/:id/stop': 'person: for `waymark run`, whose run it is; an agent disables the schedule', 'POST /api/jobs': 'person: `waymark run` of a job nobody planned; an agent creates a schedule and runs it', 'POST /api/schedules/:id/remove': 'schedules.remove',
   'GET /api/schedules/:id/runs': 'schedules.runs', 'GET /api/schedules/:id/runs/:run': 'schedules.run_result', 'GET /api/schedules/:id/runs/:run/files/:name': 'person: opens a report or picture of a run; schedules.run_result names the files',
   'POST /api/schedules/:id/review': 'schedules.review', 'POST /api/schedules/:id/restore': 'schedules.restore', 'POST /api/schedules/:id/purge': 'person: deletes the runs of a schedule for good',
@@ -70,20 +92,23 @@ const COVERAGE: Record<string, string> = {
   'POST /api/plaza/packages/:id/try': 'person: tries a provider before using it', 'POST /api/plaza/packages/:id/activate': 'person: puts a provider in use', 'POST /api/plaza/slots/:slot/reset': 'person: puts a provider in use',
   'POST /api/plaza/packages/:id/run': 'plugins.run',
   'GET /api/plaza/ui-slots': 'person: cards packages add to the console', 'POST /api/plaza/packages/:id/settings': 'person: settings on a package card',
-  // Recipes (#94): an AI finds, inspects and runs them with plugins and schedules; grants above draft and installing are a person's.
-  'GET /api/recipes': 'plugins.plaza_search', 'GET /api/recipes/:id': 'plugins.inspect', 'GET /api/recipes/runs': 'schedules.runs', 'GET /api/recipes/runs/:run': 'schedules.run_result',
-  'GET /api/recipes/collected': 'schedules.collected', 'GET /api/recipes/runs/:run/screenshots/:file': 'person: looks at the screenshot of a failed check', 'POST /api/recipes/:id/run': 'schedules.run',
-  'POST /api/recipes/runs/:run/resume': 'schedules.run', 'POST /api/recipes/runs/:run/stop': 'person: stops a run on the automations page',
-  'POST /api/recipes/:id/install': 'person: installs a recipe; an AI asks with plugins.plaza_propose', 'POST /api/recipes/:id/schedule': 'schedules.create',
+  // Recipes (#94): an AI finds, inspects, runs and adds them with automations; grants above draft, installing and removing are a person's.
+  'GET /api/recipes': 'automations.list', 'GET /api/recipes/:id': 'automations.show', 'GET /api/recipes/runs': 'automations.show', 'GET /api/recipes/runs/:run': 'automations.result',
+  'POST /api/recipes/inspect': 'automations.check', 'POST /api/recipes/add': 'automations.add', 'GET /api/recipes/runs/:run/log': 'automations.log',
+  'GET /api/recipes/:id/draft': 'person: opens the form of a script they added; an AI adds it again with its id', 'DELETE /api/recipes/:id': 'person: removes an automation; an AI turns its schedules off with schedules.disable', 'POST /api/recipes/removed/:removed/restore': 'person: takes back what they have just removed',
+  'GET /api/recipes/runs/:run/files/:name': 'person: opens a file a run left; an AI has its name and size in automations.result',
+  'GET /api/recipes/collected': 'schedules.collected', 'GET /api/recipes/runs/:run/screenshots/:file': 'person: looks at the screenshot of a failed check', 'POST /api/recipes/:id/run': 'automations.run',
+  'POST /api/recipes/runs/:run/resume': 'schedules.run', 'POST /api/recipes/runs/:run/stop': 'automations.stop',
+  'POST /api/recipes/:id/install': 'person: installs a recipe; an AI asks with plugins.plaza_propose', 'POST /api/recipes/:id/schedule': 'automations.schedule',
   'POST /api/recipes/schedules/:id/grant': 'person: grants or takes away what a schedule may do beyond draft', 'POST /api/recipes/from-script': 'person: saves a script as a recipe',
-  'GET /api/settings': 'gap: tidy-up, idle and typing settings', 'POST /api/settings': 'gap: tidy-up, idle and typing settings',
-  'GET /api/storage': 'gap: disk use and clean-up', 'POST /api/storage/cleanup': 'gap: disk use and clean-up', 'POST /api/audit/prune': 'gap: disk use and clean-up',
+  'GET /api/settings': 'instance.settings', 'POST /api/settings': 'instance.change',
+  'GET /api/storage': 'instance.space', 'POST /api/storage/cleanup': 'person: deletes the record of what an AI did', 'POST /api/audit/prune': 'person: deletes the record of what an AI did',
   'GET /api/tabs': 'tabs.list', 'POST /api/tabs/tidy': 'person: closes what tasks of every agent left; an agent closes its own with tabs.close',
   'POST /api/tabs/close': 'tabs.close', 'POST /api/tabs/activate': 'tabs.active', 'POST /api/tabs/suspend': 'person: frees the memory of tabs of any task; an agent parks a profile with profiles.park', 'POST /api/tabs/reopen': 'person: takes back a tab they have just closed', 'GET /api/downtime': 'person: names schedules of every account',
   'GET /api/instances': 'person: goes from one console to another; an AI works with the instance it is connected to', 'POST /api/instances/:port': 'person: names an instance', 'GET /api/instances/counts': 'person: two numbers for the other consoles of this computer',
   'POST /api/instances/:port/open': 'person: chooses what the window in front of them shows', 'POST /api/window/show': 'person: `waymark start` brings the window in front of them', 'POST /api/window/yield': 'person: one Waymark makes room for another in the window they share',
-  'GET /api/status': 'gap: state of the instance', 'GET /api/health': 'instance.health', 'GET /api/state': 'instance.stored', 'GET /api/memory': 'gap: state of the instance', 'GET /api/memory/benchmark': 'gap: state of the instance',
-  'GET /api/restart': 'gap: state of the instance', 'POST /api/restart/quit': 'gap: state of the instance', 'GET /api/doctor/fingerprint': 'gap: state of the instance'
+  'GET /api/status': 'instance.status', 'GET /api/health': 'instance.health', 'GET /api/state': 'instance.stored', 'GET /api/memory': 'instance.status', 'GET /api/memory/benchmark': 'person: numbers of the memory benchmark',
+  'GET /api/restart': 'instance.status', 'POST /api/restart/quit': 'person: ends Waymark, and with it the connection of the AI', 'GET /api/doctor/fingerprint': 'person: `waymark doctor` compares what sites see of each profile'
 };
 
 test('every API route says how an AI does the same over MCP, or why it does not', async () => {
@@ -106,5 +131,5 @@ test('every API route says how an AI does the same over MCP, or why it does not'
   const count = (kind: RegExp) => Object.values(COVERAGE).filter(how => kind.test(how)).length;
   const gaps = count(/^gap:/), person = count(/^person:/), covered = routes.length - gaps - person;
   console.log(`MCP coverage: ${covered} of ${covered + gaps} routes an AI may use; ${gaps} gaps; ${person} for people only`);
-  assert.ok(gaps <= 11, 'a gap may close, not open');
+  assert.equal(gaps, 0, 'a new part of the console decides about MCP when it is made');
 });

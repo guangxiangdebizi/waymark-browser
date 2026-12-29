@@ -119,6 +119,7 @@ test('a run from the console stops at the draft; a person grants publish for tha
   await until(() => env.recipes.journal.get(draft.json.run).status !== 'running');
   const gated = (await call(`/api/recipes/runs/${draft.json.run}`)).json;
   assert.equal(gated.status, 'gated', gated.error?.message);
+  assert.deepEqual([gated.context.packs, gated.context.recipe.version, gated.context.profile], [{ 'site.studio.example': '1.0.0' }, '1.0.0', 'default'], 'what it was made with');
   assert.deepEqual((await call('/api/recipes')).json.runs.map((run: { run: string }) => run.run), [draft.json.run], 'the page gets its last runs with the list');
   assert.ok(gated.checks.every((check: { ok: boolean }) => check.ok));
   assert.deepEqual([env.office.uploads, env.office.publishes], [1, 0]);
@@ -636,4 +637,35 @@ test('#392 a failed schedule keeps its recipe receipt, with the reason but no ra
   assert.equal(prices.recipe!.inputs.tell, undefined, 'asking does not mutate the saved inputs');
   const quiet = await env.recipes.schedule('watch.hot-lists', { inputs: {}, ...later(env) }, person) as { id: string };
   assert.equal((await env.schedules.list()).items.find(item => item.id === quiet.id)?.recipeSaid?.tell, false);
+});
+
+test('#392 the number of a schedule\'s run opens its receipt while the run goes on, and says what it is where there is none', async t => {
+  const env = lab(t), { call } = await http(t, env);
+  let finish: (report: Report) => void = () => undefined;
+  env.recipes.runner = new RecipeRunner(env.recipes.journal, env.office.driver(), id => env.recipes.plaza.sitePack(id), undefined, () => new Promise(resolve => { finish = resolve; }));
+  const { id } = await env.recipes.schedule('watch.prices', { inputs: { links: 'https://studio.example/news' }, ...later(env) }, person) as { id: string };
+  const { run } = env.schedules.run(id) as { run: string }, asked = () => call(`/api/recipes/runs/${run}`);
+  // The very first moment, before the recipe has written anything.
+  const early = await asked();
+  if (early.status !== 200) assert.match(early.json.error, new RegExp(`^${run} is a run of schedule ${id}, and it has no receipt yet: it is still going\\. waymark schedules runs ${id} --run ${run} says how it stands\\.$`));
+  const going = () => env.recipes.journal.list({ recipe: 'watch.prices' });
+  for (const end = Date.now() + 5000; !(await going()).length && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 20));
+  const now = await asked();
+  assert.deepEqual([now.status, now.json.status, now.json.schedule], [200, 'running', id]);
+  assert.notEqual(now.json.run, run);
+  const read = { asked: 1, read: 1, rows: 1 };
+  finish({ summary: 'No price moved', hits: [], counts: read, blocks: [], comparedWith: '2026-12-22T09:00:00.000Z' });
+  await until(() => env.schedules.runs(id).runs[0].status !== 'running');
+  const { json: done } = await asked();
+  assert.deepEqual([done.run, done.status, done.report.hits, done.report.comparedWith], [now.json.run, 'succeeded', [], '2026-12-22T09:00:00.000Z']);
+
+  // One that never came to its recipe has no receipt, also while the next run of the schedule is at work.
+  const { run: next } = env.schedules.run(id) as { run: string };
+  const db = (env.store as unknown as { db: { prepare(sql: string): { run(...values: unknown[]): void } } }).db;
+  db.prepare('INSERT INTO runs(id,plan,series,started,report) VALUES(?,?,?,?,?)').run('00000000-0000-4000-8000-000000000001', id, 'x', 1, JSON.stringify({ status: 'failed', mode: 'recipe', message: 'No exit.' }));
+  await until(() => env.runtime !== undefined && finish !== undefined, 50);
+  const without = await call('/api/recipes/runs/00000000-0000-4000-8000-000000000001');
+  assert.equal(without.json.data.reason, 'SCHEDULE_RUN');
+  assert.match(without.json.error, /and it has no receipt of a recipe\./);
+  for (const end = Date.now() + 5000; env.schedules.runs(id).runs.find(item => item.run === next)?.status === 'running' && Date.now() < end;) { finish({ summary: '', hits: [], counts: read, blocks: [] }); await new Promise(resolve => setTimeout(resolve, 20)); }
 });

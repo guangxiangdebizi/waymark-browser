@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isPrivateAddress } from '../../core/privateAddress.js';
 import { feedKey, type NetworkOptions, type PublicList } from '../../core/networkSettings.js';
 import { inThreadUntil } from '../../core/thread.js';
+import { host as computer } from '../../platform.js';
 import { feedOfPage, listedFeeds, USUAL_FEEDS } from './feedIndex.js';
 import { suggestResolvers, uncoveredHosts, type ResolverSuggestion } from './nodeResolvers.js';
 import { readLimited } from './mihomo.js';
@@ -49,7 +50,7 @@ export class FeedBook {
   /** How many lists the nodes of a subscription are from, where its address only names them. */
   lists(url: string): number | undefined { return this.pages.get(feedKey(url))?.lists; }
   /** Whether some of its lists have not come yet. After `forMs` they are not waited for any more: a page may name one that never comes. */
-  short(url: string, forMs: number): boolean { const since = this.pages.get(feedKey(url))?.shortSince; return since !== undefined && Date.now() - since < forMs; }
+  short(url: string, forMs: number): boolean { const since = this.pages.get(feedKey(url))?.shortSince; return since !== undefined && computer.uptimeMs() - since < forMs; }
 
   /** Forgets every subscription but these, and what was read to see whether an address is one. */
   keep(urls: string[]): void {
@@ -161,7 +162,7 @@ export class FeedBook {
   put(url: string, { nodes, needs, lists, missed }: ReadFeed, resolvers: NetworkOptions['resolvers']): number | undefined {
     const feed = feedKey(url), before = this.pages.get(feed);
     const tagged = nodes.map(node => ({ ...node, feed })), uncovered = uncoveredHosts(tagged, needs, resolvers);
-    this.pages.set(feed, { nodes: tagged, needs, uncovered, ...(lists ? { lists } : {}), ...(missed ? { shortSince: before?.shortSince ?? Date.now() } : {}) });
+    this.pages.set(feed, { nodes: tagged, needs, uncovered, ...(lists ? { lists } : {}), ...(missed ? { shortSince: before?.shortSince ?? computer.uptimeMs() } : {}) });
     return uncovered && uncovered !== before?.uncovered ? uncovered : undefined;
   }
 

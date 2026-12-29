@@ -72,7 +72,8 @@ html, body {
 .timer { white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .track { height: 3px; border-radius: 2px; background: var(--surface); overflow: hidden; }
 .bar { height: 100%; width: 100%; background: var(--warn); transition: width 120ms linear; }
-.actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; transition: opacity .15s; }
+.actions[aria-disabled] { opacity: .4; }
 .btn {
   border: 1px solid transparent; border-radius: 8px; padding: 6px 11px;
   font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;

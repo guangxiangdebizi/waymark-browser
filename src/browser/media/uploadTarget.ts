@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ElementHandle, Frame, Page } from 'playwright-core';
 import { WaymarkError } from '../../errors.js';
+import { checkCover } from '../perception/aimPoint.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
 import { evalInIsolatedWorld, resolveIsolatedTarget, type TargetQuery } from '../perception/isolatedTarget.js';
 import { UPLOAD_SLOT_SOURCE } from '../perception/uploadSlots.js';
@@ -96,6 +97,7 @@ async function probeOnce(page: Page, query: TargetQuery, files: string[], timeou
     return { kind: 'input', frame, index: picked.docIndex, label: picked.label };
   }
   const hit = await resolveIsolatedTarget(page, query, timeoutMs);
+  checkCover(hit.aim);
   return { kind: 'click', x: hit.x, y: hit.y, label: hit.label };
 }
 

@@ -6,7 +6,7 @@ import { secretsOf } from '../../core/secrets/instance.js';
 import { revealProfileOptions, sealProfileOptions } from '../../core/secrets/settingsSecrets.js';
 import { usage } from '../../errors.js';
 import { DEFAULT_PROFILE, isProfileName, type ProfileOptions } from '../../profiles.js';
-import { profileStoreOf, record, writeProfileEntry } from './ProfileLifecycle.js';
+import { clearFolder, profileStoreOf, record, writeProfileEntry } from './ProfileLifecycle.js';
 import { checkAssignable } from '../extensions/ExtensionStore.js';
 import { hasActiveTabs } from './ProfileSettingsFile.js';
 import type { RuntimeState } from './RuntimeState.js';
@@ -107,15 +107,17 @@ function nextOptions(existing: ProfileOptions | undefined, incoming: ProfileOpti
   return next;
 }
 
-function importRow(s: RuntimeState, store: ProfileStore, row: ImportRow, at: number): 'created' | 'updated' | 'unchanged' {
+async function importRow(s: RuntimeState, store: ProfileStore, row: ImportRow, at: number): Promise<'created' | 'updated' | 'unchanged'> {
   if (!row || typeof row !== 'object') throw usage(`profiles[${at}]: expected {"name", "externalId", "group", "options"}`);
   const externalId = row.externalId === undefined ? undefined : String(row.externalId).slice(0, 200);
   const target = externalId ? store.byExternalId(externalId)?.name : undefined;
   const name = target ?? row.name;
   if (!isProfileName(name) || name === DEFAULT_PROFILE) throw usage(`profiles[${at}]: a profile name is 1-32 lowercase letters, digits, "-" or "_" (not "default").`);
+  const incoming = parseProfileOptions(row.options ?? {}, `profiles[${at}].options`);
+  if (!Object.hasOwn(s.config.profiles ?? {}, name)) await clearFolder(s, store, name, incoming);
+  // Nothing waits from here on: what is checked is what is written.
   if (s.updatingProfiles?.has(name) || s.openingProfiles?.has(name)) throw usage(`profiles[${at}]: profile ${name} is busy. Nothing changed; retry when idle.`);
   if (store.trashedProfile(name)) throw usage(`profiles[${at}]: profile ${name} is in the trash; restore or purge it first.`);
-  const incoming = parseProfileOptions(row.options ?? {}, `profiles[${at}].options`);
   const existing = s.config.profiles?.[name], next = nextOptions(existing, incoming);
   const group = groupName(row.group, `profiles[${at}].group`), meta = store.get(name);
   const sameMeta = (group === undefined || (meta?.group ?? '') === group) && (externalId === undefined || meta?.externalId === externalId);
@@ -138,10 +140,10 @@ export async function importProfiles(s: RuntimeState, input: unknown): Promise<I
   const { rows, templates } = rowsOf(input);
   const store = profileStoreOf(s.config);
   const result: ImportResult = { created: [], updated: [], unchanged: [], failed: [], templates: 0 };
-  rows.forEach((row, at) => {
-    try { result[importRow(s, store, row, at)].push(String(store.byExternalId(String(row.externalId ?? ''))?.name ?? row.name)); }
+  for (const [at, row] of rows.entries()) {
+    try { result[await importRow(s, store, row, at)].push(String(store.byExternalId(String(row.externalId ?? ''))?.name ?? row.name)); }
     catch (error) { result.failed.push({ row: at, ...(typeof row?.name === 'string' ? { name: row.name } : {}), error: error instanceof Error ? error.message : String(error) }); }
-  });
+  }
   for (const item of templates) {
     try {
       if (!isProfileName(item?.name)) continue;

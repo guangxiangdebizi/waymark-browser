@@ -23,7 +23,8 @@ export type ToolbarStyle = typeof TOOLBAR_STYLES[number];
 export const UI_DENSITIES = ['comfortable', 'compact'] as const;
 export type UiDensity = typeof UI_DENSITIES[number];
 
-export const CONSOLE_WIDTHS = ['normal', 'wide'] as const;
+/** `auto`: as many columns as there is room for, and text at a width one can read; `normal`: one calm column; `wide`: all of the room. */
+export const CONSOLE_WIDTHS = ['auto', 'normal', 'wide'] as const;
 export type ConsoleWidth = typeof CONSOLE_WIDTHS[number];
 
 export const FOCUS_POLICIES = ['preserve-user', 'follow-agent'] as const;
@@ -33,6 +34,7 @@ export const THUMBNAIL_POLICIES = ['auto', 'always', 'on-demand'] as const;
 export type ThumbnailPolicy = typeof THUMBNAIL_POLICIES[number];
 
 export const UI_MODULE_KEYS = [
+  'assistant',
   'insights',
   'skills',
   'agents',
@@ -54,6 +56,13 @@ export interface UiModuleDefinition {
 }
 
 export const UI_MODULE_REGISTRY: readonly UiModuleDefinition[] = [
+  {
+    id: 'assistant', surface: 'console-nav',
+    titleZh: '助手', titleEn: 'Assistant',
+    descriptionZh: '控制台里的对话：接上一个模型，说一句话就开始做。',
+    descriptionEn: 'The conversation inside the console: connect a model, say what you want, and it is done.',
+    defaultsByPreset: { simple: true, standard: true, pro: true },
+  },
   {
     id: 'insights', surface: 'console-nav',
     titleZh: '数据与省 Token 面板', titleEn: 'Insights & Token Savings',
@@ -105,6 +114,7 @@ export const UI_MODULE_REGISTRY: readonly UiModuleDefinition[] = [
   },
 ] as const;
 
+export const GUIDANCE = ['auto', 'always', 'never'] as const;
 export interface UiBehaviorPrefs {
   enabled: boolean;
   cooldownHours: number;
@@ -115,6 +125,7 @@ export interface UiConfig {
   toolbarActions: ToolbarStyle;
   density: UiDensity;
   consoleWidth: ConsoleWidth;
+  guidance: typeof GUIDANCE[number];
   focusPolicy: FocusPolicy;
   thumbnailPolicy: ThumbnailPolicy;
   autoOpenPanel: boolean;
@@ -129,6 +140,7 @@ export type UiConfigPatch = {
   toolbarActions?: ToolbarStyle;
   density?: UiDensity;
   consoleWidth?: ConsoleWidth;
+  guidance?: UiConfig['guidance'];
   focusPolicy?: FocusPolicy;
   thumbnailPolicy?: ThumbnailPolicy;
   autoOpenPanel?: boolean;
@@ -144,9 +156,10 @@ export function presetUiConfig(preset: UiPreset = 'standard', now = new Date().t
   if (preset === 'simple') {
     return {
       preset: 'simple',
+      guidance: 'auto',
       toolbarActions: 'collapsed',
       density: 'comfortable',
-      consoleWidth: 'normal',
+      consoleWidth: 'auto',
       focusPolicy: 'preserve-user',
       thumbnailPolicy: 'auto',
       autoOpenPanel: false,
@@ -159,6 +172,7 @@ export function presetUiConfig(preset: UiPreset = 'standard', now = new Date().t
   if (preset === 'pro') {
     return {
       preset: 'pro',
+      guidance: 'auto',
       toolbarActions: 'icons',
       density: 'compact',
       consoleWidth: 'wide',
@@ -173,9 +187,10 @@ export function presetUiConfig(preset: UiPreset = 'standard', now = new Date().t
   }
   return {
     preset: 'standard',
+    guidance: 'auto',
     toolbarActions: 'collapsed',
     density: 'comfortable',
-    consoleWidth: 'normal',
+    consoleWidth: 'auto',
     focusPolicy: 'preserve-user',
     thumbnailPolicy: 'auto',
     autoOpenPanel: true,
@@ -190,7 +205,7 @@ const isEnum = <T extends string>(list: readonly T[], val: unknown): val is T =>
   typeof val === 'string' && (list as readonly string[]).includes(val);
 
 function applyScalarUiPatch(base: UiConfig, raw: Record<string, unknown>, strict: boolean): void {
-  const assignEnum = <K extends 'toolbarActions' | 'density' | 'consoleWidth' | 'focusPolicy' | 'thumbnailPolicy'>(
+  const assignEnum = <K extends 'toolbarActions' | 'density' | 'consoleWidth' | 'guidance' | 'focusPolicy' | 'thumbnailPolicy'>(
     key: K, list: readonly UiConfig[K][]
   ) => {
     if (raw[key] === undefined) return;
@@ -200,6 +215,7 @@ function applyScalarUiPatch(base: UiConfig, raw: Record<string, unknown>, strict
   assignEnum('toolbarActions', TOOLBAR_STYLES);
   assignEnum('density', UI_DENSITIES);
   assignEnum('consoleWidth', CONSOLE_WIDTHS);
+  assignEnum('guidance', GUIDANCE);
   assignEnum('focusPolicy', FOCUS_POLICIES);
   assignEnum('thumbnailPolicy', THUMBNAIL_POLICIES);
   if (raw.autoOpenPanel !== undefined) {
@@ -254,7 +270,7 @@ export function mergeUiConfig(current: UiConfig, patch: unknown, strict = false)
     if (!isEnum(UI_PRESETS, raw.preset)) {
       if (strict) throw new Error(`preset must be one of: ${UI_PRESETS.join(', ')}`);
     } else {
-      base = { ...presetUiConfig(raw.preset), behavior: base.behavior };
+      base = { ...presetUiConfig(raw.preset), behavior: base.behavior, guidance: base.guidance };
     }
   }
   applyScalarUiPatch(base, raw, strict);
@@ -267,14 +283,50 @@ export function uiConfigPathFor(settingsFile: string): string {
   return join(dirname(resolve(settingsFile)), 'ui-config.json');
 }
 
+/** The form of the file. The first one has no number. */
+const FORM = 2;
+
+/** 0.41 rewrites only fields it knows, even for an unrelated change. The current file always wins; only an
+ * unversioned rewrite needs the settings the older console could not express. */
+function rollbackValues({ preset, consoleWidth, guidance, modules }: UiConfig) {
+  return { form: FORM, preset, consoleWidth, guidance, assistant: modules.assistant };
+}
+
+function afterLegacySave(config: UiConfig, raw: Record<string, unknown>, saved: unknown) {
+  const before = saved as Partial<ReturnType<typeof rollbackValues>> | null;
+  if (before?.form !== FORM || !isEnum(UI_PRESETS, before.preset) || !isEnum(CONSOLE_WIDTHS, before.consoleWidth)) {
+    // 0.41 saved every default. Standard and simple inherited "normal" before there was a choice of auto.
+    if (config.preset !== 'pro' && config.consoleWidth === 'normal') config.consoleWidth = 'auto';
+    return;
+  }
+  if (raw.guidance === undefined && isEnum(GUIDANCE, before.guidance)) config.guidance = before.guidance;
+  if ((raw.modules as Record<string, unknown> | undefined)?.assistant === undefined && typeof before.assistant === 'boolean') config.modules.assistant = before.assistant;
+  const legacyDefault = before.preset === 'pro' ? 'wide' : 'normal';
+  if (before.preset === config.preset && before.consoleWidth === 'auto' && config.consoleWidth === legacyDefault) config.consoleWidth = 'auto';
+}
+
 export class UiConfigStore {
   private current: UiConfig;
   private readonly filePath: string;
+  private readonly rollbackPath: string;
   private readonly listeners = new Set<(config: UiConfig) => void>();
 
   constructor(settingsFile: string) {
     this.filePath = uiConfigPathFor(settingsFile);
+    this.rollbackPath = join(dirname(this.filePath), 'ui-rollback.json');
     this.current = this.load();
+  }
+
+  private rollback(): unknown {
+    try { return JSON.parse(readFileSync(this.rollbackPath, 'utf8')); } catch { return undefined; }
+  }
+
+  private keepForRollback(next: UiConfig) {
+    const text = JSON.stringify(rollbackValues(next));
+    if (JSON.stringify(this.rollback()) === text) return;
+    // A failed projection never reverts a completed save. The next open repairs it from the versioned file.
+    try { atomicWriteFileSync(this.rollbackPath, text, { mode: 0o600 }); }
+    catch { console.warn('Waymark: UI settings saved, but could not preserve new options across a downgrade.'); }
   }
 
   private load(): UiConfig {
@@ -284,6 +336,8 @@ export class UiConfigStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
       const merged = mergeUiConfig(base, parsed, false);
       if (typeof parsed?.updatedAt === 'string') merged.updatedAt = parsed.updatedAt;
+      if (parsed?.form === FORM) this.keepForRollback(merged);
+      else if (!(parsed?.form >= FORM) && parsed) afterLegacySave(merged, parsed, this.rollback());
       return merged;
     } catch {
       return base;
@@ -309,7 +363,8 @@ export class UiConfigStore {
 
   private persist(next: UiConfig): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
-    atomicWriteFileSync(this.filePath, JSON.stringify(next, null, 2), { mode: 0o600 });
+    atomicWriteFileSync(this.filePath, JSON.stringify({ form: FORM, ...next }, null, 2), { mode: 0o600 });
+    this.keepForRollback(next);
     this.current = next;
     const snap = this.get();
     for (const listener of this.listeners) {
@@ -333,6 +388,7 @@ export class UiConfigStore {
         toolbarActions: TOOLBAR_STYLES,
         density: UI_DENSITIES,
         consoleWidth: CONSOLE_WIDTHS,
+        guidance: GUIDANCE,
         focusPolicy: FOCUS_POLICIES,
         thumbnailPolicy: THUMBNAIL_POLICIES,
         autoCollapseThreshold: { min: 0, max: 500, description: 'Auto-collapse background agent task groups in tab strip when total tabs reach threshold (0 disables).' },

@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import Mock, call, patch
 
-from waymark_browser.cli import build_parser
+from waymark_browser.cli import build_parser, run
 from waymark_browser.client import WaymarkError
 from waymark_browser.commands.recipes_cmd import recipes
 from waymark_browser.commands.schedules_cmd import schedules
@@ -13,6 +13,9 @@ PRICE = {"id": "a1", "name": "Prices", "enabled": True, "interval": {"every": 6,
          "timezone": "Asia/Shanghai", "nextAt": "2026-12-27T01:00:00Z",
          "recipe": {"id": "watch.prices", "inputs": {"when": "cheaper", "percent": 5, "links": "private link"}},
          "recipeSaid": {"tell": True}}
+
+
+RUNNING = {"run": "c1", "recipe": {"id": "watch.prices", "version": "1.0.0"}, "status": "running", "profile": "default", "phases": [{"name": "read", "title": "Read each page", "effect": "read", "status": "running"}]}
 
 
 class WatchReceipts(unittest.TestCase):
@@ -50,6 +53,79 @@ class WatchReceipts(unittest.TestCase):
         self.assertEqual(created["schedule"]["timezone"], "Asia/Shanghai")
         self.assertIn("every 6 hours (Asia/Shanghai)", text)
         self.assertNotIn("private", text + str(created) + str(restored) + str(raw))
+
+    def recipes(self, client, as_json, *args):
+        """The answer, and what the command said on the way."""
+        with patch("sys.stderr", io.StringIO()) as said, patch("time.sleep"):
+            return recipes(client, self.parser.parse_args(["recipes", *args]), as_json), said.getvalue()
+
+    def test_what_is_watched_is_named_where_the_name_does_not_say_it(self):
+        about = [f"shop.example/{n}" for n in range(7)]
+        client = Mock()
+        client.api.side_effect = [{"id": "a1"}, {"items": [{**PRICE, "recipeSaid": {"tell": False, "about": about}}]}] * 2
+        self.assertIn("  Of: shop.example/0, shop.example/1, shop.example/2, shop.example/3, shop.example/4 and 2 more\n", self.schedule(client, False))
+        self.assertEqual(self.schedule(client)["about"], about)
+        client.api.side_effect = [{"id": "a1"}, {"items": [{**PRICE, "name": "Prices: Kettle", "recipeSaid": {"tell": False, "about": ["Kettle"]}}]}]
+        self.assertNotIn("Of:", self.schedule(client, False))
+
+    def test_a_schedule_names_the_command_for_its_first_reading_and_then_the_one_for_what_it_found(self):
+        client = Mock()
+        read = {**PRICE, "id": "a2", "last": {"status": "failed", "message": "None of the pages could be read. First reason: The page is gone."}}
+        client.api.side_effect = [{"items": [PRICE, read]}, {"channels": []}]
+        first, second = self.schedules(client, "list")["items"]
+        self.assertEqual((first["firstRunCommand"], first.get("resultCommand")), ("waymark schedules run a1", None))
+        self.assertEqual((second["resultCommand"], second.get("firstRunCommand")), ("waymark schedules runs a2", None))
+        for op in ("restore", "enable"):
+            client.api.side_effect = [{"id": "a2", "done": True}, {"items": [read]}, {"channels": []}]
+            back = self.schedules(client, op, "a2")
+            self.assertTrue(back["done"])
+            self.assertEqual((back["resultCommand"], back["alerts"]["status"], back["schedule"]["nextAt"]), ("waymark schedules runs a2", "unconfigured", PRICE["nextAt"]))
+
+    def test_a_run_that_goes_on_says_when_and_where_to_look(self):
+        client = Mock()
+        client.api.return_value = RUNNING
+        for args in (["run", "watch.prices", "--no-wait"], ["runs", "--run", "c1"]):
+            text, _ = self.recipes(client, False, *args)
+            self.assertIn("\nIt goes on in Waymark. Look again in a minute: waymark recipes runs --run c1", text)
+            answer, _ = self.recipes(client, True, *args)
+            self.assertEqual([answer[key] for key in ("runKind", "checkAfterSeconds", "resultCommand")], ["recipe", 60, "waymark recipes runs --run c1"])
+        # The shell of an agent ends a command after some minutes. What it heard first is all it then has.
+        client.api.side_effect = [RUNNING, {**RUNNING, "status": "succeeded"}]
+        text, said = self.recipes(client, False, "run", "watch.prices")
+        self.assertEqual(said.splitlines()[0], "… started. It goes on without this command: waymark recipes runs --run c1")
+        self.assertNotIn("Look again", text)
+
+    def test_a_run_that_did_not_do_its_work_is_no_success_for_a_script(self):
+        for status, code in (("succeeded", 0), ("gated", 0), ("running", 0), ("failed", 1), ("stopped", 1), ("interrupted", 1), ("needs_look", 1)):
+            for command in (["run", "watch.prices", "--no-wait"], ["runs", "--run", "c1"]):
+                receipt = {**RUNNING, "status": status}
+                with self.subTest(status=status, command=command), patch("waymark_browser.cli.Client") as client, patch("builtins.print"):
+                    client.return_value.api.return_value = receipt
+                    self.assertEqual(run(self.parser.parse_args(["--url", "http://127.0.0.1:1", "recipes", *command])), code if command[0] == "run" else 0)
+
+    def test_a_schedule_that_read_nothing_gives_the_reason_and_the_receipt(self):
+        why = "failed: None of the pages could be read. First reason: The page is gone, or the link is wrong. The receipt says why, page by page."
+        client = Mock()
+        client.api.return_value = {"status": "failed", "run": "b1", "mode": "recipe", "code": "NOTHING_READ", "message": why, "recipeRun": "c1"}
+        answer = self.schedules(client, "runs", "a1", "--run", "b1")
+        self.assertIn("The page is gone, or the link is wrong", answer["message"])
+        self.assertEqual(answer["receiptCommand"], "waymark recipes runs --run c1")
+
+    def test_nothing_new_says_since_when_and_where_all_of_it_is(self):
+        seen = "2026-12-26T22:00:00.000Z"
+        done = {**RUNNING, "status": "succeeded", "report": {"summary": "Nothing new about “rail”.", "hits": [], "comparedWith": seen, "blocks": []}}
+        for recipe, kind in (("watch.words", "words"), ("watch.accounts", "accounts"), ("watch.prices", "prices"), ("watch.pages", "pages")):
+            client = Mock()
+            client.api.return_value = {**done, "recipe": {"id": recipe, "version": "1.0.0"}}
+            text, _ = self.recipes(client, False, "run", recipe)
+            self.assertRegex(text, rf"\nCompared with the reading of 2026-12-2\d \d\d:00\. All readings: waymark recipes data --kind {kind}\n")
+            answer, _ = self.recipes(client, True, "run", recipe)
+            self.assertEqual((answer["comparedWith"], answer["dataCommand"]), (seen, f"waymark recipes data --kind {kind}"))
+        # With something new, or at a first look, there is nothing to add.
+        for report in ({**done["report"], "hits": [{"title": "New line opens"}]}, {"summary": "First look.", "hits": []}):
+            client.api.return_value = {**done, "report": report}
+            self.assertNotIn("Compared with", self.recipes(client, False, "runs", "--run", "c1")[0])
+            self.assertNotIn("dataCommand", self.recipes(client, True, "runs", "--run", "c1")[0])
 
     def test_default_disabled_paused_and_unknown_preferences_do_not_read_channels(self):
         client = Mock()

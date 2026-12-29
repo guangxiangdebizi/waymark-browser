@@ -3,7 +3,7 @@ import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { notAPerson } from './safetyApi.js';
 
-const VERBS = ['pause', 'resume', 'choose', 'remove'] as const;
+const VERBS = ['pause', 'resume', 'choose', 'rename', 'remove'] as const;
 
 /**
  * Saved sign-ins (#59) for the person who owns them: the settings, and a list with accounts shown in part. Nothing here
@@ -19,6 +19,7 @@ export function attachSignInsApi(app: express.Express, runtime: BrowserRuntime):
       const reason = error instanceof Error ? error.message : '';
       if (reason === 'LOGIN_VAULT_UNAVAILABLE') res.status(503).json({ error: 'The secret store of this computer cannot open the saved sign-ins now.', code: 'SECRET_STORE_UNAVAILABLE' });
       else if (reason === 'LOGIN_VAULT_UNKNOWN') res.status(404).json({ error: 'There is no such saved sign-in any more.' });
+      else if (reason === 'LOGIN_NAME') res.status(400).json({ error: 'account is the whole name you sign in with on that site, up to 512 characters in one line.' });
       else res.status(400).json({ error: 'Use enabled and autoSave with true or false, and approval with "auto" or "ask".' });
     }
   });
@@ -33,6 +34,6 @@ export function attachSignInsApi(app: express.Express, runtime: BrowserRuntime):
   app.post('/api/sign-ins/:id/:verb', (req, res, next) => {
     const verb = VERBS.find(item => item === req.params.verb);
     if (!verb) { res.status(404).json({ error: `Use ${VERBS.join(', ')}` }); return; }
-    person(async () => { await runtime.signIns.edit(req.params.id, verb); return await listed(); })(req, res, next);
+    person(async () => { await runtime.signIns.edit(req.params.id, verb, (req.body as { account?: unknown } | undefined)?.account); return await listed(); })(req, res, next);
   });
 }

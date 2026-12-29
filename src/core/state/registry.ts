@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { adoptProfiles, PROFILE_STORE_FILE } from '../profileStore.js';
 import { ALIVE_FILE } from '../downtime.js';
@@ -97,7 +97,8 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
   { id: 'profile-store', title: 'Groups, templates, trash and habits of profiles', area: 'data', files: [PROFILE_STORE_FILE, `${PROFILE_STORE_FILE}-*`], keep: 'must', format: 1,
     adopt: places => adoptProfiles(join(places.data, PROFILE_STORE_FILE), settingsFiles(places)),
     count: files => inTables({ profileRecords: 'profiles', trashedProfiles: 'trashed_profiles', templates: 'profile_templates', groups: 'profile_groups', pendingCleanups: 'pending_profile_cleanups', habits: 'profile_habits' })(files.filter(file => file.endsWith('.sqlite'))) },
-  { id: 'interface', title: 'Layout of the interface', area: 'data', files: ['ui-config.json'], keep: 'must', format: 1 },
+  { id: 'interface', title: 'Layout of the interface', area: 'data', files: ['ui-config.json', 'ui-rollback.json'], keep: 'must', format: 1 },
+  { id: 'assistant', title: 'Assistant conversations and tool results', area: 'data', files: ['assistant'], keep: 'must', format: 1 },
   { id: 'secrets', title: 'Keys and sealed settings', area: 'data', files: ['secrets'], keep: 'must', format: 1, sealed: true },
   { id: 'pool-nodes', title: 'Nodes of the proxy pool', area: 'data', files: ['network/nodes.enc', 'network/nodes.json'], keep: 'must', format: 1, sealed: true },
   { id: 'public-nodes', title: 'Nodes of lists that anybody can read', area: 'data', files: ['network/public-nodes.json'], keep: 'cache', format: 1 },
@@ -120,9 +121,12 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
   { id: 'own-site-packs', title: 'Values to read from sites, by name', area: 'records', files: ['site-packs/*/*.json'], keep: 'must', format: 1,
     count: files => ({ savedExtractions: files.filter(file => file.endsWith('waymark-package.json')).reduce((n, file) => n + size((json(file).sitePack as Json | undefined)?.extractions), 0) }) },
   // #94: one journal per recipe run (checkpoints, the intents of irreversible phases, the receipt), its screenshots and
-  // rows, and recipes a person saved from a script. Losing an intent could repeat a publish, so it is kept like grants.
-  { id: 'recipe-runs', title: 'Recipe runs, their checkpoints and receipts', area: 'records', files: ['recipes/runs/*.json', 'recipes/runs/*/rows.jsonl', 'recipes/runs/*/*.png', 'recipes/local'], keep: 'must', format: 1,
-    count: files => ({ recipeRuns: files.filter(file => file.endsWith('.json')).length }) },
+  // rows, full report and recipes a person saved from a script. Losing an intent could repeat a publish, so it is kept like grants.
+  { id: 'recipe-runs', title: 'Recipe runs, their checkpoints and receipts', area: 'records', files: ['recipes/runs/*.json', 'recipes/runs/*/rows.jsonl', 'recipes/runs/*/report.json', 'recipes/runs/*/*.png', 'recipes/local'], keep: 'must', format: 1,
+    count: files => ({ recipeRuns: files.filter(file => file.endsWith('.json') && basename(dirname(file)) === 'runs').length }) },
+  // Files a script left with its run may be videos, so an upgrade leaves them where they are, like downloads. What a person
+  // removed waits here for a month (recipes/mounted.ts).
+  { id: 'recipe-files', title: 'What scripts left and said, and automations that were removed', area: 'records', files: ['recipes/runs/*/files', 'recipes/runs/*/log.txt', 'recipes/removed'], keep: 'history', format: 1 },
   // #330: what strategies read of sites, every reading of it, and the answers of the sites as they came. The database is
   // what "new since the last time" is told by. The answers are many times its size, so an upgrade leaves them where they are.
   { id: 'collected', title: 'What was read of sites, and when', area: 'records', files: ['collected/collected.sqlite', 'collected/collected.sqlite-*'], keep: 'must', format: 1,
@@ -130,8 +134,10 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
   { id: 'collected-answers', title: 'Answers of sites as they came', area: 'records', files: ['collected/raw'], keep: 'history', format: 1 },
   { id: 'uploads', title: 'Files to upload', area: 'records', files: ['uploads'], keep: 'history', format: 1 },
   { id: 'downloads', title: 'Downloads', area: 'downloads', files: ['*/download.json'], keep: 'history', format: 1, count: each('downloads') },
+  // Still format 1 with the times that 0.42 brought (once, after another schedule, when files arrive, within the hour): an
+  // older Waymark finds a time it knows in the place it reads (schedules/stored.ts), and leaves the new tables alone.
   { id: 'schedules', title: 'Schedules and their results', area: 'tasks', files: ['schedules-*.sqlite', 'schedules-*.sqlite-*'], keep: 'must', format: 1,
-    count: files => inTables({ schedules: 'plans', scheduleRuns: 'runs', sitePauses: 'pauses', siteRefusals: 'refusals', guestRefusals: 'guest_refusals', siteVisits: 'visits', scheduleItems: 'items', tracks: 'tracks' })(files.filter(file => file.endsWith('.sqlite'))) },
+    count: files => inTables({ schedules: 'plans', scheduleRuns: 'runs', sitePauses: 'pauses', siteRefusals: 'refusals', guestRefusals: 'guest_refusals', siteVisits: 'visits', scheduleItems: 'items', tracks: 'tracks', watchedFolders: 'watched_folders' })(files.filter(file => file.endsWith('.sqlite'))) },
   // #220: what runs left beside their records: files their modules made, and results too large for a record. They go with
   // their schedule, or after schedules.resultRetentionDays (schedules/retention.ts). An upgrade
   // leaves them where they are; copying them before each one would cost their size five times over (copies.ts).

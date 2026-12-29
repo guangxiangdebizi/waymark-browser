@@ -10,7 +10,7 @@ import { SHARD_ID_SPACE, type ShardTab } from './ShardProtocol.js';
 export type PlacedTab = ShardTab & { shardId: number };
 
 const sameCaller = (opener: ShardTab['opener'], actor: Actor | undefined) =>
-  Boolean(opener && actor && opener.agent === actor.agent && (actor.taskId ? opener.taskId === actor.taskId : opener.session === actor.session));
+  Boolean(opener && actor && (actor.taskId ? opener.taskId === actor.taskId : opener.agent === actor.agent && opener.session === actor.session));
 
 /**
  * The control plane's mirror of the tabs living on engine shards (issue #10): which shard holds each global page id,

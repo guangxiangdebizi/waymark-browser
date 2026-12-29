@@ -85,3 +85,45 @@ test('#374 two programs of one session: each means its own tab, a third one is a
     assert.deepEqual(asked.tabs.filter((tab: { yours?: true }) => tab.yours).map((tab: { id: number }) => tab.id), [a, b]);
   } finally { await s.close(); }
 });
+
+/** An MCP client with a session of its own at an address. */
+const client = async (s: Awaited<ReturnType<typeof accessServer>>, address: string, name: string) => {
+  const post = (body: object, id?: string) => s.send(address, { headers: { accept: 'application/json, text/event-stream', ...(id ? { 'mcp-session-id': id, 'mcp-protocol-version': '2025-06-18' } : {}) }, body: { jsonrpc: '2.0', ...body } });
+  const id = (await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' } } })).headers.get('mcp-session-id')!;
+  await post({ method: 'notifications/initialized' }, id);
+  return async (tool: string, args: object = {}): Promise<any> => {
+    const { text } = (await post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args } }, id)).body.result.content[0];
+    return JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n[END_')));
+  };
+};
+
+test('a caller goes by the name and the window it gives, in its answers and in the agent manager', async () => {
+  const s = await accessServer();
+  const as = (session: string, agent?: string, source = 'declared', window?: string) => ({ ...cli(process.pid, session), ...(agent ? { 'x-waymark-agent': agent, 'x-waymark-agent-source': source } : {}), ...(window ? { 'x-waymark-window': window } : {}) });
+  const names = ({ agent, identifiedBy, window }: { agent: string; identifiedBy: string; window?: string }) => [agent, identifiedBy, window];
+  try {
+    const codex = await asks(s, 'whoami', {}, as('a', 'codex', 'declared', 'codex #2'));
+    assert.deepEqual([...names(codex), codex.client.name, codex.hint], ['codex', 'declared', 'codex #2', 'waymark-cli', undefined], '--agent and --window');
+    assert.deepEqual(names(await asks(s, 'whoami', {}, as('b', 'claude-code', 'env'))), ['claude-code', 'env', undefined], 'the marker of its environment');
+    // What a person may do does not come with a name.
+    for (const source of ['tty', 'declared']) assert.equal((await asks(s, 'whoami', {}, as('c', 'human', source))).agent, 'waymark-cli', source);
+    const nobody = await asks(s, 'whoami', {}, as('d'));
+    assert.equal(nobody.agent, 'waymark-cli');
+    assert.match(nobody.hint, /--agent NAME.*over SSH/s, 'it hears how to say who it is (#15)');
+
+    const nightly = await client(s, '/mcp?agent=nightly&window=main', 'my-script');
+    assert.deepEqual(names(await nightly('whoami')), ['nightly', 'declared', 'main'], 'in the address');
+    await nightly('name_session', { name: 'Report', window: 'W2' });
+    assert.deepEqual(names(await nightly('whoami')), ['nightly', 'declared', 'W2'], 'said later about this session');
+    assert.deepEqual(names(await (await client(s, '/mcp', 'my-script'))('whoami')), ['my-script', 'mcp-client', undefined]);
+
+    // Two agents that work under one session have one set of tabs, whatever each is called.
+    const { id } = await asks(s, 'tabs', { action: 'new', url: 'https://a.test/' }, as('shared', 'codex'));
+    const { mine } = await asks(s, 'tabs', { action: 'list' }, as('shared', 'claude-code'));
+    assert.deepEqual(mine.map((tab: { id: number; openedBy: { agent: string } }) => [tab.id, tab.openedBy.agent]), [[id, 'codex']]);
+
+    const { agents } = (await s.send('/api/agents?days=1')).body as { agents: Array<{ agent: string; sessions: Array<{ window?: string }> }> };
+    assert.deepEqual(Object.fromEntries(agents.map(({ agent, sessions }) => [agent, sessions.map(session => session.window ?? '').sort()])),
+      { codex: ['', 'codex #2'], 'claude-code': [''], nightly: ['main'], 'my-script': [''], 'waymark-cli': ['', ''] });
+  } finally { await s.close(); }
+});

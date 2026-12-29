@@ -15,6 +15,8 @@ import type { EstimateAssumptions } from '../../core/options.js';
 export const profileArg = z.string().min(1).max(32).optional();
 export const PAGE_HELP = 'Tab id. Optional: left out, the tab this session used last (or the only tab it opened). Also "current", "opened" (the tab your last step opened), "active" (the tab shown in the window) or "url:<part of its address>".';
 export const pageArg = z.union([z.number().int(), z.string().min(1).max(300)]).optional().describe(PAGE_HELP);
+/** A page nobody needs later (#414). Its rules are in browser/hygiene/temporaryTabs.ts. */
+export const temporaryArg = z.union([z.boolean(), z.number().min(1)]).optional().describe('For a page you need only now: true or minutes. Its tab closes by itself after that long without use (default 10), once your task is over.');
 /** The caller's own time limit for one call (#154). */
 export const deadlineFields = {
   deadlineMs: z.number().min(0).optional().describe('This whole call may take so many milliseconds. When they are over it fails with TIMEOUT and "dispatched" says what had been sent: none, part, all or unknown.'),
@@ -50,6 +52,13 @@ export interface RequestExtra {
 export type Wrap = (tool: string, handler: (args: any, actor: Actor, extra?: RequestExtra) => Promise<unknown>) =>
   (args: any, extra?: RequestExtra) => Promise<CallToolResult>;
 
+/** This Waymark as a whole, as its console shows it (src/http/instanceDesk.ts). */
+export interface InstanceDesk {
+  status(): Promise<object>;
+  space(): object;
+  settings: { current(): Record<string, unknown>; change(body: Record<string, unknown>): void };
+}
+
 export interface ToolContext {
   server: Pick<McpServer, 'registerTool'>;
   runtime: BrowserRuntime;
@@ -66,4 +75,6 @@ export interface ToolContext {
   behaviorTracker?: UiBehaviorTracker;
   /** Undefined where the schedule store could not be opened. */
   schedules?: () => ScheduleService | undefined;
+  /** Undefined until the console is there. */
+  instance?: InstanceDesk;
 }

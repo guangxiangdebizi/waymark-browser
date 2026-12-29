@@ -30,7 +30,8 @@ export interface Viewed {
   /** A topic can appear on several lists. Only a comparison can say what is fresh. */
   topics?: { total: number; selected: number; fresh?: number };
 }
-export interface Report { summary: string; blocks: Table[]; hits: Found[]; counts: { asked: number; read: number; rows: number } }
+/** `comparedWith`: the look before this one, of several targets the oldest. Left out when one of them was read for the first time. */
+export interface Report { summary: string; blocks: Table[]; hits: Found[]; counts: { asked: number; read: number; rows: number }; comparedWith?: string }
 
 export const isRead = ({ kind }: { kind: Kind }) => kind === 'read' || kind === 'empty';
 export const numberIn = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -135,6 +136,7 @@ export interface ViewOptions { words: string[]; times?: number; percent?: number
 /** Puts the parts together. `view` sees only what was read. */
 export function reportOf(view: View, readings: readonly Reading[], unknown: readonly Unknown[], words: Words, options: ViewOptions): Report {
   const { t } = words, read = readings.filter(isRead), missed = missedTable(readings, unknown, words), left = readings.length - read.length + unknown.length, halves = read.filter(({ partly }) => partly).length;
+  const looks = read.map(({ before }) => before.last);
   const { sentence, hits, tables, topics }: Viewed = read.length ? view(read, words, options) : { sentence: readings.length ? t('这次一个都没读到') : t('没有可以读的内容，请先填链接'), hits: [], tables: [] };
   const [first, ...others] = tables;
   // An empty or refused list may have no source file. It still belongs on the receipt.
@@ -148,6 +150,7 @@ export function reportOf(view: View, readings: readonly Reading[], unknown: read
   return {
     summary: [sentence, left && read.length ? t('{0} 个没读到。', [left]) : '', halves ? t('{0} 个只读到一部分。', [halves]) : ''].filter(Boolean).join(' '), hits,
     blocks: [first, missed, ...others].filter((table): table is Table => Boolean(table?.rows.length)).map(table => ({ ...table, rows: table.rows.map(row => table.whole ? filled(honest(row)) : honest(row)) })).map(table => table.columns ? table : { ...table, columns: columnsOf(table.rows, words) }),
-    counts: { asked: readings.length + unknown.length, read: read.length, rows: read.reduce((sum, { rows }) => sum + rows.length, 0) }
+    counts: { asked: readings.length + unknown.length, read: read.length, rows: read.reduce((sum, { rows }) => sum + rows.length, 0) },
+    ...(looks.length && looks.every(Boolean) ? { comparedWith: looks.sort()[0] } : {})
   };
 }

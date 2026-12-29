@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { RunFiles } from './runFiles.js';
 import { ScheduleError } from './plan.js';
 
@@ -33,6 +34,13 @@ export function tablesOf(result: unknown): ResultTable[] {
   const own = Array.isArray(result) ? result : isFields(result) ? result.rows : undefined;
   return [...(Array.isArray(own) ? [{ rows: asRows(own) }] : []),
     ...blocksOf(result).flatMap(({ type, title, rows, columns, whole }) => type === 'table' && Array.isArray(rows) ? [{ ...(typeof title === 'string' ? { title } : {}), rows: asRows(rows), ...(Array.isArray(columns) ? { columns: columns.flatMap(namedColumn) } : {}), ...(whole === true ? { whole: true as const } : {}) }] : [])];
+}
+
+/** A result with the rows that stand beside its blocks as the first of them, for pages that show blocks. */
+export function inBlocks(result: unknown): unknown {
+  if (!isFields(result) || !Array.isArray(result.rows)) return result;
+  const { rows, ...rest } = result;
+  return { ...rest, blocks: [{ type: 'table', rows }, ...blocksOf(result)] };
 }
 
 /** How much of a result is kept or shown. `text`: of a passage; `cell`: of any other text. */
@@ -84,18 +92,23 @@ export function previewOf(result: unknown, size: Size): unknown {
 }
 const half = (value: number) => Math.max(1, Math.floor(value / 2));
 
-/** What a module returned as plain JSON, with the files it names brought into the folder of its run. */
-async function settled(value: unknown, keep: (path: string) => Promise<string>): Promise<{ json: string; result: unknown } | undefined> {
-  const json = asJson(value);
-  if (json === undefined) return undefined;
-  const result = JSON.parse(json) as unknown, blocks = blocksOf(result);
-  if (!blocks.some(isFile)) return { json, result };
-  for (const block of blocks.filter(isFile)) {
+/** Brings the files a result names into the folder of its run. The result is changed where it stands. */
+export async function withFiles<T>(result: T, keep: (path: string) => Promise<string>): Promise<T> {
+  for (const block of blocksOf(result).filter(isFile)) {
     if (typeof block.path !== 'string' || !block.path) continue;
     // A file that is not there is said so in its place. The work is done, and the rest of the result is not lost with it.
     try { block.file = await keep(block.path); } catch (error) { block.missing = (error as NodeJS.ErrnoException).code ?? (error as Error).message; }
   }
-  return { json: asJson(result)!, result };
+  return result;
+}
+
+/** What a module returned as plain JSON, with the files it names in the folder of its run. */
+async function settled(value: unknown, keep: (path: string) => Promise<string>): Promise<{ json: string; result: unknown } | undefined> {
+  const json = asJson(value);
+  if (json === undefined) return undefined;
+  const result = JSON.parse(json) as unknown;
+  if (!blocksOf(result).some(isFile)) return { json, result };
+  return { json: asJson(await withFiles(result, keep))!, result };
 }
 
 function asJson(value: unknown): string | undefined {
@@ -104,14 +117,19 @@ function asJson(value: unknown): string | undefined {
 }
 
 /** What the record of a run says about what it returned. `resultBytes`: that is the size of the whole, which is in a file, and `result` is its beginning. */
-export interface Returned { result?: unknown; rows?: number; summary?: string; resultBytes?: number }
+export interface Returned { result?: unknown; rows?: number; summary?: string; resultBytes?: number;
+  /** Of what it says, without the times in it: the same as last time means nothing new (health.ts). */
+  print?: string }
+/** A time as programs write it: in words, or in milliseconds since 1970. */
+const TIMES = /\d{4}-\d\d-\d\d[T ]\d\d:\d\d[\d:.]*(?:Z|[+-]\d\d:?\d\d)?|\b1[5-9]\d{11}\b/g;
+const printOf = (result: unknown): string => createHash('sha256').update(JSON.stringify(tablesOf(result).map(({ rows }) => rows)).replace(TIMES, '')).digest('hex').slice(0, 16);
 
 /** Keeps what a module returned: in the record, or the whole beside it and a preview in the record. A result is never refused for its size. */
 export async function keepResult(value: unknown, plan: string, run: string, files: Pick<RunFiles, 'keep' | 'writeResult'>): Promise<Returned> {
   const kept = await settled(value, path => files.keep(plan, run, path));
   if (!kept) return {};
   const { json, result } = kept, tables = tablesOf(result), summary = summaryOf(result), bytes = Buffer.byteLength(json);
-  const said = { ...(tables.length ? { rows: tables.find(({ whole }) => whole)?.rows.length ?? tables.reduce((all, { rows }) => all + rows.length, 0) } : {}), ...(summary ? { summary: cut(summary, 500) } : {}) };
+  const said = { ...(tables.length ? { rows: tables.find(({ whole }) => whole)?.rows.length ?? tables.reduce((all, { rows }) => all + rows.length, 0) } : {}), ...(summary ? { summary: cut(summary, 500) } : {}), ...(tables.length ? { print: printOf(result) } : {}) };
   if (bytes <= RESULT_LIMIT) return { result, ...said };
   // Without a place for the file the record is the only place left. It is slow to read then, and complete.
   try { await files.writeResult(plan, run, json); } catch (error) { console.warn(`A large result stays in its record: ${(error as Error).message}`); return { result, ...said }; }

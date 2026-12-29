@@ -40,23 +40,41 @@ const SIGN_IN = words('log.?in|log.?on|sign.?in|signin|authenticat|passport|sso'
 const GO_ON = words('next|continue|proceed|submit', '下一步|下一页|继续|繼續|确定|確定|提交', '次へ|続行|続ける', '다음|계속', 'weiter|fortfahren', 'suivant|continuer|valider', 'siguiente|continuar', 'próxim|avançar');
 const SIGN_UP = words('sign.?up|regist|join now|create.{0,14}(account|profile)|subscri|newsletter', '注册|註冊|创建.{0,4}(账|帐|賬)|订阅|訂閱', '新規|アカウント.{0,3}作成', '회원가입|가입', 'konto erstellen|abonnieren', "s'inscrire|créer un compte|abonner", 'crear.{0,8}cuenta|suscrib', 'criar.{0,6}conta|cadastr|inscrev');
 const OTHER = words('forgot|reset|recover|show|hide|reveal|google|facebook|apple|github|microsoft|wechat|twitter|passkey|security key|qr|sms|text me|another|other|cancel|close|back\\b|help', '忘记|忘記|找回|显示|隐藏|顯示|隱藏|微信|支付宝|微博|扫码|掃碼|二维码|短信|验证码登录|其他|返回|取消|关闭', '忘れ|表示|キャンセル|戻る', '잊|취소|표시', 'vergessen|anzeigen|abbrechen|zurück', 'oubli|afficher|annuler|retour', 'olvid|mostrar|cancelar|volver', 'esquec|voltar');
-const ACCOUNT = words('user|e-?mail|login|account|acct|phone|mobile|identifier|member|handle', '账号|帐号|賬號|帳號|用户|用戶|邮箱|郵箱|手机|手機|学号|工号', 'ユーザー|メール|アカウント', '아이디|이메일|계정', 'benutzer|konto', 'utilisateur|identifiant|courriel', 'usuario|correo|cuenta', 'usuário|conta');
-const CODE = words('one.?time|otp\\b|2fa|mfa|totp|captcha|verif(y|ication).?code|security.?code|auth.?code|sms.?code|passcode', '验证码|驗證碼|校验码|动态码|動態碼', '認証コード|確認コード', '인증번호|인증 ?코드', 'bestätigungscode', 'code de (vérification|sécurité)', 'código');
+const ACCOUNT = words('user|e-?mail|login|account|acct|phone|mobile|identifier|member|handle', '账号|帐号|賬號|帳號|账户|帳戶|用户|用戶|邮箱|郵箱|(电子|電子)?(邮件|郵件)|手机|手機|学号|學號|工号|工號|会员|會員', 'ユーザー|メール|アカウント|会員', '아이디|이메일|계정', 'benutzer|konto', 'utilisateur|identifiant|courriel', 'usuario|correo|cuenta', 'usuário|\\bconta\\b', 'utente');
+/** A code that is sent, shown or made up by a device to be typed once: for the person. "Code" alone can be a country's or a shop's, so how it comes has to stand with it. */
+const CODE = words('one.?time|otp\\b|2fa|mfa|totp|captcha|passcode|(verif(y|ication)|security|auth|sms|e?-?mail|text|confirm(ation)?|check|valid(ate|ation)?|login|sign.?in).?code\\b|\\bcode\\b.{0,20}\\b(sent|e-?mailed|texted|from|in your)\\b|\\b(sent|digit|e-?mailed|texted)\\b.{0,20}\\bcode\\b',
+  '验证码|驗證碼|校验码|校驗碼|确认码|確認碼|动态(码|密码|口令)|動態(碼|密碼|口令)|(短信|簡訊|邮件|郵件|邮箱|郵箱|安全)(码|碼)|(邮件|郵件|邮箱|郵箱|短信|簡訊|收到).{0,8}(代码|代碼)',
+  '(認証|確認|セキュリティ).?(コード|番号)|(届いた|送信|記載|桁).{0,8}コード', '인증 ?번호|(인증|확인|보안) ?코드|(전송|보낸|자리).{0,8}코드', '(bestätigungs|sicherheits|prüf|einmal)code|\\bcode\\b.{0,40}(gesendet|geschickt)',
+  'code (de (vérification|sécurité|confirmation|validation)|re[cç]u|envoy|à \\d)', 'c[oó]digo(?! (de |do |del |da )?(usu|client|pa[ií]s|postal|[aá]rea|promo|desc|cup))', 'codice (di (verifica|sicurezza|conferma)|inviat|ricevut|otp)', 'код (из|подтвержд|безопасн)|(введите|отправ).{0,20}код');
+/** Any code at all. A field that asks for one can be an account ("customer code"), but not while a better one stands there. */
+const ANY_CODE = words(CODE, 'code\\b|c[oó]digo|codice|код|\\bpin\\b|(?<![号號密])[码碼]|コード|코드');
 const REFUSED = words("incorrect|invalid|wrong|not match|doesn.?t match|didn.?t match|fail|denied|try again|not recogni[sz]ed|unknown (user|account)|locked|too many", '错误|錯誤|不正确|不正確|不匹配|失败|失敗|不存在|锁定|鎖定|有误', '正しくありません|違います|間違|できません', '잘못|올바르지|일치하지|실패', 'falsch|ungültig|fehlgeschlagen', 'incorrecte?|invalide|échec|erroné', 'incorrect|inválid|errón|fallid|falló', 'incorret|inválid|falhou');
+
+/**
+ * What one field asks for, by its own words: the one answer to which field names the account, for the form that is filled
+ * and for the one that is watched (watchScript.ts). The label of a code often names the mailbox or the telephone it went to.
+ */
+export const FIELD_SOURCE = `
+    const re = source => new RegExp(source, 'i');
+    const FIELD = { account: re(${JSON.stringify(ACCOUNT)}), code: re(${JSON.stringify(CODE)}), anyCode: re(${JSON.stringify(ANY_CODE)}) };
+    const words = text => String(text || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+    const tokens = el => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
+    const labelsOf = el => [el.name, el.id, el.getAttribute('aria-label'), el.placeholder, ...Array.from(el.labels || []).map(label => label.textContent)].filter(Boolean).map(words).join(' ');
+    const isText = el => el.localName === 'input' && ['text', 'email', 'tel', 'number'].includes(el.type);
+    const saysAccount = el => el.type === 'email' || tokens(el).some(token => token === 'username' || token === 'email' || token === 'tel');
+    const isCode = el => isText(el) && !saysAccount(el) && (tokens(el).includes('one-time-code') || el.maxLength === 1 || FIELD.code.test(labelsOf(el)));
+    const isAccount = el => isText(el) && !isCode(el) && (saysAccount(el) || FIELD.account.test(labelsOf(el)) && !FIELD.anyCode.test(labelsOf(el)));
+    // Of the fields before a password: the one that says it is the account, else the nearest that asks for no code.
+    const accountAmong = fields => fields.filter(isAccount).pop() || fields.filter(el => !FIELD.anyCode.test(labelsOf(el))).pop() || fields.filter(el => !isCode(el)).pop();`;
 
 /** `K`: the words above and the browser-side readers both questions share. Needs DEEP_DOM_SOURCE and VISIBLE_SOURCE. */
 const FIELDS_SOURCE = `${DEEP_DOM_SOURCE}
 ${VISIBLE_SOURCE}
-    const re = source => new RegExp(source, 'i');
-    const K = { signIn: re(${JSON.stringify(SIGN_IN)}), goOn: re(${JSON.stringify(GO_ON)}), signUp: re(${JSON.stringify(SIGN_UP)}), other: re(${JSON.stringify(OTHER)}), account: re(${JSON.stringify(ACCOUNT)}), code: re(${JSON.stringify(CODE)}), refused: re(${JSON.stringify(REFUSED)}) };
-    const words = text => String(text || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
-    const tokens = el => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
-    const labelsOf = el => [el.name, el.id, el.getAttribute('aria-label'), el.placeholder, ...Array.from(el.labels || []).map(label => label.textContent)].filter(Boolean).map(words).join(' ');
+${FIELD_SOURCE}
+    const K = { signIn: re(${JSON.stringify(SIGN_IN)}), goOn: re(${JSON.stringify(GO_ON)}), signUp: re(${JSON.stringify(SIGN_UP)}), other: re(${JSON.stringify(OTHER)}), refused: re(${JSON.stringify(REFUSED)}) };
     const shown = el => visible(el) && !el.closest('[inert],[aria-hidden="true" i]');
     const inputs = deepAll(document, el => el.localName === 'input');
     const passwords = inputs.filter(el => el.type === 'password' && shown(el));
-    const isText = el => ['text', 'email', 'tel', 'number'].includes(el.type);
-    const isCode = el => isText(el) && (tokens(el).includes('one-time-code') || K.code.test(labelsOf(el)) || el.maxLength === 1);
     const codes = inputs.filter(el => (isCode(el) || el.type === 'password' && tokens(el).includes('one-time-code')) && shown(el));`;
 
 /** The sign-in form of the page, or null where there is none, or more than one could be meant. */
@@ -73,7 +91,6 @@ ${FIELDS_SOURCE}
     const password = passwords[0];
     if (password && !ready(password)) return null;
     const accounts = inputs.filter(el => isText(el) && shown(el) && !tokens(el).some(token => /^(cc-|new-|given|family|address|postal|street|bday|organization|url)/.test(token)));
-    const likely = el => tokens(el).some(token => token === 'username' || token === 'email' || token === 'tel') || el.type === 'email' || K.account.test(labelsOf(el));
     const buttonsIn = root => deepAll(root, el => el.matches('button,input[type="submit" i],input[type="button" i],input[type="image" i],[role="button"]')).filter(shown);
     const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const textOf = el => words(el.innerText || el.value || el.getAttribute('aria-label') || el.title || el.alt);
@@ -107,13 +124,13 @@ ${FIELDS_SOURCE}
     };
     if (password) {
       const root = around(password), before = accounts.filter(el => inside(root, el) && follows(el, password));
-      const user = before.filter(likely).pop() || before.pop();
+      const user = accountAmong(before);
       // The account may stand there out of sight, for password managers.
       const hidden = user ? undefined : inputs.find(el => tokens(el).includes('username') && el.value && !shown(el));
       const found = said('password', user, password);
       return found && hidden ? { ...found, named: hidden.value } : found;
     }
-    const candidates = accounts.filter(likely);
+    const candidates = accounts.filter(isAccount);
     return candidates.length === 1 && ready(candidates[0]) && !K.signUp.test(labelsOf(candidates[0])) ? said('account', candidates[0], candidates[0]) : null;
   })()`;
 

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { runAs, type Actor } from '../audit/Actor.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import { identityLedger } from '../browser/persona/identityLedger.js';
 import { stillStands } from '../browser/perception/readOutcome.js';
 import type { ScriptInput } from '../browser/scripts/script.js';
 import { withCallSignal } from '../core/callSignal.js';
@@ -9,7 +10,7 @@ import { checkProfile } from '../profiles.js';
 import { WaymarkError } from '../errors.js';
 import type { TaskStore } from '../tasks/TaskStore.js';
 import { pageFailure, thrownFailure } from './failure.js';
-import { ScheduleError, SitePushback } from './plan.js';
+import { ScheduleError, SitePushback, type Capture } from './plan.js';
 
 type Plan = { id: string; name: string; url: string; script?: string; profile?: string; listing?: boolean };
 const site = z.string().max(4096).refine(value => {
@@ -35,6 +36,9 @@ export async function scriptNames(runtime: BrowserRuntime): Promise<string[]> {
   const { scripts } = await runtime.manageScripts({ action: 'list' }) as { scripts: Saved[] };
   return scripts.filter(item => !needsInputs(item) && recipe.safeParse(item.steps).success).map(item => item.name);
 }
+
+/** The browser a profile has its pages in, for the record of a run. */
+export function openedIn(profile: string): { browser?: string } { const browser = identityLedger.browserOf(profile); return browser ? { browser } : {}; }
 
 function checkSite(value: string, origin: string) {
   if (!site.safeParse(value).success || new URL(value).origin !== origin) throw new ScheduleError('Schedule stopped: navigation outside the configured origin.');
@@ -62,11 +66,12 @@ async function loadSteps(runtime: BrowserRuntime, name: string | undefined, orig
   return parsed.data;
 }
 
-async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal, actor: Actor) {
+async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal, actor: Actor, made: NonNullable<Parameters<Capture>[2]>) {
   if (!site.safeParse(plan.url).success) throw new ScheduleError('Schedule requires a valid HTTP(S) site.');
   const origin = new URL(plan.url).origin;
   // Freeze the validated recipe before opening any tab; a concurrent edit cannot replace its steps.
-  const steps = await loadSteps(runtime, plan.script, origin);
+  const steps = await loadSteps(runtime, plan.script, origin), scriptHash = createHash('sha256').update(JSON.stringify(steps)).digest('hex');
+  made.script = { name: plan.script ?? '', sha256: scriptHash };
   signal.throwIfAborted();
   // A profile removed since the plan was saved stops the run: falling back would use another account's sign-in and exit.
   let profile: string;
@@ -74,6 +79,7 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
   catch { throw new ScheduleError(`Profile "${plan.profile}" no longer exists. Choose another one for this schedule.`); }
   const { id } = await runtime.tabs('new', undefined, undefined, { profile }) as { id: number };
   if (!Number.isSafeInteger(id) || id <= 0) throw new ScheduleError('Schedule could not create a tab.');
+  Object.assign(made, openedIn(profile));
   const guard = () => {
     signal.throwIfAborted();
     runtime.assertTaskTabWrite(id);
@@ -116,7 +122,7 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
   };
   try {
     await runtime.asOneCall(runSteps);
-    return { ...await read(true), scriptHash: createHash('sha256').update(JSON.stringify(steps)).digest('hex') };
+    return { ...await read(true), scriptHash };
   } finally {
     const owner = runtime.tabOwnership.get(id);
     if (!owner?.touched && (!owner || owner.taskId === actor.taskId) && !runtime.isPaused()) {
@@ -153,9 +159,9 @@ export async function asScheduledTask<T>(runtime: BrowserRuntime, tasks: TaskSto
 }
 
 export function createBrowserRunner(runtime: BrowserRuntime, tasks?: TaskStore) {
-  return (plan: Plan, signal: AbortSignal) =>
+  return (plan: Plan, signal: AbortSignal, made: Parameters<Capture>[2] = {}) =>
     asScheduledTask(runtime, tasks, plan, signal, { transport: 'internal', step: 'schedule.collect' }, async actor => {
-      const sample = await collect(runtime, plan, signal, actor);
+      const sample = await collect(runtime, plan, signal, actor, made);
       signal.throwIfAborted();
       return sample;
     });

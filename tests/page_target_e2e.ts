@@ -233,8 +233,8 @@ try {
   owner.endedAt = new Date(Date.now() - 25 * 3_600_000).toISOString();
   await ok(bob, 'tabs', { action: 'close', page: F });
   const byBob = await ok(alice, 'read', { page: replaced.page });
-  assert.deepEqual(byBob.notices?.map((notice: { page: number; by: string; agent: string }) => [notice.page, notice.by, notice.agent]), [[F, 'agent', 'waymark-cli']]);
-  assert.deepEqual((await fails(alice, 'read', { page: F }, 'PAGE_CLOSED')).closedBy, { kind: 'agent', agent: 'waymark-cli', session: 'cli:bob' });
+  assert.deepEqual(byBob.notices?.map((notice: { page: number; by: string; agent: string }) => [notice.page, notice.by, notice.agent]), [[F, 'agent', 'claude-code']]);
+  assert.deepEqual((await fails(alice, 'read', { page: F }, 'PAGE_CLOSED')).closedBy, { kind: 'agent', agent: 'claude-code', session: 'cli:bob' });
   // Closed by this session itself: no error, it knows.
   await ok(alice, 'tabs', { action: 'close', page: replaced.page });
   const after = await alice('read');

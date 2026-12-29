@@ -155,7 +155,7 @@ def verify_authenticode(path: Path, *, runner=subprocess.run) -> str:
     command = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
                "(Get-AuthenticodeSignature -LiteralPath $env:WAYMARK_VERIFY_FILE).Status.ToString()"]
     try:
-        done = runner(command, capture_output=True, text=True, timeout=60, env={**os.environ, "WAYMARK_VERIFY_FILE": str(path)})
+        done = runner(command, capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "WAYMARK_VERIFY_FILE": str(path)})
     except (OSError, subprocess.SubprocessError) as error:
         raise VerificationError(f"Could not check the Authenticode signature of {path.name}: {error}") from None
     status = done.stdout.strip()

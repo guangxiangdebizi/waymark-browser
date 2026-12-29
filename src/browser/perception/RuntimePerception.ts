@@ -236,7 +236,7 @@ export class RuntimePerception {
     if (options.rest) return { ...this.restOfSnapshot(pageId, options.rest, options), ...this.s.echo(target) };
     const page = this.s.page(pageId);
     return looking(this.s, pageId, async look => {
-      const { saved, refs, parts, storedText, frames, note: framesNote } = await this.capture(pageId, page);
+      const { saved, refs, parts, storedText, frames, note: framesNote } = await this.capture(pageId, page, undefined, !options.since);
       const session = this.s.keyOf(currentActor()) ?? 'unidentified';
       const diff = this.s.perceptionCache.diffSnapshot(session, pageId, saved, this.s.lastCapture.get(pageId)!, options.since);
       if (diff.mode === 'full' && diff.before?.document === this.s.lastCapture.get(pageId)!.document) {
@@ -301,26 +301,25 @@ export class RuntimePerception {
     });
   }
 
-  async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; parts: SnapshotParts; storedText: string; frames: FrameInfo[]; note?: string }> {
+  /** `fresh`: the caller gets to see all of it, and goes by it from now on. */
+  async capture(pageId: number, page: Page, unchangedFrom?: Map<string, RefInfo>, fresh = false): Promise<{ saved: SnapshotResult; refs: Map<string, RefInfo>; parts: SnapshotParts; storedText: string; frames: FrameInfo[]; note?: string }> {
     if (!this.s.refNumbers.has(pageId)) this.s.refNumbers.raise(pageId, await bounded(keptNumber(page), 1000).catch(() => 0));
     const visible = await childFrames(page, this.s.challengeOpen(pageId));
     await noteClickListeners(page, visible.list.map(({ at }) => at));
-    const data = await domRead(this.s.refNumbers.hand(pageId, after => captureInRefWorld(page, after, undefined, this.s.timeout() + 500)), this.s.timeout());
+    const data = await domRead(this.s.refNumbers.hand(pageId, after => captureInRefWorld(page, after, undefined, this.s.timeout() + 500, fresh)), this.s.timeout());
     await this.s.signIns.annotate(pageId, page, data);
     await this.s.signIns.hideItems(page, data.items);
     const inFrames: Array<Captured & { frame: Frame; info: FrameInfo & { dialog?: boolean } }> = [], frameOf = new Map<string, Frame>();
     // A page without controls of its own may keep them where nothing is laid out yet, so all its frames count.
     const { list, note } = data.items.length ? visible : await childFrames(page, true);
     for (const { frame, at, clip, dialog } of list) {
-      const got = await bounded(this.s.refNumbers.hand(pageId, after => captureInRefWorld(at, after, clip, 3500)), 3000).catch(() => undefined);
+      const got = await bounded(this.s.refNumbers.hand(pageId, after => captureInRefWorld(at, after, clip, 3500, fresh)), 3000).catch(() => undefined);
       if (!got) continue;
       for (const item of got.items) frameOf.set(item.ref, at);
       inFrames.push({ ...got, frame: at, info: { frame, url: redactUrl(at.url()), name: at.name(), refs: got.items.length, dialog } });
     }
-    this.s.refFrames.set(pageId, frameOf);
     void keepNumber(page, Math.max(data.seq, ...inFrames.map(got => got.seq)));
     const id = randomUUID(), url = page.url(), title = data.title;
-    this.s.titles.set(pageId, title);
     const refs = new Map<string, RefInfo>(), storedLines = new Map<string, string>();
     const groups = [{ data, base: url }, ...inFrames.map(got => ({ data: got, base: got.frame.url(), frame: got.info }))].map(({ data: from, base, frame }: { data: Captured; base: string; frame?: FrameInfo & { dialog?: boolean } }) => ({
       data: from, frame, describe: (item: CapturedItem) => {
@@ -333,6 +332,8 @@ export class RuntimePerception {
     }));
     const parts = partsOf({ title, url, id }, groups);
     if (this.s.pages.get(pageId) !== page || page.isClosed()) throw this.s.ops.missingPage(pageId);
+    this.s.titles.set(pageId, title);
+    this.s.refFrames.set(pageId, frameOf);
     const previous = this.s.refs.get(pageId), before = this.s.lastCapture.get(pageId), same = before?.document === data.document && withoutHash(this.s.captureUrls.get(pageId) ?? '') === withoutHash(url);
     this.s.refs.set(pageId, refs);
     this.s.opened.seen(pageId, refs, !before || !previous ? 'nothing' : same ? 'same-page' : 'other-page', previous);

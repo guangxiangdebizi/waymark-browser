@@ -83,8 +83,8 @@ export async function claimExit(config: Config, book: ExitBook, profile: string,
     if (named.length) book.claims.set(profile, choices[0][0]);
     return release;
   }
-  const key = proxyKey(server);
-  const check = () => { const { full, names } = crowd(config, book, profile, key); if (full) throw inUse(config, book, profile, key, names, `the exit of ${key}`); };
+  const key = proxyKey(server, book.seal);
+  const check = () => { const { full, names } = crowd(config, book, profile, key); if (full) throw inUse(config, book, profile, key, names, `the exit of ${proxyKey(server)}`); };
   check();
   book.claims.set(profile, key);
   try {

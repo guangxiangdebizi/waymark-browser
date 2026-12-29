@@ -11,9 +11,9 @@ export interface IdleRoute { proxy?: string; done?(): Promise<void> }
 
 const LIMIT = 8192;
 
-function tunnel(proxy: URL, target: URL, signal: AbortSignal): Promise<Socket> {
+export function tunnel(proxy: URL, target: URL, signal: AbortSignal): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const host = `${target.hostname}:${target.port || 443}`;
+    const host = `${target.hostname}:${target.port || (target.protocol === 'http:' ? 80 : 443)}`;
     const request = http.request({ host: proxy.hostname.replace(/^\[|\]$/g, ''), port: Number(proxy.port || 80), method: 'CONNECT', path: host, headers: { host }, signal, agent: false });
     request.once('connect', (response, socket) => {
       if (response.statusCode === 200) resolve(socket);

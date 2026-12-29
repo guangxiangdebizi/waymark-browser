@@ -15,7 +15,7 @@ import { exportProfiles, importProfiles, saveTemplate, setGroup } from '../src/b
 import { registerRuntimeState } from '../src/browser/session/profileCookieJar.js';
 import type { RuntimeState } from '../src/browser/session/RuntimeState.js';
 import { loadConfig } from '../src/config.js';
-import { folderOf, profileStoreFile, retryCleanups } from '../src/core/profileCleanup.js';
+import { directoryIdentity, folderOf, profileStoreFile, retryCleanups } from '../src/core/profileCleanup.js';
 import { noteDeclaredProfiles } from '../src/core/settingsProvenance.js';
 import { ProfileStore } from '../src/core/profileStore.js';
 import { useSecretStore } from '../src/core/secrets/instance.js';
@@ -220,6 +220,72 @@ test('#114 a removal that fails is noted and finished at the next start, never o
   const reopened = new ProfileStore(profileStoreFile(config));
   assert.equal(reopened.cleanups()[0].id, swapped.id);
   reopened.close(); // Windows does not remove a file that is open
+});
+
+test('a profile the settings name is not in the trash as well, wherever a crash or somebody by hand left it', async t => {
+  const { state, config, settings, folder, forgotten } = lab(t, { shop: { label: 'Shop' }, blog: {} }), own = folder('shop');
+  mkdirSync(join(own, 'Default'), { recursive: true });
+  setGroup(state, 'shop', 'eu');
+  const before = settings().profiles, write = (profiles: Record<string, unknown>) => writeFileSync(config.settingsFile, JSON.stringify({ profiles }));
+  await trashProfile(state, 'shop');
+  // The power went before the settings were written: the profile is in both, and Waymark starts again.
+  write(before);
+  config.profiles = structuredClone(before) as AppConfig['profiles'];
+  closeProfileStores();
+  assert.deepEqual(trashed(state).trash, []);
+  assert.equal(profileStoreOf(config).get('shop')?.group, 'eu');
+  assert.equal((await trashProfile(state, 'shop')).trashed, true, 'and it can be deleted again');
+
+  // One with a folder of its own under the same name is another profile, and the one in the trash keeps what it has.
+  const other = join(dirname(config.settingsFile), 'elsewhere');
+  write({ shop: { userDataDir: other }, blog: {} });
+  await assert.rejects(trashProfile(state, 'shop'), /earlier profile shop.*Purge/s);
+  // A profile that was given its folder by hand: nothing removes it now.
+  write({ shop: { userDataDir: other }, blog: { userDataDir: own } });
+  await assert.rejects(purgeProfile(state, 'shop'), /blog uses this folder/);
+  assert.equal(existsSync(join(own, 'Default')), true);
+  write({ shop: { userDataDir: other }, blog: {} });
+  assert.equal((await purgeProfile(state, 'shop')).removed, true);
+  assert.deepEqual(forgotten, [], 'the saved sign-ins are those of the profile that has the name now');
+});
+
+test('a crash while a profile comes back from the trash loses neither the profile nor its settings', async t => {
+  const { state, config, settings } = lab(t, { shop: { label: 'Shop', proxy: 'http://127.0.0.1:7890' } });
+  setGroup(state, 'shop', 'eu');
+  await trashProfile(state, 'shop');
+  const store = profileStoreOf(config), real = store.untrash.bind(store);
+  // Whatever is written by the time the store lets go of its entry has to be enough to start from.
+  let there: string[] = [];
+  store.untrash = (...args) => { there = Object.keys(settings().profiles); return real(...args); };
+  await restoreProfile(state, 'shop');
+  assert.deepEqual(there, ['shop']);
+  assert.deepEqual([settings().profiles.shop.proxy, profileStoreOf(config).get('shop')?.group], ['http://127.0.0.1:7890', 'eu']);
+});
+
+test('a folder that could not be removed is not the next profile\'s, neither with what is in it nor to be removed later', async t => {
+  const { state, config, folder } = lab(t, { shop: {} }), dir = folder('shop'), cookies = join(dir, 'Default', 'Cookies');
+  mkdirSync(dirname(cookies), { recursive: true });
+  writeFileSync(cookies, 'of the profile before');
+  await trashProfile(state, 'shop');
+  const id = profileStoreOf(config).cleanups().length + 1, held = `${dir}.purging-${id}`;
+  mkdirSync(join(held, 'held'), { recursive: true });
+  assert.equal((await purgeProfile(state, 'shop')).pending, true);
+  // The name is free, and its folder is still held by something.
+  await assert.rejects(createProfile(state, 'shop'), /folder of the profile that was removed.*another name/s);
+  assert.match((await importProfiles(state, [{ name: 'shop' }])).failed[0].error, /folder of the profile that was removed/);
+  removeDir(held);
+  await createProfile(state, 'shop');
+  assert.equal(existsSync(cookies), false, 'the sign-ins of the profile before are gone');
+
+  // As an earlier version left it: the note, and a profile that has signed in there since.
+  mkdirSync(dirname(cookies), { recursive: true });
+  writeFileSync(cookies, 'of the profile now');
+  const store = profileStoreOf(config);
+  store.addCleanup('shop', { dir, identity: directoryIdentity(dir) });
+  closeProfileStores();
+  assert.match(String((await retryCleanups(config))[0].kept), /profile shop uses/);
+  assert.equal(readFileSync(cookies, 'utf8'), 'of the profile now');
+  assert.deepEqual(trashed(state).pendingRemovals, []);
 });
 
 test('#114 export has no secret; the same import twice changes nothing; a bad row fails alone', async t => {

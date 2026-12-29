@@ -1,8 +1,9 @@
 """Lets the operating system start a schedule: Windows Task Scheduler, launchd or systemd timers (#141).
 
-An entry runs `waymark run <id> --if-due` every hour, at the schedule's minute. That looks at the schedule's files and
-ends in well under two seconds when there is nothing to do. So days, time zones, intervals and later edits are decided
-in one place, and no system has to be told them in its own words.
+An entry runs `waymark run <id> --if-due` every hour, at the schedule's minute; for a schedule that waits for files or
+comes round within the hour, every few minutes. That looks at the schedule's files and ends in well under two seconds
+when there is nothing to do. So days, time zones, intervals and later edits are decided in one place, and no system has
+to be told them in its own words.
 
 An entry with `"at": "sign-in"` runs once when the user signs in instead (service.py, #221). What it starts goes on after it.
 """
@@ -49,6 +50,11 @@ def _must(command: list[str]) -> None:
         raise WaymarkError(f"{command[0]} refused the entry (exit code {done.returncode}): {(done.stderr or done.stdout).strip()[:500]}. Nothing was installed.", code="ERROR")
 
 
+def rhythm(of: dict) -> tuple[int, int]:
+    """At which minute of the hour it is asked for first, and after how many minutes again. An entry or an app of an earlier version knows only the hour."""
+    return of["minute"], of.get("every", 60)
+
+
 class Systemd:
     """User timers. `Persistent` makes up for a time the computer was off."""
     name = "systemd"
@@ -67,10 +73,11 @@ class Systemd:
             # RemainAfterExit and KillMode: systemd would otherwise end what the command started together with the command.
             return {f"{entry['label']}.service": f"[Unit]\nDescription={entry['name']}\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nKillMode=process\n{env}"
                                                  f"ExecStart={' '.join(self.quoted(word) for word in entry['command'])}\nTimeoutStartSec=infinity\n\n[Install]\nWantedBy=default.target\n"}
+        minute, every = rhythm(entry)
         return {
             f"{entry['label']}.service": f"[Unit]\nDescription=Waymark: {entry['name']}\n\n[Service]\nType=oneshot\n{env}"
                                          f"ExecStart={' '.join(self.quoted(word) for word in entry['command'])}\nSuccessExitStatus=8\nTimeoutStopSec=60\n",
-            f"{entry['label']}.timer": f"[Unit]\nDescription=Waymark: {entry['name']}\n\n[Timer]\nOnCalendar=*-*-* *:{entry['minute']:02d}:00\nPersistent=true\nAccuracySec=30s\n\n[Install]\nWantedBy=timers.target\n"}
+            f"{entry['label']}.timer": f"[Unit]\nDescription=Waymark: {entry['name']}\n\n[Timer]\nOnCalendar=*-*-* *:{minute:02d}{f'/{every}' if every < 60 else ''}:00\nPersistent=true\nAccuracySec=30s\n\n[Install]\nWantedBy=timers.target\n"}
 
     def install(self, entry: dict) -> list[str]:
         files = []
@@ -117,7 +124,11 @@ class Launchd:
     def plist(entry: dict) -> dict:
         log = str(app.home() / "logs" / "run.log")
         # AbandonProcessGroup: launchd would otherwise end what the command started together with the command.
-        when = {"AbandonProcessGroup": True} if entry.get("at") == "sign-in" else {"StartCalendarInterval": {"Minute": entry["minute"]}}
+        if entry.get("at") == "sign-in":
+            when = {"AbandonProcessGroup": True}
+        else:
+            minute, every = rhythm(entry)
+            when = {"StartCalendarInterval": [{"Minute": at} for at in range(minute, 60, every)] if every < 60 else {"Minute": minute}}
         return {"Label": entry["label"], "ProgramArguments": entry["command"], **when, "RunAtLoad": True,
                 "LimitLoadToSessionType": "Aqua", "StandardOutPath": log, "StandardErrorPath": log, **({"EnvironmentVariables": entry["env"]} if entry["env"] else {})}
 
@@ -160,8 +171,9 @@ class TaskScheduler:
             # Of this user only, which needs no administrator. The desktop and its key store need a moment first.
             trigger = f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(own_account())}</UserId><Delay>PT30S</Delay></LogonTrigger>"
             return TaskScheduler.document(entry, trigger)
-        first = (now - timedelta(hours=1)).replace(minute=entry["minute"], second=0)
-        trigger = f"<TimeTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>{first:%Y-%m-%dT%H:%M:%S}</StartBoundary><Enabled>true</Enabled></TimeTrigger>"
+        minute, every = rhythm(entry)
+        first = (now - timedelta(hours=1)).replace(minute=minute, second=0)
+        trigger = f"<TimeTrigger><Repetition><Interval>{'PT1H' if every == 60 else f'PT{every}M'}</Interval></Repetition><StartBoundary>{first:%Y-%m-%dT%H:%M:%S}</StartBoundary><Enabled>true</Enabled></TimeTrigger>"
         return TaskScheduler.document(entry, trigger)
 
     @staticmethod
@@ -220,12 +232,20 @@ def quiet_python() -> str:
     return str(windowless if os.name == "nt" and windowless.exists() else python)
 
 
-def build_entry(plan: dict, directory: Path, until: str | None, data: str | None) -> dict:
+def goes_along(directory: Path) -> bool:
+    """Whether a run finds this app by itself. It then goes along with an upgrade to another folder, from which a path named today would keep it."""
+    usual = (Path(place).expanduser() for place in (app.home() / "app", app.remembered_app_dir()) if place)
+    return next((place.resolve() for place in usual if app.is_app_dir(place)), None) == directory
+
+
+def build_entry(plan: dict, directory: Path, until: str | None, data: str | None, named: bool = False) -> dict:
+    """`named`: the person said which app it is, and it stays that one."""
     home = {"WAYMARK_HOME": os.environ["WAYMARK_HOME"]} if os.environ.get("WAYMARK_HOME") else {}
-    command = [quiet_python(), "-m", "waymark_browser", "run", plan["id"], "--if-due", "--exit", *(["--until", until] if until else []), "--app-dir", str(directory),
+    command = [quiet_python(), "-m", "waymark_browser", "run", plan["id"], "--if-due", "--exit", *(["--until", until] if until else []), *(["--app-dir", str(directory)] if named or not goes_along(directory) else []),
                *(["--data", str(Path(data).expanduser().resolve())] if data else []), *(["--home", home["WAYMARK_HOME"]] if home and os.name == "nt" else [])]
     extra = {key: os.environ[key] for key in ("WAYMARK_CONFIG", "PYTHONPATH") if os.environ.get(key)}
-    return {"schedule": plan["id"], "name": re.sub(r"\s+", " ", plan["name"]), "label": f"waymark-{plan['id'][:8]}", "minute": plan["minute"], "command": command, "env": {} if os.name == "nt" else {**home, **extra}}
+    minute, every = rhythm(plan)
+    return {"schedule": plan["id"], "name": re.sub(r"\s+", " ", plan["name"]), "label": f"waymark-{plan['id'][:8]}", "minute": minute, "every": every, "command": command, "env": {} if os.name == "nt" else {**home, **extra}}
 
 
 def install(target: str, app_dir: str | None, until: str | None, data: str | None) -> dict:
@@ -239,7 +259,7 @@ def install(target: str, app_dir: str | None, until: str | None, data: str | Non
     if not plan:
         raise WaymarkError(f'"{target}" has no times: only a schedule can be installed. Create one with `waymark schedules create`, or in the console.', code="USAGE")
     host = system()
-    entry = {**build_entry(plan, directory, until, data), "system": host.name, "installed": run_files.now()}
+    entry = {**build_entry(plan, directory, until, data, named=bool(app_dir)), "system": host.name, "installed": run_files.now()}
     entry["files"] = host.install(entry)
     run_files.write_whole(manifest_file(), {"entries": {**entries(), plan["id"]: entry}})
     notes = [host.note(), None if plan["enabled"] else "The schedule is paused, so nothing runs until it is enabled."]
@@ -250,9 +270,9 @@ def refresh(plan: dict) -> None:
     """The schedule was moved to another minute since its entry was made. launchd would end this very process with the old entry."""
     known = entries()
     entry = known.get(plan["id"])
-    if not entry or entry["minute"] == plan["minute"] or entry["system"] == Launchd.name:
+    if not entry or rhythm(entry) == rhythm(plan) or entry["system"] == Launchd.name:
         return
-    entry["minute"] = plan["minute"]
+    entry["minute"], entry["every"] = rhythm(plan)
     try:
         system().install(entry)
         run_files.write_whole(manifest_file(), {"entries": known})
@@ -260,9 +280,25 @@ def refresh(plan: dict) -> None:
         pass  # the old minute asks too, only later
 
 
+def let_go(schedule: str) -> bool:
+    """The schedule is in the trash, so nothing needs to ask for it any more. Called by what the entry itself started."""
+    known = entries()
+    entry = known.pop(schedule, None)
+    if not entry:
+        return False
+    if entry["system"] == Launchd.name:  # it would end this very process with the entry, which is gone after the next sign-in
+        for file in entry["files"]:
+            Path(file).unlink(missing_ok=True)
+    else:
+        system().remove(entry)
+    run_files.write_whole(manifest_file(), {"entries": known})
+    return True
+
+
 def shown(entry: dict, host) -> dict:
+    minute, every = rhythm(entry)
     return {"schedule": entry["schedule"], "name": entry["name"], "system": entry["system"], "entry": entry["label"], "present": host.present(entry),
-            "asks": f"every hour at minute {entry['minute']}, and runs it when it is due", "command": entry["command"]}
+            "asks": f"every {f'hour at minute {minute}' if every == 60 else f'{every} minutes'}, and runs it when it is due", "command": entry["command"]}
 
 
 def installed() -> list[dict]:

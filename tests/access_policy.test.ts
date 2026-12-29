@@ -139,6 +139,7 @@ test('web requests: a program passes, and an IPv6 or numeric listener is no gap'
   assert.equal(refuseWebRequest({ ...own, host: undefined })?.kind, 'host');
   assert.equal(refuseWebRequest({ ...own, host: '[::1]:9510', ownHost: '[::1]:9510' }), undefined);
   assert.equal(refuseWebRequest({ ...own, path: '/health', host: 'localhost:9511' })?.kind, 'host');
+  assert.match(refuseWebRequest({ ...own, path: '/mcp', host: 'localhost:9510' })!.error, /Use http:\/\/127\.0\.0\.1:9510$/, 'a client set up with localhost hears what to write');
 });
 
 test('a misspelt access mode stops the start instead of leaving the door open', t => {

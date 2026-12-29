@@ -1,5 +1,7 @@
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './deepDom.js';
+import { CONTROLS } from './hitTest.js';
 import { LABEL_SOURCE } from './labelText.js';
+import { VISIBLE_SOURCE } from './visibility.js';
 export { HIT_SOURCE } from './hitTest.js';
 
 /**
@@ -14,7 +16,7 @@ export { HIT_SOURCE } from './hitTest.js';
  * something else, so the inner element keeps its own identity. Needs DEEP_DOM_SOURCE and DEEP_TEXT_SOURCE.
  */
 export const CONTROL_SOURCE = `
-    const CONTROLS = 'a[href],button,input,select,textarea,summary,label,[onclick],' + ['button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'checkbox', 'radio', 'switch', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'].map(r => '[role="' + r + '"]').join(',');
+    const CONTROLS = ${JSON.stringify(CONTROLS)};
     const shownText = el => deepText(el).replace(/\\s+/g, ' ').trim();
     const controlOf = el => {
       const control = closestDeep(el, CONTROLS);
@@ -42,14 +44,11 @@ export const CONTROL_SOURCE = `
 export const TARGET_POOL_SOURCE = `(Q => {
     ${DEEP_DOM_SOURCE}
     ${DEEP_TEXT_SOURCE}
-    ${LABEL_SOURCE}
+    ${LABEL_SOURCE}${VISIBLE_SOURCE}
     const norm = s => String(s || '').replace(/\\s+/g, ' ').trim();
-    const isVis = el => {
-      if (!el || el.nodeType !== 1) return false;
-      const st = getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 1 && r.height > 1;
+    const there = el => {
+      const st = getComputedStyle(el), r = boundsOf(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity) !== 0 && r.width > 1 && r.height > 1;
     };
     const roleOf = el => {
       const explicit = (el.getAttribute('role') || '').toLowerCase();
@@ -82,10 +81,11 @@ export const TARGET_POOL_SOURCE = `(Q => {
     const wantedText = norm(Q.name || Q.text || '').toLowerCase();
     const wantedRole = Q.role ? String(Q.role).toLowerCase() : '';
     const byText = !Q.selector && !wantedRole && Boolean(wantedText);
+    if (!Q.selector) knowLabels(deepAll(document, el => el.localName === 'label'));
     const hits = [];
     const offer = (el, lbl) => {
       const low = lbl.toLowerCase(), exactHit = !wantedText || low === wantedText;
-      return (exactHit || !Q.exact && low.includes(wantedText)) && isVis(el) ? [{ el, aim: el, lbl, exactHit }] : [];
+      return (exactHit || !Q.exact && low.includes(wantedText)) && there(el) ? [{ el, aim: el, lbl, exactHit }] : [];
     };
     // Text that stands between blocks or controls has no place of its own to point at.
     const between = el => flatChildren(el).some(child => child.nodeType === 1 && (child.matches(CONTROLS) || !/^(inline|contents|none)/.test(getComputedStyle(child).display) || between(child)));
@@ -104,7 +104,7 @@ export const TARGET_POOL_SOURCE = `(Q => {
       if (!low.includes(wantedText)) return [];
       const children = flatChildren(el).filter(child => child.nodeType === 1 || child.nodeType === 3 && child.data.trim());
       const inner = children.length === 1 && children[0].nodeType === 1 && !joined.has(el) ? carriersIn(children[0], text) : children.flatMap(child => child.nodeType === 1 ? carriersIn(child) : []);
-      return inner.length || !isVis(el) || !el.matches(COMMON) && low !== wantedText && between(el) ? inner : [{ el, text }];
+      return inner.length || !there(el) || !el.matches(COMMON) && low !== wantedText && between(el) ? inner : [{ el, text }];
     };
     if (byText) {
       const carriers = carriersIn(document.body || document.documentElement), carrying = new Set(carriers.map(({ el }) => el));
@@ -118,10 +118,12 @@ export const TARGET_POOL_SOURCE = `(Q => {
       // Last, by text that it holds and does not show, as the title of an icon.
       if (!hits.some(h => h.exactHit)) for (const el of listed(COMMON)) if (mayShow(el)) hits.push(...offer(el, labelOf(el)));
     } else for (const el of deepAll(document, el => el.matches(Q.selector || COMMON))) {
-      if ((!wantedRole || hasRole(el)) && isVis(el)) hits.push(...offer(el, labelOf(el)));
+      if ((!wantedRole || hasRole(el)) && there(el)) hits.push(...offer(el, labelOf(el)));
     }
-    const exacts = hits.filter(h => h.exactHit);
-    let pool = exacts.length ? exacts : hits;
+    // The menu for small screens, folded away, is not meant where the same thing is on show. What only shows under the pointer
+    // can still be found, and a selector says itself what it means.
+    const shown = Q.selector ? [] : hits.filter(h => visible(h.el)), meant = shown.length ? shown : hits, exacts = meant.filter(h => h.exactHit);
+    let pool = exacts.length ? exacts : meant;
     if (byText) {
       const seen = new Set();
       pool = pool.map(h => {

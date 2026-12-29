@@ -1,12 +1,12 @@
 import { usage } from '../../errors.js';
 import type { BatchResult, BatchStep, BatchStepResult } from '../Batch.js';
 import type { ExpectReport, ExpectSpec } from '../Expect.js';
+import { isPattern } from '../runtimeHelpers.js';
 import { stateOf, stepWords, type DeclarativeScript, type FormFactor, type ScriptInput, type ScriptState } from './script.js';
 
 export type InputValues = Record<string, string | number | boolean>;
 
 const SLOT = /\{\{([\p{L}\p{N}_]{1,48})\}\}/gu;
-const isRegex = (text: string) => /^\/.+\/[a-z]*$/.test(text);
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
 function eachText(value: unknown, change: (text: string, path: string) => string, path = ''): unknown {
@@ -33,7 +33,7 @@ export function inputsOf(steps: readonly BatchStep[], earlier: readonly ScriptIn
 /** An address holds a value encoded, and a check of an address may find it encoded in more than one way. */
 function written(value: string, path: string, template: string): string {
   if (path === 'url') return encodeURIComponent(value);
-  if (path === 'expect.url' && isRegex(template)) return `(?:${[...new Set([encodeURIComponent(value), encodeURI(value), value])].map(escapeRegex).join('|')})`;
+  if (path === 'expect.url' && isPattern(template.replace(SLOT, 'x'))) return `(?:${[...new Set([encodeURIComponent(value), encodeURI(value), value])].map(escapeRegex).join('|')})`;
   return value;
 }
 
@@ -95,7 +95,7 @@ function whyFailed(step: BatchStepResult): string {
 function sentOf(step: BatchStepResult): 'none' | 'all' | 'unknown' {
   if (step.dispatched) return step.dispatched === 'none' || step.dispatched === 'all' ? step.dispatched : 'unknown';
   if (step.outcome || step.expect) return 'all';
-  return step.code && ['TARGET_NOT_FOUND', 'AMBIGUOUS_TARGET', 'STALE_REF'].includes(step.code) ? 'none' : 'unknown';
+  return step.code && ['TARGET_NOT_FOUND', 'AMBIGUOUS_TARGET', 'STALE_REF', 'TARGET_DRIFT'].includes(step.code) ? 'none' : 'unknown';
 }
 
 export interface Departure {

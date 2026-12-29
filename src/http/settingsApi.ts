@@ -1,19 +1,16 @@
 import type express from 'express';
 import { checkedZone, readerSettings } from '../core/readerClock.js';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { saveSettings } from '../core/secrets/settingsSecrets.js';
-import { secretsOf } from '../core/secrets/instance.js';
-import { dirname } from 'node:path';
-import type { AppConfig } from '../types.js';
+import type { AppConfig, TaskSettings } from '../types.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import { providerFor, settingOf } from '../browser/session/activeSlots.js';
 import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { controlsForTakeover } from '../browser/declaredControls.js';
-import { fromRoot } from '../config.js';
 import { agentInactiveMinutes, DEFAULT_AGENT_INACTIVE_MINUTES, protectedSiteList, type IdleGating } from '../core/idleSettings.js';
 import { MODULES_AT_ONCE, modulesAtOnceOf, modulesAtOnceProblem } from '../core/modulesAtOnce.js';
-import { hygieneSettings } from '../core/options.js';
-import { COLLECT_SETTINGS, collectSettings, type CollectOptions } from '../core/collectOptions.js';
-import { SCHEDULE_SETTINGS, scheduleSettings, type ScheduleOptions } from '../core/scheduleOptions.js';
+import { hygieneSettings, taskDefaults } from '../core/options.js';
+import { COLLECT_SETTINGS, collectSettings } from '../core/collectOptions.js';
+import { SCHEDULE_SETTINGS, scheduleSettings } from '../core/scheduleOptions.js';
+import { changeSettings, type StoredSettings } from '../core/settingsFile.js';
 import { settingsProvenance } from '../core/settingsProvenance.js';
 import { languageCodes } from '../i18n.js';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from '../capabilities/slots.js';
@@ -31,6 +28,8 @@ import { attachSignInsApi } from './signInsApi.js';
 import { SETTING_DEFAULTS } from './settingDefaults.js';
 
 export type SettingsHooks = SafetyApiHooks;
+/** What the console posts: the settings somebody has changed. */
+type Body = Record<string, any>;
 
 /** What a settings request changes about idle behaviour; throws on a bad value before anything is applied. */
 function idleGatingPatch(body: { protectedSites?: unknown; agentInactiveMinutes?: unknown } | undefined): IdleGating | undefined {
@@ -51,27 +50,60 @@ function keepSessions(config: AppConfig, on: boolean): void {
   if (!on) forgetSessions(config);
 }
 
-/** The pace of typing: a tier alone, or the whole of it. */
-function setTyping(config: AppConfig, { typingTier, typing }: { typingTier?: unknown; typing?: unknown }): void {
-  if (typingTier !== undefined) {
-    if (!isTypingSpeedTier(typingTier)) throw new Error(`Unsupported typingTier ${String(typingTier)}`);
-    config.browser.typing = { ...config.browser.typing, tier: typingTier };
-  }
-  if (typing === undefined) return;
-  if (!typing || typeof typing !== 'object' || Array.isArray(typing)) throw new Error('typing must be an object');
-  const { tier } = typing as { tier?: unknown };
+/** The pace of typing: a tier alone, or more of it. */
+function typingPatch({ typingTier, typing }: Body): AppConfig['browser']['typing'] {
+  if (typingTier !== undefined && !isTypingSpeedTier(typingTier)) throw new Error(`Unsupported typingTier ${String(typingTier)}`);
+  if (typing !== undefined && (!typing || typeof typing !== 'object' || Array.isArray(typing))) throw new Error('typing must be an object');
+  const { tier } = (typing ?? {}) as { tier?: unknown };
   if (tier !== undefined && !isTypingSpeedTier(tier)) throw new Error(`Unsupported typing.tier ${String(tier)}`);
-  config.browser.typing = { ...config.browser.typing, ...typing };
+  return typingTier === undefined && typing === undefined ? undefined : { ...(typingTier === undefined ? {} : { tier: typingTier }), ...typing };
 }
+
+/** The providers a request puts into slots: each is there and fits. */
+function slotsPatch(runtime: BrowserRuntime, { clipboardProvider, pointerProvider, slots }: Body): Array<[CapabilitySlot, string]> {
+  const asked = [...(clipboardProvider === undefined ? [] : [['clipboard', String(clipboardProvider)]]), ...(typeof pointerProvider === 'string' ? [['pointer', pointerProvider]] : []), ...Object.entries(slots ?? {})];
+  for (const [slot, id] of asked) {
+    if (!(CAPABILITY_SLOTS as readonly string[]).includes(slot) || typeof id !== 'string') throw new Error(`Unknown slot ${slot}`);
+    providerFor(runtime, slot as CapabilitySlot, id);
+  }
+  return asked as Array<[CapabilitySlot, string]>;
+}
+
+/** The settings of tasks that a request names. */
+function tasksPatch(config: AppConfig, body: Body): Partial<TaskSettings> {
+  const next = taskSettings(body, config.taskSettings, true);
+  const named = ([key]: [string, unknown]) => body[key] !== undefined || key === 'tidyOnFinish' && body.closeTabsOnEnd !== undefined;
+  return Object.fromEntries(Object.entries(next).filter(named));
+}
+
+/** Everything a request asks for, checked before any of it is saved or applied. */
+function changeOf(config: AppConfig, runtime: BrowserRuntime, body: Body) {
+  const { uiLanguage, modulesAtOnce, suspendIdleTabsMinutes: suspendAfter, ambientMouseEnabled } = body;
+  if (suspendAfter !== undefined && !(Number.isInteger(suspendAfter) && suspendAfter >= 0)) throw new Error('suspendIdleTabsMinutes must be a whole number of minutes; 0 means never');
+  if (uiLanguage !== undefined && !languageCodes.includes(uiLanguage)) throw new Error('Unsupported UI language');
+  const wrong = modulesAtOnce === undefined ? undefined : modulesAtOnceProblem(modulesAtOnce);
+  if (wrong) throw new Error(`${wrong}.`);
+  return {
+    tasks: tasksPatch(config, body), idleGating: idleGatingPatch(body), typing: typingPatch(body), slots: slotsPatch(runtime, body),
+    ambientMouse: typeof ambientMouseEnabled === 'boolean' ? ambientMouseEnabled : undefined, modulesAtOnce: modulesAtOnce as number | undefined,
+    schedules: SCHEDULE_SETTINGS.patch(body.schedules), collecting: COLLECT_SETTINGS.patch(body.collecting), sessions: sessionsPatch(body.persistSessionCookies),
+    hygiene: suspendAfter === undefined ? undefined : { idleAgentTabTtlMs: suspendAfter * 60_000 },
+    uiLanguage: uiLanguage as string | undefined, uiTimezone: body.uiTimezone === undefined ? undefined : checkedZone(body.uiTimezone)
+  };
+}
+type Change = ReturnType<typeof changeOf>;
+
+/** The settings as they are, and one way to change them, for the page and for an AI that was asked to (src/mcp/tools/instance.ts). */
+export interface SettingsDesk { current(): Record<string, unknown>; change(body: Record<string, unknown>): void; confirms?: ReturnType<typeof attachSafetyApi> }
 
 export function attachSettingsApi(
   app: express.Express,
   services: { config: AppConfig; runtime: BrowserRuntime; challenges: ChallengeBroker; sse?: SseHub; hooks?: SettingsHooks }
-): void {
+): SettingsDesk {
   const { config, runtime, challenges, sse, hooks } = services;
   attachSignInsApi(app, runtime);
   void savedSignIns().check();
-  attachSafetyApi(app, { config, runtime, sse, hooks });
+  const confirms = attachSafetyApi(app, { config, runtime, sse, hooks });
   attachClaimsApi(app, runtime, sse);
   const currentSettings = () => {
     const ambientMouse = runtime.getAmbientMouseState();
@@ -102,86 +134,59 @@ export function attachSettingsApi(
     res.json({ ok: true, paused: runtime.isPaused() });
   });
   app.get('/api/settings', (_req, res) => res.json(currentSettings()));
+  const changeTo = (body: Body) => {
+    const change = changeOf(config, runtime, body);
+    changeSettings(config, settings => write(settings, change));
+    apply(config, runtime, change);
+    hooks?.settingsChanged?.();
+  };
   app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
     try {
-      const uiLanguage = req.body?.uiLanguage, modulesAtOnce = req.body?.modulesAtOnce;
-      const uiTimezone = req.body?.uiTimezone === undefined ? undefined : checkedZone(req.body.uiTimezone);
-      const nextSettings = taskSettings(req.body, config.taskSettings, true);
-      const idleGating = idleGatingPatch(req.body), suspendAfter = req.body?.suspendIdleTabsMinutes;
-      if (suspendAfter !== undefined && !(Number.isInteger(suspendAfter) && suspendAfter >= 0)) throw new Error('suspendIdleTabsMinutes must be a whole number of minutes; 0 means never');
-      if (uiLanguage !== undefined && !languageCodes.includes(uiLanguage)) throw new Error('Unsupported UI language');
-      const wrong = modulesAtOnce === undefined ? undefined : modulesAtOnceProblem(modulesAtOnce);
-      if (wrong) throw new Error(`${wrong}.`);
-      const schedules = SCHEDULE_SETTINGS.patch(req.body?.schedules), collecting = COLLECT_SETTINGS.patch(req.body?.collecting), sessions = sessionsPatch(req.body?.persistSessionCookies);
-      if (req.body?.clipboardProvider !== undefined) runtime.setClipboardProvider(String(req.body.clipboardProvider));
-      if (typeof req.body?.ambientMouseEnabled === 'boolean') runtime.setAmbientMouseEnabled(req.body.ambientMouseEnabled);
-      if (idleGating) runtime.setIdleGating(idleGating);
-      setTyping(config, req.body ?? {});
-      if (typeof req.body?.pointerProvider === 'string') runtime.setSlot('pointer', req.body.pointerProvider);
-      for (const [slot, value] of Object.entries(req.body?.slots ?? {})) {
-        if (!(CAPABILITY_SLOTS as readonly string[]).includes(slot) || typeof value !== 'string') throw new Error(`Unknown slot ${slot}`);
-        runtime.setSlot(slot as CapabilitySlot, value);
-      }
-      // Asked for at the next start of a run (schedules/moduleLane.ts); those in progress go on.
-      if (modulesAtOnce !== undefined) config.ecosystem = { ...config.ecosystem, modulesAtOnce };
-      if (schedules) config.schedules = { ...config.schedules, ...schedules };
-      if (collecting) config.collecting = { ...config.collecting, ...collecting };
-      if (sessions !== undefined) keepSessions(config, sessions);
-      const hygiene = suspendAfter === undefined ? undefined : { idleAgentTabTtlMs: suspendAfter * 60_000 };
-      if (hygiene) config.browser.hygiene = { ...config.browser.hygiene, ...hygiene };
-      persistLocalSettings(config, runtime, uiLanguage ?? config.uiLanguage, nextSettings, { modulesAtOnce, hygiene, schedules, collecting, sessions, uiTimezone });
-      Object.assign(config, { uiLanguage: uiLanguage ?? config.uiLanguage, uiTimezone: uiTimezone ?? config.uiTimezone, taskSettings: nextSettings });
-      hooks?.settingsChanged?.();
+      changeTo(req.body ?? {});
       res.json({ ok: true, ...currentSettings() });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
     }
   }));
   attachChallengeRoutes(app, runtime, challenges);
+  return { current: currentSettings, change: changeTo, confirms };
 }
 
-function persistLocalSettings(
-  config: AppConfig,
-  runtime: BrowserRuntime,
-  uiLanguage: string,
-  nextSettings: ReturnType<typeof taskSettings>,
-  { modulesAtOnce, hygiene, schedules, collecting, sessions, uiTimezone }: { modulesAtOnce?: number; hygiene?: { idleAgentTabTtlMs: number }; schedules?: ScheduleOptions; collecting?: CollectOptions; sessions?: boolean; uiTimezone?: string } = {}
-): void {
-  const path = fromRoot(config.settingsFile);
-  mkdirSync(dirname(path), { recursive: true });
-  const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
-  Object.assign(current, nextSettings);
-  if (current.tasks) {
-    Object.assign(current.tasks, {
-      closeTabsOnEnd: nextSettings.tidyOnFinish,
-      tidyOnIdle: nextSettings.tidyOnIdle,
-      idleEndMinutes: nextSettings.idleEndMinutes,
-      forbidCrossTask: nextSettings.forbidCrossTask
-    });
+/** What the running Waymark does from now on. */
+function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+  if (ambientMouse !== undefined) runtime.setAmbientMouseEnabled(ambientMouse);
+  if (idleGating) runtime.setIdleGating(idleGating);
+  if (typing) config.browser.typing = { ...config.browser.typing, ...typing };
+  for (const [slot, id] of slots) runtime.setSlot(slot, id);
+  // Asked for at the next start of a run (schedules/moduleLane.ts); those in progress go on.
+  if (modulesAtOnce !== undefined) config.ecosystem = { ...config.ecosystem, modulesAtOnce };
+  if (schedules) config.schedules = { ...config.schedules, ...schedules };
+  if (collecting) config.collecting = { ...config.collecting, ...collecting };
+  if (hygiene) config.browser.hygiene = { ...config.browser.hygiene, ...hygiene };
+  Object.assign(config, { uiLanguage: uiLanguage ?? config.uiLanguage, uiTimezone: uiTimezone ?? config.uiTimezone, taskSettings: { ...taskDefaults, ...config.taskSettings, ...tasks } });
+  if (sessions !== undefined) keepSessions(config, sessions);
+}
+
+const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** The same for the next start: only what the request names (settingsFile.ts). */
+function write(settings: StoredSettings, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+  Object.assign(settings, tasks, uiLanguage === undefined ? {} : { uiLanguage }, uiTimezone === undefined ? {} : { uiTimezone });
+  // `tasks` and `taskSettings` are read after the top level, and `closeTabsOnEnd` after its other name: what one of them says would come back.
+  for (const place of [settings, settings.tasks, settings.taskSettings].filter(record)) {
+    for (const [key, value] of Object.entries(tasks)) for (const name of key === 'tidyOnFinish' ? [key, 'closeTabsOnEnd'] : [key]) if (Object.hasOwn(place, name)) place[name] = value;
   }
-  if (current.taskSettings && typeof current.taskSettings === 'object') Object.assign(current.taskSettings, nextSettings);
-  current.uiLanguage = uiLanguage;
-  if (uiTimezone !== undefined) current.uiTimezone = uiTimezone;
-  // setSlot keeps config.capabilities current for every slot, so every active provider is saved, not a fixed subset.
-  const { plugins: _plugins, ...active } = config.capabilities;
-  const { ownerProtectedSites, agentInactiveMinutes: inactive } = config.browser.ambientMouse;
-  current.capabilities = { ...current.capabilities, ...active };
-  current.browser = {
-    ...current.browser,
-    ambientMouse: {
-      ...current.browser?.ambientMouse, enabled: runtime.getAmbientMouseState().enabled,
-      ...(ownerProtectedSites ? { protectedSites: ownerProtectedSites } : {}), ...(inactive !== undefined ? { agentInactiveMinutes: inactive } : {})
-    },
-    ...(config.browser.typing ? { typing: config.browser.typing } : {}),
-    // Written only when it is set here: a value from the configuration file stays there.
-    ...(hygiene ? { hygiene: { ...current.browser?.hygiene, ...hygiene } } : {}),
-    ...(sessions !== undefined ? { persistSessionCookies: sessions } : {})
+  if (slots.length) settings.capabilities = { ...settings.capabilities, ...Object.fromEntries(slots.map(([slot, id]) => [settingOf(slot), id])) };
+  const { ownerProtectedSites, agentInactiveMinutes: inactive } = idleGating ?? {}, idle = {
+    ...(ambientMouse === undefined ? {} : { enabled: ambientMouse }), ...(ownerProtectedSites ? { protectedSites: ownerProtectedSites } : {}), ...(inactive === undefined ? {} : { agentInactiveMinutes: inactive })
   };
-  // Written only when it was asked for: somebody may have changed it in the file a moment ago (core/modulesAtOnce.ts).
-  if (modulesAtOnce !== undefined) current.ecosystem = { ...current.ecosystem, modulesAtOnce };
-  if (schedules) current.schedules = { ...current.schedules, ...schedules };
-  if (collecting) current.collecting = { ...current.collecting, ...collecting };
-  saveSettings(secretsOf(config), path, current);
+  const browser = {
+    ...(Object.keys(idle).length ? { ambientMouse: { ...settings.browser?.ambientMouse, ...idle } } : {}), ...(typing ? { typing: { ...settings.browser?.typing, ...typing } } : {}),
+    ...(hygiene ? { hygiene: { ...settings.browser?.hygiene, ...hygiene } } : {}), ...(sessions === undefined ? {} : { persistSessionCookies: sessions })
+  };
+  if (Object.keys(browser).length) settings.browser = { ...settings.browser, ...browser };
+  if (modulesAtOnce !== undefined) settings.ecosystem = { ...settings.ecosystem, modulesAtOnce };
+  if (schedules) settings.schedules = { ...settings.schedules, ...schedules };
+  if (collecting) settings.collecting = { ...settings.collecting, ...collecting };
 }
 
 function attachChallengeRoutes(app: express.Express, runtime: BrowserRuntime, challenges: ChallengeBroker): void {

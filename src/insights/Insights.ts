@@ -388,6 +388,10 @@ export const RULES: Rule[] = [
   (_ctx, report) => report.metric('ocrSolved') > 0 ? [{ id: 'captcha_saved', severity: 'info' as const, params: { count: report.metric('ocrSolved'), tokens: report.metric('tokensSavedCaptcha'), seconds: report.metric('secondsSavedCaptcha') } }] : []
 ];
 
+const BUILT_IN: readonly unknown[] = [...METRICS, ...RULES];
+/** Whether nothing was added or replaced since the start: only then does another thread come to the same report. */
+export const onlyBuiltIn = (): boolean => { const now = [...METRICS, ...RULES]; return now.length === BUILT_IN.length && now.every((item, index) => item === BUILT_IN[index]); };
+
 export interface InsightReport {
   generatedAt: string;
   range: { from: string; to: string; days: number };

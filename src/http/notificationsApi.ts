@@ -1,6 +1,4 @@
 import type { Express, Response } from 'express';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { z } from 'zod';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { Notifier } from '../capabilities/notifier.js';
@@ -9,6 +7,7 @@ import { CHANNEL_LIMIT, channelProblem, DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, no
 import type { ServerHooks } from '../core/ports.js';
 import { secretsOf } from '../core/secrets/instance.js';
 import { revealSettings, saveSettings } from '../core/secrets/settingsSecrets.js';
+import { readSettingsFile } from '../core/settingsFile.js';
 import { settingsWriteTarget } from '../core/settingsProvenance.js';
 import { attachDowntime } from './downtimeApi.js';
 import { errorPayload, usage, WaymarkError } from '../errors.js';
@@ -29,9 +28,8 @@ const request = z.discriminatedUnion('action', [
 /** Writes `notifications` to the settings file, sealed like a proxy password. The file is read first, so what somebody edited there meanwhile is kept. */
 function change(config: AppConfig, edit: (current: NotificationOptions) => NotificationOptions): void {
   const file = settingsWriteTarget(config), secrets = secretsOf(config);
-  const data = existsSync(file) ? revealSettings(() => secrets, JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>, file) : {};
+  const data = revealSettings(() => secrets, readSettingsFile(file), file);
   const next = edit(data.notifications === undefined ? config.notifications ?? {} : notificationSettings(data.notifications));
-  mkdirSync(dirname(file), { recursive: true });
   saveSettings(secrets, file, { ...data, notifications: next });
   config.notifications = next;
 }

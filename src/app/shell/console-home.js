@@ -18,23 +18,26 @@
   /** On a phone, where the first line starts and how high one with a reason in two lines is: what waits stays on the first screen. */
   const PHONE_TOP = 215, PHONE_ROW = 69;
   /** The sources that change seldom are asked for again after this, however many events come. */
-  const SLOW_MS = 15_000;
+  const SLOW_MS = 15_000, AGAIN_MS = 2_000;
   const hosts = sites => (sites || []).map(C.host).filter(Boolean);
   const waiting = help => help.status === 'pending' || help.status === 'claimed';
   /** Schedules whose last run went wrong and that nobody has looked at since. A paused one was dealt with. */
-  const broken = plans => (plans || []).filter(plan => plan.enabled && !plan.seen && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED');
+  const broken = plans => (plans || []).filter(plan => !plan.seen && (plan.health ? ['thin', 'failing', 'stale'].includes(plan.health.state) : plan.enabled && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED'));
 
   window.WaymarkHome = ({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding, extras }) => {
-    let read = 0, plans = [], installs = [];
+    let read = 0, revision = 0, plans = [], installs = [];
     const opened = new Set();
     const text = task => L.taskName(task.name);
 
     async function slow(force) {
       if (!force && Date.now() - read < SLOW_MS) return;
       read = Date.now();
+      const mine = ++revision;
+      // Without an answer what is known stays, and is asked for again soon.
+      const late = () => { if (mine === revision) read = Date.now() - SLOW_MS + AGAIN_MS; };
       await Promise.all([
-        api.get('/api/schedules').then(({ items }) => { plans = items || []; }).catch(() => { plans = []; }),
-        api.get('/api/plaza').then(({ requests }) => { installs = requests || []; }).catch(() => { installs = []; })
+        api.get('/api/schedules').then(({ items }) => { if (mine === revision) plans = items || []; }).catch(late),
+        api.get('/api/plaza').then(({ requests }) => { if (mine === revision) installs = requests || []; }).catch(late)
       ]);
     }
     /** How much waits for the person: the number at Home in the navigation. */
@@ -51,13 +54,13 @@
       return line('help:' + help.id, icon(name), help.reason || kind(), [L.taskName(help.taskName), help.origin && C.host(help.origin), C.label(help.client)].filter(Boolean).join(' · '),
         help.createdAt, `${button('help-go', t('我来处理'), data, 'soft')}<span class="hm-wide">${button('help-done', t('完成'), data)}</span><button class="icon-btn" data-f="help-more" data-act="help-more" ${data} aria-label="${th('更多操作')}">${ic('more')}</button>`);
     }
-    const planLine = plan => line('plan:' + plan.id, icon('alert', 'bad'), t('定时任务没跑成：{0}', [plan.name]), window.WaymarkSchedules.why(plan.last), plan.last.latestAt || plan.last.at, button('plans-why', t('看原因'), `data-plan="${esc(plan.id)}"`));
+    const planLine = plan => line('plan:' + plan.id, icon('alert', 'bad'), plan.health ? plan.name : t('定时任务没跑成：{0}', [plan.name]), plan.health?.why || window.WaymarkSchedules.why(plan.last), plan.last.latestAt || plan.last.at, button('plans-why', t('看原因'), `data-plan="${esc(plan.id)}"`));
     function needs(most) {
-      const asked = [...installs.map(item => line('install:' + item.id, icon('download'), t('AI 请你安装：{0}', [item.packageId]), item.requestedBy || '', '', `<a class="btn sm soft" data-f="install" href="#/settings?section=acting">${th('去看看')}</a>`)), ...S.helps.filter(waiting).map(helpLine)];
+      const asked = [...installs.map(item => line('install:' + item.id, icon(item.recipe ? 'play' : 'download'), item.recipe ? t('AI 想加一个自动化：{0}', [item.name || item.packageId]) : t('AI 请你安装：{0}', [item.packageId]), item.requestedBy || '', '', `<a class="btn sm soft" data-f="install" href="${item.recipe ? '#/automations' : '#/settings?section=acting'}">${th('去看看')}</a>`)), ...S.helps.filter(waiting).map(helpLine)];
       const failed = broken(plans), all = [...asked, ...failed.map(planLine)];
       if (all.length <= most || opened.has('needs')) return { all: all.length, rows: all };
       // Many requests must not hide that schedules fail: those keep a line, together if they are several.
-      const together = failed.length > 1 ? [line('plans', icon('alert', 'bad'), t('{0} 个定时任务没跑成', [failed.length]), failed.map(plan => plan.name).join(', '), failed[0].last.latestAt || failed[0].last.at, button('plans-why', t('看原因'), ''))] : failed.map(planLine);
+      const together = failed.length > 1 ? [line('plans', icon('alert', 'bad'), t('{0} 个定时任务需要查看', [failed.length]), failed.map(plan => plan.name).join(', '), failed[0].last.latestAt || failed[0].last.at, button('plans-why', t('看原因'), ''))] : failed.map(planLine);
       return { all: all.length, rows: [...asked.slice(0, Math.max(1, most - together.length)), ...together] };
     }
     function runningLine(task) {
@@ -74,7 +77,7 @@
     /** The parts of the page and their rows, spent from the budget. */
     function parts(summary) {
       // Not innerHeight: on a phone that one changes while the address bar slides away, and lines would come and go.
-      const { clientWidth, clientHeight } = document.documentElement, narrow = clientWidth <= 860, live = summary.happeningNow || [], done = (summary.recent || []).filter(task => STATE[task.status]);
+      const { clientWidth, clientHeight: height } = document.documentElement, narrow = clientWidth <= 860, clientHeight = height - (document.querySelector('.hm-say')?.offsetHeight ?? 0), live = summary.happeningNow || [], done = (summary.recent || []).filter(task => STATE[task.status]);
       const room = Math.max(9, Math.floor((clientHeight * (narrow ? LONG : 1) - frame(narrow)) / (narrow ? token('row-2') + 2 : token('row') + 7))), below = narrow ? 6 : 3;
       const need = needs(Math.max(3, Math.min(room - below - Math.min(live.length, 2), narrow ? Math.floor((clientHeight - PHONE_TOP) / PHONE_ROW) : Infinity)));
       const used = opened.has('needs') ? Math.min(need.rows.length, room - below) : need.rows.length;
@@ -93,11 +96,23 @@
       ].filter(Boolean);
     }
 
+    /** The recent task list may be truncated. Count only what is visible, not a purported total. */
+    function sinceLastVisit(summary) {
+      if (!S.awaySince || S.uiConfig?.behavior?.enabled === false || S.uiConfig?.guidance === 'never') return;
+      const since = Date.parse(S.awaySince);
+      const tasks = (summary.recent || []).filter(task => Date.parse(task.endedAt) > since);
+      const updated = plans.filter(plan => Date.parse(plan.last?.latestAt || plan.last?.at) > since);
+      if (!tasks.length && !updated.length) return;
+      const message = th('上次访问后，最近记录里有 {0} 个 AI 任务结束，{1} 个定时任务有新记录。', [tasks.length, updated.length]);
+      return { key: 'return', html: `<p class="card" data-return>${message} <a href="#/history">${th('AI 任务')}</a> · <a href="#/schedules">${th('定时任务')}</a></p>` };
+    }
+
     function draw() {
       const view = document.querySelector('.hm'), summary = S.summary;
       if (!view || !summary) return;
+      patch(view.querySelector('.hm-say'), [extras.say?.()].filter(Boolean));
       // What is wrong, or waits elsewhere, is said before the first agent is connected as well.
-      patch(view.querySelector('.hm-top'), extras.top(summary).filter(Boolean));
+      patch(view.querySelector('.hm-top'), [...extras.top(summary), sinceLastVisit(summary)].filter(Boolean));
       const live = summary.happeningNow || [];
       if (!live.length && !(summary.recent || []).length && !plans.length && !S.helps.length) { patch(view.querySelector('.hm-parts'), [{ key: 'first', html: `<div class="card">${onboarding()}</div>` }]); return; }
       const all = parts(summary);
@@ -129,9 +144,11 @@
         const quick = (boot.quickLinks || []).map(link => `<a href="${esc(link.url)}" translate="no">${C.siteAvatar(link.url, 20)}${esc(link.name)}</a>`).join('');
         return `<section class="hm"><header class="wl-top"><h1 class="page">${esc(greeting())}</h1><span class="hm-lede"></span>
           <div class="hm-ask"><form class="search" id="go" role="search">${ic('search')}<input class="input" id="go-q" placeholder="${th('搜索或输入网址')}" autocomplete="off" spellcheck="false" aria-label="${th('搜索或输入网址')}"></form><button type="button" class="icon-btn hm-find" data-act="find" aria-label="${th('搜索一切')}" title="${th('搜索一切')}">${ic('list-search')}</button></div></header>
-          ${quick ? `<div class="quick">${quick}</div>` : ''}<div class="hm-top"></div><div class="hm-parts"><div class="skeleton" data-key="wait"></div></div><div class="hm-end"></div></section>`;
+          <div class="hm-say"></div>${quick ? `<div class="quick">${quick}</div>` : ''}<div class="hm-top"></div><div class="hm-parts"><div class="skeleton" data-key="wait"></div></div><div class="hm-end"></div></section>`;
       },
       draw, slow,
+      // An install decision or changed schedule supersedes even an in-flight response.
+      invalidate() { read = 0; revision++; },
       toggle(part) { if (!opened.delete(part)) opened.add(part); draw(); },
       /** The person goes to see why: that counts as seen, here and on every other device. */
       async why(id) {

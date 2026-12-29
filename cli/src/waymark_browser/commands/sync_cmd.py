@@ -1,12 +1,12 @@
 """`waymark sync`: a profile that goes on where you left it on your other computer (#123, docs/sync.md)."""
 from __future__ import annotations
 
-import getpass
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
+
+from ..passphrases import ask, unlock
 
 ACTIONS = ("status", "enable", "disable", "push", "pull", "resolve")
 FOR_PEOPLE = ("enable", "disable", "resolve")
@@ -28,16 +28,6 @@ def add_sync_parser(sub: Any) -> None:
     p.add_argument("--keep", metavar="VERSION", help="resolve: go on with this version: here, there, or the id from status")
     p.add_argument("--open-anyway", action="store_true", help="resolve: open it here although another computer has it or cannot be asked")
     p.add_argument("--agree", action="store_true", help="resolve: use it on this computer as well, for the reason status gives")
-
-
-def ask(what: str, again: bool = False) -> str:
-    """Asked for, never taken from the command line; a script may pipe the answers in, one on a line."""
-    if not sys.stdin.isatty():
-        return sys.stdin.readline().rstrip("\r\n")
-    first = getpass.getpass(f"{what}: ")
-    if again and getpass.getpass("Again: ") != first:
-        raise SystemExit("The two differ. Nothing was changed.")
-    return first
 
 
 def storage_of(args: Any) -> dict[str, Any] | None:
@@ -101,13 +91,14 @@ def enable(client: Any, args: Any, as_json: bool, emit: Callable[[Any, bool], No
         if len(places) != 1:
             raise SystemExit("Say where to keep it: --folder FOLDER, --webdav URL or --s3 BUCKET." + (" You already use: " + "; ".join(place["where"] for place in places) if places else ""))
         request = {"place": places[0]["id"]}
+        secret = None
     else:
-        request["passphrase"] = ask("Passphrase for your synced profiles (12 characters or more, the same on every computer)", again=bool(args.profile))
+        secret = ask("Passphrase for your synced profiles (12 characters or more, the same on every computer)", again=bool(args.profile))
+    path = f"sync/{quote(args.profile, safe='')}/enable" if args.profile else "sync/offered"
+    result = unlock(secret, lambda words: client.api(path, {**request, **({"passphrase": words} if words is not None else {})}), "sync-passphrase")
     if not args.profile:
-        offered = client.api("sync/offered", request)
-        emit(offered if as_json else show_offered(offered["profiles"]), as_json)
+        emit(result if as_json else show_offered(result["profiles"]), as_json)
         return
-    result = client.api(f"sync/{quote(args.profile, safe='')}/enable", request)
     emit(result if as_json else f"{args.profile} is kept in sync in {result['where']}: {result['text']}.", as_json)
 
 

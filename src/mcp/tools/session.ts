@@ -5,7 +5,8 @@ import { runtimeBuildInfo } from '../../core/buildInfo.js';
 import { exportTable } from '../../core/tableExport.js';
 import { createTranslator } from '../../i18n.js';
 import { insightsTable } from '../../insights/export.js';
-import { computeInsights, serializeReport } from '../../insights/Insights.js';
+import type { InsightReport } from '../../insights/Insights.js';
+import { report } from '../../insights/reports.js';
 import { saveTable, tableFormat } from '../tables.js';
 import type { RequestExtra, ToolContext } from './context.js';
 
@@ -32,7 +33,7 @@ export function registerSessionTools(ctx: ToolContext, identities: IdentityRegis
     const build = runtimeBuildInfo();
     return {
       agent: actor.agent, label: agentLabel(actor.agent), identifiedBy: actor.source, session: actor.session, sessionLabel: runtime.audit.sessionLabel(sessionKey(actor)), window: actor.window, client: actor.client, transport: actor.transport,
-      hint: hasCustomActor ? undefined : identityHint(actor), isolation: actor.isolation, taskId: actor.taskId,
+      hint: identityHint(actor), isolation: actor.isolation, taskId: actor.taskId,
       groupId: actor.taskId ? tasks?.get(actor.taskId)?.groupId : undefined,
       lifecycleState: runtime.liveness?.()?.state ?? 'running',
       ...(runtime.safetyStatus ? { safety: runtime.safetyStatus(sessionKey(actor)) } : {}),
@@ -49,10 +50,8 @@ export function registerSessionTools(ctx: ToolContext, identities: IdentityRegis
     description: 'Waymark activity: work per agent, success rates, CAPTCHA and input counts, token estimates (labelled) and suggestions; with format, saved as a file.',
     inputSchema: { days: z.number().int().min(1).max(3650).optional(), agent: z.string().optional(), mine: z.boolean().optional(), format: tableFormat }
   }, wrap('stats', async ({ days, agent, mine, format }, actor) => {
-    const now = Date.now(), events = await runtime.audit.read(new Date(now - (days ?? 30) * 86400000).toISOString());
-    const report = computeInsights(events, { days, now, agent: mine ? actor.agent : agent, timezone: runtime.getConfig?.().uiTimezone, assumptions });
-    if (format) return await saveTable(runtime, exportTable(format, insightsTable(report, createTranslator(format === 'json' ? 'en' : runtime.getConfig().uiLanguage).t)), 'insights');
-    const json = serializeReport(report);
-    return { range: json.range, metrics: json.metrics, agents: json.agents, tools: json.tools, failures: json.failures.byCategory, recommendations: json.recommendations, assumptions: json.assumptions };
+    const now = Date.now(), since = new Date(now - (days ?? 30) * 86400000).toISOString();
+    const found = JSON.parse((await report(runtime.audit, format ? 'insights' : 'stats', since, { days, now, agent: mine ? actor.agent : agent, timezone: runtime.getConfig?.().uiTimezone, assumptions }))!);
+    return format ? await saveTable(runtime, exportTable(format, insightsTable(found as InsightReport, createTranslator(format === 'json' ? 'en' : runtime.getConfig().uiLanguage).t)), 'insights') : found;
   }));
 }

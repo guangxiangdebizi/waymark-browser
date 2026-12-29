@@ -257,6 +257,33 @@ def _parse_started_at(value: str) -> float | None:
         return None
 
 
+def unpack_source(archive: Path, app: Path, version: str) -> None:
+    """Extract a checked Waymark archive into a new folder, without touching any running instance."""
+    with zipfile.ZipFile(archive) as bundle:
+        require(len(bundle.namelist()) == len(set(bundle.namelist())), "Duplicate entries")
+        for name in bundle.namelist():
+            require((app / name).resolve().is_relative_to(app) and ":" not in name, "Unsafe archive name")
+        app.mkdir()
+        bundle.extractall(app)
+    require(not (app / "data").exists() and not (app / "config/local.json").exists(),
+            "Release must not contain local settings")
+    require(read(app / "package.json")["version"] == version, "Version mismatch")
+
+
+def build_stage(app: Path, deps: Path, version: str) -> None:
+    """Build with matching local dependencies and check the staged command line."""
+    other = other_packages(app, deps)
+    require(not other, f"{deps} has other packages than {version} needs: {', '.join(other[:3])}. --deps takes a folder with the same ones")
+    modules = (deps / "node_modules").resolve(strict=True)
+    # Copy only dependencies; never share live Chrome or Electron data across generations.
+    shutil.copytree(modules, app / "node_modules", ignore=shutil.ignore_patterns(".cache"))
+    node = shutil.which("node")
+    run([node, "node_modules/typescript/bin/tsc", "-p", "tsconfig.json"], app)
+    run([node, "scripts/copy-app-assets.mjs"], app)
+    installed = run([sys.executable, "-m", "waymark_browser", "--version"], app / "cli/src")
+    require(installed == "waymark-browser " + version, "Wrong staged CLI")
+
+
 class Release:
     def __init__(self, opts):
         self.home = Path.home() / ".waymark"
@@ -302,26 +329,8 @@ class Release:
         old = self.preflight()
         verify_release.refuse_downgrade(read(Path(old["app_dir"]) / "package.json")["version"], self.version, self.allow_downgrade)
         require(not self.app.exists(), "Incomplete stage exists; inspect before retrying")
-        with zipfile.ZipFile(archive) as bundle:
-            require(len(bundle.namelist()) == len(set(bundle.namelist())), "Duplicate entries")
-            for name in bundle.namelist():
-                require((self.app / name).resolve().is_relative_to(self.app) and ":" not in name,
-                        "Unsafe archive name")
-            self.app.mkdir()
-            bundle.extractall(self.app)
-        require(not (self.app / "data").exists() and not (self.app / "config/local.json").exists(),
-                "Release must not contain local settings")
-        require(read(self.app / "package.json")["version"] == self.version, "Version mismatch")
-        other = other_packages(self.app, deps)
-        require(not other, f"{deps} has other packages than {self.version} needs: {', '.join(other[:3])}. --deps takes a folder with the same ones")
-        modules = (deps / "node_modules").resolve(strict=True)
-        # Copy only dependencies; never share live Chrome or Electron data across generations.
-        shutil.copytree(modules, self.app / "node_modules", ignore=shutil.ignore_patterns(".cache"))
-        node = shutil.which("node")
-        run([node, "node_modules/typescript/bin/tsc", "-p", "tsconfig.json"], self.app)
-        run([node, "scripts/copy-app-assets.mjs"], self.app)
-        installed = run([sys.executable, "-m", "waymark_browser", "--version"], self.source.parent)
-        require(installed == "waymark-browser " + self.version, "Wrong staged CLI")
+        unpack_source(archive, self.app, self.version)
+        build_stage(self.app, deps, self.version)
         if verified:
             staged_release.keep(archive, self.app)
         write(self.record, dict(new=self.manifest, old=old, mode=self.mode, version=self.version, verified=verified))

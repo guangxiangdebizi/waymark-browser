@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { atomicWrite, dropConnections, loopbackPorts, startMihomo, type Core, type LaunchCore } from './mihomo.js';
+import { atomicWrite, dropConnections, startMihomo, type Core, type LaunchCore } from './mihomo.js';
 import { installMihomo } from './coreInstall.js';
 import { CoreError, describeFailure, failure, failureDetail, type CoreFailure } from './coreFailure.js';
 import type { NodeChange, NodeView, PoolDependencies, PoolEvent, PoolExit, PoolStatus } from './poolTypes.js';
@@ -20,10 +20,11 @@ import { CLOSED, PoolPins, RESTED, selectorKey } from './poolPins.js';
 import { survey, SURVEY_PORTS, unseen } from './nodeSurvey.js';
 import { HealthJobs, ProbeGate } from './healthJobs.js';
 import { coreConfig, type Listener } from './poolConfig.js';
+import { CorePorts } from './corePorts.js';
 import { Turns } from './turns.js';
 import { nameKey, regionOfSelector, type PoolNode } from './subscriptions.js';
-import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
 import type { NetworkOptions, PublicList } from '../../core/networkSettings.js';
+import { host as computer } from '../../platform.js';
 
 /** One address that nodes are read from. `turn` is what it goes by in the order of readings, and says when the settings mean another reading. */
 interface Source { turn: string; url: string; which: Record<string, number>; read: () => Promise<ReadFeed> }
@@ -40,10 +41,8 @@ export class NetworkPool {
   private pending?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private workDir?: string;
-  private controlPort = 0;
-  private readonly ownPorts = new Map<string, () => void>();
-  private listeners: Listener[] = [];
-  private allocation: Promise<void> = Promise.resolve();
+  private readonly ports: CorePorts;
+  private get listeners() { return this.ports.listeners; }
   private readonly feeds: FeedBook;
   private applied = '';
   /** How many configs the core has taken. Each one closes every port until it is told again where that leads. */
@@ -111,11 +110,10 @@ export class NetworkPool {
   private planSignature = '';
   private readonly adaptive: AdaptiveResolvers;
   private dnsStatus?: AdaptiveStatus;
-  private surveyPorts: number[] = [];
   private looking?: Promise<void>;
   /** The check of all nodes that goes on behind the profiles, and since when a check counts for it. */
   private scan?: Promise<void>;
-  private scanFrom = 0;
+  private scanFrom = -Infinity;
   private prepared?: Promise<void>;
   /** There is something new to do that the present round has not seen. */
   private again = false;
@@ -125,6 +123,7 @@ export class NetworkPool {
   private asleep = false;
 
   constructor(private readonly root: string, private settings: NetworkOptions, private readonly selectors: Map<string, string>, private readonly deps: PoolDependencies = {}) {
+    this.ports = new CorePorts(selectors, deps.exits ? SURVEY_PORTS : 0);
     this.adaptive = new AdaptiveResolvers(deps.checkResolver);
     this.feeds = new FeedBook(this.controller.signal, (...args) => (this.deps.fetch ?? fetch)(...args), deps.resolve);
     this.watch = new RouteWatch(deps.adapters);
@@ -151,7 +150,7 @@ export class NetworkPool {
   async endpoint(profile: string, resume?: { port: number; node: string }): Promise<number> {
     if (!this.selectors.has(profile)) throw new Error('This profile has no managed proxy');
     await this.wake(profile);
-    await this.allocate();
+    await this.ports.allocate();
     const later = !this.core && this.failed?.failure.permanent && this.failed.next !== undefined && Date.now() < this.failed.next;
     // What was known when everybody went to rest may be days old: it is read and checked again, as at a start.
     if (this.asleep) { if (later) this.goOn(); else { await this.pending; await this.run(); } }
@@ -166,8 +165,7 @@ export class NetworkPool {
       this.choices.denied.delete(profile);
       await this.seated(profile);
     }
-    const listener = this.listeners.find(item => item.profile === profile);
-    if (!listener) throw new Error(`Managed proxy unavailable for profile ${profile}`);
+    if (!this.ports.of(profile)) throw new Error(`Managed proxy unavailable for profile ${profile}`);
     await this.usage.ready;
     if (resume && (!this.serves(profile) || this.selected(profile) !== resume.node || !this.routes.canResume(profile, resume.node))) {
       throw new Error('The pool node changed or is unavailable');
@@ -291,7 +289,7 @@ export class NetworkPool {
    * Whether anybody has a use for the pool: a profile that is not at rest, an account also while its browser is closed, or
    * somebody who looks at the nodes themselves. Without one no list is read and no node is asked, by the hour and for nobody.
    */
-  private get needed(): boolean { return this.jobs.busy || [...this.selectors.keys()].some(profile => !this.resting.has(profile)) || Date.now() - this.lookedAt < STALE_MS; }
+  private get needed(): boolean { return this.jobs.busy || [...this.selectors.keys()].some(profile => !this.resting.has(profile)) || computer.uptimeMs() - this.lookedAt < STALE_MS; }
 
   rests(profile: string): boolean { return this.resting.has(profile); }
 
@@ -316,7 +314,7 @@ export class NetworkPool {
     this.traffic.reset(profile);
     this.avoid.delete(profile);
     if (this.resting.delete(profile)) this.active.delete(profile);
-    const listener = this.listeners.find(item => item.profile === profile);
+    const listener = this.ports.of(profile);
     if (selector !== undefined) {
       this.selectors.set(profile, selector);
       if (listener) listener.selector = selector;
@@ -325,14 +323,12 @@ export class NetworkPool {
       return;
     }
     this.selectors.delete(profile);
-    this.listeners = this.listeners.filter(item => item !== listener);
+    this.ports.drop(profile);
     this.served.delete(profile);
     this.moving.delete(profile);
     this.active.delete(profile);
     this.exits.delete(profile);
     this.pointing.delete(profile);
-    this.ownPorts.get(profile)?.();
-    this.ownPorts.delete(profile);
   }
 
   routeOf(profile: string): string | undefined { return this.selectors.get(profile); }
@@ -355,7 +351,7 @@ export class NetworkPool {
   async reroute(profile: string, selector: string, leave = false): Promise<{ node: string; region?: string; delay: number } | undefined> {
     const core = this.core, current = this.active.get(profile), asked = this.selectors.get(profile);
     if (!core || !this.serves(profile)) return undefined;
-    const nodes = this.matching(selector, this.loose(profile)).filter(node => !leave || node.id !== current), since = Date.now();
+    const nodes = this.matching(selector, this.loose(profile)).filter(node => !leave || node.id !== current), since = computer.uptimeMs();
     await this.routes.health(profile).until(this.routes.health(profile).likely(nodes), core, () => this.enough(nodes, since, profile));
     const free = this.routes.health(profile).fastest(nodes, since), taken = this.occupied(profile);
     const chosen = free.find(node => !taken.has(node)) ?? free[0] ?? await fallbackNode(this.routes, core, profile, nodes);
@@ -392,7 +388,7 @@ export class NetworkPool {
     for (let at = 0; at < wanted.length; at += CHOICE) {
       // All of them were checked some time ago, and nodes of public lists come and go within the hour.
       const next = wanted.slice(at, at + CHOICE);
-      await this.routes.health(profile).measure(next.filter(node => Date.now() - (this.routes.health(profile).of(node.id)?.at ?? 0) > STALE_MS), core);
+      await this.routes.health(profile).measure(next.filter(node => computer.uptimeMs() - (this.routes.health(profile).of(node.id)?.at ?? -Infinity) > STALE_MS), core);
       if (this.resting.has(profile)) return undefined;
       if (core !== this.core || appliedNodes !== this.appliedNodes || !this.served.has(profile) || this.selectors.get(profile) !== selector) return again ? await this.moveAnew(profile, worth) : undefined;
       const taken = this.occupied(profile), chosen = next.find(node => this.routes.health(profile).fastest([node]).length && !taken.has(node));
@@ -430,7 +426,7 @@ export class NetworkPool {
 
   startTest(key: string, pick: (nodes: NodeView[]) => NodeView[], profile?: string) {
     return this.jobs.start(key, async (begin, answer) => {
-      this.lookedAt = Date.now();
+      this.lookedAt = computer.uptimeMs();
       if (!this.core) await this.start();
       if (this.lists) await this.listsRead();
       const core = this.core;
@@ -447,7 +443,7 @@ export class NetworkPool {
 
   /** Checks nodes now, all of them when none are named. */
   async test(ids?: readonly string[]): Promise<void> {
-    this.lookedAt = Date.now();
+    this.lookedAt = computer.uptimeMs();
     if (!this.core) await this.start();
     if (!this.core) return;
     await this.health.measure(ids ? this.appliedNodes.filter(node => ids.includes(node.id)) : this.appliedNodes, this.core);
@@ -456,7 +452,7 @@ export class NetworkPool {
 
   /** Starts the core now, also when no page has asked for it yet or it waits for its next try. */
   start(): Promise<void> {
-    this.lookedAt = Date.now();
+    this.lookedAt = computer.uptimeMs();
     return this.run();
   }
 
@@ -473,7 +469,7 @@ export class NetworkPool {
     const known = new Set(this.sources().map(feedKey));
     this.feeds.keep(this.sources());
     // Somebody wants to see what there is now, also of what failed a moment ago.
-    if (refresh) { this.asked = true; this.lookedAt = Date.now(); this.turns.reset(); this.scanFrom = 0; }
+    if (refresh) { this.asked = true; this.lookedAt = computer.uptimeMs(); this.turns.reset(); this.scanFrom = -Infinity; }
     // Without this, a removed feed would live on as the last good nodes.
     this.catalog.configure(settings, known, refresh);
     if (!this.sources().length && !settings.nodes?.length && !this.ownLine) { await this.pending; await this.stopCore(); return; }
@@ -614,25 +610,6 @@ export class NetworkPool {
     await this.choices.load(profile => this.loose(profile));
   }
 
-  private allocate(): Promise<void> {
-    const next = this.allocation.then(async () => {
-      const missing = [...this.selectors.keys()].filter(profile => !this.listeners.some(item => item.profile === profile));
-      const own = this.controlPort ? 0 : 1 + (this.deps.exits ? SURVEY_PORTS : 0), ports = missing.length + own ? await loopbackPorts(missing.length + own) : [];
-      if (own) {
-        [this.controlPort, ...this.surveyPorts] = ports.splice(0, own);
-        for (const port of [this.controlPort, ...this.surveyPorts]) ownLoopbackPort(port);
-      }
-      for (const [index, profile] of missing.entries()) {
-        const selector = this.selectors.get(profile);
-        if (selector === undefined) continue;
-        this.ownPorts.set(profile, ownLoopbackPort(ports[index]));
-        this.listeners.push({ profile, selector, port: ports[index] });
-      }
-    });
-    this.allocation = next.catch(() => undefined);
-    return next;
-  }
-
   private async reconcile() {
     const signal = this.controller.signal;
     signal.throwIfAborted();
@@ -642,7 +619,6 @@ export class NetworkPool {
     this.again = false;
     const nodes = this.nodeSet(), coming = this.lists !== undefined;
     if (!nodes.length && !this.ownLine) throw new CoreError(failure({ stage: 'nodes', cause: 'unavailable', permanent: false }));
-    await this.allocate();
     try {
       this.launch ??= this.deps.launch ?? await this.coreLauncher(signal);
       signal.throwIfAborted();
@@ -685,11 +661,15 @@ export class NetworkPool {
       // A refused reload must not keep serving an obsolete road. Pins survive, probes and connections do not.
       await this.stopCore();
       this.routes = routes;
-      this.scanFrom = 0;
+      this.scanFrom = -Infinity;
     }
-    await this.routes.allocate(this.listeners);
-    const config = coreConfig({ control: this.controlPort, secret: this.secret, listeners: this.listeners, survey: this.surveyPorts, dns: plan.dns, plan: this.routes });
-    const serving = this.listeners.map(item => item.profile);
+    if (!this.core) this.routes.dispose();
+    await this.ports.allocate(!this.core);
+    // Whoever comes from here on is served by the next round.
+    const listeners = [...this.listeners];
+    await this.routes.allocate(listeners);
+    const config = coreConfig({ control: this.ports.control, secret: this.secret, listeners, survey: this.ports.survey, dns: plan.dns, plan: this.routes });
+    const serving = listeners.map(item => item.profile);
     if (!this.core || this.applied !== config.full(nodes)) {
       const taken = await this.load(config, nodes, signal);
       if (!taken) return;
@@ -713,7 +693,7 @@ export class NetworkPool {
     const cwd = this.workDir!, file = join(cwd, 'config.yaml');
     this.served.clear();
     await atomicWrite(file, config.bare());
-    return await this.launch!({ cwd, file, port: this.controlPort, listenerPorts: this.listeners.map(l => l.port), secret: this.secret, signal, crashed: () => {
+    return await this.launch!({ cwd, file, port: this.ports.control, listenerPorts: config.ports, secret: this.secret, signal, crashed: () => {
       this.core = undefined;
       this.active.clear();
       this.served.clear();
@@ -779,12 +759,12 @@ export class NetworkPool {
     return checked.length === nodes.length || this.routes.health(profile).fastest(checked).filter(node => !taken.has(node)).length >= CHOICE;
   }
 
-  private get unasked(): PoolNode[] { return this.appliedNodes.filter(node => !((this.health.of(node.id)?.at ?? -1) >= this.scanFrom)); }
+  private get unasked(): PoolNode[] { return this.appliedNodes.filter(node => { const seen = this.health.of(node.id); return !seen || seen.at < this.scanFrom; }); }
 
   /** Asks every node once after each reading of the lists, behind whoever needs one. More often only those in use are asked: a provider may take a check of everything each minute for abuse. */
   private sweep(core: Core): void {
     if (this.scan || !this.needed || this.routes.road().unavailable) return;
-    if (Date.now() - this.scanFrom >= this.refreshMs) this.scanFrom = Date.now();
+    if (computer.uptimeMs() - this.scanFrom >= this.refreshMs) this.scanFrom = computer.uptimeMs();
     const nodes = this.unasked;
     if (nodes.length) this.scan = this.checkAll(nodes, core).finally(() => { this.scan = undefined; });
   }
@@ -807,7 +787,7 @@ export class NetworkPool {
     if (!this.settings.checkEgress || !this.needed) return;
     const nodes = exits && !this.looking ? unseen(this.health.fastest(this.appliedNodes), exits) : [], over = () => core !== this.core || this.controller.signal.aborted;
     if (!nodes.length) return;
-    this.looking = survey(nodes, core, this.surveyPorts.map(port => { const read = echo(port, this.controller.signal); return (url: string) => this.jobs.gate.run(() => read(url)); }), exits!, over, () => this.needed)
+    this.looking = survey(nodes, core, this.ports.survey.map(port => { const read = echo(port, this.controller.signal); return (url: string) => this.jobs.gate.run(() => read(url)); }), exits!, over, () => this.needed)
       .then(found => { if (found && !over()) this.soon(); }).finally(() => { this.looking = undefined; });
   }
 
@@ -838,7 +818,7 @@ export class NetworkPool {
   private async giveSeat(profile: string): Promise<void> {
     for (let done = false; !done;) {
       await this.evict(profile);
-      const core = this.core, listener = this.listeners.find(item => item.profile === profile), since = Date.now();
+      const core = this.core, listener = this.ports.of(profile), since = computer.uptimeMs();
       if (!core || !listener) return;
       if (listener.selector === 'none') {
         await this.point(profile, ownLine.id, core);
@@ -849,7 +829,11 @@ export class NetworkPool {
       const health = this.routes.health(profile);
       if (this.routes.road(profile).unavailable && !this.routes.alternatives(profile).length) { await this.shut(profile, core); return; }
       if (preferred) await health.measure([preferred], core);
-      if (!preferred || !health.fastest([preferred]).length) await health.until(health.likely(others), core, () => this.enough(others, since, profile));
+      if (!preferred || !health.fastest([preferred]).length) {
+        await health.until(health.likely(others), core, () => this.enough(others, since, profile));
+        // Others answer and its own did not: the node is gone, or the line of the computer was until just now. An account's exit is worth a second question.
+        if (preferred && !loose && health.fastest(others, since).length) await health.measure([preferred], core);
+      }
       if (core !== this.core || this.controller.signal.aborted || !this.serves(profile) || !this.listeners.includes(listener)) return;
       // It was given another choice while its nodes were asked, or keeps sign-ins by now: others are to be asked then.
       const same = () => listener.selector === selector && this.loose(profile) === loose;
@@ -867,7 +851,7 @@ export class NetworkPool {
       chosen = await fallbackNode(this.routes, core, profile, preferred ? [preferred] : old && !this.loose(profile) ? [] : others);
       if (this.core !== core || !this.serves(profile) || selector !== listener.selector) return;
     }
-    const next = chosen ?? (this.routes.legacy ? preferred : undefined);
+    const next = chosen ?? (this.routes.legacy || preferred && this.active.get(profile) === preferred.id ? preferred : undefined);
     if (next && old?.id !== next.id && !this.choices.admitted.has(profile) && this.full(profile, next.id)) {
       const first = !this.choices.denied.has(profile);
       this.choices.denied.set(profile, next.id);

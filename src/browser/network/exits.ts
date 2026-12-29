@@ -26,7 +26,7 @@ const PLACE_DAYS = 7;
 
 /**
  * Which paths out of this computer are one exit to a site (#135, #137). A path is named by the configuration (a proxy
- * address without its credentials, a pool node, direct, system); two local proxy ports are two paths, and yet a site sees
+ * address with a seal of its login, a pool node, direct, system); two local proxy ports are two paths, and yet a site sees
  * one address if both leave from it. Whenever a profile's address is measured anyway, at a launch or in the profiles
  * listing, it is noted here, as a salted hash. Paths that share an address are one exit. A path nobody has measured is
  * an exit of its own.
@@ -60,7 +60,7 @@ export class ExitBook {
 
   /** The path a profile takes to an address. A pool that has not started yet answers with the node the profile was on last. */
   keyOf(profile: string, url: string): string {
-    const node = this.poolNode(profile), identity = egressIdentityFor(this.config, profile, url, node);
+    const node = this.poolNode(profile), identity = egressIdentityFor(this.config, profile, url, node, this.seal);
     if (!identity) return 'loopback';
     if (identity.server.kind !== 'pool') return identity.key;
     if (identity.server.selector === 'none') return 'direct';
@@ -121,13 +121,13 @@ export class ExitBook {
    */
   readonly places: Places = {
     of: ip => {
-      const { at, ...place } = this.memory.places?.[this.sealed(networkOf(ip))] ?? { at: -Infinity };
+      const { at, ...place } = this.memory.places?.[this.seal(networkOf(ip))] ?? { at: -Infinity };
       return this.age(at) < this.placeMs ? place : this.lasts(at) ? { ...place, old: true } : undefined;
     },
     note: ({ ip, ...place }) => {
       if (!place.country || !isTimeZone(place.timezone)) return;
       const kept = Object.entries(this.memory.places ?? {}).filter(([, { at }]) => this.lasts(at));
-      this.memory.places = { ...Object.fromEntries(kept), [this.sealed(networkOf(ip))]: { ...place, at: Date.now() } };
+      this.memory.places = { ...Object.fromEntries(kept), [this.seal(networkOf(ip))]: { ...place, at: Date.now() } };
       this.keep?.(this.memory);
     },
     refused: service => this.onRefused(service)
@@ -137,7 +137,7 @@ export class ExitBook {
   private lasts(at: number): boolean { return this.age(at) < Math.max(this.placeMs, FORGET_MS); }
 
   /** What a file may hold of an address, to tell another one from it later (#342). One marked with another salt, by another Waymark, compares with nothing. */
-  markOf(ip: string): ExitMark { return { [isIP(ip) === 6 ? 'v6' : 'v4']: `${this.sealed('salt').slice(0, 8)}-${this.hash(ip)}` }; }
+  markOf(ip: string): ExitMark { return { [isIP(ip) === 6 ? 'v6' : 'v4']: `${this.seal('salt').slice(0, 8)}-${this.hash(ip)}` }; }
 
   /** Every path that leaves from an address this one was seen at, itself included. */
   group(key: string): string[] {
@@ -162,6 +162,9 @@ export class ExitBook {
     return a === b || Boolean(one && two && one.length === two.length && one.every(ip => two.includes(ip)));
   }
 
+  /** The country a path was last seen to leave from, if anybody has named one. */
+  countryOf(key: string): string | undefined { return this.memory.seen[key]?.country; }
+
   /** Whether the exit is known by its address, not only by the name of the path. */
   measured(key: string): boolean { return Boolean(this.memory.seen[key]); }
 
@@ -169,8 +172,9 @@ export class ExitBook {
   idOf(key: string): string { return this.hash(this.group(key)[0]).slice(0, 12); }
 
   /** An IPv6 line gives a computer many addresses with one /64 in common, so that part names the exit. */
-  private hash(value: string): string { return this.sealed(isIP(value) === 6 ? expandIpv6(value).slice(0, 4).join(':') : value); }
-  private sealed(part: string): string { return createHash('sha256').update(`${this.memory.salt} ${part}`).digest('hex').slice(0, 32); }
+  private hash(value: string): string { return this.seal(isIP(value) === 6 ? expandIpv6(value).slice(0, 4).join(':') : value); }
+  /** The same word for the same thing as long as the salt is kept, and nobody can tell from it what that was. */
+  readonly seal = (part: string): string => createHash('sha256').update(`${this.memory.salt} ${part}`).digest('hex').slice(0, 32);
 }
 
 const books = new WeakMap<object, ExitBook>();

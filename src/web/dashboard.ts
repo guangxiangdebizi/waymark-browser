@@ -1,8 +1,8 @@
 import { themeCss } from './theme.js';
 import { normalizeLanguage } from '../i18n.js';
 
-export function dashboardHtml(locale = 'en'): string {
-  return `<!doctype html><html lang="${normalizeLanguage(locale)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+export function dashboardHtml(locale = 'en', timezone = ''): string {
+  return `<!doctype html><html lang="${normalizeLanguage(locale)}"${timezone && ` data-timezone="${timezone}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Waymark · 溯源记录</title><style>${themeCss}
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;padding:12px 24px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 header .logo{width:30px;height:30px;border-radius:9px;font-size:14px}

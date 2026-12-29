@@ -120,7 +120,7 @@ try {
   assert.match(lineOf(snap, await ref(form.id, '#name')), /text "Customer name" filled value="Tom"$/);
   assert.match(lineOf(snap, await ref(form.id, '#promo')), / filled value="SPRING-10"$/);
   assert.match(lineOf(snap, await ref(form.id, '#email')), / filled value="tom@example.test"$/);
-  assert.match(lineOf(snap, await ref(form.id, '#locked')), / filled value="fixed"$/);
+  assert.match(lineOf(snap, await ref(form.id, '#locked')), / filled value="fixed" read-only$/);
   assert.match(lineOf(snap, await ref(form.id, '#city')), / empty$/);
   const secrets = ['pw-plain-1', 'cardnum-plain-4111', 'csc-plain-737', 'otp-plain-9921', 'newpw-plain', 'curpw-plain', 'cardname-plain-4242', 'vcode-plain-5521', 'secret-scan'];
   for (const id of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9']) assert.match(lineOf(snap, await ref(form.id, `#${id}`)), / filled \(value hidden\)$/, id);

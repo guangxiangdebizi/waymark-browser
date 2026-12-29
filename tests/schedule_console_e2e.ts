@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { consoleHtml } from '../src/web/console.js';
-import { planSchema, type Job } from '../src/schedules/plan.js';
+import type { Job } from '../src/schedules/plan.js';
+import { PlanInput } from '../src/schedules/planInput.js';
+import { ScheduleStore } from '../src/schedules/store.js';
 import { shellAsset } from './fixtures/shellAsset.js';
 
 const output = mkdtempSync(join(tmpdir(), 'waymark-schedule-ui-'));
@@ -21,6 +23,8 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     const planId = 'example';
+    const store = new ScheduleStore(join(output, mobile ? 'm.sqlite' : 'd.sqlite'));
+    const input = new PlanInput(store, () => Date.parse('2026-12-28T01:00:00Z'), () => timezoneId);
     let item: Job | undefined, binned: Job | undefined, agentReady = false, modules: Array<{ id: string; description: string; trusted: boolean }> | undefined;
     let moduleRuns: unknown[] = [];
     const run = { run: '97f49fbe-1909-4c8c-ac04-c0d68c26813f', review: '', at: new Date(2026, 11, 16).toISOString(), status: 'succeeded', message: 'OK',
@@ -55,6 +59,7 @@ try {
           return route.fulfill({ json: { items, scripts: ['daily'], modules, agentReady } });
         }
         const data = route.request().postDataJSON();
+        if (p.endsWith('/when')) return route.fulfill({ json: await input.preview(data) });
         if (p.endsWith('/remove')) [binned, item] = [item, undefined];
         else if (p.endsWith('/restore')) [item, binned] = [binned, undefined];
         else if (p.endsWith('/review')) {
@@ -66,7 +71,7 @@ try {
         else {
           const { revision, ...plan } = data;
           assert.equal(revision, item ? 'fixture' : undefined);
-          item = { ...planSchema.parse(plan), id: planId };
+          item = { ...input.read(plan).plan, id: planId };
           return route.fulfill({ json: { id: planId, revision: 'fixture' } });
         }
       }
@@ -113,9 +118,10 @@ try {
     await use('add');
     await page.fill('[name=name]', title);
     await page.fill('[name=url]', 'https://example.test/channel/23');
-    await page.fill('[name=timezone]', 'Asia/Shanghai');
+    await page.fill('[data-when]', 'every day 07:40 (Asia/Shanghai)');
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-part=time]')?.value === '07:40');
     await page.selectOption('[name=script]', 'daily');
-    await page.locator('[name=days]').last().uncheck();
+    await page.locator('[data-part=day]').last().uncheck();
     await page.fill('[name=instruction]', 'Extract metrics');
     await submit();
     await page.locator('.sc-form [role=alert]:visible').waitFor();
@@ -166,26 +172,29 @@ try {
     await shot('reject');
     await page.locator('.dialog .acts .btn').click();
     await use('edit');
-    const mode = (value: string) => page.selectOption('[name=mode]', value);
+    const mode = async (value: string) => {
+      await page.locator(`[data-when-kind="${value === 'interval' ? 'every' : 'days'}"]`).click();
+      await page.locator(value === 'interval' ? '[data-part=every]' : '[data-part=time]').waitFor();
+    };
     await mode('interval');
-    assert.equal(await page.locator('[name=time]').isDisabled(), true);
-    assert.equal(await page.locator('[name=days]').first().isVisible(), false);
-    await page.fill('[name=every]', '6');
+    assert.equal(await page.locator('[data-part=time]').count(), 0);
+    assert.equal(await page.locator('[data-part=day]').count(), 0);
+    await page.fill('[data-part=every]', '6');
     await page.fill('[name=cohort]', '   Games <B>   ');
     await mode('calendar');
-    assert.equal(await page.locator('[name=time]').inputValue(), '07:40');
-    assert.equal(await page.locator('[name=days]').last().isChecked(), false);
+    assert.equal(await page.locator('[data-part=time]').inputValue(), '07:40');
+    assert.equal(await page.locator('[data-part=day]').last().isChecked(), false);
     await mode('interval');
     if (!mobile) {
-      await page.fill('[name=anchor]', '2027-03-14T02:30');
+      await page.fill('[data-when]', 'every 6 hours from 2027-03-14 02:30 (America/New_York)');
       await submit();
       await page.locator('.sc-form [role=alert]:visible').waitFor();
       assert.equal(item?.interval, undefined);
     }
-    await page.fill('[name=anchor]', '2027-01-02T01:21');
+    await page.fill('[data-part=from]', '2027-01-02T01:21');
     await submit();
     await page.locator('.sc-clock[data-mode=interval]').waitFor();
-    const anchor = mobile ? '2027-01-01T19:36:00.000Z' : '2027-01-02T06:21:00.000Z';
+    const anchor = '2027-01-01T17:21:00.000Z';
     const current = (): Job => item!;
     assert.deepEqual(current().interval, { every: 6, unit: 'hours', anchor });
     assert.equal(current().time, '00:00');
@@ -194,11 +203,11 @@ try {
     assert.equal(await page.locator('.sc-cohort').innerText(), 'Games <B>');
     await shot('hourly');
     await use('edit');
-    assert.equal(await page.locator('[name=anchor]').inputValue(), '2027-01-02T01:21');
-    await page.selectOption('[name=unit]', 'days');
-    await page.fill('[name=every]', '91');
-    assert.equal(await page.locator('[name=every]').evaluate((n: HTMLInputElement) => n.validity.valid), true, 'a quarter between two runs is up to the person (#220)');
-    await page.fill('[name=every]', '3');
+    assert.equal(await page.locator('[data-part=from]').inputValue(), '2027-01-02T01:21');
+    await page.selectOption('[data-part=unit]', 'days');
+    await page.fill('[data-part=every]', '91');
+    assert.equal(await page.locator('[data-part=every]').evaluate((n: HTMLInputElement) => n.validity.valid), true, 'a quarter between two runs is up to the person (#220)');
+    await page.fill('[data-part=every]', '3');
     await shot('interval');
     await submit();
     await action('edit').waitFor();
@@ -217,7 +226,7 @@ try {
     await use('edit');
     await mode('calendar');
     await page.fill('[name=cohort]', '');
-    await page.fill('[name=time]', '09:33');
+    await page.fill('[data-part=time]', '09:33');
     await submit();
     await page.locator('.sc-clock[data-mode=calendar]').waitFor();
     assert.equal(current().interval, undefined);
@@ -238,7 +247,7 @@ try {
     await mode('interval');
     await page.fill('[name=name]', 'New interval');
     await page.fill('[name=url]', 'https://example.test/');
-    await page.fill('[name=every]', '720');
+    await page.fill('[data-part=every]', '720');
     await page.fill('[name=cohort]', 'A');
     await submit();
     await action('edit').waitFor();
@@ -304,6 +313,7 @@ try {
     assert.equal(await page.locator('.sc-form').isVisible(), true);
     assert.deepEqual(errors, []);
     await page.close();
+    store.close();
     console.log(mobile ? 'phone PASS' : 'desktop PASS');
   }
 } finally {

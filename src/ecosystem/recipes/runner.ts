@@ -1,15 +1,22 @@
-import { collectStepOf, effectRank, fillDeep, fillTemplate, highestEffect, idempotencyKey, keepableInputs, needsGrant, secretInputs, UNGRANTED, validateInputs,
-  type CollectStep, type InputValues, type Recipe, type RecipeCheck, type RecipeEffect, type RecipePhase, type TemplateScope } from '../../core/plaza/recipe.js';
+import { canonical, collectStepOf, effectRank, fillDeep, fillTemplate, highestEffect, idempotencyKey, keepableInputs, needsGrant, onlyPrograms, secretInputs, UNGRANTED, validateInputs,
+  type CollectStep, type InputValues, type ProgramStep, type Recipe, type RecipeCheck, type RecipeEffect, type RecipePhase, type TemplateScope } from '../../core/plaza/recipe.js';
+import { runtimeBuildInfo } from '../../core/buildInfo.js';
 import type { PackageManifest } from '../../core/plaza/manifest.js';
 import type { SitePackRef } from '../../core/plaza/sitePack.js';
 import { WaymarkError } from '../../errors.js';
-import { throwIfUserAborted } from '../../core/abortRegistry.js';
+import { combineSignals, throwIfUserAborted } from '../../core/abortRegistry.js';
+import { callSignal, withCallSignal } from '../../core/callSignal.js';
+import { after } from '../../core/deadline.js';
 import type { RecipeDriver, RecipePage, RecipeVisits } from './driver.js';
 import { newRecord, note, OWNER, RESUMABLE, standsAt, type RecipeJournal, type RunRecord } from './journal.js';
 import { readList } from './lists.js';
+import { beforeOf, keepProgram, TOLD, type RunProgram } from './program.js';
+import { hasNetwork, offlineBy } from '../../schedules/failure.js';
+import { hashOf, type RunContext } from '../../schedules/context.js';
 import { cut } from '../../schedules/results.js';
+import { keepIn } from '../../schedules/runFiles.js';
 import type { Report } from '../collect/report.js';
-import { checkOrigin, holds, probe, runSteps, timeLeft, type StepContext } from './steps.js';
+import { checkOrigin, holds, probe, runSteps, stopped, timeLeft, type StepContext } from './steps.js';
 import { turnsAfter } from './turns.js';
 
 /**
@@ -52,6 +59,12 @@ export interface RunRequest {
   extend?: boolean;
   /** Somebody has started it and waits for it, so a page that asks for a person has one. Nobody is there for the clock. */
   attended?: boolean;
+  /** What came of the run that set this one off, for its first program. */
+  before?: unknown;
+  /** Where its programs leave files: the run of a schedule has a folder of its own. Left out: beside the record. */
+  folder?: () => string;
+  /** Where the schedule notes what its run is made with. */
+  made?: RunContext;
   /** Called after every write of the journal, so that a page can show the phase. */
   onChange?: (record: RunRecord) => void;
 }
@@ -74,6 +87,21 @@ function phaseEnd(phase: RecipePhase, later: RecipePhase[], { deadline = Infinit
   return { deadline: Math.min(deadline, Math.max(own, room)), given: room > own || deadline <= own };
 }
 
+/** Fields of a form that say something. */
+const saying = (values: InputValues): InputValues => Object.fromEntries(Object.entries(values).filter(([, value]) => !(value === undefined || value === '' || value === false || Array.isArray(value) && !value.length)));
+
+/**
+ * What a run is made with, as far as that is known before its first phase. The hash is of what a recipe does: other words
+ * for it make no other method. Of the inputs only what somebody filled in counts, so that a new version with one more
+ * field that is left as it is asks the same as before; a secret does not count at all.
+ */
+function madeOf({ manifest, profile }: Pick<RunRequest, 'manifest' | 'profile'>, recipe: Recipe, inputs: InputValues): RunContext {
+  const { phases, checks, origins, inputs: form } = recipe, { id, version, automation } = manifest;
+  const defaults = saying(Object.fromEntries(Object.entries(form.properties).map(([name, field]) => [name, (field as { default?: unknown }).default])));
+  const filledIn = Object.entries(saying(keepableInputs(form, inputs))).filter(([name, value]) => canonical(value) !== canonical(defaults[name]));
+  return { waymark: runtimeBuildInfo().version, recipe: { id, version, hash: hashOf({ phases, checks, origins, pack: automation?.pack, defaults }) }, ...(pageless(recipe) ? {} : { profile }), inputs: hashOf(Object.fromEntries(filledIn)) };
+}
+
 /** A run that was stopped waits for no site any more. Its owner gives up the place in line when the run is over (schedules/visits.ts). */
 function untilStopped(visits: RecipeVisits, signal: AbortSignal): RecipeVisits {
   return {
@@ -90,13 +118,29 @@ function untilStopped(visits: RecipeVisits, signal: AbortSignal): RecipeVisits {
   };
 }
 
+/** So long a run that was stopped waits for what it had asked the browser. */
+const GIVEN_UP_MS = 15_000;
+
+/**
+ * The work of a run, and its end when that does not come: a call to the browser that never returns would otherwise keep
+ * the run at work for ever, and every later one of the same work would be refused. Nothing more is done for it then,
+ * because each step asks first whether the run was stopped.
+ */
+async function untilGivenUp(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined, stop = () => {};
+  const over = new Promise<never>((_, reject) => { stop = () => { timer = setTimeout(() => reject(stopped()), GIVEN_UP_MS); }; });
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+  try { await Promise.race([work, over]); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+}
+
+/** A script may tell of a thousand steps in a second, and each write of the journal holds up all that Waymark does. */
+const PROGRESS_MS = 500;
+
 /** What a collecting recipe hands on to whoever reads for it (collect/service.ts): its step filled in, and the run. */
 export type RunCollect = (step: CollectStep, inputs: InputValues, run: { record: RunRecord; request: RunRequest; visits?: RecipeVisits; deadline: number; signal: AbortSignal; onProgress: (done: number, total: number, now: string) => void }) => Promise<Report>;
 
-/** So many things go into a message; the rest is in the table. */
-const TOLD = 3;
-
-/** A recipe that collects reads in profiles of its own: the profile of the run is neither opened nor held. */
+/** A recipe that collects reads in profiles of its own, and one of programs opens no page at all: the profile of the run is neither opened nor held. */
+const pageless = (recipe: Recipe): boolean => Boolean(collectStepOf(recipe)) || onlyPrograms(recipe);
 const NO_PAGE = new Proxy({} as RecipePage, { get: () => () => { throw new WaymarkError('USAGE', 'This recipe has no page of its own.', { reason: 'NO_PAGE' }); } });
 
 export class RecipeRunner {
@@ -104,14 +148,14 @@ export class RecipeRunner {
   private beginning: Promise<unknown> = Promise.resolve();
 
   constructor(readonly journal: RecipeJournal, private readonly driver: RecipeDriver, private readonly packs: (id: string) => SitePackRef | undefined,
-    private readonly audit?: { record(event: { action: string; status: string; detail?: unknown }): unknown }, private readonly collect?: RunCollect) {}
+    private readonly audit?: { record(event: { action: string; status: string; detail?: unknown }): unknown }, private readonly collect?: RunCollect, private readonly program?: RunProgram) {}
 
   isRunning(id: string): boolean { return this.active.has(id); }
 
   /** Ends a run now. What it did before stays done; running it again continues from the phase it was in. */
   stop(id: string): boolean {
     const controller = this.active.get(id);
-    controller?.abort();
+    controller?.abort(stopped());
     return Boolean(controller);
   }
 
@@ -126,12 +170,13 @@ export class RecipeRunner {
     });
     if ('done' in begun) return begun.done;
     const { record, inputs } = begun;
-    if (request.signal?.aborted) controller.abort(); else request.signal?.addEventListener('abort', () => controller.abort(), { once: true });
-    const release = collectStepOf(recipe) ? () => undefined : this.driver.hold(request.profile, record.id);
+    if (request.signal?.aborted) controller.abort(stopped()); else request.signal?.addEventListener('abort', () => controller.abort(stopped()), { once: true });
+    const release = pageless(recipe) ? () => undefined : this.driver.hold(request.profile, record.id);
     try {
-      await this.phases(request, recipe, record, inputs, controller.signal, secrets);
+      // A stop reaches what the browser is doing for the run, and not only its next step.
+      await untilGivenUp(withCallSignal(combineSignals(callSignal(), controller.signal), () => this.phases(request, recipe, record, inputs, controller.signal, secrets)), controller.signal);
     } catch (error) {
-      await this.failed(record, error, controller.signal.aborted, request.deadline !== undefined && Date.now() >= request.deadline - 50, Boolean(collectStepOf(recipe)));
+      await this.failed(record, error, { aborted: controller.signal.aborted, over: request.deadline !== undefined && Date.now() >= request.deadline - 50, page: !pageless(recipe), program: onlyPrograms(recipe) });
     } finally {
       await this.leave(record, highestEffect(recipe) !== 'read' && record.status !== 'succeeded', Boolean(request.attended));
       release();
@@ -176,7 +221,9 @@ export class RecipeRunner {
     const inputs = validateInputs(recipe.inputs, given);
     const key = idempotencyKey(manifest, request.profile, inputs, secrets), collects = Boolean(collectStepOf(recipe));
     // A reading belongs to its day, so a schedule that only reads begins anew each time (#333), and a collecting run always does.
-    const daily = !collects && !request.resume && request.trigger === 'schedule' && highestEffect(recipe) === 'read', anew = collects || daily;
+    const daily = !collects && !request.resume && request.trigger === 'schedule' && highestEffect(recipe) === 'read';
+    // Somebody who starts a program once more wants it to run, and not to hear how the last time went; only `resume` goes on with a phase.
+    const anew = collects || daily || !request.resume && onlyPrograms(recipe);
     // Its turns go on from the last run of its schedule, whatever the list or the recipe's version was then, or from that of another schedule for the same work.
     const past = daily ? await this.journal.list({ recipe: manifest.id }) : [], last = past.find(run => request.schedule && run.schedule === request.schedule || run.trigger === 'schedule' && run.key === key);
     const found = previous ? undefined : daily ? past.find(run => run.key === key) : await this.journal.latest(key);
@@ -192,8 +239,10 @@ export class RecipeRunner {
     if (request.resume && !continues && !anew) throw new WaymarkError('USAGE', `Run ${request.resume} is ${previous?.status}, so there is nothing to continue.`, { reason: 'RUN_NOT_RESUMABLE' });
     const grant = request.grant ?? (continues ? previous!.grant : UNGRANTED);
     const record = continues ? Object.assign(previous!, { status: 'running' as const, owner: OWNER, grant, endedAt: undefined, error: undefined, next: undefined, stands: undefined, trigger: request.trigger, by: request.by })
-      : newRecord({ key, recipe: { id: manifest.id, version: manifest.version, hash: request.hash, effects: highestEffect(recipe) }, profile: request.profile,
+      : newRecord({ key, recipe: { id: manifest.id, version: manifest.version, hash: request.hash, effects: highestEffect(recipe), ...(manifest.name ? { name: manifest.name } : {}) }, profile: request.profile,
         inputs: keepableInputs(recipe.inputs, inputs), grant, trigger: request.trigger, by: request.by, ...(request.schedule ? { schedule: request.schedule } : {}), before: turnsAfter(last) });
+    // The same object for both: whatever is learned while it runs is known of a run that ends early too.
+    record.context = Object.assign(request.made ?? {}, madeOf(request, recipe, inputs));
     if (request.grant && needsGrant(request.grant)) { record.grantedBy = request.grantedBy ?? request.by; note(record, `${record.grantedBy} allowed "${request.grant}" for this run`); }
     if (request.looked) this.applyLook(record, request.looked);
     note(record, continues ? `continued by ${request.by}` : `started by ${request.by}`);
@@ -217,20 +266,30 @@ export class RecipeRunner {
     return record;
   }
 
+  /** Writes down how far a run is: at once, and from then on the newest every half second. What comes last is written with the end of its phase. */
+  private progress(record: RunRecord, request: RunRequest): { tell(counted: NonNullable<RunRecord['counted']>): void; end(): void } {
+    let timer: ReturnType<typeof setTimeout> | undefined, fresh = false;
+    const write = () => { fresh = false; this.save(record, request); timer = setTimeout(() => { timer = undefined; if (fresh) write(); }, PROGRESS_MS); };
+    return { tell: counted => { record.counted = counted; if (timer) fresh = true; else write(); }, end: () => clearTimeout(timer) };
+  }
+
   private context(request: RunRequest, recipe: Recipe, record: RunRecord, page: RecipePage, scope: TemplateScope, signal: AbortSignal): StepContext {
-    const pack = request.manifest.automation?.pack ? this.packs(request.manifest.automation.pack) : undefined;
+    const packOf = (id: string) => { const found = this.packs(id); if (found) record.context!.packs = { ...record.context!.packs, [found.id]: found.version }; return found; };
+    const pack = request.manifest.automation?.pack ? packOf(request.manifest.automation.pack) : undefined;
     if (request.manifest.automation?.pack && !pack) throw new WaymarkError('USAGE', `The recipe uses the site pack ${request.manifest.automation.pack}, which is neither built in nor installed. Nothing ran.`, { reason: 'PACK_NOT_INSTALLED', pack: request.manifest.automation.pack });
     // Left out, the allowlist is the sites of the packs the recipe uses; a list adds the pack it reads (lists.ts).
     const origins = recipe.origins ?? [...(pack?.sitePack.origins ?? [])];
-    return { record, page, profile: request.profile, recipe, pack, packOf: this.packs, origins, scope, deadline: 0, phase: '', signal, visits: request.visits && untilStopped(request.visits, signal),
-      checkpoint: () => this.save(record, request), readList, collect: (step, ctx) => this.collected(step, ctx, record, request),
+    return { record, page, profile: request.profile, recipe, pack, packOf, origins, scope, deadline: 0, phase: '', signal, visits: request.visits && untilStopped(request.visits, signal),
+      checkpoint: () => this.save(record, request), readList, collect: (step, ctx) => this.collected(step, ctx, record, request), program: (step, ctx) => this.programmed(step, ctx, record, request),
       onRows: rows => { record.rows = { count: (record.rows?.count ?? 0) + rows.length, file: this.journal.appendRows(record.id, rows) }; } };
   }
 
   private async phases(request: RunRequest, recipe: Recipe, record: RunRecord, inputs: InputValues, signal: AbortSignal, secrets: string[]): Promise<void> {
     const scope: TemplateScope = { inputs, vars: { ...record.vars } };
-    const page = collectStepOf(recipe) ? NO_PAGE : await this.driver.open(request.profile, record.id);
+    const page = pageless(recipe) ? NO_PAGE : await this.driver.open(request.profile, record.id);
     const ctx = this.context(request, recipe, record, page, scope, signal);
+    // A note about the run never decides the run.
+    if (page !== NO_PAGE) try { Object.assign(record.context!, this.driver.madeWith?.(request.profile, ctx.origins)); } catch { /* not known, then */ }
     const guard = recipe.phases.find(phase => needsGrant(phase.effect))?.name;
     for (const [index, phase] of recipe.phases.entries()) {
       if (record.phases[phase.name]?.status === 'done') continue;
@@ -252,10 +311,10 @@ export class RecipeRunner {
   /** The step of a recipe that reads in profiles of its own. The record keeps the beginning of what was found, and the file beside it the whole. */
   private async collected(step: CollectStep, ctx: StepContext, record: RunRecord, request: RunRequest): Promise<void> {
     if (!this.collect) throw new WaymarkError('UNSUPPORTED', 'This Waymark cannot collect. Nothing was opened.', { reason: 'NO_COLLECTOR' });
-    const filled = fillDeep(step, ctx.scope), report = await this.collect(filled, ctx.scope.inputs, { record, request, visits: ctx.visits, deadline: ctx.deadline, signal: ctx.signal,
-      onProgress: (done, total, now) => { record.counted = { done, total, now }; this.save(record, request); } });
+    const filled = fillDeep(step, ctx.scope), progress = this.progress(record, request);
+    const report = await this.collect(filled, ctx.scope.inputs, { record, request, visits: ctx.visits, deadline: ctx.deadline, signal: ctx.signal, onProgress: (done, total, now) => progress.tell({ done, total, now }) }).finally(progress.end);
     this.journal.writeReport(record.id, report);
-    record.report = { summary: cut(report.summary, 500), hits: report.hits.length, ...(String(filled.tell) === 'true' && report.hits.length ? { found: report.hits.slice(0, TOLD) } : {}) };
+    record.report = { summary: cut(report.summary, 500), hits: report.hits.length, ...(report.comparedWith ? { comparedWith: report.comparedWith } : {}), ...(String(filled.tell) === 'true' && report.hits.length ? { found: report.hits.slice(0, TOLD) } : {}) };
     record.rows = { count: report.counts.rows, file: 'report.json' };
     if (record.counted) record.counted = { done: report.counts.read, total: report.counts.asked };
     // Whoever relies on it has to hear that nothing came. The table says why, page by page.
@@ -264,7 +323,28 @@ export class RecipeRunner {
     // Only the translated reason from the missed-pages table. Its detail, URL and title stay in the receipt.
     const why = report.blocks.find(table => table.columns?.some(column => column.key === 'why'))?.rows[0]?.why;
     const first = typeof why === 'string' && why ? ` First reason: ${cut(why, 200)}.` : '';
-    throw new WaymarkError('NAVIGATION_FAILED', `None of the pages could be read.${first} The receipt says why, page by page.`, { reason: 'NOTHING_READ' });
+    throw new WaymarkError('NAVIGATION_FAILED', `None of the pages could be read.${first} The receipt says why, page by page.`, { reason: hasNetwork() ? 'NOTHING_READ' : 'OFFLINE' });
+  }
+
+  /** The step that runs a program. It ends with the phase's budget at the latest, and what it left by then is kept. */
+  private async programmed(step: ProgramStep, ctx: StepContext, record: RunRecord, request: RunRequest): Promise<void> {
+    if (!this.program) throw new WaymarkError('UNSUPPORTED', 'This Waymark runs no programs. Nothing was started.', { reason: 'NO_PROGRAMS' });
+    const folder = request.folder?.() ?? this.journal.filesOf(record).folder(), progress = this.progress(record, request), over = new AbortController(), callOff = () => over.abort();
+    if (request.folder) record.folder = folder;
+    const inTime = after(ctx.deadline - Date.now(), callOff);
+    ctx.signal.addEventListener('abort', callOff, { once: true });
+    if (ctx.signal.aborted) callOff();
+    try {
+      const end = await this.program(step, { record, inputs: ctx.scope.inputs, secret: secretInputs(ctx.recipe.inputs), before: beforeOf(this.journal, record, ctx.scope.vars, request.before), folder: this.journal.folderOf(record.id), files: folder, signal: over.signal, deadline: ctx.deadline, onProgress: progress.tell });
+      const wrong = await keepProgram(this.journal, record, ctx.phase, end, path => keepIn(folder, path));
+      // Ended by us, it has no fault to tell of: whoever stopped it, or the time, is the reason.
+      if (over.signal.aborted) timeLeft(ctx);
+      if (wrong) throw wrong;
+    } finally {
+      progress.end();
+      inTime();
+      ctx.signal.removeEventListener('abort', callOff);
+    }
   }
 
   /** Runs one phase within its budget; the journal holds its start, and its end as the checkpoint. */
@@ -348,13 +428,14 @@ export class RecipeRunner {
     } catch { return undefined; }
   }
 
-  private async failed(record: RunRecord, error: unknown, aborted: boolean, over: boolean, collects: boolean): Promise<void> {
+  private async failed(record: RunRecord, error: unknown, { aborted, over, page: opened, program }: { aborted: boolean; over: boolean; page: boolean; program: boolean }): Promise<void> {
     if (error instanceof LookFirst) return;
     const known = error instanceof WaymarkError ? error : undefined, budget = known?.data.reason === 'PHASE_BUDGET';
     // A step that gets only the rest of the time fails in its own words when that is over: it is the time all the same.
     if (over || budget && known.data.given) {
       record.status = 'interrupted';
-      record.next = record.trigger === 'schedule' && record.recipe.effects === 'read' ? 'The time was over before everything was read. The next run of the schedule begins with what is left.'
+      record.next = program ? 'Its time was over, so the program was ended before it was done. Give it more minutes, or let it do its work in parts and say `more` in its result.'
+        : record.trigger === 'schedule' && record.recipe.effects === 'read' ? 'The time was over before everything was read. The next run of the schedule begins with what is left.'
         : 'The run\'s time was over before its work was. The next run continues with what is left; nothing done is repeated.';
       note(record, `the time of the run was over${budget || aborted ? '' : `; its last step ended with: ${error instanceof Error ? error.message : String(error)}`}`);
       return;
@@ -362,13 +443,13 @@ export class RecipeRunner {
     record.status = aborted || known?.code === 'USER_ABORTED' ? 'stopped' : 'failed';
     // The pacer says in its own errors that the site is to be left alone (schedules/visits.ts), which is not the fault of the schedule.
     const paced = (error as { code?: unknown } | undefined)?.code;
-    record.error = { message: error instanceof Error ? error.message : String(error), ...(known ? { code: known.code, reason: String(known.data.reason ?? '') || undefined, ...(typeof known.data.field === 'string' ? { field: known.data.field } : {}) } : typeof paced === 'string' ? { code: paced } : {}) };
+    record.error = { message: error instanceof Error ? error.message : String(error), ...(known ? { code: known.code, reason: offlineBy(error) ? 'OFFLINE' : String(known.data.reason ?? '') || undefined, ...(typeof known.data.field === 'string' ? { field: known.data.field } : {}), ...(known.data.about && typeof known.data.about === 'object' ? { about: known.data.about as Record<string, string | number> } : {}) } : typeof paced === 'string' ? { code: paced } : {}) };
     // The risk check knows such a page too, and after a click only that looks (src/ecosystem/runner.ts).
     if (known?.data.reason === 'RISK_TRIPPED') record.stands = standsAt(String(known.data.url));
     if (record.phase && record.phases[record.phase]?.status === 'running') record.phases[record.phase].status = record.status === 'stopped' ? 'stopped' : 'failed';
     record.next ??= typeof known?.data.next === 'string' ? known.data.next : record.phase ? `Run it again to continue with phase "${record.phase}"; the phases before it are not repeated.` : undefined;
-    // Evidence of where it stopped, unless the browser itself is gone.
-    if (record.status === 'failed' && !collects) {
+    // Never re-open a failed document or ask a renderer that already timed out for a screenshot.
+    if (record.status === 'failed' && opened && !known?.data.noAnswer && !budget) {
       try { const page = await this.driver.open(record.profile, record.id); const png = await page.screenshot(); if (png) record.screenshots.push(this.journal.screenshot(record.id, `failed-${record.phase ?? 'start'}`, png)); } catch { /* no page */ }
     }
   }

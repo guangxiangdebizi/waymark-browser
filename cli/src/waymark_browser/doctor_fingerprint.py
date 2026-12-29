@@ -229,7 +229,10 @@ def _older(a: str, b: str) -> bool:
         return False
 
 
-def print_doctor_rows(rows: list[tuple[str, str, bool]], steps: list[str]) -> int:
+def print_doctor_rows(rows: list[tuple[str, str, bool]], steps: list[str], as_json: bool = False) -> int:
+    if as_json:
+        print(json.dumps({"ok": all(ok for _, _, ok in rows), "checks": [{"name": name, "ok": ok, "detail": value} for name, value, ok in rows], "next": steps}, ensure_ascii=False, indent=2))
+        return 0 if all(ok for _, _, ok in rows) else 1
     width = max(len(name) for name, _, _ in rows)
     for name, value, ok in rows:
         print(f"{'OK ' if ok else '!! '} {name.ljust(width)}  {value}")

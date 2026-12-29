@@ -10,14 +10,15 @@ import type { NavFailureLayer, TypedNavFailure } from './navError.js';
  * Per-egress health ledger and half-open circuit breaker (issue #9).
  *
  * An egress is the path a profile leaves through, named by what the configuration says about it: a proxy address
- * (credentials never part of the name), a pool node, `direct` or `system`. The ledger keeps a sliding window of real
+ * (with a seal of its login, which cannot be read from it), a pool node, `direct` or `system`. The ledger keeps a sliding window of real
  * navigations per egress and per profile. Only failures whose protocol code implicates the path (egressSuspect) count
  * against the egress; any HTTP answer from a site, and a timeout after the document committed, prove it works.
  *
  * The breaker guards proxied egresses only (a proxy or pool node): those can fail independently of the sites behind
  * them and can be probed on their own. A direct connection that fails is reported, but one dead site never blocks all.
  * closed -> open when the failures trip it; open -> half_open while a probe or a trial navigation runs; back to
- * closed on any proof the path works, back to open (with a fresh retryAfter) on failure.
+ * closed on any proof the path works, back to open (with a fresh retryAfter) on failure. Whatever the probes say, a page
+ * may try again once in a while.
  */
 export type CircuitState = 'closed' | 'open' | 'half_open';
 export interface NavigationSample { ok: boolean; partial?: boolean; slowResourceHosts?: string[]; commitMs?: number; failure?: TypedNavFailure; site?: string }
@@ -52,6 +53,8 @@ interface Stored { ok: boolean; partial?: boolean; commitMs?: number; layer?: Na
 interface EgressEntry {
   key: string; server: ProxyServer; viaProxy: boolean; samples: Stored[]; breaker: boolean[]; consecutive: number;
   state: CircuitState; retryAt: number; openedAt: number; trialAt?: number; probing: boolean; trips: number;
+  /** When a page last failed so that the circuit opened, or stayed open. */
+  failedAt: number;
   profiles: Set<string>; lastSite?: string; lastGoodSite?: string; lastFailure?: TypedNavFailure; lastProbe?: ProbeResult & { at: string };
 }
 export interface Counts { total: number; byOutcome: Record<ReadOutcomeKind, number> }
@@ -59,6 +62,8 @@ interface ProfileEntry { samples: Stored[]; egress: Set<string>; reads: Counts; 
 
 const LAYERS: readonly NavFailureLayer[] = ['proxy', 'tls', 'dns', 'connect', 'http', 'page'];
 const MAX_SITES = 200;
+/** For so many cooldowns after a page has failed, a probe that fails has the next page wait longer. */
+const PROBES_COUNT = 3;
 const emptyCounts = (): Counts => ({ total: 0, byOutcome: Object.fromEntries(READ_OUTCOMES.map(kind => [kind, 0])) as Record<ReadOutcomeKind, number> });
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -69,17 +74,22 @@ function isLoopback(address: string): boolean {
   } catch { return false; }
 }
 
-/** The egress a navigation of `profile` to `url` leaves through, or undefined when no egress is involved. */
-export function egressIdentityFor(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string, url: string, poolNode?: string): EgressIdentity | undefined {
+/** The egress a navigation of `profile` to `url` leaves through, or undefined when no egress is involved. The book of exits has the `seal` (ExitBook.seal). */
+export function egressIdentityFor(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string, url: string, poolNode?: string, seal?: Seal): EgressIdentity | undefined {
   if (!/^https?:/i.test(url) || isLoopback(url)) return undefined;
   const { server } = routeFor(config, profile, url);
-  if (server.kind === 'proxy') return { key: proxyKey(server), server, viaProxy: true };
+  if (server.kind === 'proxy') return { key: proxyKey(server, seal), server, viaProxy: true };
   if (server.kind === 'pool') return { key: `pool:${poolNode ?? server.selector}`, server, viaProxy: true };
   return { key: server.kind, server, viaProxy: false };
 }
 
-/** A proxy by its address, without the credentials. */
-export const proxyKey = ({ scheme, host, port }: Pick<ProxyServer & { kind: 'proxy' }, 'scheme' | 'host' | 'port'>) => `${scheme}://${host.includes(':') ? `[${host}]` : host}:${port}`;
+export type Seal = (secret: string) => string;
+/**
+ * A proxy by its address. A gateway that rents out exits has one address for all of them and goes by the user name, some
+ * by the password, so another login there is another path. With a `seal` it is named too, without giving it away.
+ */
+export const proxyKey = ({ scheme, host, port, username, password }: Omit<ProxyServer & { kind: 'proxy' }, 'kind'>, seal?: Seal) =>
+  `${scheme}://${host.includes(':') ? `[${host}]` : host}:${port}${seal && username !== undefined ? `#${seal(JSON.stringify([username, password])).slice(0, 8)}` : ''}`;
 
 /** The egress key alone (`http://127.0.0.1:8888`, `pool:node-…`, `direct`, `system`, or `loopback`). */
 export function egressKeyFor(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string, url: string, poolNode?: string): string {
@@ -135,7 +145,7 @@ export class EgressHealthLedger {
   noteEgress(profile: string, identity: EgressIdentity): void {
     let entry = this.egress.get(identity.key);
     if (!entry) {
-      entry = { key: identity.key, server: identity.server, viaProxy: identity.viaProxy, samples: [], breaker: [], consecutive: 0, state: 'closed', retryAt: 0, openedAt: 0, probing: false, trips: 0, profiles: new Set() };
+      entry = { key: identity.key, server: identity.server, viaProxy: identity.viaProxy, samples: [], breaker: [], consecutive: 0, state: 'closed', retryAt: 0, openedAt: 0, failedAt: 0, probing: false, trips: 0, profiles: new Set() };
       this.egress.set(identity.key, entry);
     }
     entry.profiles.add(profile);
@@ -213,6 +223,7 @@ export class EgressHealthLedger {
     const now = this.now();
     entry.state = 'open';
     entry.openedAt = entry.trialAt && reason === 'trial' ? entry.openedAt : now;
+    entry.failedAt = now;
     entry.retryAt = now + this.options.cooldownMs;
     entry.trialAt = undefined;
     entry.trips++;
@@ -266,7 +277,8 @@ export class EgressHealthLedger {
       entry.lastProbe = { ...result!, at: new Date(this.now()).toISOString() };
       if ((entry.state as CircuitState) === 'closed') return result;
       if (result!.ok) this.closeCircuit(entry, 'probe');
-      else { entry.state = 'open'; entry.retryAt = this.now() + this.options.cooldownMs; }
+      // A probe has less time than a page and may fail where a page would not. It keeps pages away for a while, not for ever.
+      else { entry.state = 'open'; entry.retryAt = Math.min(this.now(), entry.failedAt + PROBES_COUNT * this.options.cooldownMs) + this.options.cooldownMs; }
       return result;
     } finally { entry.probing = false; }
   }

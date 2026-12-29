@@ -5,6 +5,9 @@ import argparse
 import json
 from typing import Any, Callable
 
+from ..cli_input import json_source
+from ..whole_file import write_output
+
 
 def _format_sources(sources: list[dict]) -> str:
     if not sources:
@@ -34,8 +37,7 @@ def run_cookies_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: 
     if args.action == "export":
         result = client.call("cookies", payload)
         if args.file:
-            with open(args.file, "w", encoding="utf-8") as handle:
-                json.dump(result["cookies"], handle, ensure_ascii=False, indent=2)
+            write_output(args.file, [json.dumps(result["cookies"], ensure_ascii=False, indent=2).encode("utf-8", "backslashreplace")])
             emit(result if as_json else f"Exported {result['count']} cookies to {args.file}", as_json)
         else:
             emit(result["cookies"], True)
@@ -57,8 +59,7 @@ def run_cookies_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit: 
         if not getattr(args, "include_sso", True):
             payload["includeSso"] = False
     elif args.file:
-        with open(args.file, encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = json_source(None, args.file, "cookies import FILE")
         payload["cookies"] = data.get("cookies", data) if isinstance(data, dict) else data
     else:
         raise SystemExit("cookies import needs --from-browser NAME, a JSON file, or --from-cdp URL")

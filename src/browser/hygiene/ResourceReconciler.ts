@@ -5,9 +5,10 @@ import { hygieneSettings, type HygieneSettings } from '../../core/options.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
 import type { RuntimeState } from '../session/RuntimeState.js';
 import { MemoryGovernor, type MemoryActions } from './MemoryGovernor.js';
-import { parkProfile } from './ProfileParking.js';
+import { parkUnleasedProfile } from './ProfileParking.js';
 import type { SelfHealthMonitor } from './SelfHealthMonitor.js';
 import { sweepIdleAndExcessAgentTabs } from './TabEvictor.js';
+import { closeTemporaryTabs } from './tabOverview.js';
 import { countTarget, countUnowned, emptyCensus, liveTargets, ownership, unownedCount, type CdpTarget, type LiveTargets, type TargetCensus } from './targetOwnership.js';
 export type { TargetCensus } from './targetOwnership.js';
 
@@ -80,6 +81,7 @@ export class ResourceReconciler {
     this.stats.lastRunAt = new Date().toISOString();
     report.pruned = await this.prune(trigger);
     const swept = await sweepIdleAndExcessAgentTabs(this.s, { ...this.settings, idleAgentTabTtlMs: hygieneSettings(this.s.config).idleAgentTabTtlMs }, trigger);
+    swept.evicted.push(...await closeTemporaryTabs(this.s).catch(() => []));
     if (swept.evicted.length) {
       report.evicted = swept.evicted;
       this.stats.tabsEvicted = (this.stats.tabsEvicted ?? 0) + swept.evicted.length;
@@ -178,7 +180,8 @@ export class ResourceReconciler {
   private closedOrphan(report: ReconcileReport, orphan: { kind: string; url: string; profile: string; targetId?: string }, trigger: ReconcileTrigger): void {
     report.orphans.push(orphan);
     this.stats.orphansClosed++;
-    this.bumpLeak(orphan.profile);
+    // A worker that is left behind is no leak: every site has one, and Chrome would end it itself if we were not attached to it.
+    if (orphan.kind !== 'service_worker') this.bumpLeak(orphan.profile);
     this.record({ stage: 'orphan', reason: trigger, kind: orphan.kind, targetId: orphan.targetId, url: redactUrl(orphan.url), profile: orphan.profile });
   }
 
@@ -275,8 +278,10 @@ export class ResourceReconciler {
       const unowned = unownedCount(census, profile);
       const excess = unowned > this.settings.rendererSlack;
       const leaky = (this.leaks.get(profile) ?? 0) >= this.settings.maxOrphansBeforeRecycle;
-      if ((!excess && !leaky) || live.some(id => this.s.held(id))) continue;
-      const parked = await parkProfile(this.s, profile);
+      if (!excess && !leaky) continue;
+      // Whoever needs one of its tabs keeps the browser, as when memory is short (leases.ts). The next run asks again.
+      const parked = await parkUnleasedProfile(this.s, profile).catch(() => undefined);
+      if (!parked) continue;
       this.leaks.delete(profile);
       this.stats.contextsRecycled++;
       this.record({ stage: 'recycle_context', profile, reason: trigger, why: excess ? 'excess_renderers' : 'repeated_leaks', targets: census.byProfile[profile] ?? 0, unowned, unownedKinds: census.unowned[profile], livePages: live.length, parkedTabs: parked.map(tab => tab.id) });

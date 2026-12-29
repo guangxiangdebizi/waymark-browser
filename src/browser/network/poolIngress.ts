@@ -5,12 +5,11 @@ import net from 'node:net';
 import { Transform } from 'node:stream';
 import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
 import { timerMs } from '../../core/deadline.js';
+import { HEADER_BYTES, proxyServer, responseHeaders } from './localProxy.js';
 import { CONNECTIONS_PER_PROFILE } from './ProxyBridge.js';
 import { HOP_BY_HOP, parseAuthority, parseForwardUrl, sanitizeForwardHeaders } from './proxyBridgeCodec.js';
 
 const host = '127.0.0.1';
-// Leave room for framing beside a 60 KiB browser field. Honour a larger Node setting.
-const DEFAULT_MAX_HEADER_BYTES = 64 * 1024;
 export type Purpose = 'browser' | 'download';
 export interface Forward {
   port: number;
@@ -40,12 +39,6 @@ function trailers(source: http.IncomingMessage, headers: http.OutgoingHttpHeader
   });
 }
 
-function responseHeaders(reply: http.IncomingMessage) {
-  const drop = new Set(HOP_BY_HOP);
-  for (const token of reply.headers.connection?.split(',') ?? []) drop.add(token.trim().toLowerCase());
-  return Object.fromEntries(Object.entries(reply.headers).filter(([key]) => !drop.has(key)));
-}
-
 function switching(reply: http.IncomingMessage) {
   const fields = ['HTTP/1.1 101 Switching Protocols', 'Connection: Upgrade', 'Upgrade: ' + reply.headers.upgrade];
   for (const [key, value] of Object.entries(responseHeaders(reply))) {
@@ -72,7 +65,7 @@ export class PoolIngress {
   private active = 0;
   private readonly browsers = new Map<string, Promise<number>>();
   constructor(private readonly decide: Decide, private readonly limit: () => number | undefined = () => undefined,
-    private readonly maxHeaderSize = Math.max(http.maxHeaderSize, DEFAULT_MAX_HEADER_BYTES), private readonly handshakeMs?: number) {}
+    private readonly maxHeaderSize = HEADER_BYTES, private readonly handshakeMs?: number) {}
 
   portOf(profile: string) {
     const address = this.entries.get('browser:' + profile)?.server.address();
@@ -118,7 +111,7 @@ export class PoolIngress {
   }
 
   private async open(key: string, profile: string, credential?: Buffer, requested = 0) {
-    const entry: Entry = { profile, server: http.createServer({ maxHeaderSize: this.maxHeaderSize }), sockets: new Set(), credential };
+    const entry: Entry = { profile, server: proxyServer(this.maxHeaderSize), sockets: new Set(), credential };
     const server = entry.server;
     const handle = (req: http.IncomingMessage, res: http.ServerResponse) => { void this.forward(entry, req, res); };
     server.on('request', handle);

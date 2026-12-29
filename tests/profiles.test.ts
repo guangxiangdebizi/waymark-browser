@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { join } from 'node:path';
 import {
   DEFAULT_PROFILE, ProfileConfigError, checkProfile, describeProfiles, describeRoute, describeServer, hostMatches, pacAnswer, pacScript,
-  parseProxyServer, profileDir, profileNames, profileSettings, proxyCredentials, proxyPlan, redactProxyText, requiresLocalBridge, routeFor, usesProxy
+  parseProxyServer, profileDir, profileNames, profileSettings, proxyPlan, redactProxyText, requiresLocalBridge, routeFor, usesProxy
 } from '../src/profiles.js';
 import { WaymarkError } from '../src/errors.js';
 
@@ -128,10 +128,8 @@ test('profiles: names checked, default reserved, unknown names listed, folders u
   assert.equal(listed[0].proxy, 'system');
 });
 
-test('credentials are found by host and port, and never shown', () => {
+test('credentials are never shown', () => {
   const config = { profiles: { a: { proxy: 'http://user:s3cret@10.0.0.9:3128' } }, proxy: { default: 'https://ops:pw@gw.example:8443' } };
-  assert.deepEqual(proxyCredentials(config).get('10.0.0.9:3128'), { username: 'user', password: 's3cret' });
-  assert.deepEqual(proxyCredentials(config).get('gw.example:8443'), { username: 'ops', password: 'pw' });
   const shown = JSON.stringify([describeProfiles(config, '/p'), describeRoute(routeFor(config, 'a', 'https://example.com/')), describeServer(profileSettings(config).fallback)]);
   assert.ok(!shown.includes('s3cret') && !shown.includes(':pw@'), shown);
   assert.ok(shown.includes('user:***@10.0.0.9:3128'));

@@ -1,5 +1,4 @@
-import { closeSync, createReadStream, existsSync, fstatSync, openSync, readSync } from 'node:fs';
-import { StringDecoder } from 'node:string_decoder';
+import { closeSync, createReadStream, fstatSync, openSync, readSync } from 'node:fs';
 import type { AuditEvent } from './AuditEvent.js';
 
 /** Whether a raw ledger line is one of `day`'s successful or failed steps (older than `before`, when given). */
@@ -69,36 +68,75 @@ export class LedgerWindow {
   }
 }
 
-/** Calls `fn` for every line, reading in chunks so a large ledger is never held in memory as one string. */
-export function forEachLine(path: string, fn: (line: string) => void): void {
-  if (!existsSync(path)) return;
-  const fd = openSync(path, 'r');
+const LF = 0x0a, CR = 0x0d;
+
+/** How an entry names something: `"action":"history.visit"`. Entries are written by JSON.stringify, so one that has it holds these very bytes. */
+export const entryWith = (field: 'action' | 'taskId', value: string): string => `"${field}":${JSON.stringify(value)}`;
+
+/**
+ * Takes chunks of a file apart into lines. With `having` only the lines that hold these words are decoded: looking for
+ * them in the bytes takes a tenth of the time that parsing every entry does.
+ */
+class Lines {
+  private rest?: Buffer;
+  private readonly words?: Buffer;
+
+  constructor(private readonly fn: (line: string) => void, having?: string) { if (having) this.words = Buffer.from(having); }
+
+  take(chunk: Buffer): void {
+    const bytes = this.rest ? Buffer.concat([this.rest, chunk]) : chunk, whole = bytes.lastIndexOf(LF) + 1;
+    this.each(bytes.subarray(0, whole));
+    // A copy: the chunk may be filled anew.
+    this.rest = whole < bytes.length ? Buffer.from(bytes.subarray(whole)) : undefined;
+  }
+
+  end(): void { if (this.rest) this.each(this.rest); }
+
+  private each(bytes: Buffer): void {
+    for (let from = 0; from < bytes.length;) {
+      const at = this.words ? bytes.indexOf(this.words, from) : from;
+      if (at < 0) return;
+      const start = this.words ? bytes.lastIndexOf(LF, at) + 1 : at, next = bytes.indexOf(LF, at), end = next < 0 ? bytes.length : next;
+      const last = end > start && bytes[end - 1] === CR ? end - 1 : end;
+      if (last > start) this.fn(bytes.toString('utf8', start, last));
+      from = end + 1;
+    }
+  }
+}
+
+/** Calls `fn` for every line, reading in chunks so a large ledger is never held in memory as one string. `file` is a path, or an open file that stays open. */
+export function forEachLine(file: string | number, fn: (line: string) => void, having?: string): void {
+  let fd: number;
+  try { fd = typeof file === 'number' ? file : openSync(file, 'r'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
   try {
-    const buffer = Buffer.alloc(1 << 20);
-    const decoder = new StringDecoder('utf8');
-    let rest = '';
+    const buffer = Buffer.alloc(1 << 20), lines = new Lines(fn, having);
     let position = 0;
     const size = fstatSync(fd).size;
     while (position < size) {
       const read = readSync(fd, buffer, 0, buffer.length, position);
       if (read <= 0) break;
       position += read;
-      const parts = (rest + decoder.write(buffer.subarray(0, read))).split(/\r?\n/);
-      rest = parts.pop() ?? '';
-      for (const part of parts) if (part) fn(part);
+      lines.take(buffer.subarray(0, read));
     }
-    if (rest) fn(rest);
-  } finally { closeSync(fd); }
+    lines.end();
+  } finally { if (fd !== file) closeSync(fd); }
 }
 
 /** The same without blocking: each 256 KiB chunk is its own tick. `file` is a path, or an open file to read and close. */
-export async function forEachLineAsync(file: string | number, fn: (line: string) => void): Promise<void> {
-  const stream = createReadStream(typeof file === 'string' ? file : '', { encoding: 'utf8', highWaterMark: 256 * 1024, ...(typeof file === 'number' ? { fd: file } : {}) });
-  let rest = '';
-  for await (const chunk of stream as AsyncIterable<string>) {
-    const parts = (rest + chunk).split(/\r?\n/);
-    rest = parts.pop() ?? '';
-    for (const part of parts) if (part) fn(part);
-  }
-  if (rest) fn(rest);
+export async function forEachLineAsync(file: string | number, fn: (line: string) => void, having?: string): Promise<void> {
+  const stream = createReadStream(typeof file === 'string' ? file : '', { highWaterMark: 256 * 1024, ...(typeof file === 'number' ? { fd: file } : {}) }), lines = new Lines(fn, having);
+  for await (const chunk of stream as AsyncIterable<Buffer>) lines.take(chunk);
+  lines.end();
+}
+
+/** The ledger as it is at one moment, for a thread to read (AuditLog.aside). `active`: the file that is written now, which whoever made this has open and closes. */
+export interface LedgerCut { since: string; files: string[]; active?: number; pending: string[] }
+
+/** Its entries, each once. The files are read in one go: only for a thread. */
+export function eventsOf({ since, files, active, pending }: LedgerCut): AuditEvent[] {
+  const window = new LedgerWindow(since), add = (line: string) => window.add(line);
+  for (const file of files) forEachLine(file, add);
+  if (active !== undefined) forEachLine(active, add);
+  pending.forEach(add);
+  return window.events;
 }

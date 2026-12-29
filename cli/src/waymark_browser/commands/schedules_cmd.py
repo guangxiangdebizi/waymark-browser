@@ -7,9 +7,9 @@ from urllib.parse import urlencode
 from .. import app, os_schedules
 from ..cli_input import json_source
 from ..client import WaymarkError
-from .watch_receipt import MANUAL, describe_watches, saved_schedule
+from .watch_receipt import ID, MANUAL, describe_watches, saved_schedule, schedule_run
 
-ID = r"[a-fA-F0-9-]{1,36}"
+TIMES = ("time", "days", "interval", "once", "after", "arrives")
 
 
 def os_entries(args):
@@ -47,25 +47,37 @@ def replay(args):
     return "\n".join(rows)
 
 
-def run_receipt(plan, report, *, accepted=False):
-    """Point to the schedule result while it runs, and to the recipe receipt once written."""
-    run = report.get("run")
-    if not isinstance(run, str) or not re.fullmatch(ID, run):
-        return report
-    if accepted or report.get("status") == "running":
-        return {**report, "runKind": "schedule", "checkAfterSeconds": 60,
-                "resultCommand": f"waymark schedules runs {plan} --run {run}"}
-    if report.get("mode") == "recipe":
-        result = report.get("result")
-        nested = result if isinstance(result, dict) else {}
-        receipt = report.get("recipeRun") or nested.get("recipeRun") or nested.get("run")
-        if isinstance(receipt, str) and re.fullmatch(ID, receipt):
-            return {**report, "recipeRun": receipt, "receiptCommand": f"waymark recipes runs --run {receipt}"}
-    return report
+def when(client, args):
+    """What a sentence was taken to mean, or as an error why it was not taken, with two that would be."""
+    answer = client.api("schedules/when", {key: value for key, value in (("text", args.text), ("timezone", args.timezone), ("id", args.id)) if value})
+    problem = answer.get("problem")
+    if problem:
+        raise WaymarkError(f"{problem['message']} Try: {'; or: '.join(problem['examples'])}.", code=problem["code"], data=problem)
+    return answer
+
+
+def plan_of(args):
+    """The plan from the file, with the time that was said beside it. An edit of nothing but the time needs no file."""
+    if args.operation == "edit" and not args.file:
+        if not args.when:
+            raise SystemExit("schedules edit: give --when for another time, or --file with the whole plan and --revision")
+        return {"when": args.when, **({"revision": args.revision} if args.revision else {})}
+    plan = json_source(None, args.file, "schedule")
+    if not isinstance(plan, dict):
+        raise SystemExit("schedule must be a JSON object")
+    if args.when:
+        plan = {**{key: value for key, value in plan.items() if key not in TIMES}, "when": args.when}
+    if args.operation == "edit":
+        if not args.revision:
+            raise SystemExit("schedules edit: --file replaces the whole plan, so it needs --revision from `waymark schedules list`")
+        plan["revision"] = args.revision
+    return plan
 
 
 def schedules(client, args):
     op = args.operation
+    if op == "when":
+        return when(client, args)
     if op == "list":
         found, known = client.api("schedules"), os_schedules.entries()
         if "items" in found:
@@ -91,11 +103,7 @@ def schedules(client, args):
             return client.api(f"tracks/{args.id}?round={args.round}")
         path += "/" + args.id
     if op in ("create", "edit"):
-        plan = json_source(None, args.file, "schedule")
-        if not isinstance(plan, dict):
-            raise SystemExit("schedule must be a JSON object")
-        if op == "edit":
-            plan["revision"] = args.revision
+        plan = plan_of(args)
         saved = client.api(path, plan)
         return saved_schedule(client, saved) if plan.get("recipe") else saved
     if op == "runs":
@@ -107,18 +115,19 @@ def schedules(client, args):
         if args.run is None:
             found = client.api(path + "/runs")
             if "runs" in found:
-                return {**found, "runs": [run_receipt(args.id, run) for run in found["runs"]]}
+                return {**found, "runs": [schedule_run(args.id, run) for run in found["runs"]]}
             return found
-        return run_receipt(args.id, client.api(path + "/runs/" + args.run))
+        return schedule_run(args.id, client.api(path + "/runs/" + args.run))
     if op in ("enable", "disable"):
-        return client.api(path + "/enabled", {"enabled": op == "enable"})
+        done = client.api(path + "/enabled", {"enabled": op == "enable"})
+        return saved_schedule(client, done) if op == "enable" else done
     if op == "review":
         return client.api(path + "/review", {"run": args.run_id, "decision": args.decision})
     done = client.api(path + "/" + op, {})
     if op == "restore":
         return saved_schedule(client, done)
     if op == "run":
-        return run_receipt(args.id, {**done, "alerts": MANUAL}, accepted=True) if done.get("run") else done
+        return schedule_run(args.id, {**done, "alerts": MANUAL}, accepted=True) if done.get("run") else done
     if op == "remove" and args.id in os_schedules.entries():
         os_schedules.uninstall(args.id)  # it would ask every hour for a schedule that is gone
     return done

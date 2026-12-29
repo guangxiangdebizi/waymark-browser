@@ -1,15 +1,23 @@
-/** Home (#234, console-home.js): a line for each thing, what waits first. */
+import { below, from } from './tokensCss.js';
+
+/**
+ * Home (#234, console-home.js): a line for each thing, what waits first. Its parts stand below each other, or in two or
+ * three columns, each with parts of its own so that nothing jumps from one to the next when a part gets longer: what
+ * waits with what goes on, and what comes next with what was done. A line looks at the width of its own column.
+ */
 export const homeCss = `
-.view:has(>.hm){max-width:1180px}
 .hm .wl-top{gap:6px 14px}
 .hm-lede{color:var(--text-2)}
 .hm-ask{display:flex;align-items:center;gap:14px;margin-left:auto}
 .hm #go{min-width:0;width:280px}
 .hm #go .input{height:36px;text-overflow:ellipsis;border-radius:var(--round)}
 .hm .quick{margin:12px 0 0}
-.hm-parts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}
-.hm-parts>*{grid-column:1/-1;min-width:0}
-.hm-parts>.half{grid-column:auto}
+.hm-parts{column-gap:20px}
+.hm-parts>*{break-inside:avoid}
+.hm-part{container:part/inline-size}
+.hm-quiet{column-span:all}
+${from('two')}{.hm-parts:has(>:nth-child(2)){columns:2}.hm-parts>[data-key=next]{break-before:column}.hm-quiet~[data-key=done]{break-before:column}}
+${from('three')}{.hm-parts:has(>:nth-child(3)){columns:3}.hm-parts>[data-key=live],.hm-parts:not(:has(>[data-key=needs]))>[data-key=done]{break-before:column}}
 .hm-part h2{display:flex;align-items:baseline;gap:8px;margin:calc(var(--sec)*.6) 0 calc(var(--under)*.6);font-size:var(--fs-l);font-weight:650}
 .hm-part h2 small{color:var(--text-3);font-size:var(--fs-s);font-weight:400;font-variant-numeric:tabular-nums}
 .hm-part h2 a,.hm-part h2 button{margin-left:auto;padding:0;border:0;background:none;color:var(--accent-text);font-size:var(--fs-s);font-weight:550;cursor:pointer}
@@ -36,8 +44,7 @@ export const homeCss = `
 .tk-at{display:none;font-style:normal;color:var(--text-3)}.wl[data-narrow] .tk-at{display:inline}
 .tk-shot{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface-3);cursor:zoom-in}.tk-shot img{display:block;width:100%;max-height:260px;object-fit:cover;object-position:top left}
 .hm-quiet{max-width:none;display:flex;align-items:center;gap:10px;margin:20px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-l);background:var(--surface);color:var(--text-2)}
-@media(max-width:860px){
-  .hm-parts>.half{grid-column:1/-1}
+${below('pair')}{
   .hm .wl-top{gap:2px 8px}
   .hm h1.page{font-size:var(--fs-xl)}
   /* Keep room for the field beside the 44px search button. If the greeting still needs its own line,
@@ -48,7 +55,7 @@ export const homeCss = `
   .hm-lede{order:3;flex-basis:100%;font-size:var(--fs-s)}
   .hm-row{min-height:var(--row-2);gap:10px;padding:calc(var(--cell) - 7px) 10px}
 }
-@media(max-width:560px){
+${below('line', 'part')}{
   .hm-wide,.hm-shot,.hm-row>time{display:none}
   .hm-t i{display:inline}
   .hm-row{gap:8px}

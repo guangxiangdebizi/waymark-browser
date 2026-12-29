@@ -17,6 +17,8 @@ export interface WorkspaceTabEntry {
   touched?: boolean;
   /** The task that had it, so that what is left of finished tasks can still be told apart after a restart (#209). */
   task?: string;
+  /** Its caller had called it temporary: it goes as it would have without the restart (#414). */
+  temporary?: number;
 }
 
 export interface WorkspaceFile {
@@ -46,8 +48,8 @@ export interface WorkspaceSaveInput {
   openers: Map<number, Actor>;
   pinnedPages: Map<number, string>;
   /** Tabs hygiene parked without a page (#20): kept on disk so a restart still knows them. */
-  parked?: Map<number, LazyTabState & { ownership?: { touched?: boolean; taskId?: string }; task?: string }>;
-  ownership?: Map<number, { touched?: boolean; taskId?: string }>;
+  parked?: Map<number, LazyTabState & { ownership?: { touched?: boolean; taskId?: string; temporary?: number }; task?: string }>;
+  ownership?: Map<number, { touched?: boolean; taskId?: string; temporary?: number }>;
   /** Profiles whose tabs belong to a run and end with it: a restart must not bring them back to nobody. */
   passing?: (profile: string) => boolean;
 }
@@ -123,7 +125,7 @@ export class WorkspaceStore {
     const entry = (id: number, url: string, title: string, profile: string | undefined, openedBy: WorkspaceTabEntry['openedBy']) => {
       const pinnedReason = state.pinnedPages.get(id) ?? state.parked?.get(id)?.notRestored;
       const touched = state.ownership?.get(id)?.touched || state.parked?.get(id)?.ownership?.touched;
-      const kept = state.parked?.get(id), task = state.ownership?.get(id)?.taskId ?? kept?.ownership?.taskId ?? kept?.task;
+      const kept = state.parked?.get(id), task = state.ownership?.get(id)?.taskId ?? kept?.ownership?.taskId ?? kept?.task, temporary = (state.ownership?.get(id) ?? kept?.ownership)?.temporary;
       if (url === 'about:blank' && !openedBy || profile && state.passing?.(profile)) return;
       tabs.push({
         id,
@@ -133,6 +135,7 @@ export class WorkspaceStore {
         ...(openedBy ? { openedBy } : {}),
         ...(touched ? { touched: true } : {}),
         ...(task ? { task } : {}),
+        ...(temporary !== undefined && !touched ? { temporary } : {}),
         ...(pinnedReason ? { pinnedReason } : {})
       });
     };

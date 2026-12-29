@@ -42,7 +42,7 @@
     notes: () => [!state().available ? { key: 'off', html: `<p class="wl-note" role="status">${ctx.ic('alert')}<span>${th('这台电脑的加密存储现在不能用，所以暂时存不了登录。')}</span></p>` }
       : !state().enabled && { key: 'unused', html: `<p class="wl-note" role="status">${ctx.ic('info')}<span>${th('AI 现在不会用保存的登录，也不会存新的。')} <a href="#/settings?section=signins">${th('在设置里打开')}</a></span></p>` }],
     detail: row => [
-      { key: 'acts', html: `<div class="wl-acts">${row.several && !row.current ? `<button class="btn sm primary" data-f="choose" data-do="choose">${th('改用这个')}</button>` : ''}<button class="btn sm" data-f="pause" data-do="${row.paused || row.refusedAt ? 'resume' : 'pause'}">${row.paused || row.refusedAt ? th('恢复使用') : th('暂停')}</button><button class="btn sm danger" data-f="remove" data-do="remove">${th('删除')}</button></div>` },
+      { key: 'acts', html: `<div class="wl-acts">${row.several && !row.current ? `<button class="btn sm primary" data-f="choose" data-do="choose">${th('改用这个')}</button>` : ''}<button class="btn sm" data-f="pause" data-do="${row.paused || row.refusedAt ? 'resume' : 'pause'}">${row.paused || row.refusedAt ? th('恢复使用') : th('暂停')}</button><button class="btn sm" data-f="rename" data-do="rename">${th('改登录名')}</button><button class="btn sm danger" data-f="remove" data-do="remove">${th('删除')}</button></div>` },
       { key: 'state', html: `<p class="si-state">${stateOf(row)}</p>` },
       { key: 'facts', html: `<dl class="wl-dl">${[[t('网站'), `<span translate="no">${esc(row.origin)}</span>`], [t('登录名'), `<span translate="no">${esc(nameOf(row))}</span>`], [t('账号'), `<a href="#/network?open=${encodeURIComponent(row.profile)}">${esc(row.owner)}</a>`], [t('保存于'), row.savedAt && esc(at(row.savedAt))], [t('上次登录'), row.signedInAt && esc(at(row.signedInAt))]].filter(([, value]) => value).map(([name, value]) => `<dt>${esc(name)}</dt><dd>${value}</dd>`).join('')}</dl>` }
     ]
@@ -65,7 +65,21 @@
     list.show();
     const { profiles = [] } = await ctx.api.get('/api/settings');
     const show = next => { state = { ...state, ...next }; list.update(rowsOf(state.accounts, profiles)); };
+    /** The whole name, which nothing here shows: typed again, and corrected in the dialog if it is not taken. */
+    async function rename(row) {
+      const done = ctx.dialog({ title: t('{0} 的登录名', [hostOf(row.origin)]), body: `<form class="nw-form" id="si-name" autocomplete="off"><div class="prof-field"><label for="si-name-v">${th('填在网站上登录用的完整账号。只改存在这台电脑上的，密码不变。')}</label>
+        <input id="si-name-v" class="input" maxlength="512" autocapitalize="off" spellcheck="false" required></div><p class="nw-err" role="alert" hidden></p><button class="btn primary">${th('保存')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      const form = document.querySelector('#layer #si-name'), input = form.querySelector('input'), line = form.querySelector('.nw-err');
+      input.focus();
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        try { show(await ctx.api.post(`/api/sign-ins/${encodeURIComponent(row.id)}/rename`, { account: input.value })); ctx.toast(t('已保存')); ctx.closeLayer(true); }
+        catch (error) { line.textContent = reasonOf(error); line.hidden = false; }
+      });
+      await done;
+    }
     async function run(act, row) {
+      if (act === 'rename') return rename(row);
       if (act === 'remove') {
         const { value } = await ctx.dialog({ title: t('删除 {0} 的登录？', [hostOf(row.origin)]), body: `<p>${th('只删掉存在这台电脑上的账号和密码，不会退出网站。')}</p>`, actions: [{ label: t('取消'), value: false }, { label: t('删除'), value: true, danger: true }] });
         if (value !== true) return;

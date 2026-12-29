@@ -74,6 +74,55 @@ CLI wrote, and a port promoted again is a route again. For ledgers from before r
 was recorded, `routing.prune_dead(home, alive)` retires every non-current pinned port whose
 listener is gone. The current generation cannot be retired.
 
+## Automatic updates between jobs (Windows)
+
+This opt-in feature needs a Waymark CLI and managed instances with strict restart support.
+Versions through 0.41.1 need a one-time upgrade of both the CLI and the app first. The installer, unregistered
+`waymark setup` directories, source checkouts, and other Python environments are not enrolled.
+One Windows task runs as the signed-in user for the selected Waymark home.
+It never manages Windows Firewall rules. If Windows requires a new desktop application's
+network permission, resolve it locally before resuming the update.
+
+```powershell
+waymark update check
+waymark update enable
+waymark update status
+waymark update disable
+```
+
+- `check` reads public release metadata and compares it to the CLI, without installing.
+  `status` reads local policy, scheduler registration and the last per-port results.
+- `enable` checks for Node.js, confirms the active GitHub login and verifies the current
+  stable manifest online before registering the task. It does not download the app.
+  A failed preflight leaves any existing task and policy unchanged.
+  The first scheduled check is due in one minute, then every six hours
+  by default. Use `waymark update enable --hours 12` to change the interval. Missed runs
+  catch up when Windows can run the task. Use the same `--home DIR` for a non-default home.
+- For project instances with dedicated external data, specify each port when enabling,
+  e.g. `waymark update enable --include-data 9525 --include-data 9541`. Each enable replaces
+  the selection. Only registered state and the browser profile are backed up, not the rest
+  of the project. A changed path needs fresh enrollment. Unknown, shared or linked roots
+  are refused. An external browser that would need to remain open delays that switch.
+- `disable` removes the task and prevents further background checks. A switch already past
+  the quit request finishes or recovers. `waymark update run` requests a single pass now.
+
+Use Node and an authenticated GitHub CLI supporting [attestation verification](https://cli.github.com/manual/gh_attestation_verify).
+Sign in with `gh auth login --hostname github.com` as the Windows user who runs Waymark.
+Make sure the tools and login are available outside the current terminal, too.
+The worker accepts only a [published stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release).
+It checks the manifest against the repository, release workflow, tag and commit, verifies
+the source ZIP, builds a separate copy with matching local dependencies, and checks that
+the release is still current. Missing proof, changed dependencies or a failed build stop
+the update before any live switch. Use the normal installation path to change dependencies.
+
+One instance at a time, the worker verifies process and profile ownership, rehearses startup,
+then rechecks work and unsaved input. A stopped or busy instance waits for another pass;
+it is never force-closed. A post-start state mismatch triggers recovery with the old build.
+An interrupted or failed activation puts that release on hold. Inspect the affected port,
+the backup, `waymark doctor` and the startup record before `waymark update run --retry`.
+Do not use retry to suppress a failed state comparison. A newer stable release is considered
+automatically. Keep old releases and backups until the installation is verified.
+
 ## One update for the whole machine
 
 ```

@@ -1,16 +1,14 @@
-import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { readSettingsFile, type StoredSettings } from '../../core/settingsFile.js';
 import { usage } from '../../errors.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
 import type { RuntimeState } from './RuntimeState.js';
 
 /** The settings file a profile change writes to, as it is now (#55, #79). */
-export function readSettings(file: string) {
-  const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
-  if (!data || typeof data !== 'object' || Array.isArray(data) || (data.profiles !== undefined &&
-    (!data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles)))) {
-    throw usage('Invalid local profile settings.');
-  }
+export function readSettings(file: string): StoredSettings {
+  const data = readSettingsFile(file);
+  if (data.profiles !== undefined && (!data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles))) throw usage(`"profiles" in ${file} has to be an object of name → options. Nothing was changed.`);
   return data;
 }
 

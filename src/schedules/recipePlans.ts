@@ -1,4 +1,5 @@
 import { ScheduleError, type Plan, type RecipeJob } from './plan.js';
+import type { RunTrigger } from './trigger.js';
 import type { RunVisits } from './visits.js';
 
 /** Only the id crosses into the scheduler. The full receipt stays in the recipe journal. */
@@ -6,6 +7,7 @@ export class RecipeFailure extends ScheduleError {
   constructor(message: string, readonly code: string, readonly recipeRun: string) { super(message); }
 }
 
+export type RecipePlaces = 'pages' | 'visitors' | 'programs';
 export interface RecipeDescription { name: string; about: string[]; tell?: boolean }
 
 /**
@@ -16,9 +18,15 @@ export interface RecipeDescription { name: string; about: string[]; tell?: boole
 export interface RecipePlans {
   /** Refuses a plan whose recipe is not installed in that version, whose inputs are wrong, or that lacks a person's grant. */
   check(plan: Plan & { recipe: NonNullable<Plan['recipe']> }, before?: Plan): Promise<void>;
-  run(plan: RecipeJob, visits: RunVisits, signal: AbortSignal, deadline: number): Promise<{ value: unknown; moduleHash: string }>;
-  /** Whether it reads with visitors of its own (#330) and opens nothing in the profile of a person. */
-  hasVisitors(plan: Plan & { recipe: NonNullable<Plan['recipe']> }): boolean;
+  /** The plan as it may be written down: without the passwords in its inputs (core/secrets/inputSecrets.ts). `others`: the inputs of all other plans. */
+  seal(plan: Plan & { recipe: NonNullable<Plan['recipe']> }, others: () => Array<Record<string, unknown>>): Plan;
+  /**
+   * `folder`: where its programs may leave files, made when asked for. `trigger`: what set it off, where that was no
+   * clock; its inputs may name that ({{before.summary}}, {{files}}), and its programs get it as a file.
+   */
+  run(plan: RecipeJob, visits: RunVisits, signal: AbortSignal, deadline: number, folder: () => string, trigger: RunTrigger): Promise<{ value: unknown; moduleHash: string }>;
+  /** Whose places a run takes: those of the pages of a person, or, as it opens nothing in their profile, of the visitors (#330) or the programs. */
+  placesOf(plan: Plan & { recipe: NonNullable<Plan['recipe']> }): RecipePlaces;
   /** What people call the recipe of a plan, and what this plan of it is about, in the language of the interface. */
   describe(plan: Plan & { recipe: NonNullable<Plan['recipe']> }): RecipeDescription;
 }
@@ -36,10 +44,10 @@ export function recipeSaid(plan: Plan): RecipeDescription | undefined {
   try { return recipePlans().describe(plan as Parameters<RecipePlans['describe']>[0]); } catch { return { name: plan.recipe.id, about: [] }; }
 }
 
-/** For the places a run takes. A recipe that is gone has no visitors: its run only says so. */
-export function hasVisitors(plan: Plan): boolean {
-  if (!plan.recipe) return false;
-  try { return recipePlans().hasVisitors(plan as Parameters<RecipePlans['hasVisitors']>[0]); } catch { return false; }
+/** For the places a run takes. That of a recipe that is gone takes one of a page: it only says so. */
+export function recipePlaces(plan: Plan): RecipePlaces {
+  if (!plan.recipe) return 'pages';
+  try { return recipePlans().placesOf(plan as Parameters<RecipePlans['placesOf']>[0]); } catch { return 'pages'; }
 }
 
 /** A missed run of a recipe that needs a grant is never made up for: it runs at its time or not at all. */

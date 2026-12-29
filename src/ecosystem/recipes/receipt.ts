@@ -1,13 +1,15 @@
 import type { PackageManifest } from '../../core/plaza/manifest.js';
-import { collectStepOf, highestEffect, type Recipe, type RecipeEffect } from '../../core/plaza/recipe.js';
+import { collectStepOf, highestEffect, type ProgramRunner, type Recipe, type RecipeEffect } from '../../core/plaza/recipe.js';
 import type { Block } from '../../schedules/results.js';
+import type { RunFile } from '../../schedules/runFiles.js';
+import { mountedIn } from './fromProgram.js';
 import type { PlazaPackage } from '../plaza/sources.js';
 import type { RunRecord } from './journal.js';
 
 /** What a person looks at after a run (#94): what happened, phase by phase, what was read back, and what is next. */
 export interface Receipt {
   run: string;
-  recipe: { id: string; version: string };
+  recipe: { id: string; version: string; name?: string };
   profile: string;
   status: RunRecord['status'];
   grant: RecipeEffect;
@@ -30,6 +32,11 @@ export interface Receipt {
   about?: string[];
   report?: RunRecord['report'] & { blocks?: Block[] };
   counted?: RunRecord['counted'];
+  /** Of a run with programs: which files ran, and what they left. */
+  programs?: RunRecord['programs'];
+  /** What it was made with, to compare it with another run. */
+  context?: RunRecord['context'];
+  files?: RunFile[];
   inputs: RunRecord['inputs'];
   error?: RunRecord['error'];
   /** The tab that is open at a page that asks for a person. */
@@ -48,11 +55,11 @@ export function receiptOf(record: RunRecord & { alreadyDone?: boolean }, recipe:
     status: record.phases[phase.name]?.status ?? 'waiting', ms: record.phases[phase.name]?.ms, note: record.phases[phase.name]?.note }));
   const fields = Object.fromEntries((recipe?.receipt.fields ?? []).map(name => [name, record.vars[name] ?? null])), next = nextOf(record);
   return {
-    run: record.id, recipe: { id: record.recipe.id, version: record.recipe.version }, profile: record.profile, status: record.status, grant: record.grant,
+    run: record.id, recipe: { id: record.recipe.id, version: record.recipe.version, ...(record.recipe.name ? { name: record.recipe.name } : {}) }, profile: record.profile, status: record.status, grant: record.grant,
     ...(record.grantedBy ? { grantedBy: record.grantedBy } : {}), trigger: record.trigger, by: record.by, ...(record.schedule ? { schedule: record.schedule } : {}), startedAt: record.startedAt,
     ...(record.endedAt ? { endedAt: record.endedAt, durationMs: Date.parse(record.endedAt) - Date.parse(record.startedAt) } : {}),
     ...(record.phase ? { phase: record.phase } : {}), phases, checks: record.checks, fields, screenshots: record.screenshots,
-    ...(record.rows ? { rows: record.rows } : {}), ...(record.sites ? { sites: record.sites } : {}), ...(record.report ? { report: record.report } : {}), ...(record.counted ? { counted: record.counted } : {}), inputs: record.inputs,
+    ...(record.rows ? { rows: record.rows } : {}), ...(record.sites ? { sites: record.sites } : {}), ...(record.report ? { report: record.report } : {}), ...(record.counted ? { counted: record.counted } : {}), ...(record.programs ? { programs: record.programs } : {}), ...(record.context ? { context: record.context } : {}), inputs: record.inputs,
     ...(record.error ? { error: record.error } : {}), ...(record.stands?.page !== undefined ? { stands: { origin: record.stands.origin, page: record.stands.page } } : {}), ...(next ? { next } : {}), ...(record.alreadyDone ? { alreadyDone: true } : {}),
     events: record.events.slice(-20)
   };
@@ -75,6 +82,8 @@ export interface RecipeSummary {
   ready?: true;
   /** Reads many pages in profiles of its own and says what is new (#330). */
   strategy?: string;
+  /** A script and nothing else (docs/mounting.md). `own`: of the person themselves, who may change it here. */
+  mounted?: { file: string; with: ProgramRunner; own: boolean };
 }
 
 export const isRecipeManifest = (manifest: PackageManifest): boolean => manifest.kind === 'automation' && manifest.automation?.format === 'recipe';
@@ -85,13 +94,13 @@ export function sitesOf(recipe: Recipe, packOrigins: string[]): string[] {
 }
 
 export function summaryOf(item: { manifest: PackageManifest; hash: string; source: PlazaPackage['source']; permissions: string[]; installed?: { version: string; hash: string; previous?: string }; update: boolean; ready?: true }, packOrigins: string[], runs = item.manifest): RecipeSummary {
-  const recipe = runs.automation!.recipe!, collects = collectStepOf(recipe);
+  const recipe = runs.automation!.recipe!, collects = collectStepOf(recipe), script = mountedIn(recipe);
   return {
     id: runs.id, name: runs.name ?? runs.id, description: runs.description, version: item.manifest.version,
     ...(runs.author ? { author: runs.author } : {}), effects: highestEffect(recipe), sites: sitesOf(recipe, packOrigins),
     ...(recipe.signIn ? { signIn: recipe.signIn.site } : {}),
     phases: recipe.phases.map(phase => ({ name: phase.name, title: phase.title, effect: phase.effect, irreversible: phase.irreversible, budgetMs: phase.budgetMs })),
     inputs: recipe.inputs, permissions: item.permissions, hash: item.hash, source: item.source.kind,
-    ...(item.installed ? { installed: item.installed } : {}), update: item.update, ...(item.ready ? { ready: true as const } : {}), ...(collects ? { strategy: collects.view } : {})
+    ...(item.installed ? { installed: item.installed } : {}), update: item.update, ...(item.ready ? { ready: true as const } : {}), ...(collects ? { strategy: collects.view } : {}), ...(script ? { mounted: { file: script.run, with: script.with, own: item.source.own === true } } : {})
   };
 }

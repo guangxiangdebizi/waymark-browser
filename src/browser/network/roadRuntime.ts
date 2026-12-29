@@ -2,6 +2,7 @@ import type { Core } from './mihomo.js';
 import type { NetworkOptions } from '../../core/networkSettings.js';
 import type { RoadPath, RoadPlan } from './roads.js';
 import { ownLine } from './roads.js';
+import { host as computer } from '../../platform.js';
 import type { PoolNode } from './subscriptions.js';
 import type { PoolDependencies } from './poolTypes.js';
 import { PoolIngress, type Forward, type Purpose } from './poolIngress.js';
@@ -9,6 +10,8 @@ import { dayClock, RoadUsage } from './roadUsage.js';
 
 interface Selected { core: Core; plan: RoadPlan; node: PoolNode }
 const stale = 5 * 60000;
+/** A check that failed says less: the line may have been gone for just that moment. */
+const failedFor = 5000;
 
 export class RoadRuntime {
   readonly ingress: PoolIngress;
@@ -55,7 +58,8 @@ export class RoadRuntime {
       }
       const health = plan.byRoad.get(underlay)!;
       if (plan.settings.rules?.length && (node !== ownLine || choice.next.length)) {
-        if (Date.now() - (health.of(node.id)?.at ?? 0) > stale) await health.measure([node], core);
+        const seen = health.of(node.id);
+        if (!seen || computer.uptimeMs() - seen.at > (seen.delay === null ? failedFor : stale)) await health.measure([node], core);
         if (!health.fastest([node]).length || !current()) continue;
       }
       const { adapter, firstHop, virtual } = door.road;
@@ -76,7 +80,7 @@ export async function fallbackNode(plan: RoadPlan, core: Core, profile: string, 
   for (const key of plan.alternatives(profile)) {
     const health = plan.byRoad.get(key);
     if (!health) continue;
-    const found = () => health.fastest(choices, Date.now() - stale)[0];
+    const found = () => health.fastest(choices, computer.uptimeMs() - stale)[0];
     await health.until(health.likely(choices), core, () => !!found());
     if (found()) return found();
   }

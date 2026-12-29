@@ -115,10 +115,10 @@ class ClientTests(unittest.TestCase):
                  for i, name in enumerate(names)]
         out = io.StringIO()
         bridge.serve(Client(self.url), io.StringIO("\n".join(lines)), out, on_down=lambda: self.fail("unexpected restart"))
-        replies = [json.loads(line) for line in out.getvalue().splitlines()]
-        self.assertEqual([r["id"] for r in replies], [0, 1, 2])
-        for reply in replies[:2]:
-            self.assertIn("may or may not have run", reply["error"]["message"])
+        replies = {reply["id"]: reply for reply in map(json.loads, out.getvalue().splitlines())}
+        self.assertEqual(replies.keys(), {0, 1, 2})
+        for id in (0, 1):
+            self.assertIn("may or may not have run", replies[id]["error"]["message"])
         self.assertIn("result", replies[2])
         self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], names)
 
@@ -136,12 +136,12 @@ class ClientTests(unittest.TestCase):
                  for i, name in enumerate(names)]
         out = io.StringIO()
         bridge.serve(Client(self.url), io.StringIO("\n".join(lines)), out, on_down=lambda: self.fail("unexpected restart"))
-        replies = [json.loads(line) for line in out.getvalue().splitlines()]
-        self.assertEqual([r.get("id") for r in replies], [0, 1, 2, None, 3, 4])
-        self.assertEqual(replies[3]["method"], "notifications/progress")
-        for reply in replies[:3]:
-            self.assertIn("may or may not have run", reply["error"]["message"])
-        self.assertIn("result", replies[-1])
+        replies = {reply.get("id"): reply for reply in map(json.loads, out.getvalue().splitlines())}
+        self.assertEqual(replies.keys(), {0, 1, 2, None, 3, 4})
+        self.assertEqual(replies[None]["method"], "notifications/progress")
+        for id in (0, 1, 2):
+            self.assertIn("may or may not have run", replies[id]["error"]["message"])
+        self.assertIn("result", replies[4])
         self.assertEqual([r[3]["params"]["name"] for r in self.server.requests], names)
 
     def test_complete_http_body_can_still_lack_a_usable_rpc_reply(self):

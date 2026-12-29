@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rollout_windows as rollout  # noqa: E402
+import staged_release  # noqa: E402
 
 
 def recorded(home: Path, port: int) -> dict | None:
@@ -45,6 +46,13 @@ def follow(home: Path, port: int, app: Path, version: str, *, python_exe: str = 
         staged = rollout.read(app / "deployment.json")["new"]
     except (OSError, ValueError, KeyError):
         staged = {}
+        if (app / staged_release.KEPT / staged_release.FILES).is_file():
+            try:
+                identity = staged_release.identity(app / staged_release.KEPT)
+                if identity["version"] == version:
+                    staged = {"release": identity["sha256"], "commit": identity["commit"]}
+            except staged_release.Refused:
+                pass
     kept = {key: value for key, value in record.items() if key not in ("app_dir", "release", "commit")}
     named = {key: staged[key] for key in ("release", "commit") if key in staged}
     backups = home / "instances" / str(port) / "backups"

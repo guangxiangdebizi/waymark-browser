@@ -22,12 +22,17 @@ def _load(path: Path) -> dict:
         return {}
 
 
-def recorded(home: Path) -> list[int]:
-    """The ports of Waymarks that were set up or started here: a port of their own, the CLI's, the updater's, the sign-in entry's."""
-    ports = {int(folder.name) for folder in (home / "instances").glob("*/") if folder.name.isdigit()}
-    ports.add(_load(home / "install.json").get("port"))
+def of_the_app(home: Path) -> set:
+    """Where the Waymark in the app folder runs, by what `waymark setup` and `waymark start` left."""
+    ports = {_load(home / "install.json").get("port")}
     with contextlib.suppress(ValueError, AttributeError):
         ports.add(urllib.parse.urlsplit(_load(home / "app.json").get("url") or "").port)
+    return ports
+
+
+def recorded(home: Path) -> list[int]:
+    """The ports of Waymarks that were set up or started here: a port of their own, the CLI's, the updater's, the sign-in entry's."""
+    ports = {int(folder.name) for folder in (home / "instances").glob("*/") if folder.name.isdigit()} | of_the_app(home)
     targets = _load(home / "service.json").get("targets")
     ports.update(item.get("port") for item in (targets if isinstance(targets, list) else []) if isinstance(item, dict))
     ledger = home / "rollout.sqlite"

@@ -10,6 +10,7 @@
   const C = window.WaymarkClients;
   const R = window.WaymarkInstanceRows;
   const { esc, when, dayLabel } = L;
+  const { patch } = window.WaymarkPatch;
   const $ = selector => document.querySelector(selector);
   document.documentElement.classList.toggle('mac', I.platform === 'darwin');
   const store = {
@@ -82,6 +83,7 @@
       if (overlayDepth++ > 0) return;
       let still = null;
       try { still = shell.overlay ? await shell.overlay(true) : null; } catch { still = null; }
+      if (!overlayDepth) return; // closed again meanwhile: the page is there itself
       snap.style.backgroundImage = still ? `url("${String(still).replace(/"/g, '%22')}")` : '';
       snap.hidden = false;
     } else if (overlayDepth > 0 && --overlayDepth === 0) {
@@ -99,11 +101,12 @@
   });
   const ENGINE_LABEL = { chrome: 'Chrome', edge: 'Edge', electron: 'Electron', chromium: 'Chromium', firefox: 'Firefox', camoufox: 'Camoufox', auto: 'Auto' };
   const engineBadge = engine => ENGINE_LABEL[String(engine || '').toLowerCase()] || String(engine || 'Chrome');
-  let menuOpen = false;
+  let menuOpen = null, menuAnchor;
   async function openMenu(anchor, items) {
     if (menuOpen) { closeMenu(); return; }
-    menuOpen = true;
+    menuOpen = items;
     await overlay(true);
+    if (menuOpen !== items) return; // closed again while the picture of the page was taken
     const box = $('#menu-pop');
     box.innerHTML = items.map((item, index) => {
       if (item.separator) return '<div class="menu-sep"></div>';
@@ -113,6 +116,7 @@
       if (item.html) return `<button role="menuitem" class="${item.cls || ''}"${item.current ? ' aria-current="true"' : ''} data-menu="${index}">${item.html}</button>`;
       return `<button role="menuitem" data-menu="${index}">${lead}<span class="menu-lbl">${esc(item.label)}</span>${tail}</button>`;
     }).join('');
+    box.classList.toggle('wide', items.some(item => item.html));
     box.hidden = false;
     const rect = anchor.getBoundingClientRect();
     box.style.top = Math.min(innerHeight - box.offsetHeight - 8, rect.bottom + 6) + 'px';
@@ -121,7 +125,9 @@
       : Math.max(8, innerWidth - box.offsetWidth - 8);
     box.style.left = left + 'px';
     box.style.right = 'auto';
-    box.classList.toggle('wide', items.some(item => item.html));
+    box.scrollTop = 0;
+    menuAnchor = anchor;
+    window.WaymarkMenuKeys(box, closeMenu);
     box.querySelector('button')?.focus();
     box.onclick = event => {
       const button = event.target.closest('[data-menu]');
@@ -132,8 +138,10 @@
   }
   function closeMenu() {
     if (!menuOpen) return;
-    menuOpen = false;
-    $('#menu-pop').hidden = true;
+    menuOpen = null;
+    const box = $('#menu-pop'), held = box.contains(document.activeElement);
+    box.hidden = true;
+    if (held) menuAnchor.focus();
     overlay(false);
   }
 
@@ -147,6 +155,7 @@
       working: state.working,
       showWorking: state.settings.showWorking !== false,
       autoCollapseThreshold: Number(state.uiConfig?.autoCollapseThreshold || 0),
+      accounts: state.profiles.length,
     });
   }
 
@@ -189,6 +198,9 @@
     $('#reload').title = tab?.loading ? t("停止加载") : t("重新加载 (Ctrl+R)");
     $('#zoom-tag').hidden = !tab || tab.zoom === 100;
     $('#zoom-tag').textContent = (tab?.zoom ?? 100) + '%';
+    // "+" and Ctrl+T stay with the default account whatever is in front, so they say it where that is another one (#415).
+    newTabBtn.title = tab?.profile ? `${t("在默认账号里新建标签页 (Ctrl+T)")}\n${t("要在“{0}”里新建，点旁边的箭头", [accountOf(tab)])}` : t("新标签页 (Ctrl+T)");
+    newTabBtn.setAttribute('aria-label', newTabBtn.title);
     const failure = tab?.addressFailure;
     const retry = $('#address-retry');
     retry.hidden = !failure;
@@ -207,6 +219,7 @@
     }
     renderPill();
   }
+  const accountOf = tab => tab.profileLabel || tab.profile;
   function prettyUrl(url) { try { return decodeURI(url); } catch { return url; } }
   function setSiteKind(tab) {
     const site = $('#site-icon');
@@ -263,13 +276,15 @@
       try { profiles = await shell.listProfiles(); } catch { /* fallback below */ }
     }
     if (!profiles.length) profiles = [{ name: 'default', label: 'default', color: '#5b5bd6', effectiveEngine: 'chrome' }];
+    const here = active(), openIn = profile => () => { shell.newTab(undefined, profile); setTimeout(focusAddress, 60); };
     const items = [
-      { heading: t("选择账号配置新建标签页") },
+      ...(here?.profile ? [{ icon: 'tab', label: t("在“{0}”里新建标签页", [accountOf(here)]), run: openIn(here.profile) }, { separator: true }] : []),
+      { heading: t("选择账号新建标签页") },
       ...profiles.map(p => ({
         color: /^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : '#868e96',
-        label: p.name === 'default' ? t("默认配置") : (p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name),
+        label: p.name === 'default' ? t("默认账号") : (p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name),
         badge: engineBadge(p.effectiveEngine || p.engine || 'chrome'),
-        run: () => { shell.newTab(undefined, p.name); setTimeout(focusAddress, 60); }
+        run: openIn(p.name)
       })),
       { separator: true },
       { icon: 'console', label: t("账号与代理…"), run: () => openConsole('network') }
@@ -384,11 +399,11 @@
     takeover.hidden = !help;
     if (help) {
       const claimed = help.status === 'claimed';
-      takeover.innerHTML = `<span class="ico">${icon(HELP_ICON[help.kind] || 'hand')}</span>
-        <span class="txt"><b>${esc(t("{0} 需要你：", [help.taskName || C.label(help.client)]))}</b>${esc(help.reason)}<span class="muted">${esc(claimed ? t("处理好后点“完成”，AI 会接着做") : C.label(help.client) + (help.origin ? ' · ' + C.host(help.origin) : ''))}</span></span>
-        ${claimed ? '' : `<button class="btn primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>`}
-        <button class="btn${claimed ? ' primary' : ''}" data-help-cmd="resolve" data-help="${esc(help.id)}">${icon('check')}${th("完成")}</button>
-        <button class="btn ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button>`;
+      patch(takeover, [{ key: 'ico', html: `<span class="ico">${icon(HELP_ICON[help.kind] || 'hand')}</span>` },
+        { key: 'txt', html: `<span class="txt"><b>${esc(t("{0} 需要你：", [help.taskName || C.label(help.client)]))}</b>${esc(help.reason)}<span class="muted">${esc(claimed ? t("处理好后点“完成”，AI 会接着做") : C.label(help.client) + (help.origin ? ' · ' + C.host(help.origin) : ''))}</span></span>` },
+        ...(claimed ? [] : [{ key: 'claim', html: `<button class="btn primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>` }]),
+        { key: 'resolve', html: `<button class="btn${claimed ? ' primary' : ''}" data-help-cmd="resolve" data-help="${esc(help.id)}">${icon('check')}${th("完成")}</button>` },
+        { key: 'cancel', html: `<button class="btn ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button>` }]);
     }
 
     $('#ring').hidden = !ring;
@@ -399,10 +414,10 @@
       const taken = Boolean(work?.takenOver);
       const locked = Boolean(work?.locked && state.settings.lockInputWhileWorking !== false && !taken);
       const step = L.stepText(work?.step || task?.currentStep);
-      bar.innerHTML = `<div class="capsule${taken ? ' taken' : ''}">${client ? C.avatar(client, 16) : ''}<span class="beat${work?.acting ? ' on' : ''}"></span>
+      patch(bar, [{ key: 'capsule', html: `<div class="capsule${taken ? ' taken' : ''}">${client ? C.avatar(client, 16) : ''}<span class="beat${work?.acting ? ' on' : ''}"></span>
         <span class="txt">${taken ? th("你已接管，AI 在这个页面上暂停") : task?.status === 'waiting_human' ? `<b>${esc(C.label(client))}</b> ${th("在等你处理")}` : `<b>${esc(C.label(client))}</b> ${th("正在操作")}${step ? ' · ' + esc(step) : ''}`}</span>
         ${locked ? `<span class="lock" title="${th("AI 动作进行时会挡住你的点击和输入")}">${icon('lock')}</span>` : ''}
-        <button data-takeover="${taken ? 'off' : 'on'}" title="${taken ? th("把页面交还给 AI") : th("暂停 AI 在这个页面上的操作，由你来")}">${taken ? th("交还") : th("接管")}</button></div>`;
+        <button data-f="take" data-takeover="${taken ? 'off' : 'on'}" title="${taken ? th("把页面交还给 AI") : th("暂停 AI 在这个页面上的操作，由你来")}">${taken ? th("交还") : th("接管")}</button></div>` }]);
     }
     const insets = { top: help ? 44 : ring ? 2 : 0, right: ring ? 2 : 0, bottom: ring ? 30 : 0, left: ring ? 2 : 0 };
     const key = `${tab?.id ?? 0}:${JSON.stringify(insets)}`;
@@ -469,7 +484,7 @@
     // Two clicks: the first arms the button for three seconds (no dialogs in the shell).
     if (stopArmed !== id) {
       stopArmed = id;
-      document.querySelectorAll(`[data-stop-task="${CSS.escape(id)}"]`).forEach(button => { button.textContent = t("再点一次停止"); button.classList.add('primary'); });
+      renderPanel();
       setTimeout(() => { if (stopArmed === id) { stopArmed = null; renderPanel(); } }, 3000);
       return;
     }
@@ -581,17 +596,16 @@
     for (const job of held) if (!state.controls.has(job.id)) void loadControls(job.id);
     const total = helps.length + jobs.length;
     box.hidden = !total;
-    if (!total) { box.innerHTML = ''; return; }
-    box.innerHTML = `<div class="p-title"><b>${th("需要你处理")} · ${total}</b></div>` + jobs.map(challengeCard).join('') + helps.map(help => `<div class="need">
+    patch(box, !total ? [] : [{ key: 'title', html: `<div class="p-title"><b>${th("需要你处理")} · ${total}</b></div>` }, ...jobs.map(job => ({ key: 'job:' + job.id, html: challengeCard(job) })), ...helps.map(help => ({ key: 'help:' + help.id, html: `<div class="need">
       <div class="top">${C.avatar(help.client, 18)}<b title="${esc(L.taskName(help.taskName))}">${esc(L.taskName(help.taskName) || C.label(help.client))}</b><span class="pill waiting_human">${esc({ login: t("需要登录"), captcha: t("人机验证"), approval: t("需要你确认"), other: t("需要你帮忙") }[help.kind] || help.kind)}</span></div>
       <p>${esc(help.reason)}${help.origin ? ' · ' + esc(C.host(help.origin)) : ''} · ${esc(when(help.createdAt))}</p>
       <div class="acts"><button class="btn sm" data-locate="${esc(help.id)}">${icon('target')}${th("定位标签")}</button>
         ${help.status === 'claimed' ? '' : `<button class="btn sm primary" data-help-cmd="claim" data-help="${esc(help.id)}">${th("我来处理")}</button>`}
         <button class="btn sm" data-help-cmd="resolve" data-help="${esc(help.id)}">${th("完成")}</button>
-        <button class="btn sm ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button></div></div>`).join('');
+        <button class="btn sm ghost" data-help-cmd="cancel" data-help="${esc(help.id)}">${th("取消")}</button></div></div>` }))]);
   }
   function renderTaskCard() {
-    const box = $('#p-task');
+    const card = html => patch($('#p-task'), [{ key: 'card', html }]);
     const tab = active();
     const status = state.status;
     const task = tab?.taskId ? state.tasks.get(tab.taskId) : undefined;
@@ -599,24 +613,24 @@
     if (tab && client && task) {
       const work = state.working.get(tab.id);
       const step = task.status === 'waiting_human' && task.needsLook ? task.needsLook.reason : L.stepText(work?.step || task.currentStep);
-      box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}">
+      card(`<div class="task-card grouped" style="--g:${C.color(client)}">
         <div class="head">${C.avatar(client, 20)}<b title="${esc(L.taskName(task.name))}">${esc(L.taskName(task.name))}</b><span class="pill ${esc(task.status)}">${esc(STATUS_TEXT[task.status]?.() || task.status)}</span></div>
         <div class="now"><span title="${esc(step)}">${esc(step || C.label(client))}</span>${live(task) ? `<span class="t" data-elapsed="${esc(task.startedAt)}">${esc(elapsedText(task.startedAt))}</span>` : ''}</div>
         <div class="acts">
-          ${live(task) ? `<button class="btn sm" data-takeover="${work?.takenOver ? 'off' : 'on'}">${icon(work?.takenOver ? 'play' : 'hand')}${work?.takenOver ? th("交还") : th("接管这个页面")}</button>
-          <button class="btn sm ghost danger" data-stop-task="${esc(task.id)}">${icon('stop')}${th("停止任务")}</button>` : ''}
-        </div></div>`;
+          ${live(task) ? `<button class="btn sm" data-f="take" data-takeover="${work?.takenOver ? 'off' : 'on'}">${icon(work?.takenOver ? 'play' : 'hand')}${work?.takenOver ? th("交还") : th("接管这个页面")}</button>
+          <button class="btn sm ghost danger${stopArmed === task.id ? ' primary' : ''}" data-f="stop" data-stop-task="${esc(task.id)}">${stopArmed === task.id ? th("再点一次停止") : icon('stop') + th("停止任务")}</button>` : ''}
+        </div></div>`);
       return;
     }
     if (tab && client) {
-      box.innerHTML = `<div class="task-card grouped" style="--g:${C.color(client)}"><div class="head">${C.avatar(client, 20)}<b>${esc(t("由 {0} 打开", [C.label(client)]))}</b></div><p>${th("这个标签不属于正在进行的任务。")}</p></div>`;
+      card(`<div class="task-card grouped" style="--g:${C.color(client)}"><div class="head">${C.avatar(client, 20)}<b>${esc(t("由 {0} 打开", [C.label(client)]))}</b></div><p>${th("这个标签不属于正在进行的任务。")}</p></div>`);
       return;
     }
     const paused = Boolean(status?.paused);
-    box.innerHTML = `<div class="task-card${paused ? ' paused' : ''}">
+    card(`<div class="task-card${paused ? ' paused' : ''}">
       <div class="head"><span class="dot ${state.online ? (paused ? 'warn' : 'ok') : 'bad'}"></span><b>${paused ? th("AI 已暂停，浏览器由你控制") : status?.busy ? th("AI 正在操作浏览器") : th("AI 可以操作浏览器")}</b>
-        ${state.online ? `<button class="btn sm${paused ? ' primary' : ''}" id="pause-btn">${icon(paused ? 'play' : 'pause')}${paused ? th("恢复 AI") : th("暂停全部 AI")}</button>` : ''}</div>
-      <p>${tab?.isHome ? th("你正在查看 Waymark 控制台。AI 打开网页后的实时操作会显示在对应网页标签的侧栏里。") : tab ? th("这是你自己打开的标签。AI 要在这里点击或输入时，会收到“这是用户的标签”的提醒。") : ''}${status ? ' ' + esc(t("今日 {0} 次动作 · {1} 个标签页", [status.todayActions ?? 0, status.tabs ?? state.tabs.length])) : ''}</p></div>`;
+        ${state.online ? `<button class="btn sm${paused ? ' primary' : ''}" id="pause-btn" data-f="pause">${icon(paused ? 'play' : 'pause')}${paused ? th("恢复 AI") : th("暂停全部 AI")}</button>` : ''}</div>
+      <p>${tab?.isHome ? th("你正在查看 Waymark 控制台。AI 打开网页后的实时操作会显示在对应网页标签的侧栏里。") : tab ? th("这是你自己打开的标签。AI 要在这里点击或输入时，会收到“这是用户的标签”的提醒。") : ''}${status ? ' ' + esc(t("今日 {0} 次动作 · {1} 个标签页", [status.todayActions ?? 0, status.tabs ?? state.tabs.length])) : ''}</p></div>`);
   }
   function elapsedText(fromIso) {
     const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(fromIso)) / 1000));
@@ -635,9 +649,9 @@
     loadTimeline.at = Date.now();
     try {
       if (tab?.taskId) {
-        const detail = await shell.apiGet('/api/tasks/' + encodeURIComponent(tab.taskId));
+        const since = turn, detail = await shell.apiGet(`/api/tasks/${encodeURIComponent(tab.taskId)}?timeline=0`);
         state.steps.set(tab.taskId, detail.steps || []);
-        if (detail.task) state.tasks.set(detail.task.id, detail.task);
+        if (detail.task) read(detail.task, since);
       } else {
         state.events = await shell.apiGet(`/api/audit/events?limit=200&ambient=${state.showAmbient ? 1 : 0}`);
       }
@@ -651,7 +665,7 @@
     const inputs = [state.online, tab?.id, tab?.url, tab?.taskId, tab?.pageId, state.filter, tab?.taskId ? state.steps.get(tab.taskId) : state.events, Math.floor(Date.now() / 60000)];
     if (renderTimeline.drawn && inputs.every((value, index) => value === renderTimeline.drawn[index])) return;
     renderTimeline.drawn = inputs;
-    if (!state.online) { box.innerHTML = `<div class="empty"><b>${th("未连接到浏览器内核")}</b>${th("请用 npm run app 启动完整 App")}</div>`; return; }
+    if (!state.online) { patch(box, [{ key: 'offline', html: `<div class="empty"><b>${th("未连接到浏览器内核")}</b>${th("请用 npm run app 启动完整 App")}</div>` }]); return; }
     let rows;
     if (tab?.taskId) {
       // The whole task's steps: an agent often reads in one tab and acts in another.
@@ -667,17 +681,18 @@
     }
     rows = rows.filter(row => (state.filter !== 'failure' || row.status === 'failure') && (state.filter !== 'act' || L.ACT_ACTIONS.includes(row.action) || ['click', 'fill', 'type', 'press', 'select', 'navigate', 'tabs.new'].includes(row.action)));
     if (!rows.length) {
-      box.innerHTML = `<div class="empty"><b>${state.filter === 'failure' ? th("没有失败的动作") : th("这个标签还没有 AI 操作")}</b>${th("AI 在这个标签里打开、点击、读取时，每一步都会出现在这里。")}</div>`;
+      patch(box, [{ key: 'none', html: `<div class="empty"><b>${state.filter === 'failure' ? th("没有失败的动作") : th("这个标签还没有 AI 操作")}</b>${th("AI 在这个标签里打开、点击、读取时，每一步都会出现在这里。")}</div>` }]);
       return;
     }
-    let html = '', day = '';
+    const items = [];
+    let day = '';
     for (const row of rows.slice(0, 150)) {
       const label = dayLabel(row.at);
-      if (label !== day) { day = label; html += `<div class="day">${esc(label)}</div>`; }
+      if (label !== day) { day = label; items.push({ key: 'day:' + label, html: `<div class="day">${esc(label)}</div>` }); }
       const kind = row.status === 'failure' ? 'failure' : row.status === 'started' ? 'started' : row.action?.startsWith('challenge') ? 'challenge' : '';
-      html += `<div class="ev ${kind}"><span class="ico">${icon(row.icon)}</span><div class="main"><div class="what">${esc(row.what)}${row.status === 'started' ? ' …' : ''}</div>${row.where ? `<div class="where">${esc(row.where)}</div>` : ''}${row.error ? `<div class="err">${esc(String(row.error).split('\n')[0].slice(0, 200))}</div>` : ''}</div><span class="when" title="${esc(new Date(row.at).toLocaleString(I.locale, { hour12: false }))}">${esc(when(row.at))}</span></div>`;
+      items.push({ key: row.id, html: `<div class="ev ${kind}"><span class="ico">${icon(row.icon)}</span><div class="main"><div class="what">${esc(row.what)}${row.status === 'started' ? ' …' : ''}</div>${row.where ? `<div class="where">${esc(row.where)}</div>` : ''}${row.error ? `<div class="err">${esc(String(row.error).split('\n')[0].slice(0, 200))}</div>` : ''}</div><span class="when" title="${esc(I.at(row.at, { hour12: false }))}">${esc(when(row.at, true))}</span></div>` });
     }
-    box.innerHTML = html;
+    patch(box, items);
   }
   const STEP_ICON = { 'tabs.new': 'tab', 'tabs.close': 'tab', click: 'click', hover: 'hover', fill: 'fill', type: 'key', press: 'key', read: 'read', snapshot: 'snapshot', scroll: 'scroll', wait: 'wait', navigate: 'nav', 'session.named': 'tag' };
   function renderNetwork() {
@@ -698,9 +713,9 @@
     box.hidden = !data?.proxy;
     if (box.hidden) return;
     const egress = data.egress;
-    box.innerHTML = `<div class="task-card"><div class="head"><b>${th("网络出口")} · ${esc(data.label || profile)}</b>${egress?.mismatch ? `<span class="pill warn">${th("出口不一致")}</span>` : ''}</div>
-      <p>${esc(data.proxy)}</p>${egress ? `<p title="${esc(new Date(egress.observedAt).toLocaleString(I.locale))}">${th("国内：{0} · 国外：{1}", [egress.domestic || '—', egress.international || '—'])}</p>` : ''}
-      ${data.systemTun?.length ? `<p>${th("系统 TUN：{0}。直连流量仍受系统路由影响。", [data.systemTun.join(', ')])}</p>` : ''}</div>`;
+    patch(box, [{ key: 'network', html: `<div class="task-card"><div class="head"><b>${th("网络出口")} · ${esc(data.label || profile)}</b>${egress?.mismatch ? `<span class="pill warn">${th("出口不一致")}</span>` : ''}</div>
+      <p>${esc(data.proxy)}</p>${egress ? `<p title="${esc(I.at(egress.observedAt))}">${th("国内：{0} · 国外：{1}", [egress.domestic || '—', egress.international || '—'])}</p>` : ''}
+      ${data.systemTun?.length ? `<p>${th("系统 TUN：{0}。直连流量仍受系统路由影响。", [data.systemTun.join(', ')])}</p>` : ''}</div>` }]);
   }
 
   function renderPanel() {
@@ -751,17 +766,22 @@
       state.online = true;
     } catch { state.online = false; }
   }
+  // An answer is as old as its question: what an event told of a task after that is newer.
+  const told = new WeakMap();
+  let turn = 0;
+  function read(task, since) { if (!(told.get(state.tasks.get(task.id)) > since)) state.tasks.set(task.id, task); }
   async function loadTasks() {
+    const since = turn;
     try {
       const data = await shell.apiGet('/api/tasks?status=working,waiting_human&limit=50');
-      for (const task of data.tasks || []) state.tasks.set(task.id, task);
+      for (const task of data.tasks || []) read(task, since);
     } catch { /* older backend: groups fall back to the tab's own client */ }
     // Groups of tasks that already ended still need a name and a grey chip.
     const missing = [...new Set(state.tabs.map(tab => tab.taskId).filter(id => id && !state.tasks.has(id) && !loadTasks.asked.has(id)))];
-    await Promise.all(missing.map(async id => {
-      loadTasks.asked.add(id);
-      try { const detail = await shell.apiGet('/api/tasks/' + encodeURIComponent(id)); if (detail.task) state.tasks.set(id, detail.task); } catch { /* unknown task */ }
-    }));
+    if (!missing.length) return;
+    for (const id of missing) loadTasks.asked.add(id);
+    // All at once: to ask for a single task is to ask for its steps, which are looked for in the ledger.
+    try { for (const task of (await shell.apiGet(`/api/tasks?limit=500&ids=${missing.map(encodeURIComponent).join(',')}`)).tasks || []) read(task, since); } catch { /* unknown tasks */ }
   }
   loadTasks.asked = new Set();
   async function loadHelps() {
@@ -775,6 +795,7 @@
       if (Array.isArray(settings.profiles)) state.profiles = settings.profiles;
       const theme = settings.theme;
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+      document.documentElement.dataset.timezone = settings.uiTimezone ?? '';
     } catch { /* defaults */ }
   }
   shell.onProfiles?.(list => { if (Array.isArray(list)) state.profiles = list; });
@@ -816,6 +837,7 @@
       applyUiConfig(event.data);
       scheduleRender();
     } else if (event.type === 'task' && event.data?.id) {
+      told.set(event.data, ++turn);
       state.tasks.set(event.data.id, event.data);
       if (active()?.taskId === event.data.id) { clearTimeout(eventTimer); eventTimer = setTimeout(() => loadTimeline(true), 300); }
       scheduleRender();
