@@ -189,12 +189,15 @@
   async function begin(field, state, kind) {
     const ticket = ++state.ticket;
     clearTimeout(state.timer);
+    // Remember edits even when the preview for the previous choice has not returned yet.
+    if (state.shape?.kind === 'days') state.daily = state.shape;
+    if (state.shape?.kind === 'every') state.interval = state.shape;
     const { time = '09:00', days = EVERY_DAY } = state.daily ?? {};
     if (kind === 'after') state.others ??= await others(state).catch(() => []);
     if (ticket !== state.ticket) return;
     if (kind === 'after' && !state.others.length) { field.querySelector('.wh-read').innerHTML = `<p class="wh-wrong">${th('还没有别的定时任务，先建一个。')}</p>`; return; }
     const tomorrow = wall(Date.now() + 86_400_000, state.zone).slice(0, 10);
-    state.shape = { kind, zone: state.zone, ...{ days: { time, days }, every: { every: 6, unit: 'hours', from: '' }, once: { at: `${tomorrow} ${time}` }, after: { on: 'success' }, files: { folder: '', pattern: '' } }[kind] };
+    state.shape = { kind, zone: state.zone, ...{ days: state.daily ?? { time, days }, every: state.interval ?? { every: 6, unit: 'hours', from: '' }, once: { at: `${tomorrow} ${time}` }, after: { on: 'success' }, files: { folder: '', pattern: '' } }[kind] };
     drawParts(field, state);
     const known = kind !== 'after' && kind !== 'files';
     await say(field, state, known ? sentenceOf(state.shape) : '', true);

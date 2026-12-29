@@ -27,7 +27,10 @@ try {
   const readHome = async () => unwrap(await client.callTool({ name: 'read', arguments: { page: homeTab.id } }));
   // Its parts arrive one after the other, slower at the first start of a build, when every file of it is new to the computer.
   let home = await readHome();
-  assert.ok(home.text.includes('Waymark'), home.text.slice(0, 1200));
+  // On a compact sidebar only the logo remains. The page title and address identify Home at every width.
+  assert.equal(new URL(home.url).origin, new URL(BASE).origin);
+  assert.equal(new URL(home.url).pathname, '/home');
+  assert.match(home.title, /\bWaymark\b/);
   for (const end = Date.now() + 15_000; !home.text.includes('electron-acceptance') && Date.now() < end; home = await readHome()) await new Promise(r => setTimeout(r, 1000));
   assert.ok(home.text.includes('electron-acceptance'), `Home does not show the agent at work: ${home.text.slice(0, 1200)}`);
   assert.equal(home.text.includes('???'), false);
