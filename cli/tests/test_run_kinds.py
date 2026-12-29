@@ -1,4 +1,6 @@
 """`waymark run` takes a schedule of any kind, and for as long as that schedule may run."""
+from __future__ import annotations
+
 import argparse
 import os
 import tempfile
