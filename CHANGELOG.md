@@ -2,6 +2,15 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## Unreleased
+
+Thanks to [@kadou111](https://github.com/kadou111) for these improvements:
+
+- **Page search and session history.** Searching a long page no longer builds a list of every line. Opening a session skips unrelated dashboard charts and collects its tabs in one pass (#72, #73).
+- **Profile sync.** Concurrent uploads of the same piece now wait for one write. If it fails, the piece stays eligible for retry. Small files use smaller read buffers (#74).
+- **Network reports.** Reports process one request body at a time and index visits once, while keeping device attribution and counts (#75).
+- **Snapshots.** Pending reads and saved files use the same compact JSON record. Unchanged captures share comparison text but keep their own IDs and continuations (#76, #77).
+
 ## v0.42.0 - From a script to a scheduled job
 
 - **[Windows updates](docs/rollout-routing.md#automatic-updates-between-jobs-windows).** After a manual upgrade to 0.42.0, registered Windows instances can opt in to verified stable releases. Busy instances wait; a failed switch attempts to restore the previous build. Installer-only installations still update manually.
