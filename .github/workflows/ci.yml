@@ -88,6 +88,9 @@ jobs:
       - name: External protocol permissions in Electron
         if: runner.os == 'Windows'
         run: npx tsx tests/external_protocol_e2e.ts
+      - name: Upgrade only Waymark's own Windows shortcuts
+        if: runner.os == 'Windows'
+        run: npx tsx --test tests/windows_shortcuts_e2e.ts
       - name: A desktop start that fails, and a second one, in Electron
         if: runner.os == 'Windows'
         run: npm run test:start

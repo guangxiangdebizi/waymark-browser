@@ -2,6 +2,10 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## Unreleased
+
+- **Windows shortcuts.** The installed app now verifies its own launch command before migrating shortcuts. It no longer treats File Explorer's empty target as the Waymark directory. [Check and restore affected Explorer shortcuts](docs/windows-installer.md#if-file-explorer-opens-waymark).
+
 ## v0.41.0 - Connect more AI apps
 
 All of these are by [@kadou111](https://github.com/kadou111).

@@ -1,11 +1,12 @@
 import { app, shell } from 'electron';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
-import { basename, dirname, join, win32 } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { atomicRename } from '../core/atomicWrite.js';
 import { instancePorts } from '../core/instances.js';
-import { isDefaultElectronConfig, oneTaskbarIcon, quoteWindowsArg, settingsOfIcon, startArguments, WINDOWS_APP_ID, windowsAppUserModelId, type WindowsTaskbarOptions } from './windowsTaskbar.js';
+import { isDefaultElectronConfig, oneTaskbarIcon, quoteWindowsArg, settingsOfIcon, startArguments, windowsAppUserModelId, type WindowsTaskbarOptions } from './windowsTaskbar.js';
+import { belongsToInstallation, isEmptyElectronShortcut, isManagedShortcut } from './windowsShortcutOwnership.js';
 
 type Start = Omit<WindowsTaskbarOptions, 'inProcess' | 'execPath'>;
 const PROGRAMS = 'Microsoft/Windows/Start Menu/Programs', PINNED = 'Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar';
@@ -55,10 +56,17 @@ function wanted(start: Start) {
   };
 }
 
-function bring(file: string, icon: ReturnType<typeof wanted>): boolean {
-  const keys = ['target', 'args', 'cwd', 'appUserModelId', 'toastActivatorClsid'] as const, found = iconAt(file);
-  if (found && keys.every(key => found[key]?.toLowerCase() === icon[key].toLowerCase())) return false;
-  try { return shell.writeShortcutLink(file, found ? 'update' : 'create', icon); } catch { return false; }
+function bring(file: string, icon: ReturnType<typeof wanted>, owns: (link: Electron.ShortcutDetails) => boolean, create = false): boolean {
+  try {
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info) return create && shell.writeShortcutLink(file, 'create', icon);
+    if (!info.isFile() || info.nlink !== 1) return false;
+    const found = shell.readShortcutLink(file);
+    if (!owns(found)) return false;
+    const keys = ['target', 'args', 'cwd', 'appUserModelId', 'toastActivatorClsid'] as const;
+    if (keys.every(key => found[key]?.toLowerCase() === icon[key].toLowerCase())) return false;
+    return shell.writeShortcutLink(file, 'update', icon);
+  } catch { return false; }
 }
 
 /**
@@ -68,9 +76,10 @@ function bring(file: string, icon: ReturnType<typeof wanted>): boolean {
  */
 export function keepStartMenuIcon(start: Start, port: number): void {
   if (start.platform !== 'win32') return;
-  bring(startMenuIcon(start, port), wanted(start));
+  const folder = installedIn(start), icon = wanted(start);
+  bring(startMenuIcon(start, port), icon, folder ? link => belongsToInstallation(link, folder, start) : isManagedShortcut, true);
   const file = join(startMenu(), 'Electron.lnk'), stray = iconAt(file);
-  if (stray?.appUserModelId?.startsWith(WINDOWS_APP_ID) && !stray.args) remove(file);
+  if (stray && isEmptyElectronShortcut(stray, icon)) remove(file);
 }
 
 /**
@@ -82,9 +91,9 @@ export function shareStartMenuIcon(start: Start, port: number, used: boolean): v
   if (start.platform !== 'win32') return;
   const folder = startMenu(), name = programName(start);
   // What a trial left there. One that is ended by force cannot take it away itself.
-  for (const file of existsSync(folder) ? readdirSync(folder).filter(item => item.startsWith(`${name} `) && / \d+\.lnk$/.test(item)).map(item => join(folder, item)) : []) {
+  for (const file of existsSync(folder) ? readdirSync(folder).filter(item => item.startsWith(`${name} `) && /^\d+\.lnk$/i.test(item.slice(name.length + 1))).map(item => join(folder, item)) : []) {
     const left = iconAt(file);
-    if (left && !leads(left)) remove(file);
+    if (left && isManagedShortcut(left) && !leads(left)) remove(file);
   }
   if (installedIn(start) || !instancePorts().includes(port)) return;
   const shared = iconAt(join(folder, `${name}.lnk`));
@@ -101,9 +110,9 @@ export function followShortcuts(start: Start): string[] {
   const folder = start.platform === 'win32' ? installedIn(start) : undefined;
   if (!folder) return [];
   const icon = wanted(start), places = [app.getPath('desktop'), join(app.getPath('appData'), PROGRAMS), join(app.getPath('appData'), PINNED)];
-  return places.filter(existsSync).flatMap(place => readdirSync(place).filter(name => /\.lnk$/i.test(name)).map(name => join(place, name))).filter(file => {
-    try { return isInside(shell.readShortcutLink(file).target, folder) && bring(file, icon); } catch { return false; }
-  });
+  const owns = (link: Electron.ShortcutDetails) => belongsToInstallation(link, folder, start);
+  return places.filter(existsSync).flatMap(place => readdirSync(place).filter(name => /\.lnk$/i.test(name)).map(name => join(place, name)))
+    .filter(file => bring(file, icon, owns));
 }
 
 /**
@@ -125,8 +134,3 @@ export async function removeEarlierVersions({ appRoot, platform }: Pick<Start, '
 }
 
 function remove(file: string): void { try { unlinkSync(file); } catch { /* it is looked at again the next time */ } }
-
-function isInside(target: string, folder: string): boolean {
-  const relative = win32.relative(folder.toLowerCase(), target.toLowerCase());
-  return Boolean(relative) && !relative.startsWith('..') && !win32.isAbsolute(relative);
-}

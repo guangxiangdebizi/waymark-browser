@@ -21,6 +21,12 @@ With the CLI installed, `waymark service install --port N` includes an installed
 
 The installer is not signed. SmartScreen therefore warns (*More info*, then *Run anyway*), and Smart App Control on new Windows 11 computers refuses it without a way to continue.
 
+## If File Explorer opens Waymark
+
+Older builds could mistake a Windows Shell shortcut with no file target for a link to Waymark. Update the affected installation first. From the fixed source checkout, run `./scripts/repair_explorer_shortcuts.ps1` in PowerShell as the affected Windows user. The default check changes nothing.
+
+If the result says `Would repair`, review the paths and run `./scripts/repair_explorer_shortcuts.ps1 -Repair` to restore those shortcuts. The script saves a verified backup in `%LOCALAPPDATA%` and uses this computer's default Windows profile as the source. It does not reset the taskbar, create missing pins or restart Explorer. A `Skipped` link does not match the known damage and is left alone.
+
 ## Building it
 
 ```bash

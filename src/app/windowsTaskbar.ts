@@ -163,9 +163,13 @@ export function startArguments(options: Omit<WindowsTaskbarOptions, 'inProcess' 
   return args;
 }
 
+/** Both NSIS and the taskbar quote whole arguments, including the flag when its value contains spaces. */
+export const shortcutArguments = (args: string): string[] =>
+  (args.match(/"[^"]*"|\S+/g) ?? []).map(arg => arg.replace(/^"|"$/g, ''));
+
 /** The settings that an icon with these arguments starts Waymark with, read as Waymark itself does. Undefined: it names none. */
 export const settingsOfIcon = (args: string, userHome = homedir()): string | undefined =>
-  parseWaymarkLaunchFlags((args.match(/"[^"]*"|\S+/g) ?? []).map(arg => arg.replace(/^"|"$/g, '')), {}, userHome).configPath;
+  parseWaymarkLaunchFlags(shortcutArguments(args), {}, userHome).configPath;
 
 /**
  * Windows taskbar pinning metadata (`PKEY_AppUserModel_RelaunchCommand` etc.). Without this, pinning the unbundled

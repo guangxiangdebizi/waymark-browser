@@ -21,6 +21,12 @@
 
 安装包没有签名，所以 SmartScreen 会警告（点“更多信息”，再点“仍要运行”）；新装的 Windows 11 如果开着智能应用控制，会直接拦下，没有继续的办法。
 
+## 点击文件资源管理器却打开了 Waymark
+
+旧版可能把没有文件路径的 Windows 系统快捷方式误认成 Waymark 的快捷方式。先升级受影响的安装版。用受影响的 Windows 账号登录，在修复版源码目录打开 PowerShell，运行 `./scripts/repair_explorer_shortcuts.ps1`。默认只检查，不改文件。
+
+如果显示 `Would repair`，核对路径后运行 `./scripts/repair_explorer_shortcuts.ps1 -Repair`。脚本会先在 `%LOCALAPPDATA%` 备份并校验原件，再用本机默认用户配置中的资源管理器快捷方式恢复。它不会重置任务栏、添加缺失的固定项或重启资源管理器。显示 `Skipped` 表示与已知误改特征不符，脚本会保留原件。
+
 ## 怎么做安装包
 
 ```bash
