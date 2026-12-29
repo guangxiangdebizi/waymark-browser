@@ -28,9 +28,11 @@ function visitLines(snapshot: SnapshotLines, visit: (key: string, line: string) 
   }
 }
 
-export function compareSnapshotLines(before: SnapshotLines, after: SnapshotLines) {
+// An empty delta can also mean that lines moved. Only identical content may share a comparison
+// baseline: the order of the old lines determines the order of future removals.
+function compare(before: SnapshotLines, after: SnapshotLines) {
   const added: string[] = [], changed: string[] = [];
-  if (before.document === after.document && sameContents(before.text, after.text)) return { added, removed: [], changed };
+  if (before.document === after.document && sameContents(before.text, after.text)) return { same: true, delta: { added, removed: [], changed } };
   const previous = new Map<string, string>();
   visitLines(before, (key, line) => previous.set(key, line));
   // Each occurrence has a distinct key. Consume matches in the new order, leaving removals in the old order.
@@ -42,7 +44,17 @@ export function compareSnapshotLines(before: SnapshotLines, after: SnapshotLines
       previous.delete(key);
     }
   });
-  return { added, removed: [...previous.values()], changed };
+  return { same: false, delta: { added, removed: [...previous.values()], changed } };
+}
+
+export function compareSnapshotLines(before: SnapshotLines, after: SnapshotLines) {
+  return compare(before, after).delta;
+}
+
+function lineCount(text: string): number {
+  let count = 1;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) count++;
+  return count;
 }
 
 /** 12-hex-char SHA-256 content tag for `read {ifNoneMatch}` conditional caching. */
@@ -70,37 +82,51 @@ export class SessionPerceptionCache {
   }
 
   diffSnapshot(sessionKey: string, pageId: number, saved: SnapshotResult, current: SnapshotLines, since?: string) {
-    const slot = this.key(sessionKey, pageId);
+    const slot = this.key(sessionKey, pageId), key = `${slot}\0${saved.id}`;
     const prev = this.lastSnap.get(slot);
     const next: SnapshotEntry = { snapshotId: saved.id, url: saved.url, lines: current };
     this.lastSnap.set(slot, next);
-    this.byId.set(`${slot}\0${saved.id}`, next);
+    this.byId.set(key, next);
     if (this.byId.size > 128) {
       const oldest = this.byId.keys().next().value;
       if (oldest) this.byId.delete(oldest);
     }
-    const fullLines = saved.text.split('\n').length;
-    const replaces = prev && prev.url === saved.url ? prev.snapshotId : undefined;
-    if (!since) return { mode: 'full' as const, savedChars: 0, linesShown: fullLines, replaces, before: prev?.lines };
-    const baseline = since === 'last' ? prev : this.byId.get(`${slot}\0${since}`);
-    if (!baseline || baseline.url !== saved.url || baseline.lines.document !== current.document) {
-      return { mode: 'full' as const, basisSnapshotId: baseline?.snapshotId, savedChars: 0, linesShown: fullLines };
+
+    const fullLines = lineCount(saved.text);
+    const baseline = !since || since === 'last' ? prev : this.byId.get(`${slot}\0${since}`);
+    const result = baseline && baseline.lines.document === current.document && (!since || baseline.url === saved.url)
+      ? compare(baseline.lines, current) : undefined;
+    // The latest capture and each continuation keep their original headers. Only by-id comparisons
+    // can reuse the text, and replacing a value in this map leaves its eviction order intact.
+    if (result?.same && baseline?.url === saved.url) {
+      const shared = this.byId.get(`${slot}\0${baseline.snapshotId}`) ?? baseline;
+      this.byId.set(key, { ...next, lines: shared.lines });
     }
-    const delta = compareSnapshotLines(baseline.lines, current);
+    if (!since) {
+      const replaces = prev && prev.url === saved.url ? prev.snapshotId : undefined;
+      const fresh = result && !result.same ? [...result.delta.added, ...result.delta.changed] : undefined;
+      return { mode: 'full' as const, savedChars: 0, fullLines, linesShown: fullLines, replaces, before: prev?.lines, fresh };
+    }
+    if (!baseline || !result) {
+      return { mode: 'full' as const, basisSnapshotId: baseline?.snapshotId, savedChars: 0, fullLines, linesShown: fullLines };
+    }
+    const { delta } = result;
     if (!delta.added.length && !delta.removed.length && !delta.changed.length) {
-      return { mode: 'unchanged' as const, basisSnapshotId: baseline.snapshotId, delta, savedChars: saved.text.length, linesShown: 1 };
+      return { mode: 'unchanged' as const, basisSnapshotId: baseline.snapshotId, delta, savedChars: saved.text.length, fullLines, linesShown: 1 };
     }
     if (delta.added.length > 80) {
-      return { mode: 'full' as const, basisSnapshotId: baseline.snapshotId, note: `${delta.added.length} lines appeared; full snapshot follows`, savedChars: 0, linesShown: fullLines };
+      return { mode: 'full' as const, basisSnapshotId: baseline.snapshotId, note: `${delta.added.length} lines appeared; full snapshot follows`, savedChars: 0, fullLines, linesShown: fullLines };
     }
-    const deltaChars = [...delta.added, ...delta.changed, ...delta.removed].join('\n').length;
+    // Count the separators between lines without building a second copy of the delta.
+    let deltaChars = -1;
+    for (const group of [delta.added, delta.changed, delta.removed]) for (const line of group) deltaChars += line.length + 1;
     return {
       mode: 'delta' as const,
       basisSnapshotId: baseline.snapshotId,
       delta,
       removedRefs: delta.removed.flatMap(line => /^\[ref=(e\d+)\]/.exec(line)?.[1] ?? []),
       savedChars: Math.max(0, saved.text.length - deltaChars),
-      linesShown: Math.max(1, delta.added.length + delta.changed.length)
+      fullLines, linesShown: Math.max(1, delta.added.length + delta.changed.length)
     };
   }
 
