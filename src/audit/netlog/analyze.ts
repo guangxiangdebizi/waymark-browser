@@ -52,20 +52,38 @@ const group = <T>(list: T[], by: (item: T) => string): Map<string, T[]> => { con
 const fieldName = (path: string) => path.replace(/(^|\.)\d+(?=\.|$)/g, '$1*');
 
 interface Read { row: ExchangeRow; pieces: Piece[]; bytes?: Buffer }
-async function read(root: string, row: ExchangeRow): Promise<Read> {
-  const bytes = hasBody(row.body) ? await readBody(root, row.body) : undefined;
-  return { row, bytes, pieces: bytes ? piecesOf(bytes) : [] };
+
+class ReceiverTotals {
+  private times = 0;
+  private sentBytes = 0;
+  private bodies = 0;
+  private closed = 0;
+  private readonly fields = new Set<string>();
+  private readonly by = new Set<string>();
+
+  add(item: Read): void {
+    const { row, pieces, bytes } = item;
+    this.times++;
+    if (row.by && this.by.size < 5) this.by.add(row.by);
+    if (!row.body?.size) return;
+    this.sentBytes += row.body.size;
+    this.bodies++;
+    if (bytes && !pieces.length || unreadable(item)) this.closed++;
+    for (const piece of pieces) {
+      if (this.fields.size === 60) break;
+      if (piece.path) this.fields.add(fieldName(piece.path));
+    }
+  }
+
+  report(to: string): Receiver {
+    return {
+      to, times: this.times, sentBytes: this.sentBytes,
+      form: !this.bodies ? 'none' : this.closed === this.bodies ? 'unreadable' : this.closed ? 'mixed' : 'readable',
+      ...(this.fields.size ? { fields: [...this.fields] } : {}), ...(this.by.size ? { by: [...this.by] } : {})
+    };
+  }
 }
 
-function receiver(to: string, sent: Read[]): Receiver {
-  const bodies = sent.filter(item => item.row.body?.size), open = bodies.filter(item => item.pieces.some(piece => piece.path)), closed = bodies.filter(item => item.bytes && !item.pieces.length || unreadable(item));
-  const fields = [...new Set(open.flatMap(item => item.pieces.map(piece => fieldName(piece.path))).filter(Boolean))], by = [...new Set(sent.map(item => item.row.by).filter((script): script is string => Boolean(script)))];
-  return {
-    to, times: sent.length, sentBytes: bodies.reduce((sum, item) => sum + item.row.body!.size, 0),
-    form: !bodies.length ? 'none' : closed.length === bodies.length ? 'unreadable' : closed.length ? 'mixed' : 'readable',
-    ...(fields.length ? { fields: fields.slice(0, 60) } : {}), ...(by.length ? { by: by.slice(0, 5) } : {})
-  };
-}
 /** Ciphertext written as text is one long value of random letters. */
 function unreadable({ pieces, bytes }: Read): boolean {
   if (!bytes || bytes.length < 64) return false;
@@ -73,23 +91,56 @@ function unreadable({ pieces, bytes }: Read): boolean {
   return pieces.length > 0 && largest.length > bytes.length * 0.8 && !/\s/.test(largest) && entropy(Buffer.from(largest)) > 5;
 }
 
-function matches(sent: Read[], known: Known[]): Match[] {
-  const found = new Map<string, Match>();
-  const look = (what: string, to: string, where: string, through: string[]) => {
+interface DeviceMatches { known: Known[]; found: Map<string, Match> }
+
+// Reports group identical devices in first-visit order, even when their requests are interleaved.
+function indexDevices(visits: VisitRow[]) {
+  const devices = new Map<string, DeviceMatches>(), byVisit = new Map<string, DeviceMatches>();
+  for (const visit of visits) {
+    const value = visit.device ?? {}, key = JSON.stringify(value);
+    let device = devices.get(key);
+    if (!device) {
+      device = { known: knownValues(value), found: new Map() };
+      devices.set(key, device);
+    }
+    if (!byVisit.has(visit.id)) byVisit.set(visit.id, device);
+  }
+  return { devices, byVisit };
+}
+
+function addMatches({ known, found }: DeviceMatches, to: string, { row, pieces }: Read): void {
+  if (!known.length) return;
+  const look = (what: string, where: string, through: string[]) => {
     const key = [what, to, where, through].join('\n'), same = found.get(key);
     if (same) same.times++; else found.set(key, { what, to, in: where, ...(through.length ? { through } : {}), times: 1 });
   };
-  for (const { row, pieces } of sent) {
-    const to = endpoint(row.url);
-    const address = piecesOf(row.url.split('?')[1] ?? '');
-    for (const { what, is } of known) {
-      for (const piece of pieces) if (is(piece)) look(what, to, piece.path ? `body ${fieldName(piece.path)}` : 'body', piece.through);
-      for (const piece of address) if (is(piece)) look(what, to, `address ${piece.path}`, piece.through);
-      // Every request has the User-Agent and the languages in its headers; that is no news.
-      for (const [name, value] of Object.entries(row.sent ?? {})) if (!/^(?:user-agent|accept-language|referer)$/i.test(name) && is({ path: name, text: value, through: [] })) look(what, to, `header ${name}`, []);
-    }
+  const address = piecesOf(row.url.split('?')[1] ?? '');
+  for (const { what, is } of known) {
+    for (const piece of pieces) if (is(piece)) look(what, piece.path ? `body ${fieldName(piece.path)}` : 'body', piece.through);
+    for (const piece of address) if (is(piece)) look(what, `address ${piece.path}`, piece.through);
+    // Every request has the User-Agent and the languages in its headers; that is no news.
+    for (const [name, value] of Object.entries(row.sent ?? {})) if (!/^(?:user-agent|accept-language|referer)$/i.test(name) && is({ path: name, text: value, through: [] })) look(what, `header ${name}`, []);
   }
-  return [...found.values()].sort((a, b) => b.times - a.times);
+}
+
+/** Fold each body into both summaries before opening the next one. Never retain the decoded traffic. */
+async function summarize(root: string, exchanges: ExchangeRow[], visits: VisitRow[]) {
+  const { devices, byVisit } = indexDevices(visits), totals = new Map<string, ReceiverTotals>();
+  for (const row of exchanges) {
+    if (!row.body && !row.sent) continue;
+    const bytes = hasBody(row.body) ? await readBody(root, row.body) : undefined;
+    const item = { row, bytes, pieces: bytes ? piecesOf(bytes) : [] }, to = endpoint(row.url);
+    if (row.method !== 'GET' || row.type === 'WebSocket') {
+      const total = totals.get(to) ?? new ReceiverTotals();
+      total.add(item);
+      totals.set(to, total);
+    }
+    const device = row.visit === undefined ? undefined : byVisit.get(row.visit);
+    if (device) addMatches(device, to, item);
+  }
+  const receivers = [...totals].map(([to, total]) => total.report(to)).sort((a, b) => b.sentBytes - a.sentBytes);
+  const shown = [...devices.values()].flatMap(({ found }) => [...found.values()].sort((a, b) => b.times - a.times));
+  return { receivers, shown };
 }
 
 function readsOf(rows: ReadsRow[]): SiteReport['reads'] {
@@ -114,11 +165,7 @@ function matchesSite(url: string, pattern: string): boolean { try { const host =
 /** What a site was sent and what it asked of the browser, from the rows of its visits. */
 export async function siteReport(root: string, site: string, rows: NetRow[]): Promise<SiteReport> {
   const exchanges = rows.filter((row): row is ExchangeRow => row.k === 'x'), visits = rows.filter((row): row is VisitRow => row.k === 'v');
-  const dynamic = exchanges.filter(row => row.body || row.sent), sent: Read[] = [];
-  for (const row of dynamic) sent.push(await read(root, row));
-  const receivers = [...group(sent.filter(item => item.row.method !== 'GET' || item.row.type === 'WebSocket'), item => endpoint(item.row.url))].map(([to, list]) => receiver(to, list)).sort((a, b) => b.sentBytes - a.sentBytes);
-  const devices = new Map(visits.map(visit => [JSON.stringify(visit.device ?? {}), visit.device ?? {}]));
-  const shown = [...devices.values()].flatMap(device => matches(sent.filter(item => JSON.stringify(visits.find(visit => visit.id === item.row.visit)?.device ?? {}) === JSON.stringify(device)), knownValues(device)));
+  const { receivers, shown } = await summarize(root, exchanges, visits);
   const refused = await Promise.all([...group(exchanges.filter(isRefused), row => `${endpoint(row.url)} ${row.status ?? row.error}`)].slice(0, 30).map(async ([, list]) => {
     const first = list.find(row => hasBody(row.answer)), said = first && hasBody(first.answer) && first.answer.text ? (await readBody(root, first.answer))?.toString('utf8') : undefined;
     return { to: endpoint(list[0].url), ...(list[0].status !== undefined ? { status: list[0].status } : {}), ...(list[0].error ? { error: list[0].error } : {}), times: list.length, ...(said ? { answer: said.slice(0, 300) } : {}) };
