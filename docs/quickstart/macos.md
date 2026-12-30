@@ -71,7 +71,7 @@ The script asks the official download servers and a mirror, takes the faster one
 
 | Option | |
 |---|---|
-| `--version 0.42.1` | This version instead of the newest. In the first minutes after a release the newest one may still be the one before |
+| `--version 0.42.1` | This version instead of the newest. By default it takes the newest one it can download. A mirror can be hours behind a release; run it again later to update |
 | `--port 9520` | This port |
 | `--source global` | Always the official servers; `china` always takes the mirrors |
 | `--apps ~/Applications` | The folder for the icon |

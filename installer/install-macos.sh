@@ -206,7 +206,7 @@ install_waymark() { # from the chosen place, then from the other one: a mirror c
   if [ -n "$VERSION" ]; then
     wanted="waymark-browser==$VERSION"
   else
-    newest=$(curl -fsL -m 10 https://pypi.org/pypi/waymark-browser/json 2>/dev/null | sed -n 's/.*"info":{.*"version":"\([0-9][0-9.]*\)".*/\1/p' | head -1) || newest=
+    newest=$(curl -fsL -m 12 --retry 3 --retry-all-errors --retry-delay 1 https://pypi.org/pypi/waymark-browser/json 2>/dev/null | sed -n 's/.*"info":{.*"version":"\([0-9][0-9.]*\)".*/\1/p' | head -1) || newest=
     [ ! -x "$TOOLS/venv/bin/waymark" ] || have=$("$TOOLS/venv/bin/waymark" --version 2>/dev/null | awk '{ print $NF }') || have=
     # In the first minutes after a release its number is known before the file is everywhere. Then the newest one that can be
     # had is installed, but never one older than what is here.
