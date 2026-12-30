@@ -2,6 +2,12 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## Unreleased
+
+- **One line installs Waymark on a Mac.** `installer/install-macos.sh` needs no Python, Node.js, Homebrew or Xcode and no administrator password. It puts an icon in Applications, and running it again updates. It uses the published version, so it works with 0.42.1 and newer.
+- The guides for macOS were followed on a real Intel Mac and on Apple silicon. They say what was checked and what was not.
+- `claude mcp add` in the quickstart registers Waymark for every folder and not only for the one it was typed in.
+
 ## v0.42.2 - File uploads and touch drags on phone profiles
 
 - **Uploads on phone profiles.** A tap on an upload button could be lost when a picture of the page was still being taken, or when it came right after a drag. The picture is finished first, and a drag rests at its end before the finger lifts. Scrolling keeps its pace.

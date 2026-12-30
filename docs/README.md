@@ -14,6 +14,7 @@ Choose a job to find the instructions, screenshots and source behind it.
 - [Walk through the console in pictures](guide/tour.md)
 - [Find a feature, command or supported engine](guide/features.md)
 - [Choose a language or add translations](localization.md)
+- [Install on a Mac that has nothing prepared](quickstart/macos.md)
 - [Check what a Windows installer contains and how to verify one](windows-installer.md)
 
 ## Connect an agent

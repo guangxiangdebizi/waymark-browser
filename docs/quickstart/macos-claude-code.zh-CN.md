@@ -2,35 +2,34 @@
 
 [English](macos-claude-code.md) · [全部路径](README.zh-CN.md)
 
-> **这条路径的验证情况：未实测。** 这条路径还没有人从头到尾跑过。下面的命令和预期输出取自本版本的代码。
+> **这条路径的验证情况：** Intel Mac mini 真机，2026-12-30，0.42.1：安装、打开、`waymark demo --auto` 通过，Claude Code 2 的官方版连上并显示 Connected。苹果芯片在 GitHub 的机器上验证了安装和演示。没有在 Mac 上让它填完工单。详见[怎么验证的](macos.zh-CN.md#这条路径怎么验证的)。
 
-## 1. 前置检查
+## 1. 安装 Waymark
 
-```bash
-python3 --version        # Python 3.9 或更新
-node --version           # v22.13.0 或更新
-pipx --version           # brew install pipx
-claude --version         # Claude Code
-```
+没有 Python 和 Node.js 也可以。按[在 Mac 上安装 Waymark](macos.zh-CN.md)粘贴一行命令，装完它会自己打开。`claude --version` 要能显示版本号。
 
-`waymark setup` 找不到 Node.js 时会停止。版本过低时会发出警告。请先安装 Node.js 22.13 或更新版本。在 macOS 上可用 `brew install node pipx`。
+装完请打开一个新的终端窗口，`waymark --version` 要能显示版本号。
 
-装好 CLI 后，运行 `waymark doctor` 检查 Python、Node.js、npm、应用目录和运行状态。
-
-## 2. 步骤
+<details>
+<summary><b>已经有 Python 3.9+ 和 Node.js 22.13+，想自己装</b></summary>
 
 ```bash
+brew install pipx        # 还没有 pipx 时
 pipx install waymark-browser
 waymark setup            # 把与 CLI 同版本的应用源码装到 ~/.waymark/app，npm ci、构建、检查 Electron
 waymark start            # 打开 Waymark 窗口
 ```
 
-第一次 `waymark setup` 要下载应用的 npm 依赖和 Electron，需要几分钟。
+`waymark setup` 找不到 Node.js 时会停止，版本过低时会警告。第一次要下载依赖和 Electron，需要几分钟。`waymark doctor` 检查各项是否就绪。
+
+</details>
+
+## 2. 步骤
 
 连上 Claude Code：
 
 ```bash
-claude mcp add --transport http waymark "http://127.0.0.1:9510/mcp?profile=extended"
+claude mcp add --transport http --scope user waymark "http://127.0.0.1:9510/mcp?profile=extended"
 claude mcp list          # 列表里有 waymark
 ```
 

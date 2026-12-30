@@ -24,6 +24,8 @@ pip install waymark-browser && waymark setup && waymark start
 waymark demo
 ```
 
+On a Mac you need neither. [One line installs Waymark](docs/quickstart/macos.md) and puts its icon in Applications.
+
 A script fills a local test ticket without submitting it. No sign-in or model account is needed. Click **Take over** under the page, change **Severity**, then press Enter in the terminal. The next attempt to edit the title should return `HUMAN_TAKEOVER`. Type `q` to quit the demo and click **Hand back**.
 
 [Quickstart](docs/quickstart/README.md) · [Waymark Range](https://github.com/guangxiangdebizi/waymark-range) compares what a test website sees in Waymark and ordinary Chrome.

@@ -24,14 +24,15 @@
 |---|---|---|---|
 | Windows 10 / 11 | Codex | [windows-codex.zh-CN.md](windows-codex.zh-CN.md) | Windows 真机，2026-12-04，本地 0.7.5 wheel，225 秒 |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.zh-CN.md](windows-claude-code.zh-CN.md) | Windows 11 真机，2026-12-04，PyPI 0.7.5，从零（含装 Python/Node）约 3 分钟 |
-| macOS（Apple 芯片或 Intel） | Codex | [macos-codex.zh-CN.md](macos-codex.zh-CN.md) | 未实测 |
-| macOS（Apple 芯片或 Intel） | Claude Code | [macos-claude-code.zh-CN.md](macos-claude-code.zh-CN.md) | 未实测 |
+| macOS 13+（Intel 或苹果芯片） | 先装 Waymark，不用准备 Python 和 Node.js | [macos.zh-CN.md](macos.zh-CN.md) | Intel Mac mini 真机，2026-12-30，185 秒；苹果芯片在 GitHub 的机器上通过 |
+| macOS | Codex | [macos-codex.zh-CN.md](macos-codex.zh-CN.md) | 同一台 Mac mini：登记成功，没有填工单 |
+| macOS | Claude Code | [macos-claude-code.zh-CN.md](macos-claude-code.zh-CN.md) | 同一台 Mac mini：已连接，没有填工单 |
 
 安装链本身（wheel、`waymark setup`、`waymark start`、`waymark demo --auto`）有一个在 Windows 和 macOS 上跑的 CI 工作流 [`.github/workflows/quickstart.yml`](../../.github/workflows/quickstart.yml)，跑过之后会把结果链接到这里。
 
 ## 运行本地 Demo
 
-需要 Python 3.9+、Node.js 22.13+，并且 Waymark Browser 已在运行：
+需要 Python 3.9+、Node.js 22.13+，并且 Waymark Browser 已在运行。Mac 上可以改用[一行命令的安装脚本](macos.zh-CN.md)，两样都不用准备。
 
 ```bash
 pip install waymark-browser && waymark setup && waymark start

@@ -24,14 +24,15 @@ The guides and demo below use the desktop app. From a source checkout, `npm run 
 |---|---|---|---|
 | Windows 10 / 11 | Codex | [windows-codex.md](windows-codex.md) | Real Windows machine, 2026-12-04; local 0.7.5 wheel, 225 seconds |
 | Windows 10 / 11 | Claude Code | [windows-claude-code.md](windows-claude-code.md) | Real Windows 11 machine, 2026-12-04; PyPI 0.7.5; about 3 minutes from scratch, including installing Python and Node.js |
-| macOS (Apple silicon or Intel) | Codex | [macos-codex.md](macos-codex.md) | Not run yet |
-| macOS (Apple silicon or Intel) | Claude Code | [macos-claude-code.md](macos-claude-code.md) | Not run yet |
+| macOS 13+ (Intel or Apple silicon) | Waymark first, without Python and Node.js of your own | [macos.md](macos.md) | Real Intel Mac mini, 2026-12-30, 185 seconds; Apple silicon passed on a GitHub runner |
+| macOS | Codex | [macos-codex.md](macos-codex.md) | The same Mac mini: registered, did not fill the ticket |
+| macOS | Claude Code | [macos-claude-code.md](macos-claude-code.md) | The same Mac mini: connected, did not fill the ticket |
 
 The install itself (wheel, `waymark setup`, `waymark start`, `waymark demo --auto`) has a CI workflow for Windows and macOS, [`.github/workflows/quickstart.yml`](../../.github/workflows/quickstart.yml); its results will be linked here once it has run.
 
 ## Run the local demo
 
-You need Python 3.9+, Node.js 22.13+ and the Waymark Browser app running:
+You need Python 3.9+, Node.js 22.13+ and the Waymark Browser app running. On a Mac, [one line installs everything](macos.md) without either of them.
 
 ```bash
 pip install waymark-browser && waymark setup && waymark start

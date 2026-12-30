@@ -42,7 +42,7 @@ waymark start            # 打开 Waymark 窗口
 连上 Claude Code：
 
 ```powershell
-claude mcp add --transport http waymark "http://127.0.0.1:9510/mcp?profile=extended"
+claude mcp add --transport http --scope user waymark "http://127.0.0.1:9510/mcp?profile=extended"
 claude mcp list          # 列表里有 waymark
 ```
 

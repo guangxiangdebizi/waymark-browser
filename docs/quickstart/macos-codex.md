@@ -2,30 +2,29 @@
 
 [简体中文](macos-codex.zh-CN.md) · [All paths](README.md)
 
-> **How this path was checked: Not run yet.** Nobody has run this path end to end yet. The commands and the expected lines below are taken from the code of this version.
+> **How this path was checked:** real Intel Mac mini, 2026-12-30, 0.42.1: install, opening and `waymark demo --auto` passed, and Codex CLI 0.180.0 registered the server. On Apple silicon, install and demo passed on a GitHub runner. It did not fill the ticket on a Mac. See [how it was checked](macos.md#how-this-path-was-checked).
 
-## 1. Check before you start
+## 1. Install Waymark
 
-```bash
-python3 --version        # Python 3.9 or newer
-node --version           # v22.13.0 or newer
-pipx --version           # brew install pipx
-codex --version          # Codex CLI
-```
+You need neither Python nor Node.js for this. Paste one line as described in [Install Waymark on a Mac](macos.md); it opens Waymark when it is done. `codex --version` should print a version.
 
-`waymark setup` stops if Node.js is missing and warns if it is too old. Install Node.js 22.13 or newer before continuing. On macOS you can use `brew install node pipx`.
+Then open a new Terminal window, where `waymark --version` prints a version.
 
-After installing the CLI, run `waymark doctor` to check Python, Node.js, npm, the app directory and whether Waymark is running.
-
-## 2. Steps
+<details>
+<summary><b>You have Python 3.9+ and Node.js 22.13+ and want to install it yourself</b></summary>
 
 ```bash
+brew install pipx        # if you do not have pipx
 pipx install waymark-browser
 waymark setup            # app source for this CLI version into ~/.waymark/app, npm ci, build, Electron check
 waymark start            # opens the Waymark window
 ```
 
-The first `waymark setup` downloads the app's npm packages and Electron and takes several minutes.
+`waymark setup` stops if Node.js is missing and warns if it is too old. The first time it downloads packages and Electron, which takes several minutes. `waymark doctor` checks that everything is there.
+
+</details>
+
+## 2. Steps
 
 Connect Codex:
 

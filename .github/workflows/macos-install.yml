@@ -1,0 +1,140 @@
+name: macOS installer
+
+# installer/install-macos.sh as somebody meets it on a new Mac: from the desktop, in Terminal, without Homebrew, Xcode or a
+# Node.js of their own. It installs the published version, then opens it from Applications, runs the demo, closes it, opens it
+# again and updates it. The pictures of the desktop are kept as an artifact; the tutorials are made from them.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [installer/install-macos.sh, .github/workflows/macos-install.yml]
+  push:
+    branches: [main, "mac/**"]
+    paths: [installer/install-macos.sh, .github/workflows/macos-install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install (${{ matrix.os }}, ${{ matrix.lang }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, lang: zh }
+          - { os: macos-15-intel, lang: zh }
+          - { os: macos-15-intel, lang: en }
+          - { os: macos-26-intel, lang: zh }
+    defaults:
+      run:
+        shell: bash
+    env:
+      SHOTS: ${{ github.workspace }}/shots
+      CLEAN: /usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make this a Mac without developer tools
+        run: |
+          mkdir -p "$SHOTS"
+          cp installer/install-macos.sh ~/Downloads/install-macos.sh
+          for file in ~/.zprofile ~/.zshrc ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile ~/.npmrc; do [ ! -e "$file" ] || mv "$file" "$file.aside"; done
+          sudo mkdir -p /private/aside
+          for tools in /Library/Developer/CommandLineTools /Applications/Xcode*.app; do [ ! -e "$tools" ] || sudo mv "$tools" /private/aside/; done
+          for tool in node npm uv brew python3.12; do ! PATH="$CLEAN" command -v $tool || { echo "$tool is still there"; exit 1; }; done
+          if [ "${{ matrix.lang }}" = zh ]; then
+            defaults write -g AppleLanguages '("zh-Hans-CN", "en-US")'; defaults write -g AppleLocale zh_CN
+          else
+            defaults write -g AppleLanguages '("en-US")'; defaults write -g AppleLocale en_US
+          fi
+          # The runner has a language of its own in its environment, which `open` hands on. On a desktop there is none.
+          env | grep -E '^(LANG|LC_)' || true
+          for name in LANG LC_ALL LC_CTYPE; do launchctl unsetenv $name || true; echo "$name=" >> "$GITHUB_ENV"; done
+          killall Dock Finder SystemUIServer ControlCenter 2>/dev/null || true
+          sw_vers; uname -m; sysctl -n hw.optional.arm64 2>/dev/null || true
+          sleep 5; screencapture -x "$SHOTS/00-desktop.png"
+
+      - name: Install from Terminal
+        # A script may not send events to Terminal here, so the shell in its window shows and runs the command by itself.
+        run: |
+          sudo chsh -s /bin/zsh "$USER"
+          defaults write com.apple.Terminal NSQuitAlwaysKeepsWindows -bool false
+          cat > ~/.zshrc <<'RC'
+          PS1='%1~ %# '; clear; print -z "bash ~/Downloads/install-macos.sh"
+          RC
+          env -u LANG -u LC_ALL -u LC_CTYPE open -a Terminal; sleep 15; screencapture -x "$SHOTS/01-terminal.png"
+          cat > ~/.zshrc <<'RC'
+          PS1='%1~ %# '; clear; print -P "${PS1}bash ~/Downloads/install-macos.sh"
+          script -q ~/install.log bash ~/Downloads/install-macos.sh; echo $? > ~/installer-exit
+          RC
+          killall Terminal; sleep 3; env -u LANG -u LC_ALL -u LC_CTYPE open -a Terminal
+          for turn in $(seq 1 180); do
+            sleep 5
+            [ $((turn % 4)) != 1 ] || screencapture -x "$SHOTS/02-install-$(printf %03d $((turn * 5))).png"
+            [ ! -f ~/installer-exit ] || break
+          done
+          screencapture -x "$SHOTS/02-install-end.png"
+          rm ~/.zshrc
+          echo "Installed after about $((turn * 5)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          cp ~/install.log "$SHOTS/install.log" || true
+          LC_ALL=C tr '\r' '\n' < ~/install.log | grep -v '%$' | tail -60
+          test "$(cat ~/installer-exit)" = 0
+
+      - name: It opened by itself, and its icon is in Applications
+        run: |
+          for turn in $(seq 1 90); do curl -fs -m 3 http://127.0.0.1:9510/health > /dev/null && break; sleep 2; done
+          curl -fs http://127.0.0.1:9510/health | head -c 600; echo
+          sleep 12; screencapture -x "$SHOTS/03-opened.png"
+          test -x /Applications/Waymark.app/Contents/MacOS/Waymark
+          test -s /Applications/Waymark.app/Contents/Resources/Waymark.icns
+          env -u LANG -u LC_ALL -u LC_CTYPE open -R /Applications/Waymark.app; sleep 12; screencapture -x "$SHOTS/04-applications.png"
+          env -u LANG -u LC_ALL -u LC_CTYPE open /Applications/Waymark.app; sleep 5; screencapture -x "$SHOTS/05-brought-forward.png"
+          curl -fs -X POST -H 'Content-Type: application/json' -H 'X-Waymark-Local-Settings: 1' -d '{"section":"agents"}' http://127.0.0.1:9510/api/window/show
+          sleep 5; screencapture -x "$SHOTS/05-agents.png"
+
+      - name: Nothing asked for developer tools
+        run: |
+          ! pgrep -fl "Install Command Line Developer Tools"
+          ! LC_ALL=C grep -a -i 'warning:' ~/install.log
+
+      - name: The demo passes
+        run: |
+          env -i HOME="$HOME" USER="$USER" /bin/zsh -lc 'command -v waymark && waymark --version' # as WorkBuddy looks for it
+          PATH="$CLEAN" ~/.local/bin/waymark demo --auto | tee "$SHOTS/demo.log"
+          PATH="$CLEAN" ~/.local/bin/waymark doctor || true
+          screencapture -x "$SHOTS/06-demo.png"
+
+      - name: It says so when Waymark is open, and changes nothing
+        run: |
+          code=0; PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open < /dev/null || code=$?
+          test $code = 4
+          curl -fs http://127.0.0.1:9510/health > /dev/null
+
+      - name: Closed and opened again from Applications
+        run: |
+          PATH="$CLEAN" ~/.local/bin/waymark stop
+          for turn in $(seq 1 30); do curl -fs -m 2 http://127.0.0.1:9510/health > /dev/null || break; sleep 1; done
+          ! curl -fs -m 2 http://127.0.0.1:9510/health > /dev/null
+          env -u LANG -u LC_ALL -u LC_CTYPE open /Applications/Waymark.app
+          for turn in $(seq 1 60); do curl -fs -m 3 http://127.0.0.1:9510/health > /dev/null && break; sleep 2; done
+          curl -fs http://127.0.0.1:9510/health > /dev/null
+          sleep 6; screencapture -x "$SHOTS/07-second-start.png"
+
+      - name: Running it again updates in place
+        run: |
+          PATH="$CLEAN" ~/.local/bin/waymark stop; sleep 3
+          SECONDS=0
+          PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open < /dev/null
+          echo "Second run: $SECONDS s" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(grep -c 'local/bin' ~/.zprofile)" = 1
+          du -sm ~/.waymark | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}-${{ matrix.lang }}
+          path: ${{ env.SHOTS }}
+          retention-days: 14

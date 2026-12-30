@@ -42,7 +42,7 @@ To install the app somewhere else, use `waymark setup --dir D:\waymark\app`. `st
 Connect Claude Code:
 
 ```powershell
-claude mcp add --transport http waymark "http://127.0.0.1:9510/mcp?profile=extended"
+claude mcp add --transport http --scope user waymark "http://127.0.0.1:9510/mcp?profile=extended"
 claude mcp list          # lists waymark
 ```
 

@@ -24,6 +24,8 @@ pip install waymark-browser && waymark setup && waymark start
 waymark demo
 ```
 
+Mac 上这两样都不用准备：[一行命令装好 Waymark](docs/quickstart/macos.zh-CN.md)，图标放进「应用程序」。
+
 脚本会在本机填一张模拟工单，停在提交前。全程不用登录，也不用模型账号。点网页下方的「接管」，改一下「严重程度」，回到终端按回车。脚本再改标题时，你会看到 `HUMAN_TAKEOVER`。输入 `q` 退出演示，再点「交还」。
 
 [快速上手](docs/quickstart/README.zh-CN.md) · [Waymark Range 靶场](https://github.com/guangxiangdebizi/waymark-range) 可以对比同一个测试网站在 Waymark 和普通 Chrome 里分别看到了什么。

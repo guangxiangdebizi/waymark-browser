@@ -14,6 +14,7 @@
 - [跟着截图逛一遍控制台](guide/tour.zh-CN.md)
 - [查功能、命令和浏览器内核支持情况](guide/features.zh-CN.md)
 - [切换界面语言，补充翻译](localization.md)（英文）
+- [在 Mac 上安装，不用先装别的](quickstart/macos.zh-CN.md)
 - [了解 Windows 安装包的内容和核验办法](windows-installer.zh-CN.md)
 
 ## 接入 AI
