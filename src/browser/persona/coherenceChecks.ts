@@ -1,4 +1,4 @@
-import { gpuFamilyOfRenderer } from '../../core/gpuFamilies.js';
+import { diagnosticGpuFamily } from '../../core/gpuFamilies.js';
 import type { ProbeCheck } from '../../core/personaSpec.js';
 import type { FixtureRequestLog } from './probeFixture.js';
 
@@ -78,7 +78,7 @@ function checkNatives(natives: NativesMeasurement): ProbeCheck {
 function checkGpuAgreement(main: EnvMeasurement): ProbeCheck {
   const id = 'gpu_agreement', { webgl, webgpu } = main;
   if (!webgl || !webgpu?.architecture) return { id, status: 'not_verified', detail: `${webgl ? 'WebGPU' : 'WebGL'} gives no card on this engine` };
-  const family = gpuFamilyOfRenderer(webgl.renderer);
+  const family = diagnosticGpuFamily(webgl.renderer);
   if (!family) return { id, status: 'not_verified', detail: `no architecture known for "${webgl.renderer}"`, actual: webgpu };
   const ok = family.vendor === webgpu.vendor && family.architecture === webgpu.architecture;
   return {

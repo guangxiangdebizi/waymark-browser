@@ -6,6 +6,21 @@ import { resolveBrowserExecutable } from '../src/browser/runtimeHelpers.js';
 import { startProbeFixture } from '../src/browser/persona/probeFixture.js';
 import { probePage } from '../src/browser/persona/liveProbe.js';
 import { coherenceChecks } from '../src/browser/persona/coherenceChecks.js';
+import { gpuFamilyOfRenderer } from '../src/core/gpuFamilies.js';
+
+test('Intel Mac diagnostics compare an unambiguous Metal model without guessing from the reported architecture', () => {
+  const metal = (model: string) => `ANGLE (Intel, ANGLE Metal Renderer: Intel(R) UHD Graphics${model}, Unspecified Version)`;
+  const status = (model: string, architecture: string) => {
+    const page = { webgl: { renderer: metal(model) }, webgpu: { vendor: 'intel', architecture } };
+    return coherenceChecks(page as Parameters<typeof coherenceChecks>[0], { checked: 0, replaced: [] }, [])
+      .find(check => check.id === 'gpu_agreement')?.status;
+  };
+  assert.equal(status(' 630', 'gen-9'), 'pass');
+  assert.equal(status(' 630', 'gen-11'), 'fail');
+  assert.equal(status('', 'gen-9'), 'not_verified');
+  assert.equal(status(' 6300', 'gen-9'), 'not_verified');
+  assert.equal(gpuFamilyOfRenderer(metal(' 630')), undefined, 'the diagnostic does not change device selection');
+});
 
 test('service registration differences are visible without weakening the document header gate',()=>{
   const headers = {server:'main' as const,path:'/',host:'127.0.0.1',userAgent:'local',acceptLanguage:'de'};
