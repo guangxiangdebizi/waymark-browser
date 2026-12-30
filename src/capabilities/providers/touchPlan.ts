@@ -12,10 +12,16 @@ export const planTap = (at: Point): ContactPlan => ({ kind: 'contact', points: [
 export const planHold = (at: Point): ContactPlan => ({ kind: 'contact', points: [{ ...at, dt: HOLD_MS }], end: 'cancel' });
 
 export function planTouchDrag(from: Point, to: Point): ContactPlan {
+  // Chromium's velocity_tracker.cc treats a lift after 80 ms without motion as
+  // stopped. Allow a frame for delivery so a drop cannot swallow the next tap.
+  return movement(from, to, 80 + FRAME_MS);
+}
+
+function movement(from: Point, to: Point, beforeLift: number): ContactPlan {
   const dx = to.x - from.x, dy = to.y - from.y;
   const steps = Math.min(MOST_STEPS, Math.max(2, Math.ceil(Math.hypot(dx, dy) / STEP_PX)));
   const points: TimedPoint[] = [{ ...from, dt: 0 }];
-  for (let i = 1; i <= steps; i++) points.push({ x: from.x + dx * i / steps, y: from.y + dy * i / steps, dt: FRAME_MS });
+  for (let i = 1; i <= steps; i++) points.push({ x: from.x + dx * i / steps, y: from.y + dy * i / steps, dt: i === steps ? beforeLift : FRAME_MS });
   return { kind: 'contact', points, end: 'lift' };
 }
 
@@ -28,5 +34,5 @@ export function planSwipes(dx: number, dy: number, view: { width: number; height
     return [start, start - length];
   };
   const [x, x2] = span(at.x, dx, view.width), [y, y2] = span(at.y, dy, view.height);
-  return Array.from({ length: parts }, () => planTouchDrag({ x, y }, { x: x2, y: y2 }));
+  return Array.from({ length: parts }, () => movement({ x, y }, { x: x2, y: y2 }, FRAME_MS));
 }

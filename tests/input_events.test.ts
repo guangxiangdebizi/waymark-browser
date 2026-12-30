@@ -111,7 +111,11 @@ test('what an agent and a person at takeover send is well formed, on a computer,
     for (const [name, work] of Object.entries(ways)) {
       if (!/scroll/.test(name)) await page.evaluate('scrollTo(0, 0)');
       await events();
-      await work();
+      try { await work(); }
+      catch (error) {
+        if (name === 'upload') t.diagnostic(JSON.stringify({ profile, button: await page.locator('#pick').boundingBox(), events: await events() }));
+        throw error;
+      }
       // A wheel is answered before the page has it.
       await page.waitForFunction('seen.length > 0', null, { timeout: 5000 });
       await page.waitForTimeout(50);

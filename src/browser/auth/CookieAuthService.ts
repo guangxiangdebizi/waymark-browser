@@ -228,6 +228,9 @@ export class CookieAuthService {
     const auditTarget = ref ? { ref } : targeted ? mergeTargetQuery(targetQuery!) : undefined;
     await this.s.claim(target.id, true);
     try {
+      // A snapshot may still be capturing its frame. As for an ordinary click,
+      // let it finish before measuring the upload control or dispatching input.
+      await this.s.captureDone(page);
       await this.s.recheckHook(target.id);
       guard();
       this.s.acted.add(target.id);
