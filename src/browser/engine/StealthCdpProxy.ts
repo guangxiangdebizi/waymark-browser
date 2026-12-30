@@ -320,14 +320,7 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
   const governed = options.door && govern(options.door.governance, clientWs, ctx);
   clientWs.on('message', (data: Buffer | string) => governed ? governed.fromClient(String(data)) : handleClientMessage(String(data), ctx));
   upWs.on('message', (data: Buffer | string) => { if (governed?.passes(String(data)) !== false) handleUpstreamMessage(String(data), ctx); });
-  const closeBoth = (target: any, reason: string) => { cleanupAll(reason); try { target.close(); } catch {} };
-  clientWs.on('close', () => closeBoth(upWs, 'Client CDP socket closed'));
-  clientWs.on('error', () => closeBoth(upWs, 'Client CDP socket error'));
-  for (const event of ['close', 'error']) upWs.on(event, () => {
-    // Playwright announces closed pages before it announces a disconnected browser.
-    if (!closed && upOpen) ownerLost?.();
-    closeBoth(clientWs, 'Upstream CDP socket closed');
-  });
+  linkSocketLifetime(clientWs, upWs, cleanupAll, () => { if (!closed && upOpen) ownerLost?.(); });
   return {
     underWay: ctx.underWay,
     present: () => presentAgain(options, sessions, upCall),
@@ -336,6 +329,21 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
       ctx.toStart = undefined;
     }
   };
+}
+
+interface BridgePeer { on(event: 'close' | 'error', listener: () => void): unknown; close(): void }
+function linkSocketLifetime(client: BridgePeer, upstream: BridgePeer, cleanup: (reason: string) => void, lost: () => void): void {
+  const finish = (peer: BridgePeer, reason: string) => {
+    cleanup(reason);
+    try { peer.close(); } catch {}
+  };
+  client.on('close', () => finish(upstream, 'Client CDP socket closed'));
+  client.on('error', () => finish(upstream, 'Client CDP socket error'));
+  for (const event of ['close', 'error'] as const) upstream.on(event, () => {
+    // Playwright announces closed pages before it announces a disconnected browser.
+    lost();
+    finish(client, 'Upstream CDP socket closed');
+  });
 }
 
 function govern(rules: CdpDoor['governance'], clientWs: any, ctx: BridgeContext): GovernedClient {
