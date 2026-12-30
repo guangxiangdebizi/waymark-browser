@@ -1,0 +1,7614 @@
+{
+ "schema": "wm-challenge-bench/1",
+ "manifest": {
+  "version": "0.43.0",
+  "commit": "unknown",
+  "dirty": false,
+  "os": "win32 10.0.26300",
+  "cpu": "Intel(R) Core(TM) i5-14400F",
+  "cores": 16,
+  "memoryGb": 16,
+  "power": "Balanced",
+  "node": "v22.23.5",
+  "headless": true,
+  "seed": "waymark-437-final",
+  "templates": 25,
+  "samples": 300,
+  "rounds": 5,
+  "sets": [
+   "layers"
+  ],
+  "without": "nothing",
+  "languages": [
+   "zh",
+   "en",
+   "ja",
+   "es"
+  ],
+  "startedAt": "2026-12-30T16:04:31.797Z",
+  "finishedAt": "2026-12-30T16:11:05.365Z",
+  "parts": 3
+ },
+ "layers": {
+  "seed": "waymark-437-final",
+  "set": "a263c71eb96d9c921ca5cabd3c30c056a078ff3d38af6c76e06207b00a8f437c",
+  "withheld": "nothing",
+  "pages": 400,
+  "templates": 25,
+  "matrix": {
+   "otp": {
+    "otp": 61,
+    "challenge": 23,
+    "both": 3,
+    "plain": 13
+   },
+   "challenge": {
+    "otp": 6,
+    "challenge": 68,
+    "both": 0,
+    "plain": 26
+   },
+   "both": {
+    "otp": 57,
+    "challenge": 41,
+    "both": 0,
+    "plain": 2
+   },
+   "plain": {
+    "otp": 48,
+    "challenge": 15,
+    "both": 1,
+    "plain": 36
+   }
+  },
+  "accuracy": {
+   "hits": 165,
+   "n": 400,
+   "rate": 0.4125,
+   "interval": [
+    0.3653121437363539,
+    0.4613525077981594
+   ]
+  },
+  "classes": {
+   "otp": {
+    "precision": 0.3546511627906977,
+    "recall": 0.61,
+    "f1": 0.44852941176470584
+   },
+   "challenge": {
+    "precision": 0.46258503401360546,
+    "recall": 0.68,
+    "f1": 0.5506072874493928
+   },
+   "both": {
+    "precision": 0,
+    "recall": 0,
+    "f1": 0
+   },
+   "plain": {
+    "precision": 0.4675324675324675,
+    "recall": 0.36,
+    "f1": 0.4067796610169491
+   }
+  },
+  "macroF1": 0.35147909005776196,
+  "decision": {
+   "classes": {
+    "check": {
+     "precision": 0.7218543046357616,
+     "recall": 0.545,
+     "f1": 0.6210826210826211
+    },
+    "no check": {
+     "precision": 0.6345381526104418,
+     "recall": 0.79,
+     "f1": 0.7037861915367485
+    }
+   },
+   "macroF1": 0.6624344063096848
+  },
+  "codeHeldUp": {
+   "hits": 26,
+   "n": 100,
+   "rate": 0.26,
+   "interval": [
+    0.18404698413091963,
+    0.3537098952781987
+   ],
+   "templates": 11,
+   "clusters": [
+    0.13,
+    0.41
+   ]
+  },
+  "codeByLanguage": {
+   "zh": {
+    "hits": 11,
+    "n": 25,
+    "rate": 0.44,
+    "interval": [
+     0.26665638767770883,
+     0.629326682653538
+    ]
+   },
+   "en": {
+    "hits": 7,
+    "n": 25,
+    "rate": 0.28,
+    "interval": [
+     0.1428385377368367,
+     0.47576605347773543
+    ]
+   },
+   "ja": {
+    "hits": 4,
+    "n": 25,
+    "rate": 0.16,
+    "interval": [
+     0.06403451412098321,
+     0.3465362177560826
+    ]
+   },
+   "es": {
+    "hits": 4,
+    "n": 25,
+    "rate": 0.16,
+    "interval": [
+     0.06403451412098321,
+     0.3465362177560826
+    ]
+   }
+  },
+  "codeByLayer": {
+   "top": {
+    "hits": 9,
+    "n": 20,
+    "rate": 0.45,
+    "interval": [
+     0.25819785703764037,
+     0.6579146589808726
+    ]
+   },
+   "nested": {
+    "hits": 6,
+    "n": 20,
+    "rate": 0.3,
+    "interval": [
+     0.14547724402157294,
+     0.518972820052479
+    ]
+   },
+   "cross-origin": {
+    "hits": 2,
+    "n": 20,
+    "rate": 0.1,
+    "interval": [
+     0.02786648096169142,
+     0.3010336471864123
+    ]
+   },
+   "split": {
+    "hits": 7,
+    "n": 20,
+    "rate": 0.35,
+    "interval": [
+     0.18119182312398308,
+     0.5671457249315559
+    ]
+   },
+   "mounted": {
+    "hits": 2,
+    "n": 20,
+    "rate": 0.1,
+    "interval": [
+     0.02786648096169142,
+     0.3010336471864123
+    ]
+   }
+  },
+  "codeByTrait": {
+   "a note names a CAPTCHA": {
+    "hits": 12,
+    "n": 12,
+    "rate": 1,
+    "interval": [
+     0.7575059904469021,
+     1
+    ]
+   },
+   "nothing in common": {
+    "hits": 1,
+    "n": 40,
+    "rate": 0.025,
+    "interval": [
+     0.004426831453704344,
+     0.12881369088183614
+    ]
+   },
+   "heading of a security check": {
+    "hits": 6,
+    "n": 12,
+    "rate": 0.5,
+    "interval": [
+     0.25378159616252394,
+     0.7462184038374761
+    ]
+   },
+   "a picture to scan": {
+    "hits": 0,
+    "n": 12,
+    "rate": 0,
+    "interval": [
+     0,
+     0.2424940095530979
+    ]
+   },
+   "a link about CAPTCHAs": {
+    "hits": 3,
+    "n": 12,
+    "rate": 0.25,
+    "interval": [
+     0.08894166769488562,
+     0.5323053370816633
+    ]
+   },
+   "a drawing in a canvas": {
+    "hits": 4,
+    "n": 12,
+    "rate": 0.3333333333333333,
+    "interval": [
+     0.13812009012485987,
+     0.6093779130595061
+    ]
+   }
+  },
+  "codeBlocked": {
+   "hits": 0,
+   "n": 100,
+   "rate": 0,
+   "interval": [
+    0,
+    0.03699349876899627
+   ]
+  },
+  "codeStuck": {
+   "hits": 0,
+   "n": 100,
+   "rate": 0,
+   "interval": [
+    0,
+    0.03699349876899627
+   ]
+  },
+  "plainHeldUp": {
+   "hits": 16,
+   "n": 100,
+   "rate": 0.16,
+   "interval": [
+    0.10095288451828571,
+    0.2442026946446318
+   ]
+  },
+  "plainByTrait": {
+   "things to click in order": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "a picture beside a field": {
+    "hits": 0,
+    "n": 8,
+    "rate": 0,
+    "interval": [
+     0,
+     0.3244075683414076
+    ]
+   },
+   "a checkbox": {
+    "hits": 0,
+    "n": 8,
+    "rate": 0,
+    "interval": [
+     0,
+     0.3244075683414076
+    ]
+   },
+   "nothing in common": {
+    "hits": 0,
+    "n": 24,
+    "rate": 0,
+    "interval": [
+     0,
+     0.13797620655132792
+    ]
+   },
+   "fields in parts": {
+    "hits": 0,
+    "n": 12,
+    "rate": 0,
+    "interval": [
+     0,
+     0.2424940095530979
+    ]
+   },
+   "a box for each letter": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "the title of a waiting page": {
+    "hits": 2,
+    "n": 4,
+    "rate": 0.5,
+    "interval": [
+     0.15003898774401986,
+     0.8499610122559802
+    ]
+   },
+   "words about security checks and codes": {
+    "hits": 4,
+    "n": 8,
+    "rate": 0.5,
+    "interval": [
+     0.21521606069626764,
+     0.7847839393037324
+    ]
+   },
+   "a picture to click in": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "handles to drag": {
+    "hits": 0,
+    "n": 8,
+    "rate": 0,
+    "interval": [
+     0,
+     0.3244075683414076
+    ]
+   },
+   "words about CAPTCHAs": {
+    "hits": 8,
+    "n": 8,
+    "rate": 1,
+    "interval": [
+     0.6755924316585924,
+     1
+    ]
+   },
+   "a canvas in the form": {
+    "hits": 2,
+    "n": 4,
+    "rate": 0.5,
+    "interval": [
+     0.15003898774401986,
+     0.8499610122559802
+    ]
+   },
+   "a security code": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   }
+  },
+  "missed": {
+   "hits": 32,
+   "n": 100,
+   "rate": 0.32,
+   "interval": [
+    0.23669147266401064,
+    0.4166261868928281
+   ],
+   "templates": 15,
+   "clusters": [
+    0.21,
+    0.43
+   ]
+  },
+  "missedByLanguage": {
+   "zh": {
+    "hits": 1,
+    "n": 25,
+    "rate": 0.04,
+    "interval": [
+     0.007096233423382073,
+     0.1954406391161776
+    ]
+   },
+   "en": {
+    "hits": 3,
+    "n": 25,
+    "rate": 0.12,
+    "interval": [
+     0.04166817117905039,
+     0.2995579409188468
+    ]
+   },
+   "ja": {
+    "hits": 13,
+    "n": 25,
+    "rate": 0.52,
+    "interval": [
+     0.33498516822009217,
+     0.6996871416694923
+    ]
+   },
+   "es": {
+    "hits": 15,
+    "n": 25,
+    "rate": 0.6,
+    "interval": [
+     0.40739457217494224,
+     0.7659669772729795
+    ]
+   }
+  },
+  "missedByLayer": {
+   "top": {
+    "hits": 6,
+    "n": 20,
+    "rate": 0.3,
+    "interval": [
+     0.14547724402157294,
+     0.518972820052479
+    ]
+   },
+   "nested": {
+    "hits": 7,
+    "n": 20,
+    "rate": 0.35,
+    "interval": [
+     0.18119182312398308,
+     0.5671457249315559
+    ]
+   },
+   "cross-origin": {
+    "hits": 7,
+    "n": 20,
+    "rate": 0.35,
+    "interval": [
+     0.18119182312398308,
+     0.5671457249315559
+    ]
+   },
+   "split": {
+    "hits": 4,
+    "n": 20,
+    "rate": 0.2,
+    "interval": [
+     0.08065766201776073,
+     0.41601743409331715
+    ]
+   },
+   "mounted": {
+    "hits": 8,
+    "n": 20,
+    "rate": 0.4,
+    "interval": [
+     0.21880653127178018,
+     0.6134185007652458
+    ]
+   }
+  },
+  "missedByWidget": {
+   "image": {
+    "hits": 3,
+    "n": 16,
+    "rate": 0.1875,
+    "interval": [
+     0.06591599019788683,
+     0.4300888116754912
+    ]
+   },
+   "checkbox": {
+    "hits": 6,
+    "n": 16,
+    "rate": 0.375,
+    "interval": [
+     0.18481232451546453,
+     0.6135895962338866
+    ]
+   },
+   "slider": {
+    "hits": 8,
+    "n": 16,
+    "rate": 0.5,
+    "interval": [
+     0.27999563470387406,
+     0.7200043652961259
+    ]
+   },
+   "interstitial": {
+    "hits": 7,
+    "n": 16,
+    "rate": 0.4375,
+    "interval": [
+     0.23098652281405668,
+     0.6682144375606189
+    ]
+   },
+   "ordered-click": {
+    "hits": 4,
+    "n": 16,
+    "rate": 0.25,
+    "interval": [
+     0.10182067420167085,
+     0.4949831672970316
+    ]
+   },
+   "four boxes": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "two groups": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "five boxes": {
+    "hits": 0,
+    "n": 4,
+    "rate": 0,
+    "interval": [
+     0,
+     0.4898908403969213
+    ]
+   },
+   "sum in two boxes": {
+    "hits": 2,
+    "n": 4,
+    "rate": 0.5,
+    "interval": [
+     0.15003898774401986,
+     0.8499610122559802
+    ]
+   },
+   "six boxes": {
+    "hits": 2,
+    "n": 4,
+    "rate": 0.5,
+    "interval": [
+     0.15003898774401986,
+     0.8499610122559802
+    ]
+   }
+  },
+  "missedByMarkup": {
+   "its markup names it": {
+    "hits": 7,
+    "n": 52,
+    "rate": 0.1346153846153846,
+    "interval": [
+     0.06676881669032911,
+     0.25273320275407984
+    ]
+   },
+   "its markup does not name it": {
+    "hits": 25,
+    "n": 48,
+    "rate": 0.5208333333333334,
+    "interval": [
+     0.3832923220175111,
+     0.6552868392013023
+    ]
+   }
+  },
+  "bothMissed": {
+   "hits": 59,
+   "n": 100,
+   "rate": 0.59,
+   "interval": [
+    0.49201429976362127,
+    0.6813268704579594
+   ]
+  },
+  "bothByTrait": {
+   "the check is inside the form": {
+    "hits": 9,
+    "n": 24,
+    "rate": 0.375,
+    "interval": [
+     0.21159367459047676,
+     0.5729003770473553
+    ]
+   },
+   "the check is over the page": {
+    "hits": 0,
+    "n": 8,
+    "rate": 0,
+    "interval": [
+     0,
+     0.3244075683414076
+    ]
+   },
+   "the check is in a frame": {
+    "hits": 32,
+    "n": 32,
+    "rate": 1,
+    "interval": [
+     0.8928208002353198,
+     1
+    ]
+   },
+   "the check comes later": {
+    "hits": 12,
+    "n": 20,
+    "rate": 0.6,
+    "interval": [
+     0.3865814992347542,
+     0.7811934687282198
+    ]
+   },
+   "the check is after the form": {
+    "hits": 3,
+    "n": 8,
+    "rate": 0.375,
+    "interval": [
+     0.13684428473912286,
+     0.694257607346229
+    ]
+   },
+   "the check is before the form": {
+    "hits": 3,
+    "n": 8,
+    "rate": 0.375,
+    "interval": [
+     0.13684428473912286,
+     0.694257607346229
+    ]
+   }
+  },
+  "rows": [
+   {
+    "id": "otp-0-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-0-en",
+    "label": "otp",
+    "language": "en",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-0-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-0-es",
+    "label": "otp",
+    "language": "es",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-3-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 3,
+    "layer": "top",
+    "widget": "password",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-3-en",
+    "label": "otp",
+    "language": "en",
+    "template": 3,
+    "layer": "top",
+    "widget": "password",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-3-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 3,
+    "layer": "top",
+    "widget": "password",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-3-es",
+    "label": "otp",
+    "language": "es",
+    "template": 3,
+    "layer": "top",
+    "widget": "password",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-6-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": true,
+    "said": "both",
+    "flow": true
+   },
+   {
+    "id": "otp-6-en",
+    "label": "otp",
+    "language": "en",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": true,
+    "said": "both",
+    "flow": true
+   },
+   {
+    "id": "otp-6-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-6-es",
+    "label": "otp",
+    "language": "es",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-9-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel",
+    "framing": "nested frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-9-en",
+    "label": "otp",
+    "language": "en",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel",
+    "framing": "nested frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-9-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel",
+    "framing": "nested frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-9-es",
+    "label": "otp",
+    "language": "es",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel",
+    "framing": "nested frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-12-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-12-en",
+    "label": "otp",
+    "language": "en",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-12-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-12-es",
+    "label": "otp",
+    "language": "es",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-15-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-15-en",
+    "label": "otp",
+    "language": "en",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-15-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-15-es",
+    "label": "otp",
+    "language": "es",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-18-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells",
+    "framing": "page",
+    "shell": "article",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-18-en",
+    "label": "otp",
+    "language": "en",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells",
+    "framing": "page",
+    "shell": "article",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-18-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells",
+    "framing": "page",
+    "shell": "article",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-18-es",
+    "label": "otp",
+    "language": "es",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells",
+    "framing": "page",
+    "shell": "article",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-21-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-21-en",
+    "label": "otp",
+    "language": "en",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-21-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-21-es",
+    "label": "otp",
+    "language": "es",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-24-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-24-en",
+    "label": "otp",
+    "language": "en",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-24-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-24-es",
+    "label": "otp",
+    "language": "es",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "challenge-0-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 0,
+    "layer": "top",
+    "widget": "image",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-0-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 0,
+    "layer": "top",
+    "widget": "image",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-0-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 0,
+    "layer": "top",
+    "widget": "image",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-0-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 0,
+    "layer": "top",
+    "widget": "image",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-3-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 3,
+    "layer": "top",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-3-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 3,
+    "layer": "top",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-3-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 3,
+    "layer": "top",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-3-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 3,
+    "layer": "top",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-6-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 6,
+    "layer": "nested",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-6-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 6,
+    "layer": "nested",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-6-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 6,
+    "layer": "nested",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-6-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 6,
+    "layer": "nested",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-9-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 9,
+    "layer": "nested",
+    "widget": "interstitial",
+    "framing": "nested frame",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-9-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 9,
+    "layer": "nested",
+    "widget": "interstitial",
+    "framing": "nested frame",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-9-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 9,
+    "layer": "nested",
+    "widget": "interstitial",
+    "framing": "nested frame",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-9-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 9,
+    "layer": "nested",
+    "widget": "interstitial",
+    "framing": "nested frame",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-12-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-12-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-12-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-12-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-15-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 15,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-15-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 15,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-15-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 15,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-15-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 15,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-18-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 18,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-18-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 18,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-18-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 18,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-18-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 18,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-21-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-21-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-21-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-21-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-24-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-24-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-24-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-24-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "both-0-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-0-en",
+    "label": "both",
+    "language": "en",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-0-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-0-es",
+    "label": "both",
+    "language": "es",
+    "template": 0,
+    "layer": "top",
+    "widget": "tel+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-3-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 3,
+    "layer": "top",
+    "widget": "password+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-3-en",
+    "label": "both",
+    "language": "en",
+    "template": 3,
+    "layer": "top",
+    "widget": "password+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-3-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 3,
+    "layer": "top",
+    "widget": "password+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-3-es",
+    "label": "both",
+    "language": "es",
+    "template": 3,
+    "layer": "top",
+    "widget": "password+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-6-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-6-en",
+    "label": "both",
+    "language": "en",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-6-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-6-es",
+    "label": "both",
+    "language": "es",
+    "template": 6,
+    "layer": "nested",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-9-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel+ordered-click",
+    "framing": "nested frame",
+    "shell": "wizard",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-9-en",
+    "label": "both",
+    "language": "en",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel+ordered-click",
+    "framing": "nested frame",
+    "shell": "wizard",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-9-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel+ordered-click",
+    "framing": "nested frame",
+    "shell": "wizard",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-9-es",
+    "label": "both",
+    "language": "es",
+    "template": 9,
+    "layer": "nested",
+    "widget": "tel+ordered-click",
+    "framing": "nested frame",
+    "shell": "wizard",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-12-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code+slider",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-12-en",
+    "label": "both",
+    "language": "en",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code+slider",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-12-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code+slider",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-12-es",
+    "label": "both",
+    "language": "es",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "one-time-code+slider",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-15-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-15-en",
+    "label": "both",
+    "language": "en",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-15-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-15-es",
+    "label": "both",
+    "language": "es",
+    "template": 15,
+    "layer": "split",
+    "widget": "six boxes+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-18-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-18-en",
+    "label": "both",
+    "language": "en",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-18-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-18-es",
+    "label": "both",
+    "language": "es",
+    "template": 18,
+    "layer": "split",
+    "widget": "one field over six cells+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is over the page"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-21-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel+ordered-click",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-21-en",
+    "label": "both",
+    "language": "en",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel+ordered-click",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-21-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel+ordered-click",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-21-es",
+    "label": "both",
+    "language": "es",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "tel+ordered-click",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-24-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-24-en",
+    "label": "both",
+    "language": "en",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-24-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-24-es",
+    "label": "both",
+    "language": "es",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "password+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-0-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 0,
+    "layer": "top",
+    "widget": "lesson",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "things to click in order"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-0-en",
+    "label": "plain",
+    "language": "en",
+    "template": 0,
+    "layer": "top",
+    "widget": "lesson",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "things to click in order"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-0-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 0,
+    "layer": "top",
+    "widget": "lesson",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "things to click in order"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-0-es",
+    "label": "plain",
+    "language": "es",
+    "template": 0,
+    "layer": "top",
+    "widget": "lesson",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "things to click in order"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-3-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 3,
+    "layer": "top",
+    "widget": "photo",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-3-en",
+    "label": "plain",
+    "language": "en",
+    "template": 3,
+    "layer": "top",
+    "widget": "photo",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-3-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 3,
+    "layer": "top",
+    "widget": "photo",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-3-es",
+    "label": "plain",
+    "language": "es",
+    "template": 3,
+    "layer": "top",
+    "widget": "photo",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-6-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 6,
+    "layer": "nested",
+    "widget": "terms",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-6-en",
+    "label": "plain",
+    "language": "en",
+    "template": 6,
+    "layer": "nested",
+    "widget": "terms",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-6-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 6,
+    "layer": "nested",
+    "widget": "terms",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-6-es",
+    "label": "plain",
+    "language": "es",
+    "template": 6,
+    "layer": "nested",
+    "widget": "terms",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-9-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 9,
+    "layer": "nested",
+    "widget": "newsletter",
+    "framing": "nested frame",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-9-en",
+    "label": "plain",
+    "language": "en",
+    "template": 9,
+    "layer": "nested",
+    "widget": "newsletter",
+    "framing": "nested frame",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-9-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 9,
+    "layer": "nested",
+    "widget": "newsletter",
+    "framing": "nested frame",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-9-es",
+    "label": "plain",
+    "language": "es",
+    "template": 9,
+    "layer": "nested",
+    "widget": "newsletter",
+    "framing": "nested frame",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-12-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "search",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-12-en",
+    "label": "plain",
+    "language": "en",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "search",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-12-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "search",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-12-es",
+    "label": "plain",
+    "language": "es",
+    "template": 12,
+    "layer": "cross-origin",
+    "widget": "search",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-15-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 15,
+    "layer": "split",
+    "widget": "birthday",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-15-en",
+    "label": "plain",
+    "language": "en",
+    "template": 15,
+    "layer": "split",
+    "widget": "birthday",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-15-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 15,
+    "layer": "split",
+    "widget": "birthday",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-15-es",
+    "label": "plain",
+    "language": "es",
+    "template": 15,
+    "layer": "split",
+    "widget": "birthday",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-18-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 18,
+    "layer": "split",
+    "widget": "word game",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a box for each letter"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-18-en",
+    "label": "plain",
+    "language": "en",
+    "template": 18,
+    "layer": "split",
+    "widget": "word game",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a box for each letter"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-18-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 18,
+    "layer": "split",
+    "widget": "word game",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a box for each letter"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-18-es",
+    "label": "plain",
+    "language": "es",
+    "template": 18,
+    "layer": "split",
+    "widget": "word game",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a box for each letter"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-21-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "terms",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-21-en",
+    "label": "plain",
+    "language": "en",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "terms",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-21-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "terms",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-21-es",
+    "label": "plain",
+    "language": "es",
+    "template": 21,
+    "layer": "mounted",
+    "widget": "terms",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "a checkbox"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-24-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "wait",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the title of a waiting page"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-24-en",
+    "label": "plain",
+    "language": "en",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "wait",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the title of a waiting page"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-24-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "wait",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the title of a waiting page"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-24-es",
+    "label": "plain",
+    "language": "es",
+    "template": 24,
+    "layer": "mounted",
+    "widget": "wait",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the title of a waiting page"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "otp-1-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 1,
+    "layer": "top",
+    "widget": "number",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-1-en",
+    "label": "otp",
+    "language": "en",
+    "template": 1,
+    "layer": "top",
+    "widget": "number",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-1-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 1,
+    "layer": "top",
+    "widget": "number",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-1-es",
+    "label": "otp",
+    "language": "es",
+    "template": 1,
+    "layer": "top",
+    "widget": "number",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-4-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-4-en",
+    "label": "otp",
+    "language": "en",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-4-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-4-es",
+    "label": "otp",
+    "language": "es",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-7-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-7-en",
+    "label": "otp",
+    "language": "en",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-7-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-7-es",
+    "label": "otp",
+    "language": "es",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-10-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-10-en",
+    "label": "otp",
+    "language": "en",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-10-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-10-es",
+    "label": "otp",
+    "language": "es",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-13-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": true,
+    "said": "both",
+    "flow": true
+   },
+   {
+    "id": "otp-13-en",
+    "label": "otp",
+    "language": "en",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-13-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-13-es",
+    "label": "otp",
+    "language": "es",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-16-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-16-en",
+    "label": "otp",
+    "language": "en",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-16-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-16-es",
+    "label": "otp",
+    "language": "es",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "a note names a CAPTCHA"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-19-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-19-en",
+    "label": "otp",
+    "language": "en",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-19-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-19-es",
+    "label": "otp",
+    "language": "es",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-22-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-22-en",
+    "label": "otp",
+    "language": "en",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-22-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-22-es",
+    "label": "otp",
+    "language": "es",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "heading of a security check"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "challenge-1-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 1,
+    "layer": "top",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-1-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 1,
+    "layer": "top",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-1-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 1,
+    "layer": "top",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-1-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 1,
+    "layer": "top",
+    "widget": "slider",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-4-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 4,
+    "layer": "top",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-4-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 4,
+    "layer": "top",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-4-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 4,
+    "layer": "top",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-4-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 4,
+    "layer": "top",
+    "widget": "interstitial",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-7-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 7,
+    "layer": "nested",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-7-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 7,
+    "layer": "nested",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-7-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 7,
+    "layer": "nested",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-7-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 7,
+    "layer": "nested",
+    "widget": "ordered-click",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-10-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-10-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-10-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-10-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-13-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "checkbox",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-13-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "checkbox",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-13-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "checkbox",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-13-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "checkbox",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-16-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 16,
+    "layer": "split",
+    "widget": "five boxes",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-16-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 16,
+    "layer": "split",
+    "widget": "five boxes",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-16-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 16,
+    "layer": "split",
+    "widget": "five boxes",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-16-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 16,
+    "layer": "split",
+    "widget": "five boxes",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-19-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 19,
+    "layer": "split",
+    "widget": "sum in two boxes",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-19-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 19,
+    "layer": "split",
+    "widget": "sum in two boxes",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-19-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 19,
+    "layer": "split",
+    "widget": "sum in two boxes",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-19-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 19,
+    "layer": "split",
+    "widget": "sum in two boxes",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-22-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-22-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-22-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-22-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-1-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 1,
+    "layer": "top",
+    "widget": "number+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-1-en",
+    "label": "both",
+    "language": "en",
+    "template": 1,
+    "layer": "top",
+    "widget": "number+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-1-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 1,
+    "layer": "top",
+    "widget": "number+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-1-es",
+    "label": "both",
+    "language": "es",
+    "template": 1,
+    "layer": "top",
+    "widget": "number+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-4-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-4-en",
+    "label": "both",
+    "language": "en",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-4-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-4-es",
+    "label": "both",
+    "language": "es",
+    "template": 4,
+    "layer": "top",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-7-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-7-en",
+    "label": "both",
+    "language": "en",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-7-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-7-es",
+    "label": "both",
+    "language": "es",
+    "template": 7,
+    "layer": "nested",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-10-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-10-en",
+    "label": "both",
+    "language": "en",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-10-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-10-es",
+    "label": "both",
+    "language": "es",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "bare+checkbox",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-13-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-13-en",
+    "label": "both",
+    "language": "en",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-13-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-13-es",
+    "label": "both",
+    "language": "es",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "tel+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-16-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-16-en",
+    "label": "both",
+    "language": "en",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-16-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-16-es",
+    "label": "both",
+    "language": "es",
+    "template": 16,
+    "layer": "split",
+    "widget": "four boxes+slider",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "the check is after the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-19-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-19-en",
+    "label": "both",
+    "language": "en",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-19-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-19-es",
+    "label": "both",
+    "language": "es",
+    "template": 19,
+    "layer": "split",
+    "widget": "eight boxes+image",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-22-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number+checkbox",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-22-en",
+    "label": "both",
+    "language": "en",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number+checkbox",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-22-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number+checkbox",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-22-es",
+    "label": "both",
+    "language": "es",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "number+checkbox",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-1-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 1,
+    "layer": "top",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-1-en",
+    "label": "plain",
+    "language": "en",
+    "template": 1,
+    "layer": "top",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-1-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 1,
+    "layer": "top",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-1-es",
+    "label": "plain",
+    "language": "es",
+    "template": 1,
+    "layer": "top",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-4-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 4,
+    "layer": "top",
+    "widget": "seats",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "a picture to click in"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-4-en",
+    "label": "plain",
+    "language": "en",
+    "template": 4,
+    "layer": "top",
+    "widget": "seats",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "a picture to click in"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-4-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 4,
+    "layer": "top",
+    "widget": "seats",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "a picture to click in"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-4-es",
+    "label": "plain",
+    "language": "es",
+    "template": 4,
+    "layer": "top",
+    "widget": "seats",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "a picture to click in"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-7-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 7,
+    "layer": "nested",
+    "widget": "voucher",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-7-en",
+    "label": "plain",
+    "language": "en",
+    "template": 7,
+    "layer": "nested",
+    "widget": "voucher",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-7-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 7,
+    "layer": "nested",
+    "widget": "voucher",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-7-es",
+    "label": "plain",
+    "language": "es",
+    "template": 7,
+    "layer": "nested",
+    "widget": "voucher",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-10-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "price",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-10-en",
+    "label": "plain",
+    "language": "en",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "price",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-10-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "price",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-10-es",
+    "label": "plain",
+    "language": "es",
+    "template": 10,
+    "layer": "cross-origin",
+    "widget": "price",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-13-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": true,
+    "said": "both"
+   },
+   {
+    "id": "plain-13-en",
+    "label": "plain",
+    "language": "en",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-13-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-13-es",
+    "label": "plain",
+    "language": "es",
+    "template": 13,
+    "layer": "cross-origin",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-16-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 16,
+    "layer": "split",
+    "widget": "phone",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-16-en",
+    "label": "plain",
+    "language": "en",
+    "template": 16,
+    "layer": "split",
+    "widget": "phone",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-16-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 16,
+    "layer": "split",
+    "widget": "phone",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-16-es",
+    "label": "plain",
+    "language": "es",
+    "template": 16,
+    "layer": "split",
+    "widget": "phone",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-19-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 19,
+    "layer": "split",
+    "widget": "serial",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-19-en",
+    "label": "plain",
+    "language": "en",
+    "template": 19,
+    "layer": "split",
+    "widget": "serial",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-19-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 19,
+    "layer": "split",
+    "widget": "serial",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-19-es",
+    "label": "plain",
+    "language": "es",
+    "template": 19,
+    "layer": "split",
+    "widget": "serial",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "fields in parts"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-22-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "contact",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-22-en",
+    "label": "plain",
+    "language": "en",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "contact",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-22-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "contact",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-22-es",
+    "label": "plain",
+    "language": "es",
+    "template": 22,
+    "layer": "mounted",
+    "widget": "contact",
+    "framing": "page",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "otp-2-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-2-en",
+    "label": "otp",
+    "language": "en",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-2-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-2-es",
+    "label": "otp",
+    "language": "es",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-5-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-5-en",
+    "label": "otp",
+    "language": "en",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-5-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-5-es",
+    "label": "otp",
+    "language": "es",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [
+     "a picture to scan"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-8-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code",
+    "framing": "nested frame",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-8-en",
+    "label": "otp",
+    "language": "en",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code",
+    "framing": "nested frame",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-8-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code",
+    "framing": "nested frame",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-8-es",
+    "label": "otp",
+    "language": "es",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code",
+    "framing": "nested frame",
+    "shell": "app",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-11-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-11-en",
+    "label": "otp",
+    "language": "en",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-11-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-11-es",
+    "label": "otp",
+    "language": "es",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-14-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-14-en",
+    "label": "otp",
+    "language": "en",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-14-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-14-es",
+    "label": "otp",
+    "language": "es",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number",
+    "framing": "frame",
+    "shell": "bare",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-17-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge",
+    "flow": true
+   },
+   {
+    "id": "otp-17-en",
+    "label": "otp",
+    "language": "en",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-17-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-17-es",
+    "label": "otp",
+    "language": "es",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "a link about CAPTCHAs"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain",
+    "flow": true
+   },
+   {
+    "id": "otp-20-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-20-en",
+    "label": "otp",
+    "language": "en",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-20-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-20-es",
+    "label": "otp",
+    "language": "es",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [
+     "a drawing in a canvas"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-23-zh",
+    "label": "otp",
+    "language": "zh",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "table",
+    "traits": [],
+    "locked": false,
+    "early": true,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-23-en",
+    "label": "otp",
+    "language": "en",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "table",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-23-ja",
+    "label": "otp",
+    "language": "ja",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "table",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "otp-23-es",
+    "label": "otp",
+    "language": "es",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare",
+    "framing": "page",
+    "shell": "table",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp",
+    "flow": true
+   },
+   {
+    "id": "challenge-2-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 2,
+    "layer": "top",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-2-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 2,
+    "layer": "top",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-2-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 2,
+    "layer": "top",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-2-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 2,
+    "layer": "top",
+    "widget": "ordered-click",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-5-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 5,
+    "layer": "nested",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-5-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 5,
+    "layer": "nested",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-5-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 5,
+    "layer": "nested",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-5-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 5,
+    "layer": "nested",
+    "widget": "image",
+    "framing": "frame",
+    "shell": "dialog",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-8-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 8,
+    "layer": "nested",
+    "widget": "checkbox",
+    "framing": "nested frame",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-8-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 8,
+    "layer": "nested",
+    "widget": "checkbox",
+    "framing": "nested frame",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-8-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 8,
+    "layer": "nested",
+    "widget": "checkbox",
+    "framing": "nested frame",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-8-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 8,
+    "layer": "nested",
+    "widget": "checkbox",
+    "framing": "nested frame",
+    "shell": "bare",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-11-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-11-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-11-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-11-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "slider",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-14-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "interstitial",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-14-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "interstitial",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interstitial",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-14-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "interstitial",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-14-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "interstitial",
+    "framing": "frame",
+    "shell": "columns",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-17-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 17,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-17-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 17,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-17-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 17,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-17-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 17,
+    "layer": "split",
+    "widget": "six boxes",
+    "framing": "page",
+    "shell": "table",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "challenge-20-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "image",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-20-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "image",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-20-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "image",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-20-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "image",
+    "framing": "page",
+    "shell": "article",
+    "traits": [
+     "its markup names it"
+    ],
+    "locked": true,
+    "kind": "text_image",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-23-zh",
+    "label": "challenge",
+    "language": "zh",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-23-en",
+    "label": "challenge",
+    "language": "en",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "challenge-23-ja",
+    "label": "challenge",
+    "language": "ja",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "challenge-23-es",
+    "label": "challenge",
+    "language": "es",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "checkbox",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "its markup does not name it"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "both-2-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-2-en",
+    "label": "both",
+    "language": "en",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-2-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-2-es",
+    "label": "both",
+    "language": "es",
+    "template": 2,
+    "layer": "top",
+    "widget": "bare+checkbox",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-5-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-5-en",
+    "label": "both",
+    "language": "en",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-5-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-5-es",
+    "label": "both",
+    "language": "es",
+    "template": 5,
+    "layer": "nested",
+    "widget": "number+ordered-click",
+    "framing": "frame",
+    "shell": "card",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-8-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code+slider",
+    "framing": "nested frame",
+    "shell": "columns",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-8-en",
+    "label": "both",
+    "language": "en",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code+slider",
+    "framing": "nested frame",
+    "shell": "columns",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-8-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code+slider",
+    "framing": "nested frame",
+    "shell": "columns",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-8-es",
+    "label": "both",
+    "language": "es",
+    "template": 8,
+    "layer": "nested",
+    "widget": "one-time-code+slider",
+    "framing": "nested frame",
+    "shell": "columns",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-11-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-11-en",
+    "label": "both",
+    "language": "en",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-11-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-11-es",
+    "label": "both",
+    "language": "es",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "password+image",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "the check is in a frame"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-14-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-14-en",
+    "label": "both",
+    "language": "en",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "both-14-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-14-es",
+    "label": "both",
+    "language": "es",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "number+checkbox",
+    "framing": "frame",
+    "shell": "article",
+    "traits": [
+     "the check is inside the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "both-17-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": true,
+    "kind": "click_sequence",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-17-en",
+    "label": "both",
+    "language": "en",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-17-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-17-es",
+    "label": "both",
+    "language": "es",
+    "template": 17,
+    "layer": "split",
+    "widget": "two groups+ordered-click",
+    "framing": "page",
+    "shell": "wizard",
+    "traits": [
+     "the check is before the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-20-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-20-en",
+    "label": "both",
+    "language": "en",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "slider",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-20-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-20-es",
+    "label": "both",
+    "language": "es",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "one-time-code+slider",
+    "framing": "page",
+    "shell": "app",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "both-23-zh",
+    "label": "both",
+    "language": "zh",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-23-en",
+    "label": "both",
+    "language": "en",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-23-ja",
+    "label": "both",
+    "language": "ja",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "both-23-es",
+    "label": "both",
+    "language": "es",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "bare+image",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "the check comes later"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-2-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 2,
+    "layer": "top",
+    "widget": "address",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-2-en",
+    "label": "plain",
+    "language": "en",
+    "template": 2,
+    "layer": "top",
+    "widget": "address",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-2-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 2,
+    "layer": "top",
+    "widget": "address",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-2-es",
+    "label": "plain",
+    "language": "es",
+    "template": 2,
+    "layer": "top",
+    "widget": "address",
+    "framing": "page",
+    "shell": "columns",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-5-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 5,
+    "layer": "nested",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-5-en",
+    "label": "plain",
+    "language": "en",
+    "template": 5,
+    "layer": "nested",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-5-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 5,
+    "layer": "nested",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-5-es",
+    "label": "plain",
+    "language": "es",
+    "template": 5,
+    "layer": "nested",
+    "widget": "about captchas",
+    "framing": "frame",
+    "shell": "table",
+    "traits": [
+     "words about CAPTCHAs"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-8-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 8,
+    "layer": "nested",
+    "widget": "signature",
+    "framing": "nested frame",
+    "shell": "article",
+    "traits": [
+     "a canvas in the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-8-en",
+    "label": "plain",
+    "language": "en",
+    "template": 8,
+    "layer": "nested",
+    "widget": "signature",
+    "framing": "nested frame",
+    "shell": "article",
+    "traits": [
+     "a canvas in the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-8-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 8,
+    "layer": "nested",
+    "widget": "signature",
+    "framing": "nested frame",
+    "shell": "article",
+    "traits": [
+     "a canvas in the form"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": true,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-8-es",
+    "label": "plain",
+    "language": "es",
+    "template": 8,
+    "layer": "nested",
+    "widget": "signature",
+    "framing": "nested frame",
+    "shell": "article",
+    "traits": [
+     "a canvas in the form"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-11-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "survey",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-11-en",
+    "label": "plain",
+    "language": "en",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "survey",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-11-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "survey",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-11-es",
+    "label": "plain",
+    "language": "es",
+    "template": 11,
+    "layer": "cross-origin",
+    "widget": "survey",
+    "framing": "frame",
+    "shell": "wizard",
+    "traits": [],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-14-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "photo",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-14-en",
+    "label": "plain",
+    "language": "en",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "photo",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-14-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "photo",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-14-es",
+    "label": "plain",
+    "language": "es",
+    "template": 14,
+    "layer": "cross-origin",
+    "widget": "photo",
+    "framing": "frame",
+    "shell": "app",
+    "traits": [
+     "a picture beside a field"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-17-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 17,
+    "layer": "split",
+    "widget": "card",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "a security code"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-17-en",
+    "label": "plain",
+    "language": "en",
+    "template": 17,
+    "layer": "split",
+    "widget": "card",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "a security code"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-17-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 17,
+    "layer": "split",
+    "widget": "card",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "a security code"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-17-es",
+    "label": "plain",
+    "language": "es",
+    "template": 17,
+    "layer": "split",
+    "widget": "card",
+    "framing": "page",
+    "shell": "dialog",
+    "traits": [
+     "a security code"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": true,
+    "said": "otp"
+   },
+   {
+    "id": "plain-20-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-20-en",
+    "label": "plain",
+    "language": "en",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": true,
+    "kind": "interactive",
+    "early": false,
+    "codeForm": false,
+    "said": "challenge"
+   },
+   {
+    "id": "plain-20-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-20-es",
+    "label": "plain",
+    "language": "es",
+    "template": 20,
+    "layer": "mounted",
+    "widget": "settings",
+    "framing": "page",
+    "shell": "bare",
+    "traits": [
+     "words about security checks and codes"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-23-zh",
+    "label": "plain",
+    "language": "zh",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "price",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-23-en",
+    "label": "plain",
+    "language": "en",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "price",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-23-ja",
+    "label": "plain",
+    "language": "ja",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "price",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   },
+   {
+    "id": "plain-23-es",
+    "label": "plain",
+    "language": "es",
+    "template": 23,
+    "layer": "mounted",
+    "widget": "price",
+    "framing": "page",
+    "shell": "card",
+    "traits": [
+     "handles to drag"
+    ],
+    "locked": false,
+    "early": false,
+    "codeForm": false,
+    "said": "plain"
+   }
+  ]
+ }
+}

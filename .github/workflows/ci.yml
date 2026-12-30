@@ -6,6 +6,17 @@ on:
   pull_request:
 
 jobs:
+  tree:
+    name: Only what a release lists
+    # It looks at what is published, so it runs where that happens.
+    if: github.repository == 'guangxiangdebizi/waymark-browser'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/release_tree.py HEAD ${{ github.ref_name != 'main' && format('--since origin/{0}', github.base_ref || 'main') || '' }}
+
   unit:
     name: Unit tests (${{ matrix.os }}, ${{ matrix.part }} of ${{ matrix.parts }})
     runs-on: ${{ matrix.os }}
@@ -55,6 +66,9 @@ jobs:
       - run: npm run build
       - run: npm run lint:arch
       - run: npm run lint:size
+      - name: The benchmarks fit the app they measure
+        if: runner.os == 'Linux'
+        run: npm run lint:bench
       - name: Use the runner's preinstalled Google Chrome for the Chrome e2e tests
         shell: pwsh
         run: |
@@ -216,7 +230,7 @@ jobs:
         run: cat app.log || true
 
   cli:
-    name: CLI (Python ${{ matrix.python }}${{ matrix.os == 'macos-latest' && ', macOS' || '' }})
+    name: CLI (Python ${{ matrix.python }}${{ startsWith(matrix.os, 'macos') && ', macOS' || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -224,7 +238,8 @@ jobs:
         os: [ubuntu-24.04]
         python: ["3.9", "3.11", "3.13"]
         include:
-          - os: macos-latest
+          # An Intel one: GitHub has few with Apple silicon, and a job that gets none is reported as failed. The app is checked on those.
+          - os: macos-15-intel
             python: "3.13"
     steps:
       - uses: actions/checkout@v4

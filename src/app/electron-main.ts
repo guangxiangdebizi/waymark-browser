@@ -17,6 +17,7 @@ type Say = (key: string, values?: unknown[]) => string;
  * .cmd file is handed the console of its parent, which closes at once.
  */
 function answeredInWords(env = process.env, platform = process.platform): boolean {
+  if (env.WAYMARK_OPENED_BY_HAND === '1') return false; // from the Dock of macOS: what it prints goes to a file, and a person waits
   if (env.WAYMARK_ROLLOUT_BACKGROUND === '1' || env.WAYMARK_LOG_FILE || env.WAYMARK_RUN_ID) return true;
   try { return !fstatSync(2).isCharacterDevice() || (platform !== 'win32' && process.stderr.isTTY); } catch { return false; }
 }

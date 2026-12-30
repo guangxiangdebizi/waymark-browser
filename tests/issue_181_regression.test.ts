@@ -24,7 +24,8 @@ import { loadConfig } from '../src/config.js';
 import { deviceSettings } from '../src/core/deviceOptions.js';
 import { phoneModels } from '../src/core/phoneLayout.js';
 import { profileSettings } from '../src/profiles.js';
-import { removeDir } from './fixtures/removeDir.js';
+import { removeDir } from './fixtures/removeDir.js';
+import { tellOfPress } from '../src/browser/perception/evaluateResult.js';
 
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `wm-181-${name}-`));
 const drop = (root: string) => { try { removeDir(root); } catch { /* a helper of the closed browser can hold a file */ } };
@@ -116,6 +117,7 @@ test('#181: live, a phone stays a phone: popup, screenshot, viewport change, res
     let run = await site.start();
     let { id, page } = await run.open();
     assertPhone(await first(page), 'the first script of the first document');
+    await tellOfPress(page);
     const [popup] = await Promise.all([page.context().waitForEvent('page'), page.evaluate("document.querySelector('a').click()")]);
     await popup.waitForLoadState();
     assertPhone(await first(popup), 'a popup before its first script');
@@ -152,13 +154,25 @@ test('#181: live, DevTools sessions that come and go do not show the computer fo
   const root = temp('guests'), site = await phoneRuntime(root);
   try {
     const run = await site.start(), { page } = await run.open();
-    await page.evaluate("window.seen = {}; window.looking = setInterval(() => { for (let i = 0; i < 50; i++) seen[navigator.platform] = 1; }, 0)");
+    // The page is told of each change of its connection, so it sees one that lasts a moment too. `downlinkMax` shows it on a computer that is on Wi-Fi itself.
+    await page.evaluate(`window.seen = {}; window.heard = {}; window.looking = setInterval(() => { for (let i = 0; i < 50; i++) seen[navigator.platform] = 1; }, 0);
+      window.hear = () => { heard[navigator.connection.type + ' ' + navigator.connection.downlinkMax] = 1; }; hear(); navigator.connection.addEventListener('change', hear)`);
     for (let n = 0; n < 30; n++) await (await page.context().newCDPSession(page)).detach();
+    const heard = await page.evaluate('Object.keys(heard)') as string[];
     assert.deepEqual(await page.evaluate('Object.keys(seen)'), [PIXEL.platform]);
-    // One that stays and listens to the network, as the ledger does (#311). A computer on Wi-Fi cannot show the difference.
+    assert.deepEqual([heard.length, heard[0].split(' ')[0]], [1, PIXEL.type], `one connection: ${heard}`);
+    // One that stays and listens to the network, as the ledger does (#311).
     const listener = await page.context().newCDPSession(page);
     await listener.send('Network.enable');
     for (const path of ['', '?same-site']) { await page.goto(site.url + path); assertPhone(await first(page), `the next document ${path}`); }
+    // The computer has a cable, whatever this one has, and then no network at all.
+    const computer = (offline: boolean, connectionType: string) => listener.send('Network.overrideNetworkState', { offline, latency: 5, downloadThroughput: 12e6, uploadThroughput: 12e6, connectionType: connectionType as 'ethernet' });
+    await computer(false, 'ethernet');
+    assertPhone(await tell(page), 'on a computer with a cable');
+    await page.goto(`${site.url}?cable`);
+    assertPhone(await first(page), 'the first script on a computer with a cable');
+    await computer(true, 'none');
+    assert.equal((await tell(page)).type, 'none', 'without a network a phone has none either');
     await listener.detach();
     await run.stop();
   } finally { await site.close(); drop(root); }
@@ -228,10 +242,11 @@ test('#181: live, a tab keeps its place when the tab it shares a process with cl
   if (!findEngineExecutable('chrome')) { t.skip('No Chrome on this host'); return; }
   const root = temp('zone'), site = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<title>x</title>'); }).listen(0, '127.0.0.1');
   await once(site, 'listening');
-  const pool = new ExternalEnginePool({ mode: 'desktop', network: { checkEgress: false }, browser: { userDataDir: root, headless: true }, profiles: { p: { engine: 'chrome', geo: 'BR' } } } as never, async () => 0);
+  const pool = new ExternalEnginePool({ mode: 'desktop', settingsFile: join(root, 'settings.json'), network: { checkEgress: false }, browser: { userDataDir: root, headless: true }, profiles: { p: { engine: 'chrome', geo: 'BR' } } } as never, async () => 0);
   try {
     const opener = await pool.openPage('p', 'chrome', () => undefined);
     await opener.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+    await tellOfPress(opener);
     const [popup] = await Promise.all([opener.context().waitForEvent('page'), opener.evaluate("void open('/two')")]);
     await popup.waitForLoadState();
     const zone = () => popup.evaluate('Intl.DateTimeFormat().resolvedOptions().timeZone + " " + Intl.DateTimeFormat().resolvedOptions().locale');

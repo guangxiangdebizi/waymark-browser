@@ -201,6 +201,27 @@ test('schemas are sent in words every model understands, and one provider gets w
   assert.equal(server.asked.at(-1)!.body.max_tokens, 32_768);
 });
 
+/** What gateways in front of a provider send with status 200, in a form of their own, and what it means. */
+const OWN_WORDS: [name: string, raw: string[], reason: string, words: RegExp][] = [
+  ['money, as one object', [JSON.stringify({ success: false, message: '余额不足，请充值' })], 'NO_CREDIT', /余额不足/],
+  ['a key, with a code', [JSON.stringify({ success: false, code: 401, message: 'Not logged in' })], 'KEY_REFUSED', /Not logged in/],
+  ['something no word of ours fits', [JSON.stringify({ success: false, message: 'This plan has no access after 6 pm' })], 'NOT_TAKEN', /no access after 6 pm/],
+  ['in the stream, with its end', ['data: {"success":false,"message":"This plan has no access after 6 pm"}\n\n', 'data: [DONE]\n\n'], 'NOT_TAKEN', /no access after 6 pm/],
+  ['a list of errors', [JSON.stringify({ success: false, result: null, errors: [{ code: 7003, message: 'No such model: x' }] })], 'MODEL_GONE', /No such model/],
+  ['a code and words alone', [JSON.stringify({ code: 50010, msg: 'Account frozen by the operator', data: null })], 'NOT_TAKEN', /frozen by the operator/],
+  ['after the first words', ['data: {"choices":[{"index":0,"delta":{"content":"We"}}]}\n\n', 'data: {"success":false,"message":"令牌额度已用尽"}\n\n'], 'NO_CREDIT', /令牌额度/]
+];
+for (const api of ['openai-chat', 'openai-responses', 'anthropic'] as const) for (const [name, raw, reason, words] of OWN_WORDS) {
+  if (api !== 'openai-chat' && name === 'after the first words') continue;
+  test(`${api}: a refusal with status 200 is told in the words of the provider: ${name}`, async () => {
+    const before = server.asked.length;
+    server.next({ raw, type: raw[0].startsWith('data:') ? undefined : 'application/json' });
+    const problem = await refusal(asking({ connection: connection(api) }));
+    assert.deepEqual([problem.reason, words.test(problem.message)], [reason, true], problem.message);
+    assert.equal(server.asked.length - before, 1, 'a no is not asked for again');
+  });
+}
+
 test('refusals inside an answer, a page instead of one, and no provider at all', async () => {
   server.next({ raw: data(delta({ content: 'a' }), { error: { code: 402, message: 'Insufficient credits' } }) });
   assert.equal((await refusal(asking())).reason, 'NO_CREDIT');

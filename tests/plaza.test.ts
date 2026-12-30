@@ -83,6 +83,18 @@ test('an automation and a capability provider go through the same install, grant
   assert.throws(() => registry.rollback('news.reader', agent), /Only a person/);
 });
 
+test('#94 a recipe in a shared folder has the same hash on another computer, however the folder came there', t => {
+  const here = lab(t), there = lab(t);
+  here.reader('1.0.0', ['https://news.example/']);
+  const manifest = JSON.parse(readFileSync(join(here.source, 'reader/waymark-package.json'), 'utf8')) as Record<string, unknown>;
+  // Git writes other line ends on Windows, and an editor may sort the fields or put a mark before the first one.
+  there.put('reader', { 'waymark-package.json': '\uFEFF' + JSON.stringify(Object.fromEntries(Object.entries(manifest).reverse()), null, 4).replaceAll('\n', '\r\n') });
+  const [one, other] = [here, there].map(({ registry }) => registry.search().find(item => item.manifest.id === 'news.reader')!);
+  assert.equal(other.hash, one.hash);
+  there.registry.install('news.reader', { grant: other.permissions }, person);
+  assert.equal(there.registry.installed()[0].hash, one.hash);
+});
+
 test('one changed byte of trusted code blocks it until a person trusts it again', t => {
   const { pacing, registry } = lab(t);
   pacing('1.0.0', 300);

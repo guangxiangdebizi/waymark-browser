@@ -475,7 +475,7 @@ class SetupArchiveTests(unittest.TestCase):
     def test_cli_passes_archive(self):
         with patch.object(app, "setup") as setup:
             self.assertEqual(cli.main(["setup", "--dir", "x", "--archive", "src.tar.gz", "--no-build"]), 0)
-            setup.assert_called_once_with("x", None, True, "src.tar.gz", False, False)
+            setup.assert_called_once_with("x", None, True, "src.tar.gz", False, False, applications=None, port=None)
 
     def test_setup_never_touches_real_user_waymark_home(self):
         real_install = REAL_DEFAULT_HOME / "install.json"

@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import type { Metadata } from './metadata.js';
 import { isPattern } from './patterns.js';
+import type { Why } from './why.js';
 
 const anchor = z.iso.datetime().refine(value => Date.parse(value) % 60_000 === 0 &&
   !/\.\d*[1-9]/.test(value), 'Use a UTC minute boundary.');
@@ -63,12 +64,17 @@ const planFields = z.strictObject({
   /**
    * A recipe to run (#94): its id and the version the plan was made for, the inputs, the highest effect it has, and the
    * grant a person gave this schedule for an effect above draft. A run takes no more than the grant allows.
+   * `covers` (#476): `content`, what the person had before them, or `any`, whatever is put in. A grant that says nothing
+   * was given before anybody was asked, and is of the second kind. `seen` and `filled` are written by Waymark alone: the
+   * content the person saw, and who has changed it since, if that was no person.
    */
   recipe: z.strictObject({
     id: z.string().min(1).max(80), version: z.string().min(1).max(40),
     inputs: z.record(z.string(), z.unknown()).default({}),
     effects: z.enum(['read', 'draft', 'publish', 'delete', 'pay']),
-    grant: z.strictObject({ effect: z.enum(['publish', 'delete', 'pay']), by: z.string().min(1).max(80), at: z.iso.datetime() }).optional()
+    grant: z.strictObject({ effect: z.enum(['publish', 'delete', 'pay']), by: z.string().min(1).max(80), at: z.iso.datetime(), covers: z.enum(['content', 'any']).optional(),
+      seen: z.strictObject({ inputs: z.record(z.string(), z.unknown()), profile: z.string(), files: z.record(z.string(), z.tuple([z.number(), z.number()]).nullable()) }).optional() }).optional(),
+    filled: z.strictObject({ by: z.string().max(80).optional(), at: z.iso.datetime() }).optional()
   }).optional(),
   /** The account to run in. Left out: default. Stored only when given, so older plans keep their revision and history. */
   profile: z.string().trim().min(1).max(32).optional(),
@@ -122,7 +128,9 @@ export const isModule = <T extends Plan>(plan: T): plan is T & { module: string 
 /** Something else than a clock sets it off, so it has no next time. */
 export const waits = ({ after, arrives }: Pick<Plan, 'after' | 'arrives'>): boolean => after !== undefined || arrives !== undefined;
 export const isRecipe = <T extends Plan>(plan: T): plan is T & { recipe: NonNullable<Plan['recipe']> } => plan.recipe !== undefined;
+export type RecipePlan = Plan & { recipe: NonNullable<Plan['recipe']> };
 export type RecipeJob = Job & { recipe: NonNullable<Plan['recipe']> };
+export type Grant = NonNullable<RecipePlan['recipe']['grant']>;
 export const PAGE_MINUTES = 3, MODULE_MINUTES = 15;
 /** The time of a run where the plan names none. In a round a visit with the gap after it takes about a minute. */
 export const minutesOf = (plan: Plan): number => plan.limitMinutes ?? (isPage(plan) ? PAGE_MINUTES : isItems(plan) ? Math.ceil(plan.visits * 1.5) + 5 : MODULE_MINUTES);
@@ -138,7 +146,12 @@ export class ScheduleRefused extends ScheduleError {
 }
 /** The site asked for a person or for less: its other schedules must not follow. */
 export class SitePushback extends ScheduleError {
-  constructor(readonly reason: string) { super(`Schedule stopped: ${reason}.`); }
+  why: Why;
+  constructor(readonly reason: string) { super(`Schedule stopped: ${reason}.`); this.why = { code: 'SITE_REFUSED', values: { reason } }; }
+}
+/** A run that Waymark itself ends, with why as data: its message is not taken apart to say it to a person. */
+export class RunEnded extends ScheduleError {
+  constructor(message: string, readonly why: Why) { super(message); }
 }
 
 const DAY = 86_400_000;

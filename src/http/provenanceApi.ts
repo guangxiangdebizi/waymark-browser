@@ -1,5 +1,6 @@
 import type { Express, Response } from 'express';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
+import { readerZone } from '../core/readerClock.js';
 import type { InsightReport } from '../insights/Insights.js';
 import { report } from '../insights/reports.js';
 import type { AppConfig } from '../types.js';
@@ -23,7 +24,7 @@ export function attachProvenanceApi(app: Express, config: AppConfig, runtime: Br
   });
   app.get('/api/insights', async (req, res) => {
     const count = days(req.query.days), now = Date.now(), { format } = req.query;
-    const found = await report(runtime.audit, 'insights', since(count, now), { days: count, now, agent: text(req.query.agent), session: text(req.query.session), timezone: config.uiTimezone, assumptions: config.insights });
+    const found = await report(runtime.audit, 'insights', since(count, now), { days: count, now, agent: text(req.query.agent), session: text(req.query.session), timezone: readerZone(config), assumptions: config.insights });
     if (format === undefined) send(res, found); else sendInsights(res, JSON.parse(found!) as InsightReport, format, config.uiLanguage);
   });
 }

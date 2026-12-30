@@ -10,4 +10,4 @@ mkdirSync('dist/browser/cookies', { recursive: true });
 await cp('src/browser/cookies/decrypt_helper.py', 'dist/browser/cookies/decrypt_helper.py');
 
 mkdirSync('dist/challenge', { recursive: true });
-await cp('src/challenge/widgetDetectDom.js', 'dist/challenge/widgetDetectDom.js');
+for (const script of ['checkParts.js', 'pageFacts.js', 'widgetDetectDom.js']) await cp(`src/challenge/${script}`, `dist/challenge/${script}`);

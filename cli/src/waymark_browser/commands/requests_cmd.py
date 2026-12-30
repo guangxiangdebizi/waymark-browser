@@ -55,8 +55,15 @@ def request_body(args: argparse.Namespace) -> dict[str, Any]:
     return {key: value for key, value in body.items() if value is not None}
 
 
+def hidden_line(found: dict[str, Any]) -> list[str]:
+    """What an agent may not read where AIs keep to their own tabs. A person is shown everything."""
+    hidden = found.get("hidden")
+    return [f"{hidden['requests']} more are not shown. {hidden['why']}"] if hidden else []
+
+
 def show_requests(found: dict[str, Any]) -> str:
     lines = [f"{found['total']} requests, {found['refused']} refused" + (f", {found['answersNotKept']} answers not kept" if found.get("answersNotKept") else "")]
+    lines += hidden_line(found)
     if found.get("note"):
         lines.append(found["note"])
     for row in found["requests"]:
@@ -71,6 +78,6 @@ def run_requests_cmd(client: Any, args: argparse.Namespace, as_json: bool, emit:
     if args.operation == "list" and not as_json:
         emit(show_requests(result), False)
     elif args.operation == "export" and not as_json:
-        emit(f"{result['requests']} requests written to {result['file']}", False)
+        emit("\n".join([f"{result['requests']} requests written to {result['file']}", *hidden_line(result)]), False)
     else:
         emit(result, True)

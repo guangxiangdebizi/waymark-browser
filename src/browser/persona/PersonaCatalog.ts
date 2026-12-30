@@ -100,7 +100,9 @@ export interface DevicePersona {
   phone?: PhoneLayout;
   /** `device.apply: "script"` (never stored). */
   byScript?: boolean;
-  /** Edge, on a persona made since #144: the engine's own User-Agent and client hints are presented (never stored). */
+  /** Made since #316 for the system it runs on: it names the version of that system the computer has. One made before keeps the version its sites know. */
+  ownSystem?: boolean;
+  /** Edge, on a persona made since #144, and a window of Chrome on one with `ownSystem`: the engine's own User-Agent and client hints are presented (never stored). */
   engineOwnsUa?: boolean;
   /** The browser window itself has the persona's DPR, so it is not emulated (never stored). */
   windowHasDpr?: boolean;
@@ -270,7 +272,7 @@ function buildPersona(profile: string, generation: number, options: PersonaBuild
     geo,
     ...(options.seeded ? { geoSalt: createHash('sha256').update(`${seed}|place`).digest('hex').slice(0, 16) } : {}),
     hardwareSignature: sig,
-    ...(isCrossOs ? {} : { gpu }),
+    ...(isCrossOs ? {} : { gpu, ownSystem: true }),
     ...(isCrossOs ? { allowCrossOs: options.allowCrossOs ?? true } : options.allowCrossOs ? { allowCrossOs: true } : {}),
     createdAt: now, updatedAt: now
   };

@@ -74,7 +74,7 @@
     picture: ({ src, alt = '' }) => ours(src) ? `<button type="button" class="as-picture" data-as="picture" data-src="${esc(src)}" aria-label="${esc(alt || t('放大截图'))}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy"></button>` : '',
     file: ({ name, href, bytes: size }) => `<div class="as-thing as-row"><span class="txt"><b translate="no">${esc(name)}</b>${Number.isFinite(size) ? `<small>${esc(bytes(size))}</small>` : ''}</span>${ours(href) ? `<a class="btn sm" href="${esc(href)}" download="${esc(name)}">${th('保存')}</a>` : ''}</div>`,
     script: ({ name, language = '', text: source }) => codeHtml(source, language || String(name).split('.').at(-1), { name }),
-    task: ({ id, name }) => `<a class="as-thing as-row" href="#/history/${encodeURIComponent(id)}"><span class="txt"><b>${esc(name || t('AI 任务'))}</b><small>${th('查看每一步')}</small></span></a>`
+    task: ({ id, name }) => `<a class="as-thing as-row" href="#/history/${encodeURIComponent(id)}"><span class="txt"><b>${esc(name || t('任务'))}</b><small>${th('查看每一步')}</small></span></a>`
   };
   const nameOfThing = ({ what, id, href, src, name }) => `${what}:${id ?? href ?? src ?? name ?? ''}`;
   function thingHtml(thing) {
@@ -95,7 +95,7 @@
     if (!recipe) return goneHtml(t('这个自动化已经不在了。'));
     const mine = plans.filter(plan => plan.recipe?.id === recipe.id && plan.enabled), data = ` data-id="${esc(recipe.id)}"`;
     const when = mine.length ? mine.map(plan => window.WaymarkSchedules.planText(plan)).slice(0, 2).join(t('、')) : t('点了才跑');
-    return cardHtml(`<div class="as-row"><span class="hm-ic">${ic('play')}</span><a class="txt" href="#/automations"><b translate="no">${esc(recipe.name)}</b><small>${esc(when)}</small></a></div>
+    return cardHtml(`<div class="as-row"><span class="hm-ic">${ic('play')}</span><a class="txt" href="${window.WaymarkAutomation.linkTo(recipe.id)}"><b translate="no">${esc(recipe.name)}</b><small>${esc(when)}</small></a></div>
       <div class="as-acts">${act('run-automation', t('运行'), { data })}${mine.length ? '' : act('plan-automation', t('让它自己定时跑…'), { data })}${recipe.mounted ? act('edit-automation', t('修改…'), { data, cls: 'ghost' }) : ''}</div>`);
   }
   function runHtml(run, name, ic) {
@@ -116,9 +116,6 @@
     help: ({ title }) => ({ title: title || t('要你来处理一下'), why: t('这一步只能你自己做。做完点“我处理好了”，它就接着往下做。'), yes: t('我处理好了'), no: t('不处理'), said: [t('你处理好了：{0}', [title]), t('你没有处理：{0}', [title])] }),
     money: ({ title }) => ({ title: title || t('这个对话用到了你定的上限'), why: t('接着做会继续花模型的钱。'), yes: t('接着做'), no: t('就到这里') })
   };
-  // Tool permissions contain the exact MCP arguments. Keep every value visible, including new fields.
-  const ASK_FIELDS = { target: '目标', page: '页面', program: '程序', file: '文件', args: '参数', effect: '权限范围', replaces: '替换', action: '操作', name: '名称', profile: '账号', when: '什么时候跑', inputs: '输入参数' };
-  const EFFECT = { read: '只读', draft: '草稿', publish: '发布', pay: '付款', delete: '删除' };
   const permissionFields = part => {
     if (part.what !== 'script' && !(part.what === 'confirm' && part.request === null)) return;
     try {
@@ -130,20 +127,14 @@
     const ask = (Object.hasOwn(ASKS, part.what) ? ASKS[part.what] : ASKS.confirm)(part);
     const fields = permissionFields(part);
     if (!fields) return ask;
-    const schedule = part.what === 'confirm' && part.title === 'automations schedule' && fields.action === 'schedule';
-    if (schedule) {
-      ask.title = ask.yes = t('新建定时任务');
-      ask.of = [ask.title, fields.id, fields.when].filter(value => typeof value === 'string').join(' · ');
-    }
-    const rows = Object.entries(fields).map(([name, value]) => {
-      if (schedule && name === 'action') return '';
-      if (part.what === 'script' && name === 'args' && Array.isArray(value) && !value.length) return '';
-      const label = schedule && name === 'id' ? t('自动化') : Object.hasOwn(ASK_FIELDS, name) ? t(ASK_FIELDS[name]) : name;
-      const text = name === 'effect' && typeof value === 'string' && Object.hasOwn(EFFECT, value) ? t(EFFECT[value]) : typeof value === 'string' && value.trim() ? value : JSON.stringify(value);
-      return `<dt>${esc(label)}</dt><dd translate="no">${esc(text)}</dd>`;
-    }).join('');
-    ask.fields = rows ? `<dl class="as-fields">${rows}</dl>` : '';
-    return ask;
+    const rowsHtml = rows => rows.length ? `<dl class="as-fields">${rows.map(([label, text]) => `<dt>${esc(label)}</dt><dd translate="no">${esc(text)}</dd>`).join('')}</dl>` : '';
+    if (part.what === 'script') return { ...ask, fields: rowsHtml(Object.entries(fields).filter(([name, value]) => !(name === 'args' && Array.isArray(value) && !value.length)).map(([name, value]) => [Object.hasOwn(words.FIELDS, name) ? t(words.FIELDS[name]) : name, words.wordOf(name, value)])) };
+    // Up to 0.43.0 the question had only the name of the tool and of what it does.
+    const [tool, action] = part.call ? [part.call.tool, part.call.action] : part.title.split(' '), { title, why, rows } = words.will({ tool, action, about: part.call?.about, input: fields });
+    const clocked = tool === 'automations' && action === 'schedule';
+    // The call as it goes out, every value of it: what no words were found for must not go unseen.
+    return { ...ask, title, why, fields: rowsHtml(rows), ...clocked && { yes: t('新建定时任务'), of: [title, fields.when].filter(value => typeof value === 'string').join(' · ') },
+      whole: `<details class="rc-more"><summary>${th('这一步的全部参数')}</summary><code translate="no">${esc(part.title)}</code>${givenHtml(fields)}</details>` };
   }
   /** What has to be done on a page is done first, so until somebody has gone there that is the button to press. */
   const goHtml = (part, cls = '') => `<button type="button" class="btn ${cls}" data-as="go" data-f="go" data-part="${esc(part.id)}" data-id="${esc(part.page)}">${th('去处理')}</button>`;
@@ -159,7 +150,7 @@
     }
     const gate = pending && window.WaymarkConfirm.asked(pending), data = ` data-part="${esc(part.id)}"${busy ? ' disabled' : ''}`;
     return `<section class="as-ask card" data-part="${esc(part.id)}" role="group" aria-label="${th('等你确认')}"><div class="cf-head"><span class="cf-dot"></span><b>${part.what === 'help' ? th('等你处理') : th('等你确认')}</b>${part.until ? `<span class="cf-time" data-until="${esc(part.until)}"></span>` : ''}</div>
-      <div class="cf-body"><h3>${esc(gate ? gate.title : ask.title)}</h3>${gate ? gate.body : `${ask.fields ?? (part.says && part.says !== part.title ? `<p class="cf-where" translate="no">${esc(part.says)}</p>` : '')}${ask.why ? `<p class="cf-why">${esc(ask.why)}</p>` : ''}`}
+      <div class="cf-body"><h3>${esc(gate ? gate.title : ask.title)}</h3>${gate ? gate.body : `${ask.fields ?? (part.says && part.says !== part.title ? `<p class="cf-where" translate="no">${esc(part.says)}</p>` : '')}${ask.why ? `<p class="cf-why">${esc(ask.why)}</p>` : ''}${ask.whole ?? ''}`}
       ${shows?.what === 'script' ? `<details class="rc-more"><summary>${th('看它要运行的脚本')}</summary><pre class="rc-log rc-log-all" translate="no" tabindex="0">${esc(shows.text)}</pre></details>` : shows && Object.hasOwn(THINGS, shows.what) ? thingHtml(shows) : ''}</div>
       <div class="cf-acts"${young ? ' aria-disabled="true"' : ''}><button type="button" class="btn" data-as="refuse" data-f="refuse"${data}>${esc(ask.no)}</button>${part.always ? `<button type="button" class="btn" data-as="always" data-f="always"${data}>${th('以后都允许')}</button>` : ''}${part.page && went ? goHtml(part) : ''}<button type="button" class="btn${part.page && !went ? '' : ' primary'}" data-as="allow" data-f="allow"${data}>${esc(ask.yes)}</button>${part.page && !went ? goHtml(part, 'primary') : ''}</div></section>`;
   }

@@ -13,7 +13,7 @@ export const packageOf = (module: string): string => PACKAGES[module.split('.')[
 const quoted = (path: string) => /\s/.test(path) ? `"${path}"` : path;
 
 /** `own`: modules that lie in the project of the script (project.ts), which no package brings. */
-interface Ended { own?: ReadonlySet<string>; runner: ProgramRunner; /** What it was started with. */ program: string; file: string; exit: number | null; signal?: string | null; errors: string[]; last: string[] }
+interface Ended { own?: ReadonlySet<string>; runner: ProgramRunner; /** What it was started with. */ program: string; file: string; exit: number | null; signal?: string | null; errors: string[]; last: string[]; /** The `error` of the result it left. */ told?: unknown }
 
 /** `At C:\a.ps1:3 char:1` in any language, and the lines after it that begin with +. */
 const WHERE = /^\s*\+|^\s*\S.*:\d+\s\S+:\s?\d+\s*$/;
@@ -47,8 +47,8 @@ const HINTS: ReadonlyArray<{ on: RegExp; reason: string; unless?(found: RegExpEx
 ];
 
 export function failureOf(ended: Ended): Failure {
-  const { runner, file, exit, signal, errors, last } = ended, name = basename(file);
-  const words = (WORDS[runner] ?? (lines => lines.at(-1)))(errors) ?? last.at(-1), said = words?.trim().slice(0, 600);
+  const { runner, file, exit, signal, errors, last, told } = ended, name = basename(file);
+  const words = (typeof told === 'string' && told.trim() || undefined) ?? (WORDS[runner] ?? (lines => lines.at(-1)))(errors) ?? last.at(-1), said = words?.trim().slice(0, 600);
   const how = exit === null ? `was ended from outside${signal ? ` (${signal})` : ''}` : `ended with exit code ${exit}`;
   const hint = HINTS.map(({ on, unless, reason, next, about }) => { const found = on.exec(errors.slice(-12).join('\n')); return found && !unless?.(found, ended) ? { reason, next: next(found, ended), about: about?.(found, ended) } : undefined; }).find(Boolean);
   return { message: `${name} ${how}${said ? `: ${said}` : ' and said nothing.'}`, reason: hint?.reason ?? 'PROGRAM_FAILED', ...(hint ? { next: hint.next } : {}), about: { ...hint?.about, ...(exit === null ? {} : { exit }), ...(said ? { said } : {}) } };

@@ -33,7 +33,8 @@
   const ORDER = ['claude-code', 'codex', 'cursor', 'vscode', 'workbuddy', 'claude-desktop', 'qwen-code', 'gemini-cli', 'kiro', 'antigravity', 'zed', 'copilot-cli', 'opencode', 'windsurf', 'kimi-cli', 'qoder', 'lm-studio', 'qwen-work', 'cherry-studio', 'trae', 'codebuddy', 'cline', 'cli', 'unknown'];
   const meta = kind => KINDS[kind] || KINDS.unknown;
   /** The client of a task, a tab or a help request: { kind, label } with the label the server gave, else ours. */
-  const label = client => (client && (client.label === SCHEDULER ? root.WaymarkI18n?.t('定时任务') : client.label)) || meta(client && client.kind).label;
+  const scheduled = client => client?.label === SCHEDULER;
+  const label = client => (client && (scheduled(client) ? root.WaymarkI18n?.t('定时任务') : client.label)) || meta(client && client.kind).label;
   const color = client => meta(client && (client.kind || client)).color;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   /** A round monogram in the client's colour (size in px). */
@@ -50,5 +51,5 @@
     const name = host(url) || '?';
     return `<span class="site-av" style="--c:${siteColor(name)};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.5)}px" title="${esc(name)}" translate="no">${esc(name[0].toUpperCase())}</span>`;
   }
-  root.WaymarkClients = { KINDS, ORDER, meta, label, color, avatar, host, siteColor, siteAvatar };
+  root.WaymarkClients = { KINDS, ORDER, meta, label, scheduled, color, avatar, host, siteColor, siteAvatar };
 })(typeof window !== 'undefined' ? window : globalThis);

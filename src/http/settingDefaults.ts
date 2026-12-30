@@ -5,7 +5,9 @@ import { MODULES_AT_ONCE } from '../core/modulesAtOnce.js';
 import { DEFAULT_NOTIFY_EVENTS } from '../core/notifications.js';
 import { taskDefaults } from '../core/options.js';
 import { COLLECT_SETTINGS } from '../core/collectOptions.js';
+import { ASSISTANT_SETTINGS, AUDIT_SETTINGS } from '../core/keepOptions.js';
 import { SCHEDULE_SETTINGS } from '../core/scheduleOptions.js';
+import { UPDATE_SETTINGS } from '../core/updateOptions.js';
 import { DEFAULT_SAFETY } from '../core/safetyTypes.js';
 
 /**
@@ -17,6 +19,6 @@ export const SETTING_DEFAULTS = {
   // As config/default.json ships it.
   ambientMouseEnabled: true,
   protectedSites: [] as string[], agentInactiveMinutes: DEFAULT_AGENT_INACTIVE_MINUTES,
-  persistSessionCookies: true, modulesAtOnce: MODULES_AT_ONCE, schedules: SCHEDULE_SETTINGS.defaults, collecting: COLLECT_SETTINGS.defaults, suspendIdleTabsMinutes: Math.round(HYGIENE_DEFAULTS.idleAgentTabTtlMs / 60_000),
+  persistSessionCookies: true, modulesAtOnce: MODULES_AT_ONCE, schedules: SCHEDULE_SETTINGS.defaults, collecting: COLLECT_SETTINGS.defaults, audit: AUDIT_SETTINGS.defaults, assistant: ASSISTANT_SETTINGS.defaults, updates: UPDATE_SETTINGS.defaults, suspendIdleTabsMinutes: Math.round(HYGIENE_DEFAULTS.idleAgentTabTtlMs / 60_000),
   safety: { mode: DEFAULT_SAFETY.mode }, signIns: DEFAULT_LOGIN_SETTINGS, notifyEvents: DEFAULT_NOTIFY_EVENTS
 };

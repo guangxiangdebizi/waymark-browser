@@ -676,7 +676,7 @@ class ForAnotherUser(unittest.TestCase):
     def rehearse(self, launcher, answers=True, **facts):
         upgrade = up.Upgrade(7, self.new, home=self.home, launcher=launcher, running=lambda: self.processes)
         upgrade.desktop, upgrade.version, upgrade.before = True, "0.29.0", "0.28.0"
-        upgrade.user = self.user
+        upgrade.account = self.user
 
         def call(port, method, path, body=None, timeout=0):
             if path == "/health":
@@ -770,6 +770,17 @@ class ForAnotherUser(unittest.TestCase):
         with patch.object(up, "call", call):
             self.assertEqual(up.Upgrade(7, self.new, home=self.home, describe=lambda pid: facts).plan()["user"], self.user)
             self.assertNotIn("user", up.Upgrade(7, self.new, home=self.home, describe=lambda pid: {**facts, "me": self.user}).plan())
+            for ours, its, account in ((True, False, self.user), (True, True, None), (False, False, None), (True, None, None), (None, None, None)):
+                upgrade = up.Upgrade(7, self.new, home=self.home, describe=lambda pid: {**facts, "me": self.user}, elevated=lambda pid=None, answers={None: ours, 5: its}: answers[pid])
+                plan = upgrade.plan()
+                self.assertEqual((upgrade.account, "user" in plan), (account, False), "an administrator's terminal gives its rights to nobody (#475)")
+
+    @unittest.skipUnless(os.name == "nt", "Windows")
+    def test_windows_says_who_has_the_rights_of_an_administrator(self):
+        import ctypes
+        ours = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        self.assertEqual((up.windows_process.elevated(), up.windows_process.elevated(os.getpid())), (ours, ours))
+        self.assertIsNone(up.windows_process.elevated(4), "nobody may ask that of the system itself")
 
 
 if __name__ == "__main__":

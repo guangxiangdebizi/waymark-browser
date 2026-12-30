@@ -6,6 +6,7 @@ import { activeScroll } from '../input/scroll.js';
 import { buttonDown, buttonUp, press } from '../../capabilities/execution/CdpExecutor.js';
 import type { ElementHandle, Frame, Page } from 'playwright-core';
 import { currentActor } from '../../audit/Actor.js';
+import { agentPresses } from '../../core/appAddress.js';
 import { looksLikeCommit } from '../../capabilities/providers/Pacing.js';
 import { abortableSleep, combineSignals } from '../../core/abortRegistry.js';
 import { callSignal, withCallSignal } from '../../core/callSignal.js';
@@ -25,6 +26,7 @@ import { dragTo, release } from '../HumanDrag.js';
 import type { SharedAct } from '../session/sharedAccount.js';
 import { inputTurn } from '../input/inputTurn.js';
 import { watchWindows, type WindowWatch } from '../input/openedWindows.js';
+import { passkeyNotice } from '../input/passkeys.js';
 import type { ActionSafetyAssessment, ResolvedTargetFacts } from '../../core/safetyTypes.js';
 import { normalizeGeometry, requireButton, wheelDelta } from './actArgs.js';
 import type { AimedPoint } from './aimed.js';
@@ -51,6 +53,7 @@ import { NAVIGATION_MS, SetOff, settleInput } from './settle.js';
 import { notSent, unanswered } from './unanswered.js';
 import { concludeOutcome, OutcomeLog, outcomeLogs, unknownOnceSent, watchElement } from '../outcome/outcomeLog.js';
 import { Answering, isNoAnswer, type Patience } from '../session/answering.js';
+import { appLinksAsked, keepAppsClosed } from '../session/appLinks.js';
 import { afterClick, DispatchLog, dispatchLogs, noteSending, noteSent } from '../session/dispatchLog.js';
 import { meters, newMeter, type InputMeter } from '../session/inputMeter.js';
 import type { PageDownloads } from '../session/PageDownloads.js';
@@ -65,7 +68,7 @@ interface PreAction extends Pick<GateCheckResult, 'confirmedBy' | 'editedValue' 
   signInAsked?: boolean;
 }
 /** What goes on after the input is out: a file picker that may still open, and what the page has asked for. */
-interface Afterwards { sentAt: number; setOff?: SetOff; picker?: PickerWatch; dialogs?: ActDialogs; files?: ReturnType<PageDownloads['during']> }
+interface Afterwards { sentAt: number; setOff?: SetOff; picker?: PickerWatch; dialogs?: ActDialogs; files?: ReturnType<PageDownloads['during']>; appsKept?: () => Promise<void>; appsBefore?: number }
 /** How long after a click its file picker may open, or `browser.settleMs` where that is longer. */
 const PICKER_MS = 220;
 /** A page may be busy for this many times the limit of an action before nobody waits for it any more: a computer under load gets through its work late. */
@@ -79,6 +82,7 @@ const SIGN_IN_NOTES: Record<SignInOutcome, string> = {
   signed_in: 'Signed in with the saved sign-in.',
   needs_code: 'The saved sign-in was entered, and the site now asks for a code. That is for the person: use request_human_help.',
   refused: 'The site did not take the saved sign-in. It was tried once and is not tried again; ask the person to sign in here.',
+  not_sent: 'The page has sent nothing yet: it wants something first, such as a box to be ticked. Look at the page (snapshot), do that, and click the button again; it signs in then.',
   unknown: 'The saved sign-in was entered, and the page does not show whether it worked. Look at the page; do not repeat it.'
 };
 interface OpenedTab { id: number; url: string; title: string }
@@ -225,7 +229,7 @@ export class ActionRunner {
       return await this.nobodyWaits(page, input, run, error);
     }
     // Also when something of it still hangs: the tab is free for the next call.
-    finally { const { picker, setOff, dialogs } = run.afterwards; picker?.stop(true); setOff?.stop(); dialogs?.stop(); this.s.release(input.page, run.shownLines); }
+    finally { const { picker, setOff, dialogs, appsKept } = run.afterwards; picker?.stop(true); setOff?.stop(); dialogs?.stop(); void appsKept?.(); this.s.release(input.page, run.shownLines); }
   }
 
   /** The page says nothing more, or the call is over, and the act may still hang somewhere. What is known of it is told now (#284). */
@@ -276,7 +280,7 @@ export class ActionRunner {
       watch.check();
       const visible = this.recordLoopProgress(input, pre.progressBefore, progress, opened.length, Boolean(dispatched.scrolled?.dx || dispatched.scrolled?.dy || changes && (changes.navigated || changes.added?.length || changes.changed?.length || changes.removed?.length)), position);
       if (after.url !== before.url) { if (commit || input.kind === 'press' || info?.role === 'submit') this.s.pinnedPages.set(input.page, 'shows the result of a submission'); else this.s.pinnedPages.delete(input.page); }
-      return { ok: true, ...await this.concluded(page, input, run, { dispatched, opened, moved: after.url !== before.url || visible, changes }), traceId: event.id, before, after, changes, challenge: await this.challengeAfter(input.page, watch) };
+      return { ok: true, ...await this.concluded(page, input, run, { dispatched, opened, moved: after.url !== before.url || visible, changes }), traceId: event.id, before, after, changes, ...await passkeyNotice(this.s, input.page), challenge: await this.challengeAfter(input.page, watch) };
     } catch (rawErr) {
       if (watch.over) throw rawErr;
       const error = this.s.unlessDisconnected(rawErr, epoch, input.page);
@@ -303,7 +307,11 @@ export class ActionRunner {
       afterwards.setOff = new SetOff(page);
       afterwards.files = this.s.pageDownloads.during(input.page);
       if (currentActor()?.transport !== 'internal') afterwards.dialogs = this.s.dialogs.during(input.page, input.onDialog && { answer: input.onDialog, text: input.promptText });
-      return await this.dispatchAct(page, input, run.pre, afterwards);
+      if (input.kind === 'click' || input.kind === 'press' && canPressOpenPicker(input.key ?? '')) afterwards.appsKept = await keepAppsClosed(page, [page.mainFrame(), ...this.framesOf(input).filter(frame => typeof frame === 'object')]);
+      afterwards.appsBefore = appLinksAsked(page);
+      watch.check();
+      const release = agentPresses(this.s.shellIds.get(input.page));
+      try { return await this.dispatchAct(page, input, run.pre, afterwards); } finally { release(); }
     }));
     noteSent();
     afterwards.sentAt = Date.now();
@@ -313,6 +321,7 @@ export class ActionRunner {
       // The page that is still shown is of no use for a reply, and would not answer.
       if (await watch.document()) await this.settle(page, input, run.before!.url, afterwards);
     }
+    await afterwards.appsKept?.();
     this.endAtDeadline();
     await windows?.arrived(() => this.s.pages.values(), this.s.windowTabs);
     const opened = await this.openedTabs(input, page, run.known);
@@ -327,7 +336,7 @@ export class ActionRunner {
     const report = opened.length ? { opened, note: `This action opened ${opened.length === 1 ? 'tab' : 'tabs'} ${opened.map(tab => tab.id).join(', ')}${changes ? `; changes describe page ${input.page}` : ''}. To continue in the new tab, use page ${opened[0].id}.` } : {};
     Object.assign(dispatched, await this.pickerOf(afterwards));
     const told = this.s.idleNotice(input.page);
-    const changed = moved || opened.length > 0 || Boolean(afterwards.files?.any() || told.fileWindow || dispatched.fileChooserOpen || dispatched.signIn || changes?.navigated);
+    const changed = moved || opened.length > 0 || Boolean(afterwards.files?.any() || told.fileWindow || appLinksAsked(page) > (afterwards.appsBefore ?? Infinity) || dispatched.fileChooserOpen || dispatched.signIn || changes?.navigated);
     const outcome = input.kind === 'copy' ? {} : concludeOutcome(await outcomeLogs.getStore()?.results(isInstant(input) ? 0 : undefined) ?? [], { changed, expect });
     return { ...outcome, ...this.s.echo(resolved), ...report, ...dispatched, ...keyboardNote(page), ...dialogsHandled(afterwards), ...told, ...(pre.confirmedBy ? { confirmedBy: pre.confirmedBy } : {}), ...(pre.draftEdited || pre.editedValue !== undefined ? { editedByUser: true } : {}), ...(expect ? { expect } : {}) };
   }

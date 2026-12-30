@@ -27,6 +27,16 @@ h2.set a:hover{color:var(--accent-text);text-decoration:underline}
 .set-how h3.set{margin-bottom:4px}.set-former h2{margin:0 0 4px;font-size:var(--fs-l)}
 .set-body .set-when{margin:4px 0 0;color:var(--text-2);font-size:var(--fs-s)}
 .set-wait{margin:0;padding:var(--pad) var(--pad-x);color:var(--text-2);font-size:var(--fs-s)}
+.legend span b{font-weight:600;font-variant-numeric:tabular-nums}
+.old-age{display:flex;align-items:center;gap:10px;margin:0 0 14px}
+.old-parts{display:grid;gap:2px}
+.old-parts label{display:flex;align-items:center;gap:10px;min-height:var(--row);cursor:pointer}
+.old-parts label:has(:disabled){color:var(--text-3);cursor:default}
+.old-parts label span,.old-list li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.old-parts i,.old-list i{color:var(--text-2);font-size:var(--fs-s);font-style:normal;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dialog .old-sum{margin:12px 0 0;min-height:1.5em}
+.old-list{margin:12px 0 0;padding:0;list-style:none;max-height:42vh;overflow:auto}
+.old-list li{display:flex;gap:14px;padding:7px 0;border-top:1px solid var(--line);font-size:var(--fs-s)}
 .group{overflow:hidden}
 .setting{display:flex;align-items:center;gap:20px;min-width:0;padding:var(--pad) var(--pad-x);border-top:1px solid var(--line)}
 .setting:first-child{border-top:0}

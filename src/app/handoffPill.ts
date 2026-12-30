@@ -67,11 +67,12 @@ export function renderHandoffPillHtml(opts: HandoffPillOptions): string {
   const prof = opts.profile && opts.profile !== 'default' ? `<span class="prof">${escapeHtml(opts.profile)}</span>` : '';
   const t = (key: string) => escapeHtml(opts.t ? opts.t(key) : key);
   const actions = [
-    opts.onCancel ? `<button class="btn ghost" id="cancel">${t('取消')}</button>` : '',
-    opts.onResolve ? `<button class="btn ok" id="done">${t('完成')}</button>` : '',
-    `<button class="cta" id="go">${t('我来处理 →')}</button>`
+    opts.onCancel ? `<button class="btn ghost" data-act="cancel">${t('取消')}</button>` : '',
+    opts.onResolve ? `<button class="btn ok" data-act="resolve">${t('完成')}</button>` : '',
+    `<button class="cta" data-act="open">${t('我来处理 →')}</button>`
   ].filter(Boolean).join('');
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  // No script runs in the card, its own neither: toast-preload.cts listens to the buttons.
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
     * { box-sizing: border-box; user-select: none; }
     body { margin: 0; padding: 12px 14px; font: 13px/1.4 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: linear-gradient(135deg, #181c26, #131720); color: #f3f4f6; border: 1px solid #38bdf8; border-radius: 12px; height: 100vh; display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; box-shadow: 0 12px 32px rgba(0,0,0,.6); }
     .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -92,17 +93,8 @@ export function renderHandoffPillHtml(opts: HandoffPillOptions): string {
     .btn.ghost { background: rgba(255,255,255,.08); color: #d1d5db; }
     .btn.ghost:hover { background: rgba(255,255,255,.15); color: #fff; }
   </style></head><body>
-    <div class="top"><div class="tag">Waymark · ${opts.title ? escapeHtml(opts.title) : t('需要您协助')} ${badge}${prof}</div><button class="close" id="x">×</button></div>
+    <div class="top"><div class="tag">Waymark · ${opts.title ? escapeHtml(opts.title) : t('需要您协助')} ${badge}${prof}</div><button class="close" data-act="close">×</button></div>
     <div class="body">${opts.body ? escapeHtml(opts.body) : t('请点击前往协同视图完成扫码或验证登录')}</div>
     <div class="foot"><span class="hint">${t('同源指纹保护已开启')}</span><div class="acts">${actions}</div></div>
-    <script>
-      const { ipcRenderer } = require('electron');
-      const send = (ch) => (e) => { e.stopPropagation(); ipcRenderer.send(ch); };
-      document.getElementById('x').onclick = send('waymark-toast:close');
-      document.getElementById('go').onclick = send('waymark-toast:open');
-      const done = document.getElementById('done'); if (done) done.onclick = send('waymark-toast:resolve');
-      const cancel = document.getElementById('cancel'); if (cancel) cancel.onclick = send('waymark-toast:cancel');
-      document.body.onclick = () => ipcRenderer.send('waymark-toast:open');
-    </script>
   </body></html>`;
 }

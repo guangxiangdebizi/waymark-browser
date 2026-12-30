@@ -9,11 +9,13 @@ import { isVisitorName } from '../../core/collectOptions.js';
 import { DEFAULT_PROFILE, isAnonymousProfile, profileNames } from '../../profiles.js';
 import { isRestorableUrl } from '../WorkspaceStore.js';
 import { recordVisit } from '../history.js';
+import { tellOwner } from '../netlog/tabs.js';
 import { watchSessions } from '../idle/liveConsole.js';
 import { browserEnded } from '../engine/ownedProcess.js';
 import { type CloseCause, type CloseReason, type Notice, type Tombstone } from '../PageRef.js';
 import { hasShellTargets, shellIdForTarget, type ShellTabEvent } from '../TabEvents.js';
 import type { ActionGuardBundle } from './ActionGuardBundle.js';
+import { followAppLinks } from './appLinks.js';
 import { awaitedDocument, followDocuments } from './nextDocument.js';
 import type { ParkedTab, RuntimeState } from './RuntimeState.js';
 
@@ -170,6 +172,7 @@ export class TabLifecycle {
     this.s.visits.attach(id, page);
     this.s.pageDownloads.attach(page);
     followDocuments(page);
+    followAppLinks(page);
     // A form can submit back to the same address, including outside an agent action.
     page.on('response', response => {
       const request = response.request();
@@ -179,6 +182,8 @@ export class TabLifecycle {
       else if (!request.redirectedFrom() && response.ok()) this.s.pinnedPages.delete(id);
     });
     this.s.loadedAt.set(page, Date.now());
+    // One that was there before a restart may be in front of somebody since then.
+    if (keep === undefined) this.s.person?.shown(page);
     page.on('close', () => {
       const gone = () => { if (this.s.pages.get(id) === page && !this.s.lostAt && !this.s.reconnecting) this.unregister(id, browserEnded(page.context?.() ?? {}) ? { kind: 'crash', cause: 'browser_ended' } : undefined); };
       if (this.s.driver?.reconnect) setImmediate(gone); else gone();
@@ -197,6 +202,7 @@ export class TabLifecycle {
     if (this.s.driver || hasShellTargets() || netLogOf(this.s.config)?.enabled) void this.s.targetIdOf(page).then(target => {
       if (!target || this.s.pages.get(id) !== page) return;
       this.s.pageTargets.set(id, target);
+      tellOwner(netLogOf(this.s.config), this.s, id);
       const shellId = shellIdForTarget(target);
       if (shellId !== undefined) this.s.shellIds.set(id, shellId);
     });

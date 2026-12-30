@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { Actor } from '../src/audit/Actor.js';
 import { createMcpServer } from '../src/mcp/server.js';
-import { classifyScript } from '../src/browser/perception/scriptClass.js';
+import { classifyScript, pressesInPage } from '../src/browser/perception/scriptClass.js';
 import { ItemList, layoutChanges, parseExtract, type ExtractItem } from '../src/browser/perception/extractSpec.js';
 import { toolNeed } from '../src/core/auth/toolPolicy.js';
 import type { WaymarkError } from '../src/errors.js';
@@ -206,6 +206,13 @@ test('#186: items are told apart by element, then by value; a late value joins i
   assert.equal(list.add([item('e1', 'z', '9')]), 1, 'the element shows another item now');
   const keyed = new ItemList('a', 100);
   assert.equal(keyed.add([item('e1', 'x', '1'), item('e2', 'x', '2')]), 1);
+});
+
+test('#509: a script that presses stands for a press, one that reads does not', () => {
+  for (const script of [`document.querySelector('#more').click()`, `form.requestSubmit()`, `window.open('/print')`, `open('/print')`, `(() => { const i = document.querySelector('input'); i.showPicker(); })()`, `showOpenFilePicker()`,
+    `document.documentElement.requestFullscreen()`, `video.play()`, `navigator.clipboard.writeText('x')`, `b.dispatchEvent(new MouseEvent('click'))`]) assert.equal(pressesInPage(script), true, script);
+  for (const script of ['document.title', `[...document.links].map(a => a.href)`, `// el.click()\n1`, `document.querySelector('a.click(x)').textContent`, `const r = new XMLHttpRequest(); r.open('GET', '/x')`, `indexedDB.open('x')`, `reopen()`, `document.querySelector('dialog').open`,
+    `fetch('/api').then(r => r.json())`, `scrollTo(0, 9)`, `location.href = '/x'`]) assert.equal(pressesInPage(script), false, script);
 });
 
 test('#186: a script is noted in the ledger by what it does, not by its text', async () => {

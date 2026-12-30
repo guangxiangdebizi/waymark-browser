@@ -57,6 +57,7 @@ test('Home knows what somebody did without an AI: a script that ran is no first 
     Object.assign(load.summary, { happeningNow: [], recent: [], needsLook: [], working: 0 }); load.schedules.length = 0; load.requests.length = 0;
     served.answers.set('GET recipes/runs', () => ({ runs: [run] }));
     served.answers.set('GET recipes', () => ({ recipes: [recipe], runs: [run], proposals: [] }));
+    served.answers.set('GET recipes/runs/r1', () => run);
     served.answers.set('GET recipes/runs/r1/log', () => ({ text: '' }));
   } });
   const row = page.locator('[data-key="run:r1"]');
@@ -71,7 +72,9 @@ test('Home knows what somebody did without an AI: a script that ran is no first 
   await row.getByText('requests').waitFor({ timeout: 4000 });
   Object.assign(run, { status: 'succeeded', report: { summary: '3 items run low' }, error: undefined });
   await row.click();
-  await page.locator('.rc-top [data-run=r1]').getByText('3 items run low').waitFor();
+  // On the page of that automation.
+  await page.locator('.rc-told .rc-run[data-run=r1]').getByText('3 items run low').waitFor();
+  assert.equal(await page.locator('.rc-one h1').innerText(), 'Stock of the shops');
   assert.deepEqual(errors, []);
 });
 
@@ -108,8 +111,8 @@ test('where the screen and the computer have different clocks, it is asked once 
   const chosen = { zone: '' }, zoned = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Shanghai' };
   const { page, served, errors } = await liveConsole(t, browser, '', { form: zoned, timezone: () => chosen.zone || undefined, change: (_load, page) => page.route('**/api/settings', async route => {
     const sent = route.request().method() === 'POST' && route.request().postDataJSON();
-    if (sent) { chosen.zone = sent.uiTimezone; served.sent.push({ method: 'POST', path: 'settings', body: sent }); }
-    await route.fulfill({ json: { ok: true, theme: 'light', uiLanguage: 'en', uiTimezone: chosen.zone, systemTimezone: 'America/New_York', profiles: [] } });
+    if (sent) { chosen.zone = sent.readerTimezone; served.sent.push({ method: 'POST', path: 'settings', body: sent }); }
+    await route.fulfill({ json: { ok: true, theme: 'light', uiLanguage: 'en', uiTimezone: '', readerTimezone: chosen.zone, systemTimezone: 'America/New_York', profiles: [] } });
   }) });
   const asked = page.locator('[data-key=clocks]');
   await asked.waitFor();
@@ -119,6 +122,32 @@ test('where the screen and the computer have different clocks, it is asked once 
   await page.locator('.hm-rows').first().waitFor();
   assert.equal(await page.evaluate('WaymarkI18n.zone()'), 'America/New_York');
   assert.equal(await asked.count(), 0);
+  assert.deepEqual(served.sent.at(-1).body, { readerTimezone: 'America/New_York' }, 'for this browser alone');
+  assert.deepEqual(errors, []);
+});
+
+test('whoever reads on another clock than the one Waymark goes by is asked too, and answers for themselves (#481)', async t => {
+  const own = { zone: '' }, sent: unknown[] = [];
+  const settings = { theme: 'light', uiLanguage: 'en', uiTimezone: '', systemTimezone: 'America/New_York', profiles: [] };
+  const { page, errors } = await liveConsole(t, browser, '', { form: { viewport: { width: 1440, height: 900 }, timezoneId: 'Europe/Berlin' }, timezone: () => own.zone || settings.uiTimezone || undefined, change: (_load, page) => page.route('**/api/settings', async route => {
+    const body = route.request().method() === 'POST' && route.request().postDataJSON();
+    if (body) { sent.push(body); own.zone = body.readerTimezone; settings.uiTimezone = body.uiTimezone ?? settings.uiTimezone; }
+    await route.fulfill({ json: { ok: true, ...settings, readerTimezone: own.zone } });
+  }) });
+  const asked = page.locator('[data-key=clocks]'), answer = async (which: string) => { await Promise.all([page.waitForEvent('load'), asked.locator(which).click()]); await page.locator('.hm-rows').first().waitFor(); assert.equal(await asked.count(), 0); };
+  await asked.waitFor();
+  assert.match(await page.evaluate('document.cookie'), /waymark-here=Europe\/Berlin/, 'the server is told where this browser is');
+  // The first who says "mine" is the one whom Waymark writes to.
+  await answer('[data-f=here]');
+  assert.deepEqual(sent, [{ readerTimezone: 'Europe/Berlin', uiTimezone: 'Europe/Berlin' }]);
+  // Somebody else has set the clock of Waymark, and this browser has said nothing yet.
+  Object.assign(settings, { uiTimezone: 'Asia/Shanghai' }); own.zone = '';
+  await page.reload();
+  await asked.waitFor();
+  assert.match(await asked.innerText(), /Asia\/Shanghai/);
+  await answer('[data-f=here]');
+  assert.deepEqual([sent.at(-1), settings.uiTimezone], [{ readerTimezone: 'Europe/Berlin' }, 'Asia/Shanghai'], 'the clock of the others stays');
+  assert.equal(await page.evaluate('WaymarkI18n.zone()'), 'Europe/Berlin');
   assert.deepEqual(errors, []);
 });
 
@@ -212,7 +241,8 @@ test('a script is found by its name wherever one looks: in the search over every
   await page.keyboard.type('stock');
   await page.locator('.fd-row', { hasText: 'Stock of the shops' }).waitFor();
   await page.keyboard.press('Enter');
-  await page.waitForFunction(`document.activeElement?.dataset.id === 'mine.stock'`);
+  await page.waitForFunction(`document.activeElement === document.querySelector('.rc-one h1')`);
+  assert.equal(await page.locator('.rc-one h1').innerText(), 'Stock of the shops', 'its page, and once more Enter runs nothing');
   assert.deepEqual(errors, []);
 });
 

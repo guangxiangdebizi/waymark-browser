@@ -86,14 +86,15 @@
         .replace(/\{(\d+):((?:[^{}|]|\{\d+\})*)\|((?:[^{}]|\{\d+\})*)\}/g, (_match, index, one, other) => (plural ??= new Intl.PluralRules(locale)).select(Number(values[index])) === 'one' ? one : other)
         .replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match);
     }
-    return { locale, platform, dir: direction(locale), has, t, th: (key, values) => escapeHtml(t(key, values)), ...clocks(locale, options.timezone) };
+    return { locale, platform, dir: direction(locale), has, t, th: (key, values) => escapeHtml(t(key, values)), ...clocks(locale, options.timezone, options.tellZone) };
   }
 
   /**
-   * The clock of the reader (#384): the zone that was chosen in the settings, or that of this browser. Every time a page
-   * shows goes through `at`, and every "today" through `day`, so that they are the same in the console, a report and a file.
+   * The clock of the reader (#384): the zone that was chosen, for this browser or in the settings, or that of this browser.
+   * Every time a page shows goes through `at`, and every "today" through `day`, so that they are the same in the console, a
+   * report and a file. `tell` hears where the browser is, now and when that has changed: the server writes times too.
    */
-  function clocks(locale, chosen = () => '') {
+  function clocks(locale, chosen = () => '', tell = () => {}) {
     // Making a formatter takes some fifty times as long as using it, and a list writes hundreds of times at every drawing.
     const made = new Map();
     let own, until = 0;
@@ -102,15 +103,15 @@
       if (!made.has(key)) made.set(key, new Intl.DateTimeFormat(language, how));
       return Number.isNaN(Number(date)) ? String(date) : made.get(key).format(date);
     }
-    function zone() {
-      const wanted = chosen();
-      // The computer may travel while the page is open.
-      if (!wanted && Date.now() > until) { own = Intl.DateTimeFormat().resolvedOptions().timeZone; until = Date.now() + 60_000; }
-      return wanted || own;
+    /** Where this browser is. The computer may travel while the page is open. */
+    function here() {
+      if (Date.now() > until) { const now = Intl.DateTimeFormat().resolvedOptions().timeZone; until = Date.now() + 60_000; if (now !== own) tell(own = now); }
+      return own;
     }
+    const zone = () => chosen() || here();
     const WHOLE = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' };
     return {
-      zone,
+      zone, here,
       /** As toLocaleString: without a word on what to show, the day and the time. */
       at: (value, how = {}) => write(value, locale, { timeZone: zone(), ...(Object.keys(how).every(name => /^(hour12|hourCycle|timeZone)$/.test(name)) ? WHOLE : {}), ...how }),
       /** The day it is then, as 2026-12-28. */
@@ -158,7 +159,10 @@
     // file: pages are told the language in ?lang= (the shell by desktopMain.ts); a file: preview without it uses <html lang>.
     const locale = (root.location.protocol === 'file:' && query.get('lang')) || root.document.documentElement.lang;
     // Only the desktop shell (a file: page) is told the platform, by desktopMain.ts; served pages keep the text as written.
-    Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined, { timezone: () => root.document.documentElement.dataset.timezone }));
+    Object.assign(api, create(locale, root.location.protocol === 'file:' ? query.get('platform') : undefined, { timezone: () => root.document.documentElement.dataset.timezone,
+      // It comes with every question to the server from the first one on (src/core/readerClock.ts), and is forgotten with the browser session.
+      tellZone: zone => { if (root.location.protocol !== 'file:') root.document.cookie = `waymark-here=${zone}; Path=/; SameSite=Lax`; } }));
+    api.here();
     root.WaymarkI18n = api;
     applyStatic(root.document, api);
   }

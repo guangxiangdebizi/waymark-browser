@@ -88,3 +88,26 @@ test('a page gets nothing of the browser behind the proxy: not by an origin, a t
   // Python's websocket-client names the address it connects to as its origin. No page comes from there.
   for (const host of [own, `localhost:${proxy.port}`]) assert.equal(await ask('/devtools/browser/key', { host, origin: `http://${host}`, ...socket }), 101, `origin ${host}`);
 });
+
+test('a look at a page is no press in it, and whoever means a press says so', async t => {
+  // #509: Playwright sends `userGesture` with every function it calls, and the page could see that somebody had pressed something.
+  const { wsServer: Server } = createRequire(import.meta.url)(join(dirname(createRequire(import.meta.url).resolve('playwright-core/package.json')), 'lib', 'utilsBundle.js'));
+  const browser = createServer(), upstream = new Server({ server: browser }), arrived: any[] = [];
+  upstream.on('connection', (socket: any) => socket.on('message', (data: Buffer) => { const message = JSON.parse(data.toString()); arrived.push(message); socket.send(JSON.stringify({ id: message.id, result: {} })); }));
+  await new Promise<void>(done => browser.listen(0, '127.0.0.1', done));
+  const endpoint = `http://127.0.0.1:${(browser.address() as AddressInfo).port}`, proxies = [await startStealthCdpProxy(endpoint), await startStealthCdpProxy(endpoint, { transparent: true })];
+  t.after(async () => { for (const proxy of proxies) await proxy.close(); for (const socket of upstream.clients) socket.terminate(); browser.closeAllConnections(); browser.close(); });
+  const through = async (proxy: typeof proxies[0], method: string, params: object) => {
+    const client = new WebSocket(`${proxy.endpoint.replace(/^http/, 'ws')}/devtools/browser/x`);
+    await new Promise(done => { client.onopen = done; });
+    const answered = new Promise(done => { client.onmessage = done; });
+    client.send(JSON.stringify({ id: 1, method, params }));
+    await answered;
+    client.close();
+    return arrived.pop();
+  };
+  const call = { functionDeclaration: '() => 1', objectId: 'o', arguments: [{ value: '"userGesture":true' }], awaitPromise: true };
+  assert.deepEqual(await through(proxies[0], 'Runtime.callFunctionOn', { ...call, userGesture: true }), { id: 1, method: 'Runtime.callFunctionOn', params: call });
+  assert.deepEqual((await through(proxies[0], 'Runtime.evaluate', { expression: '0', userGesture: true })).params, { expression: '0', userGesture: true });
+  assert.equal((await through(proxies[1], 'Runtime.callFunctionOn', { ...call, userGesture: true })).params.userGesture, true, 'where every command goes on as it came');
+});

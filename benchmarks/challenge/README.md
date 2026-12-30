@@ -2,6 +2,8 @@
 
 ```bash
 npm run bench:challenge                                         # all four sets; about 3 hours, most of it the solvers
+npm run bench:challenge -- --only layers --part 1/3 --out out/1   # a third of it; the same with 2/3 and 3/3, at the same time if there is room
+npm run bench:challenge -- --join out/1,out/2,out/3 --out out/all # the parts as the one run they stand for, with the gate
 npm run bench:challenge -- --only classifier,takeover           # without Python; about 15 minutes; this is the gate
 npm run bench:challenge -- --only layers                        # the page set of the paper (E5a); about 10 minutes
 npm run bench:challenge -- --only takeover --rounds 10            # all ten starting states (E5c); about 5 minutes
@@ -15,8 +17,8 @@ Offline, on pages of this repository. Writes `result.json` and `report.md` to `r
 | Set | What | Truth |
 |---|---|---|
 | `classifier` | 400 pages: one-time code, challenge, both, plain form; 25 templates each, in English, Chinese, German and Japanese; in the page, a frame, a frame in a frame; five kinds of code field and five kinds of challenge | The generator made the page as this class. **No person has labelled them**, so the set cannot say where people would disagree |
-| `layers` | 400 pages for the paper (E5a), see below; not part of the gate | The generator made the page as this class. Two people can label the pages: `--people` |
-| `solvers` | 300 each of an image with text, a slider with one gap, and characters to click in order, at three levels | The server judges the first answer |
+| `layers` | 400 pages for the paper (E5a), see below; the frozen seed is part of the gate | The generator made the page as this class. Two people can label the pages: `--people` |
+| `solvers` | 300 each of an image with text, a slider whose gap is there from the start, one whose gap comes when the handle is touched or held, and characters to click in order | The server judges the first answer |
 | `takeover` | A person takes over at a challenge, straight in the tab or through Waymark's live view: solved, not solved, solved on another site, cancelled, solved and repeated; 5 rounds each. Each round starts from another state: half filled in, nothing or all filled in, another tab in front, a long page, a check that comes late, a page that keeps changing, another agent at work, a person who takes their time, all of it in a frame. `--rounds 10` has them all: 100 takeovers | The site's record of what it received |
 
 Everything is drawn from `--seed`; the same seed gives the same pages and samples.
@@ -30,6 +32,8 @@ The solver samples are made for this measurement and look like nobody's product.
 Three in five one-time-code templates share something with a check: the heading, a note or a link that names a CAPTCHA, a drawing in a canvas, a picture to scan. The plain forms have price handles, a photo with a caption, a signature box, seats to click, a word game with a box for each letter. The report lists every template that was decided wrongly.
 
 The seed `waymark-e5a-1` is frozen: a test holds the fingerprint of its 400 pages. Change a page and it is another set: give it another seed name and measure again.
+
+Another seed builds the templates in another way: which field stands in which layer, on what kind of page, beside what, named or not. After a change that was made with one seed in sight, look at a seed that nobody has worked with, and report both. (Until 2026-12-30 a second seed only moved some pixels, and gave the same 400 decisions.) What no seed changes are the words and the kinds of widgets; `tests/challenge_lookalikes.test.ts` has pages of another make, most of them in other languages.
 
 ```bash
 npm run bench:challenge -- --only layers --out out/full
@@ -49,6 +53,13 @@ Give two people one file each from `kit/hand-out` (`label.en.html` or `label.zh.
 
 ## Gate
 
-The exit code is 1 when more one-time-code pages are taken for a challenge than in `baseline.json`, when a code does not reach the site that did before, or when a takeover goes wrong. Run it after a change to `src/challenge/classifier.ts`. After an improvement, `--write-baseline` writes the new numbers; a baseline that got worse needs a reason in the commit.
+The exit code is 1 when one of these is worse than in `baseline.json`:
+
+- `classifier`: one-time-code pages taken for a challenge, and codes that did not reach the site. One page more is worse.
+- `layers`, with the frozen seed: the same two, other forms held up, checks not noticed, checks beside a code not noticed. One page more is worse.
+- `solvers`: right at the first try, by kind. Where the pointer lands is a matter of chance, so it is worse when the whole 95% interval of the run lies below the baseline: 30 samples are enough to notice a solver that has stopped working (#418). The numbers belong to the version of the picture library that the baseline names.
+- `takeover`: every round has to go right.
+
+Run it after a change to `src/challenge` or `python/ocr_worker.py`. After an improvement, `--write-baseline` writes the numbers of the sets that the run had; a baseline that got worse needs a reason in the commit.
 
 A page counts as taken for a challenge when Waymark opens a challenge job for it: the agent is then told to solve something that is not there, and after two tries a person is asked.

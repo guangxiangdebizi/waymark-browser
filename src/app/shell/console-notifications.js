@@ -47,7 +47,7 @@
         <label class="nt-check"><input type="checkbox" id="nt-private"><span>${th('这是我自己电脑或内网里的服务器')}</span></label></div>
       <div class="prof-field" id="nt-sign" hidden><label for="nt-secret">${th('签名密钥（机器人开了“加签”才填）')}</label><input class="input" id="nt-secret" type="password" autocomplete="off"></div>
       <div class="prof-field"><label for="nt-name">${th('名称（可不填）')}</label><input class="input" id="nt-name" maxlength="40" placeholder="${th('例如：运营群')}"></div>
-      <p class="nw-err" id="nt-err" role="alert" hidden></p><button class="btn primary">${th('添加并发一条测试')}</button></form>`, actions: [{ label: t('取消'), value: undefined }] });
+      <p class="nw-err" id="nt-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: undefined }, { label: t('添加并发一条测试'), submit: 'nt-add', primary: true }] });
     const form = document.querySelector('#layer #nt-add'), field = id => form.querySelector('#nt-' + id);
     field('url').focus();
     const signs = () => { field('sign').hidden = !state.types.find(item => item.id === field('type').value)?.signs; };

@@ -1,5 +1,6 @@
 import type { Cause } from './chain.js';
 import { summaryOf, tablesOf } from './results.js';
+import type { Starter } from './starter.js';
 
 /** The run of another schedule after which this one comes, as far as code and recipes can use it. */
 export interface RunBefore {
@@ -19,7 +20,9 @@ export interface RunBefore {
   files: string[];
 }
 /** What set a run off, where that was no clock. A module has both in its context, and the inputs of a recipe can name them. */
-export interface RunTrigger { before?: RunBefore; /** The files that came, with their full paths. */ files?: string[] }
+export interface RunTrigger { before?: RunBefore; /** The files that came, with their full paths. */ files?: string[];
+  /** For recipes: who set it off. `behind`: who did so by hand, this run or the first of those that led to it. */
+  startedBy?: Starter; behind?: Starter }
 
 /** The part of the store that is asked here. */
 interface Runs { runOf(plan: string, run: string): unknown; fileOf(plan: string, run: string, name: string): string }
@@ -31,7 +34,7 @@ const besideRows = (result: unknown): Record<string, unknown> | undefined => {
   return Object.keys(rest).length ? rest : undefined;
 };
 
-export function triggerOf(store: Runs, { follows, arrived }: Cause = {}): RunTrigger {
+export function triggerOf(store: Runs, { follows, arrived }: Cause = {}): Pick<RunTrigger, 'before' | 'files'> {
   if (!follows) return arrived ? { files: arrived } : {};
   const { schedule, run } = follows, read = <T>(work: () => T): T | undefined => { try { return work(); } catch { return undefined; } };
   // It may have been removed for good in between. That there was one is still true.

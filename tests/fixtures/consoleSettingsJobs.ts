@@ -197,6 +197,79 @@ export function settingsJobs({ open, fits, say, out }: Stage): Record<string, (b
     await context.close();
   };
 
+  // #482: what grows without end is seen, and before it goes a person reads what it is and how much it frees.
+  for (const [form, language] of [['desktop', 'zh-CN'], ['phone', 'de'], ['phone', 'zh-CN']] as const) jobs[`settings ${form} ${language}: cleaning up says first what goes`] = async browser => {
+    const { page, context, where } = await open(browser, form, 1, 'settings?section=storage', language), sent: Array<Record<string, unknown>> = [];
+    page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/api/storage/')) sent.push({ path: new URL(request.url()).pathname.slice(13), ...request.postDataJSON() as object }); });
+    for (const [id, value] of [['step-days', '0'], ['screenshot-days', '14'], ['run-days', '0'], ['conversation-days', '0']]) assert.equal(await page.locator(`#${id}`).inputValue(), value, `${id} is as it always was`);
+    await fits({ page, where }, `tidy-${form}-${language}`, form, 1);
+    const picture = async (name: string) => { assert.ok(await page.evaluate(() => { const box = document.querySelector('.dialog')!; return box.scrollWidth <= box.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1; }), `${name} fits`); await page.screenshot({ path: join(out, `settings-${name}-${form}-${language}.png`) }); };
+
+    await page.locator('[data-setting=space]').evaluate(node => { node.scrollIntoView({ block: 'start' }); });
+    await page.screenshot({ path: join(out, `settings-space-${form}-${language}.png`) });
+    await page.locator('[data-act=cleanup]').click();
+    const sum = page.locator('.old-sum'), go = page.locator('.dialog .primary');
+    await sum.filter({ hasText: /2[.,]6/ }).waitFor();
+    assert.deepEqual(await page.locator('.old-parts input').evaluateAll(all => all.map(one => [(one as HTMLInputElement).checked, (one as HTMLInputElement).disabled])), [[true, false], [true, true], [true, false], [false, false], [false, false]], 'runs and conversations are left to the person');
+    await picture('cleanup');
+    await page.locator('[data-kind=runs]').check();
+    await sum.filter({ hasText: /2[.,]68/ }).waitFor();
+    await page.locator('#old-days').selectOption('90');
+    await sum.filter({ hasText: /91[0-9]/ }).waitFor();
+    assert.ok(sent.every(one => one.dryRun === true), 'nothing goes before the person says so');
+    await go.click();
+    await page.locator('#toast').waitFor();
+    assert.deepEqual(sent.at(-1), { path: 'cleanup', olderThanDays: 90, kinds: ['steps', 'tasks', 'runs'] });
+
+    sent.length = 0;
+    await page.locator('[data-act=copies-tidy]').click();
+    await page.locator('.old-list').waitFor();
+    assert.equal(await page.locator('.old-list li').count(), 23);
+    await picture('copies');
+    await page.keyboard.press('Escape');
+    assert.equal(sent.length, 0);
+    await page.locator('[data-act=copies-tidy]').click();
+    await go.click();
+    await page.waitForFunction(() => !document.querySelector('[data-act=copies-tidy]'));
+    assert.deepEqual([(sent[0].folders as string[]).length, (sent[0].folders as string[])[0]], [23, `releases/0.40.0-auto-${'c0ffee12'.repeat(2)}`], 'what was shown and nothing else');
+    await page.locator('.switch:has([data-act=copies-always])').click();
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-act=copies-always]')?.checked);
+    await page.locator('#run-days').selectOption('90');
+    await page.waitForFunction(() => !document.querySelector<HTMLElement>('[data-setting=run-days] [data-back]')!.hidden);
+    assert.deepEqual(sent.at(-1), { path: 'copies', always: true });
+    say(where, true, 'said first what goes');
+    await context.close();
+  };
+
+  // #293: a newer version is said once on Home, and stands in the settings with how automatic updates are doing (#427).
+  for (const [form, language] of [['desktop', 'zh-CN'], ['phone', 'de'], ['phone', 'zh-CN']] as const) jobs[`settings ${form} ${language}: a newer version is told, and the question can be turned off`] = async browser => {
+    const { page, context, where, served } = await open(browser, form, 1, 'tasks', language), at = '2026-12-30T08:00:00Z';
+    const found = { version: '0.43.0', check: true, newer: true, latest: '0.44.0', page: 'https://example.com/releases/v0.44.0', askedAt: at, automatic: { enabled: true, hours: 6, state: 'waiting', at, latest: '0.44.0', waiting: [{ port: 9563, since: at }] } };
+    served.answers.set('GET updates', () => found);
+    const home = async () => { await page.evaluate(() => { location.hash = '#/tasks'; }); await page.waitForFunction(() => !document.querySelector('.hm')); await page.evaluate(() => { location.hash = '#/'; }); await page.locator('.hm-row').first().waitFor(); };
+    await home();
+    const line = page.locator('.hm-top [data-key=newer]');
+    await line.filter({ hasText: '0.44.0' }).waitFor();
+    assert.deepEqual([await line.locator('a').getAttribute('href'), await line.locator('a').getAttribute('rel')], [found.page, 'noopener']);
+    await fits({ page, where: `newer home ${form} ${language}` }, 'updates', form, 1);
+    await line.locator('button').click();
+    await line.waitFor({ state: 'detached' });
+    await home();
+    await page.waitForTimeout(300);
+    assert.equal(await line.count(), 0, 'said once');
+    await go(page, '#/settings?section=help');
+    await page.locator('[data-setting=automatic-updates] .set-also').filter({ hasText: '9563' }).waitFor();
+    assert.match((await page.locator('[data-setting=newest] .set-also').textContent())!, /0\.44\.0.*0\.43\.0/);
+    await fits({ page, where: `newer settings ${form} ${language}` }, 'settings', form, 1);
+    await page.locator('[data-act=updates-ask]').click();
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('[data-act=updates-ask]')?.disabled);
+    await page.locator('.switch:has(#new-version)').click();
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent);
+    assert.deepEqual(served.sent.filter(({ path }) => /updates|^settings$/.test(path)).map(({ path, body }) => [path, body]), [['updates/ask', {}], ['settings', { updates: { check: false } }]]);
+    say(where, await page.locator('#new-version').isChecked() === false, 'the switch stands as it was put');
+    await context.close();
+  };
+
   // #262: the server gives its last count at once and says that a newer one is on its way.
   for (const form of ['desktop', 'phone'] as const) for (const language of form === 'phone' ? ['zh-CN', 'de'] : ['en']) jobs[`settings ${form} ${language}: old numbers say from when they are, and the new ones come by themselves`] = async browser => {
     const { page, context, where } = await open(browser, form, 1, 'home', language);

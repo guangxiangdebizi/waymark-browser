@@ -105,7 +105,6 @@
     const hours = seconds / 3600;
     return hours >= 1 ? t("{0} 小时", [hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10]) : t("{0} 分钟", [Math.max(0, Math.round(seconds / 60))]);
   }
-  const { bytes } = window.WaymarkStored;
   const hosts = sites => (sites || []).map(C.host).filter(Boolean);
   const shotUrl = name => !name ? '' : name.startsWith('mock:') ? mockShot(name) : name.startsWith('data:') ? name : '/api/audit/screens/' + encodeURIComponent(name);
   /** A finger and no mouse: whoever holds this screen is not at the computer the windows are on (#230). */
@@ -305,12 +304,13 @@
     closeLayer.focus?.focus?.();
   }
   /** A modal; resolves with the value of the button pressed (undefined when dismissed) and the dialog element. */
+  /** An action with `submit` sends the form of that id: whatever ends a dialog stands beside Cancel, and the last of them is what one came for (#481). */
   function dialog({ title, body = '', actions = [{ label: t("知道了"), value: true, primary: true }], wide }) {
     closeMenu();
     closeLayer();
     const layer = openLayer(`<div class="dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="dlg-title"${wide ? ' style="width:min(760px,100%)"' : ''}>
       <h3 id="dlg-title">${esc(title)}</h3>${body}
-      <div class="acts">${actions.map((action, index) => `<button class="btn${action.primary ? ' primary' : ''}${action.danger ? ' danger' : ''}" data-dlg="${index}">${esc(action.label)}</button>`).join('')}</div></div>`);
+      <div class="acts">${actions.map((action, index) => `<button class="btn${action.primary ? ' primary' : ''}${action.danger ? ' danger' : ''}"${action.id ? ` id="${action.id}"` : ''}${action.submit ? ` form="${action.submit}"` : ` type="button" data-dlg="${index}"`}>${esc(action.label)}</button>`).join('')}</div></div>`);
     const box = layer.querySelector('.dialog'), button = box.querySelector('.btn.primary') || box.querySelector('.btn');
     // A long result has its buttons at its end, and is read from its beginning (#354).
     const inSight = button && button.getBoundingClientRect().bottom <= Math.min(innerHeight, box.getBoundingClientRect().bottom);
@@ -391,8 +391,10 @@
 
   /* ---------------- nav ---------------- */
   const instances = window.WaymarkInstances({ api, ic, openMenu, dialog, toast, release, changed: () => { renderNav(); if (S.route.name === 'home' && S.summary) home.draw(); } });
+  const updates = window.WaymarkUpdates({ api, ic, seen: { get: () => store.get('newer-seen', ''), set: version => store.set('newer-seen', version) }, changed: () => { if (S.route.name === 'home' && S.summary) home.draw(); } });
   const places = window.WaymarkPlaces({ S, ic, openMenu, count: () => home.count(), find: () => search.open(), more: instances.more, elsewhere: instances.waits, beside: () => assistantButton() });
   const renderNav = () => places.draw();
+  const requests = window.WaymarkRequests({ api, ic, copy, version: release, draw: () => drawTask(), shown: () => S.route.name === 'task' && S.detail?.task.id === S.route.id ? S.detail : undefined });
 
   /* ---------------- router ---------------- */
   const parseHash = () => places.read(location.hash);
@@ -548,13 +550,14 @@
     await Promise.all(tasks);
   }
   const home = window.WaymarkHome({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding: () => onboarding(), extras: {
-    top: summary => [summary.degraded && { key: 'degraded', html: `<div class="degraded">${ic('alert')}<span>${th("浏览器内核暂时不可用，AI 的操作会直接返回 BROWSER_DEGRADED；Waymark 每 30 秒尝试自动恢复一次。")}</span></div>` }, instances.line()],
+    top: summary => [summary.degraded && { key: 'degraded', html: `<div class="degraded">${ic('alert')}<span>${th("浏览器内核暂时不可用，AI 的操作会直接返回 BROWSER_DEGRADED；Waymark 每 30 秒尝试自动恢复一次。")}</span></div>` }, instances.line(), updates.line()],
     say: sayLine,
     end: () => [[fleetHudHtml(), 'hud'], [behaviorAdvisorHtml(), 'advisor']].map(([html, key]) => html && { key, html })
   } });
   async function viewHome(token) {
     paint(token, home.html());
     if (S.summary) home.draw();
+    void updates.look();
     const [summary] = await Promise.all([api.get(SUMMARY), loadHomeExtras(), home.slow(true)]);
     S.summary = summary;
     S.helps = summary.needsLook || S.helps;
@@ -623,6 +626,7 @@
       try { report = await api.get('/api/insights?' + q); }
       catch (error) { if (latest()) view.innerHTML = errorBox(error); return; }
       if (!latest()) return;
+      report.agents = window.WaymarkCharts.named(report.agents);
       if (!state.agent) state.agentsSeen = (report.agents || []).map(a => ({ agent: a.agent, label: a.label }));
       window.WaymarkConsoleInsights.render(view, report, state, change => load(change).catch(failed), { ic, openMenu, toast, failed, dateTime });
       places.dress(view, token);
@@ -638,11 +642,11 @@
   async function viewTask(token) {
     S.detail = null;
     S.detailShowAll = false;
-    paint(token, `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a><div class="skeleton" style="height:180px"></div><div class="skeleton"></div>`);
+    paint(token, `<a class="back" href="#/history">${ic('back')}${th("运行记录")}</a><div class="skeleton" style="height:180px"></div><div class="skeleton"></div>`);
     let detail;
     try { detail = await readTask(); }
     catch (error) {
-      if (error.status === 404) { paint(token, `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a><div class="card">${empty('history', t("找不到这个任务"), t("它可能已经按保留天数被清理了。"))}</div>`); return; }
+      if (error.status === 404) { paint(token, `<a class="back" href="#/history">${ic('back')}${th("运行记录")}</a><div class="card">${empty('history', t("找不到这个任务"), t("它可能已经按保留天数被清理了。"))}</div>`); return; }
       throw error;
     }
     if (!paint(token, '')) return;
@@ -657,6 +661,7 @@
   }
   /** Drawn at every step of the task: only what is new or different, so the page stays under whoever reads or presses there. */
   function drawTask() {
+    requests.follow();
     const { task, steps, stepsTotal = steps.length, tabs } = S.detail;
     const sites = hosts(task.sites);
     const end = task.endedAt || (isLive(task) ? null : task.lastActivityAt);
@@ -669,7 +674,7 @@
       ? `<button type="button" class="thumb thumb-btn" data-act="shot" data-shot="${esc(heroShot)}"><img src="${esc(shotUrl(heroShot))}" alt="" data-site="${esc(task.sites?.[0] || task.name)}" data-size="28"><span class="zoom-tag">${ic('eye')}${th("点击查看画面")}</span></button>`
       : `<div class="thumb thumb-badge" aria-hidden="true">${C.siteAvatar(sites[0] || task.name, 40)}</div>`;
     window.WaymarkPatch.patch($('#view'), [
-      { key: 'back', html: `<a class="back" href="#/history">${ic('back')}${th("AI 任务")}</a>` },
+      { key: 'back', html: `<a class="back" href="#/history">${ic('back')}${th("运行记录")}</a>` },
       { key: 'head', html: `<div class="detail-head">
         ${heroVisual}
         <div class="info">
@@ -710,16 +715,21 @@
       <span class="ico">${stepIcon(step.action)}</span>
       <div class="step-body"><div class="what">${esc(L.stepText(step.text))}${step.status === 'started' ? ' …' : ''}</div>
         ${step.url ? `<div class="url" title="${esc(step.url)}">${esc(step.url)}</div>` : ''}
-        ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}</div>
+        ${step.error ? `<div class="err">${esc(String(step.error).split('\n')[0].slice(0, 300))}</div>` : ''}${requests.buttonHtml(step)}</div>
       <div class="step-aside">
         ${step.screenshot ? `<button class="shot" data-act="shot" data-shot="${esc(step.screenshot)}" aria-label="${th("放大截图")}"><img src="${esc(shotUrl(step.screenshot))}" alt="" loading="lazy" data-site="${esc(step.url || '')}"></button>` : ''}
         <div class="when-col"><span class="when" title="${esc(I.at(step.at, { hour12: false }))}">${esc(I.at(step.at, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ''}</div>
-      </div></div>`;
+      </div>${requests.panelHtml(step)}</div>`;
   }
 
   /* ---------------- skills ---------------- */
   async function viewSkills(token) {
     paint(token, `<h1 class="page">${th("技能")}</h1><p class="lede">${th("点一下复制，粘贴给你的 AI，它就会按这个技能去做。")}</p><div class="skeleton"></div>`);
+    await drawSkills(token);
+  }
+  /** An agent saves or uses one while the page is open. */
+  const skillsAgain = window.WaymarkPace(600, async () => { if (S.route.name === 'skills') await drawSkills(S.renderToken).catch(() => undefined); });
+  async function drawSkills(token) {
     let skills = [], unavailable = false;
     try { skills = await api.get('/api/skills'); }
     catch (error) { if (error.status === 404) unavailable = true; else throw error; }
@@ -780,7 +790,7 @@
     'saved-info': (el, event) => {
       event.preventDefault();
       dialog({ title: t("“省下的时间”怎么算"), body: `<p>${th("Waymark 按人自己做每类动作的平均耗时估算（打开一个页面、读一屏内容、填一个表单……），再减去 AI 实际花的时间。这是估计值，不是计时。")}</p><p>${th("估算用的参数在 config 的 insights.assumptions 里，可以按你的习惯调整。")}</p>`,
-        actions: [{ label: t("看 AI 任务"), value: 'history' }, { label: t("知道了"), value: true, primary: true }] })
+        actions: [{ label: t("看运行记录"), value: 'history' }, { label: t("知道了"), value: true, primary: true }] })
         .then(({ value }) => { if (value === 'history') location.hash = '#/history'; });
     },
     async watch(el) {
@@ -825,7 +835,7 @@
     },
     'home-all'(el) { home.toggle(el.dataset.part); },
     /** Which clock counts. Every time on every page changes with it. */
-    async zone(el) { try { await api.post('/api/settings', { uiTimezone: el.dataset.zone }); location.reload(); } catch (error) { failed(error); } },
+    async zone(el) { try { await api.post('/api/settings', { readerTimezone: el.dataset.zone, ...('all' in el.dataset ? { uiTimezone: el.dataset.zone } : {}) }); location.reload(); } catch (error) { failed(error); } },
     async 'plans-why'(el) { try { await home.why(el.dataset.plan); renderNav(); } catch (error) { failed(error); } },
     async 'help-done'(el) {
       try { await api.post(`/api/human-help/${encodeURIComponent(el.dataset.help)}/resolve`, {}); toast(t("已告诉 AI：你处理好了")); refresh(); }
@@ -852,6 +862,8 @@
       }
     },
     copy: el => copy(el.dataset.text || '', el.dataset.msg),
+    'step-requests': el => requests.toggle(el.dataset),
+    'step-report': el => requests.report(el.dataset),
     shot: (el, event) => { event.preventDefault(); if (el.dataset.shot) lightbox(shotUrl(el.dataset.shot)); },
     'all-steps': async el => {
       const token = S.renderToken;
@@ -905,16 +917,22 @@
       setTimeout(() => { el.disabled = false; }, 1500);
     },
     async cleanup(el) {
-      const days = S.settings?.historyDays || 7;
-      const { value } = await dialog({ title: t("立即清理？"), body: `<p>${esc(t("会删除 {0} 天前的任务、截图和录像。这一步不能撤销。", [days]))}</p>`, actions: [{ label: t("取消"), value: false }, { label: t("清理"), value: true, primary: true }] });
-      if (!value) return;
       el.disabled = true;
-      try {
-        const result = await api.post('/api/storage/cleanup', { olderThanDays: days });
-        toast(result?.freedBytes ? t("已清理，释放 {0}", [bytes(result.freedBytes)]) : t("已清理"));
-        await S.list?.reload?.();
-        el.disabled = false;
-      } catch (error) { failed(error); el.disabled = false; }
+      try { if (await window.WaymarkStored.cleanup({ api, dialog, toast, failed }, S.settings?.historyDays || 30)) await S.list?.reload?.(); } catch (error) { failed(error); } finally { el.disabled = false; }
+    },
+    async 'copies-tidy'(el) {
+      el.disabled = true;
+      try { if (await window.WaymarkStored.tidyCopies({ api, dialog, toast, failed })) await S.list?.reload?.(); } catch (error) { failed(error); } finally { el.disabled = false; }
+    },
+    async 'copies-always'(el) {
+      const on = el.checked;
+      el.disabled = true;
+      try { await api.post('/api/storage/copies', { always: on }); toast(t("已保存")); await S.list?.reload?.(); } catch (error) { el.checked = !on; failed(error); } finally { el.disabled = false; }
+    },
+    'newer-seen': () => updates.dismiss(),
+    async 'updates-ask'(el) {
+      el.disabled = true;
+      try { await api.post('/api/updates/ask'); await S.list?.reload?.(); } catch (error) { failed(error); } finally { el.disabled = false; }
     },
     async diagnostics() {
       let status = null;
@@ -1103,6 +1121,7 @@
     if (of === 'settings') void settingsAgain();
     if (of === 'schedules' || of === 'automations') { home.invalidate(); refresh(); }
     if (SHOWS[S.route.name]?.includes(of)) listAgain();
+    if (of === 'skills') skillsAgain();
   }
   /** Colours follow at once. The language and the zone stand in every word of the page, so it starts anew, as soon as nobody has anything open in it. */
   async function settingsAgain() {
@@ -1111,7 +1130,7 @@
     S.settings = settings;
     applyTheme(settings.theme);
     clearTimeout(settingsAgain.timer);
-    if (MOCK || I.normalize(settings.uiLanguage || I.locale) === I.locale && (settings.uiTimezone || '') === (document.documentElement.dataset.timezone || '')) return;
+    if (MOCK || I.normalize(settings.uiLanguage || I.locale) === I.locale && (settings.readerTimezone || settings.uiTimezone || '') === (document.documentElement.dataset.timezone || '')) return;
     if ($('#layer').hidden && !S.list?.editing && !assistant.isOpen()) location.reload(); else settingsAgain.timer = setTimeout(settingsAgain, 5000);
   }
   function onEvent(event) { if (event.type === 'sync') { window.WaymarkSync.changed(); return; }

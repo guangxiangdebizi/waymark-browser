@@ -54,6 +54,7 @@ const who = (session: string): Actor => ({ agent: 'desk', session, source: 'head
 const scripts = (input: Parameters<PerceptionHarness['runtime']['manageScripts']>[0]) => runAs(who('caller'), () => h.runtime.manageScripts(input)) as Promise<any>;
 const stored = (name: string) => (JSON.parse(readFileSync(join(h.runtime.audit.root, 'declarative-scripts.json'), 'utf8')) as Record<string, DeclarativeScript>)[name];
 
+/** Whole values are looked for in the ledger, and none that a time (12.50 seconds past) or an id (four digits) can hold by chance. */
 interface Order { order: string; name: string; amount: string; note?: string; lookAround?: boolean; secondTry?: boolean; nameLast?: boolean }
 /** The task as an agent does it: it looks, fills by ref, sends, and looks at the result. */
 async function refund(session: string, given: Order): Promise<void> {
@@ -81,7 +82,7 @@ async function refund(session: string, given: Order): Promise<void> {
 let learned: any;
 async function learn() {
   if (learned) return learned;
-  await refund('run-a', { order: '1001', name: 'Alice Chen', amount: '12.50', lookAround: true });
+  await refund('run-a', { order: '1001', name: 'Alice Chen', amount: '912.50', lookAround: true });
   await refund('run-b', { order: '1002', name: 'Bob', amount: '7', secondTry: true, note: 'window broken' });
   await refund('run-c', { order: '1003', name: 'Carol Diaz', amount: '300', nameLast: true });
   submitted.length = 0;
@@ -109,13 +110,13 @@ test('#147: three runs with other values, detours and a second try become one sc
   for (const file of ['declarative-scripts.json', 'events.jsonl']) {
     await h.runtime.audit.flush();
     const text = readFileSync(join(h.runtime.audit.root, file), 'utf8');
-    for (const value of ['Alice Chen', 'Carol Diaz', '12.50', 'window broken']) assert.ok(!text.includes(value), `${value} in ${file}`);
+    for (const value of ['Alice Chen', 'Carol Diaz', '912.50', 'window broken']) assert.ok(!text.includes(value), `${value} in ${file}`);
   }
 });
 
 test('#147: a draft proves itself on a new tab with a new value, and is trusted from then on', { timeout: 120_000 }, async () => {
   await learn();
-  const inputs = { orders: '1077', full_name: 'Dora Ek', amount: 41.5 };
+  const inputs = { orders: 'R1077', full_name: 'Dora Ek', amount: 941.5 };
   const missing = await scripts({ action: 'run', name: 'refund', inputs: { amount: 1 } }).catch(error => error);
   assert.match(missing.message, /needs a value for orders, full_name\. Nothing was run/);
   assert.deepEqual(missing.data.missing, ['orders', 'full_name']);
@@ -125,13 +126,13 @@ test('#147: a draft proves itself on a new tab with a new value, and is trusted 
   const first = await scripts({ action: 'run', name: 'refund', inputs });
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.deepEqual([first.state, first.validated], ['validated', true]);
-  assert.deepEqual(submitted, [{ order: '1077', name: 'Dora Ek', amount: '41.5', reason: 'Late', note: '', agree: 'on' }]);
+  assert.deepEqual(submitted, [{ order: 'R1077', name: 'Dora Ek', amount: '941.5', reason: 'Late', note: '', agree: 'on' }]);
   const kept = stored('refund');
   assert.equal(kept.state, 'validated');
   assert.equal(kept.history!.validations!.length, 1);
   assert.ok(kept.history!.lastSuccess && kept.formFactor!.width > 0 && kept.formFactor!.pointer === 'fine', JSON.stringify(kept));
   assert.deepEqual(kept.history!.sources, ['run-a', 'run-b', 'run-c']);
-  for (const value of ['Dora Ek', '41.5', '1077']) assert.ok(!JSON.stringify(kept).includes(value), value);
+  for (const value of ['Dora Ek', '941.5', 'R1077']) assert.ok(!JSON.stringify(kept).includes(value), value);
 
   const again = await scripts({ action: 'run', name: 'refund', page: first.page, inputs: { orders: '1078', full_name: 'Emil', amount: 3, note: 'second' } });
   assert.equal(again.ok, true, JSON.stringify(again));
@@ -268,7 +269,8 @@ test('#277: work that named its controls by role and name teaches the same scrip
   assert.deepEqual([run.ok, run.state, submitted[0]], [true, 'validated', { order: '4003', name: 'Sam', amount: '3', reason: 'Late', note: '', agree: 'on' }], JSON.stringify(run));
   await rt.audit.flush();
   const acts = readFileSync(join(rt.audit.root, 'events.jsonl'), 'utf8').split('\n').filter(line => line.includes('names-1'));
-  assert.ok(acts.some(line => line.includes('"role":"textbox","name":"Full"')) && !acts.some(line => /Quinn Named|4711/.test(line)), 'the query is in the ledger, what was typed is not');
+  assert.ok(acts.some(line => line.includes('"role":"textbox","name":"Full"')), 'the query is in the ledger');
+  assert.deepEqual(acts.filter(line => /Quinn Named|4711\.5/.test(line)), [], 'what was typed is not in the ledger');
 });
 
 test('#147: what a person typed is nowhere in the ledger after a call of the tool', { timeout: 120_000 }, async () => {

@@ -158,6 +158,29 @@ and is not checked.
   text wrote the new one behind the old. One that cannot be cleared this way is
   reported and gets no text.
 
+## Links that need an app
+
+`intent:`, `tel:`, `mailto:` and every other scheme that is not the web's
+belong to a program of the computer. There is no page behind them. The reply to
+an act, or to the next `snapshot`, `read` or `navigate` when the page goes there
+by itself, has `appLink` with the `scheme`, the `url` and a `note`. The act's
+`outcome` is `observed`. An address that turns out to lead to an app fails with
+`NAVIGATION_FAILED` and the same `appLink`.
+
+An agent starts no program this way, also when the computer has one for the
+scheme. In a tab of the desktop window a link starts one only within five
+seconds of a person's own press. Chrome and Edge ask over the tab whether to
+start it, and until that is answered no click arrives in the tab, a reload
+does not end it, and nobody may be at the screen. So while an agent's press
+counts, Waymark keeps the document from going to such an address
+(`src/browser/session/appLinks.ts`). A person's press in the same tab ends
+that, and the browser does what it always does.
+
+Behind a redirect and in a frame Chrome and Edge cannot be kept from asking.
+The `note` says so then; opening another site in the tab ends the question. A
+page that only shows "open in the app" and has not tried to is an ordinary page
+to Waymark.
+
 ## Phone profiles
 
 In Accounts, choose **New account > Device > Phone**, then a model. This
@@ -188,11 +211,14 @@ crash of the browser:
   capture, document picture-in-picture, `new Notification()` and others) are
   switched off by start options, and `window.orientation` is on. The names are
   from the feature list of Chromium 159 (`PHONE_FEATURES`).
-- `navigator.connection.type` is Wi-Fi. Motion sensors read a phone that lies
+- `navigator.connection.type` is Wi-Fi, or none without a network. Speed and
+  latency are this computer's own. Motion sensors read a phone that lies
   still.
 
-Two values go by script because Chrome has no control for them: the platform a
-worker names, and memory where this machine has another amount.
+Three values go by script. For two Chrome has no control: the platform a worker
+names, and memory where this machine has another amount. The third is the kind of
+connection: Chrome forgets what it was told whenever a DevTools session of the
+page ends.
 
 **What is not.** Nothing was recorded from a real phone, so the doctor never
 calls a profile verified. `waymark doctor fingerprint --profile NAME` fails when

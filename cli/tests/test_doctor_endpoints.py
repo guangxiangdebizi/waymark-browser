@@ -78,7 +78,7 @@ class DoctorEndpointTests(unittest.TestCase):
         # Read only: each instance was asked for /health and nothing else, so its tabs and pins are untouched.
         self.assertEqual(set(self.stale_requests), {("GET", "/health")})
         # The one the command line is on also says what it noted about the graphics process (#339).
-        self.assertEqual(set(self.cli_requests), {("GET", "/health"), ("GET", "/api/health?graphics=1")})
+        self.assertEqual(set(self.cli_requests), {("GET", "/health"), ("GET", "/api/health?graphics=1"), ("GET", "/api/storage")})
 
     def test_the_same_instance_under_another_loopback_name_passes(self):
         port = self.cli_url.rsplit(":", 1)[1]

@@ -28,6 +28,10 @@ export interface Receipt {
   sites?: RunRecord['sites'];
   /** The schedule it was made for. */
   schedule?: string;
+  /** Of a schedule: who set it off, who had changed its inputs or account last if that was no person, and why it stopped at the draft all the same. */
+  startedBy?: RunRecord['startedBy'];
+  filledBy?: RunRecord['filled'];
+  held?: RunRecord['held'];
   /** Of a collecting run: what it was about, what it found, and with one receipt the tables of it. */
   about?: string[];
   report?: RunRecord['report'] & { blocks?: Block[] };
@@ -56,7 +60,7 @@ export function receiptOf(record: RunRecord & { alreadyDone?: boolean }, recipe:
   const fields = Object.fromEntries((recipe?.receipt.fields ?? []).map(name => [name, record.vars[name] ?? null])), next = nextOf(record);
   return {
     run: record.id, recipe: { id: record.recipe.id, version: record.recipe.version, ...(record.recipe.name ? { name: record.recipe.name } : {}) }, profile: record.profile, status: record.status, grant: record.grant,
-    ...(record.grantedBy ? { grantedBy: record.grantedBy } : {}), trigger: record.trigger, by: record.by, ...(record.schedule ? { schedule: record.schedule } : {}), startedAt: record.startedAt,
+    ...(record.grantedBy ? { grantedBy: record.grantedBy } : {}), trigger: record.trigger, by: record.by, ...(record.schedule ? { schedule: record.schedule } : {}), ...(record.startedBy ? { startedBy: record.startedBy } : {}), ...(record.filled ? { filledBy: record.filled } : {}), ...(record.held ? { held: record.held } : {}), startedAt: record.startedAt,
     ...(record.endedAt ? { endedAt: record.endedAt, durationMs: Date.parse(record.endedAt) - Date.parse(record.startedAt) } : {}),
     ...(record.phase ? { phase: record.phase } : {}), phases, checks: record.checks, fields, screenshots: record.screenshots,
     ...(record.rows ? { rows: record.rows } : {}), ...(record.sites ? { sites: record.sites } : {}), ...(record.report ? { report: record.report } : {}), ...(record.counted ? { counted: record.counted } : {}), ...(record.programs ? { programs: record.programs } : {}), ...(record.context ? { context: record.context } : {}), inputs: record.inputs,

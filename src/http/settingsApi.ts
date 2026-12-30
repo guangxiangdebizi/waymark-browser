@@ -1,5 +1,6 @@
 import type express from 'express';
 import { checkedZone, readerSettings } from '../core/readerClock.js';
+import { chooseZone } from './readerClock.js';
 import type { AppConfig, TaskSettings } from '../types.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { providerFor, settingOf } from '../browser/session/activeSlots.js';
@@ -9,6 +10,9 @@ import { agentInactiveMinutes, DEFAULT_AGENT_INACTIVE_MINUTES, protectedSiteList
 import { MODULES_AT_ONCE, modulesAtOnceOf, modulesAtOnceProblem } from '../core/modulesAtOnce.js';
 import { hygieneSettings, taskDefaults } from '../core/options.js';
 import { COLLECT_SETTINGS, collectSettings } from '../core/collectOptions.js';
+import { ASSISTANT_SETTINGS, AUDIT_SETTINGS } from '../core/keepOptions.js';
+import { UPDATE_SETTINGS } from '../core/updateOptions.js';
+import { updateSettings } from '../core/updates.js';
 import { SCHEDULE_SETTINGS, scheduleSettings } from '../core/scheduleOptions.js';
 import { changeSettings, type StoredSettings } from '../core/settingsFile.js';
 import { settingsProvenance } from '../core/settingsProvenance.js';
@@ -86,7 +90,7 @@ function changeOf(config: AppConfig, runtime: BrowserRuntime, body: Body) {
   return {
     tasks: tasksPatch(config, body), idleGating: idleGatingPatch(body), typing: typingPatch(body), slots: slotsPatch(runtime, body),
     ambientMouse: typeof ambientMouseEnabled === 'boolean' ? ambientMouseEnabled : undefined, modulesAtOnce: modulesAtOnce as number | undefined,
-    schedules: SCHEDULE_SETTINGS.patch(body.schedules), collecting: COLLECT_SETTINGS.patch(body.collecting), sessions: sessionsPatch(body.persistSessionCookies),
+    schedules: SCHEDULE_SETTINGS.patch(body.schedules), collecting: COLLECT_SETTINGS.patch(body.collecting), audit: AUDIT_SETTINGS.patch(body.audit), assistant: ASSISTANT_SETTINGS.patch(body.assistant), updates: UPDATE_SETTINGS.patch(body.updates), sessions: sessionsPatch(body.persistSessionCookies),
     hygiene: suspendAfter === undefined ? undefined : { idleAgentTabTtlMs: suspendAfter * 60_000 },
     uiLanguage: uiLanguage as string | undefined, uiTimezone: body.uiTimezone === undefined ? undefined : checkedZone(body.uiTimezone)
   };
@@ -117,6 +121,7 @@ export function attachSettingsApi(
       typingTier: config.browser.typing?.tier ?? 'slow', typing: config.browser.typing,
       slots: runtime.slots(),
       persistSessionCookies: config.browser.persistSessionCookies !== false, modulesAtOnce: modulesAtOnceOf(config), defaultModulesAtOnce: MODULES_AT_ONCE, schedules: scheduleSettings(config), collecting: collectSettings(config),
+      audit: AUDIT_SETTINGS.of(config.audit), assistant: ASSISTANT_SETTINGS.of(config.assistant), updates: updateSettings(config),
       suspendIdleTabsMinutes: Math.round(hygieneSettings(config).idleAgentTabTtlMs / 60_000),
       ...config.taskSettings,
       profiles: publicProfileSettings(config, runtime),
@@ -142,7 +147,10 @@ export function attachSettingsApi(
   };
   app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
     try {
-      changeTo(req.body ?? {});
+      // One is of the person at this browser alone, and in no file. The other windows of theirs are told like of any change.
+      const { readerTimezone, ...shared } = req.body ?? {}, own = readerTimezone === undefined ? undefined : checkedZone(readerTimezone, 'readerTimezone');
+      if (own === undefined || Object.keys(shared).length) changeTo(shared);
+      if (own !== undefined) { chooseZone(res, own); hooks?.settingsChanged?.(); }
       res.json({ ok: true, ...currentSettings() });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
@@ -153,7 +161,7 @@ export function attachSettingsApi(
 }
 
 /** What the running Waymark does from now on. */
-function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
   if (ambientMouse !== undefined) runtime.setAmbientMouseEnabled(ambientMouse);
   if (idleGating) runtime.setIdleGating(idleGating);
   if (typing) config.browser.typing = { ...config.browser.typing, ...typing };
@@ -162,6 +170,9 @@ function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, 
   if (modulesAtOnce !== undefined) config.ecosystem = { ...config.ecosystem, modulesAtOnce };
   if (schedules) config.schedules = { ...config.schedules, ...schedules };
   if (collecting) config.collecting = { ...config.collecting, ...collecting };
+  if (audit) config.audit = { ...config.audit, ...audit };
+  if (assistant) config.assistant = { ...config.assistant, ...assistant };
+  if (updates) config.updates = { ...config.updates, ...updates };
   if (hygiene) config.browser.hygiene = { ...config.browser.hygiene, ...hygiene };
   Object.assign(config, { uiLanguage: uiLanguage ?? config.uiLanguage, uiTimezone: uiTimezone ?? config.uiTimezone, taskSettings: { ...taskDefaults, ...config.taskSettings, ...tasks } });
   if (sessions !== undefined) keepSessions(config, sessions);
@@ -169,7 +180,7 @@ function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, 
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /** The same for the next start: only what the request names (settingsFile.ts). */
-function write(settings: StoredSettings, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+function write(settings: StoredSettings, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
   Object.assign(settings, tasks, uiLanguage === undefined ? {} : { uiLanguage }, uiTimezone === undefined ? {} : { uiTimezone });
   // `tasks` and `taskSettings` are read after the top level, and `closeTabsOnEnd` after its other name: what one of them says would come back.
   for (const place of [settings, settings.tasks, settings.taskSettings].filter(record)) {
@@ -187,6 +198,9 @@ function write(settings: StoredSettings, { tasks, idleGating, typing, slots, amb
   if (modulesAtOnce !== undefined) settings.ecosystem = { ...settings.ecosystem, modulesAtOnce };
   if (schedules) settings.schedules = { ...settings.schedules, ...schedules };
   if (collecting) settings.collecting = { ...settings.collecting, ...collecting };
+  if (audit) settings.audit = { ...settings.audit, ...audit };
+  if (assistant) settings.assistant = { ...settings.assistant, ...assistant };
+  if (updates) settings.updates = { ...settings.updates, ...updates };
 }
 
 function attachChallengeRoutes(app: express.Express, runtime: BrowserRuntime, challenges: ChallengeBroker): void {

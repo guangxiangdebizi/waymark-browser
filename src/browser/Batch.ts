@@ -11,6 +11,8 @@ import { rejectUnknown, unknownKeys } from './actions/actArgs.js';
 import type { DialogNotice } from './dialogs/dialogTypes.js';
 import { checkExpect, type ExpectReport, type ExpectSpec } from './Expect.js';
 import type { fileWindowNotice } from './input/openedWindows.js';
+import type { AppLink } from './session/appLinks.js';
+import type { PasskeyNotice } from './input/passkeys.js';
 import type { Outcome, OutcomeEvidence } from './outcome/outcomeLog.js';
 import type { InputLock } from './session/inputMeter.js';
 import type { DownloadNotice } from './session/PageDownloads.js';
@@ -94,6 +96,8 @@ export interface BatchStepResult {
   dialogs?: DialogNotice[];
   downloads?: DownloadNotice[];
   fileWindow?: ReturnType<typeof fileWindowNotice>['fileWindow'];
+  appLink?: AppLink;
+  passkey?: PasskeyNotice['passkey'];
   expect?: ExpectReport;
   /** What became of an act (#183). A failed one ends the batch: the steps after it were meant for a page that has the value. */
   outcome?: Outcome;
@@ -110,8 +114,8 @@ export interface BatchStepResult {
   dispatched?: Dispatched;
 }
 
-const beside = (out: any): Pick<BatchStepResult, 'dialogs' | 'downloads' | 'fileWindow'> =>
-  Object.fromEntries((['dialogs', 'downloads', 'fileWindow'] as const).filter(key => out?.[key]).map(key => [key, out[key]]));
+const beside = (out: any): Pick<BatchStepResult, 'dialogs' | 'downloads' | 'fileWindow' | 'appLink' | 'passkey'> =>
+  Object.fromEntries((['dialogs', 'downloads', 'fileWindow', 'appLink', 'passkey'] as const).filter(key => out?.[key]).map(key => [key, out[key]]));
 
 export interface BatchInput extends DeadlineArgs {
   page?: PageRef;

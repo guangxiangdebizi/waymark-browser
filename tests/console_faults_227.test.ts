@@ -23,7 +23,11 @@ before(async () => {
 });
 after(async () => { await browser.close(); await h.close(); });
 
-const open = async (agent: Agent, path: string, profile?: string) => (await agent.call('tabs', { action: 'new', url: h.base + path, ...(profile ? { profile } : {}) })).data.id as number;
+const open = async (agent: Agent, path: string, profile?: string) => {
+  const { data, text } = await agent.call('tabs', { action: 'new', url: h.base + path, ...(profile ? { profile } : {}) });
+  assert.ok(data.id, text);
+  return data.id as number;
+};
 const taskOf = async (name: string) => (await h.api('/api/tasks?limit=50')).body.tasks.find((task: { name: string }) => task.name === name) as { id: string; status: string };
 const change = (profile: string, body: unknown, query = '') => fetch(`${h.waymark}/api/profiles/${profile}${query}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': 'console' }, body: JSON.stringify(body) }).then(async response => ({ status: response.status, body: await response.json() }));
 

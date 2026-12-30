@@ -64,6 +64,7 @@
    - 没有 CDP 的引擎（Firefox）读不到监听器，只剩光标、`tabindex` 和 `onclick` 属性三种证据。
    - 一条验证码分成几个单字格时，一次 `type` 或 `fill` 就能填完：当前格已满，页面因为这次按键把焦点移到同一组里紧跟着的空格，输入就跟过去；其他原因引起的焦点移动照旧拉回来。哪些格属于一组只看上限、大小和位置（`src/browser/perception/splitFields.ts`），格里的内容按密文处理，快照、结果和账本都不写。
    - 标签怎么称呼控件只有一处回答（`src/browser/perception/labelText.ts`）：快照、按名称查找、`read` 取字段和安全闸用同一段代码。标签把控件包在里面时，控件自己的选项和内容不算名称；标签里的另一个下拉框只算选中的那一项；另一个文本框里填的内容不算，因为名称会写进账本，而账本从不记录填写的值。没有渲染出来的文字不进名称，各占一块的文字之间用空格隔开。
+   - 要点复选框、单选框、开关或标签时，依次点控件本身、替它画出来的方框、标签里不属于别的东西的部分。标签里的链接、按钮和别的输入框会自己吃掉点击，单独成一个元素的文字也可能是脚本做的链接（`src/browser/perception/aimPoint.ts` 的 `placesOf`）。没有这样的地方就不点，回复说明那里是什么。
    - 填一个字段的方式只由字段的种类决定，与怎么指到它无关：`ref`、选择器、角色加名称、当前焦点、`batch` 和存下来的脚本，都走 `src/browser/actions/fillField.ts`；一个元素代表哪个字段、属于哪一种，只由 `src/browser/perception/fieldKind.ts` 回答。日期、时间、颜色和滑块整个设值，字段不收的值在发出任何输入之前就拒绝，并说明该怎么写。
    - 可编辑区域显示为 `textbox … empty` 或 `filled value="…"`；正文只给调用方看，账本只记 `filled`。
    - 每行还写明人看得到的状态：`checked`、`mixed`、`unchecked`、`selected`、`current`、`pressed`、`disabled`、`read-only`、`invalid`，滑块的范围，多选列表的全部已选项。自定义下拉框显示的是它的值，不是键盘正停在的那一项。
@@ -77,6 +78,7 @@
    - 输入谨慎程度由 `policy.input` 插槽按结构信号定，代码在 `src/capabilities/providers/InputPolicy.ts`，是一个纯函数：本机页面（回环地址、`*.test`、`about:`、`file:`）干脆利落，其余一律按真人节奏，登录、付款、授权、挑战未完或站点近期推拒过的档案再多停一次。认不出的公网站点永远不会走快档。`browser.inputRules` 可以按源改，例如在本机跑检测页时设为 `standard_web`。
    - 点击在页面里引出的事，先于同一动作的下一个输入发生（`src/browser/input/pageTurn.ts`）。输入框常在定时器里全选原文，编辑器常在下一帧才打开，点击后立刻打字或粘贴会落在另一个状态上。`sendClick` 记下点过哪一页，`noteSending`（每个输入之前都要 `await`）和构建输入会话之前先让有焦点的文档走完一轮：一个定时器、一帧、再一个定时器，最多 400 毫秒。页面忙得更久就照常继续。这不是演给人看的停顿，`pacing.off` 也不去掉它；只点击的动作不付这个时间。
    - 输入之后只等一次（`src/browser/actions/settle.ts`）：DOM 安静，且从输入起至少过了 `settleMs`；这次输入引出的请求还没回来时才多等；下一个页面迟迟不来时怎么办，见 1.1。文件选择器在这段时间和后面的读取期间一直有人接；之后 5 秒内（浏览器承认这次点击的时间）才弹出的也接，记在这个标签页上，下一次回复给 `fileChooserOpen`，不带目标的 `upload` 可以直接用它（`src/browser/media/Uploads.ts`）。`showSaveFilePicker` / `showOpenFilePicker` 弹的是系统窗口，程序填不了，按“取消”回答并在 `fileWindow` 里说明，不会留下一个挡住浏览器关闭的窗口。
+   - 只有电脑上的程序才打得开的链接（`mailto:`、`intent:` 这类）在回复里写成 `appLink`，AI 点了也不会启动任何程序。桌面窗口从 `src/core/appAddress.ts` 得知这一下是 AI 按的；Chrome 和 Edge 自己的询问框由 `src/browser/session/appLinks.ts` 拦在前面。见 [input-port.md](input-port.md#links-that-need-an-app)（英文）。
    - 网页自己存的文件都进下载列表（`src/browser/session/PageDownloads.ts`）。系统浏览器里由 Playwright 收文件，但浏览器说“开始下载”可能早于它认识那个 iframe，那样文件会丢；CDP 代理因此把这句话扣到 `Page.downloadWillBegin` 之后再放行（`src/browser/engine/downloadOrder.ts`）。桌面窗口里由外壳的 `will-download` 收（`src/app/tabDownloads.ts`），同一个存储、同一份记录。有人正看着那个标签页时，窗口在页面角上说一声（`src/app/savedFiles.ts`）。控制台的下载列表走 `src/http/downloadsApi.ts`；谁能看到哪些文件只在 `PageDownloads` 里判断，工具和控制台都经过它。
    - 两次调用之间，动作打开的东西保持打开（`src/browser/idle/openedLayers.ts`）。菜单常在指针或焦点离开时关闭，而空闲动作会移动指针。动作之后的下一次观察里，浮在页面上、且里面每个可见元素都是动作之后才出现的那一层，算“动作打开的”；它还在时空闲动作不动。没有观察过之前也不动。整页截图会让网页收到 `resize`，这时只截可见部分并在 `note` 里说明。
 5. 页面稳定后触发挑战检测；挑战任务异步返回，不以长阻塞 MCP 调用等待人工。
@@ -107,7 +109,7 @@ interface CapabilityProvider<I, O> {
 - `action.pointer.bezier`：可配置轨迹与节奏。
 - `action.clipboard.virtual`：默认会话内虚拟剪贴板，不访问系统剪贴板。
 - `action.clipboard.system`：显式启用的系统全局剪贴板，用于跨应用任务。
-- `challenge.ocr.ddddocr`：常驻独立 Python 进程，本地识别，固定输入大小和超时；模型懒加载并复用，避免每次请求重复冷启动。除了读一张图（`classification`），还提供 `vision(op)`：`classify_frames`（多帧合成一帧再读）、`reveal`（按下前后差分出拼图块和缺口）、`slide_match`（独立拼图块图片的经典滑块）、`click_plan`（按顺序点选：提示可以是 DOM 文字、静态图或轮播，`detection` 找候选、逐个识别，检测漏掉的用图形搜索补）。OpenCV 和检测模型在发现滑块/点选时才加载，指针移向组件的同时在后台就绪。
+- `challenge.ocr.ddddocr`：常驻独立 Python 进程，本地识别，固定输入大小和超时；模型懒加载并复用，避免每次请求重复冷启动。除了读一张图（`classification`），还提供 `vision(op)`：`classify_frames`（多帧合成一帧再读）、`reveal`（按下前后差分出拼图块和缺口）、`slide_match`（独立拼图块图片的经典滑块：调用方说明拼图块现在在哪里，返回它应当盖住的方框）、`click_plan`（按顺序点选：提示可以是 DOM 文字、静态图或轮播，`detection` 找候选、逐个识别，检测漏掉的用图形搜索补）。OpenCV 和检测模型在发现滑块/点选时才加载，指针移向组件的同时在后台就绪。
 
 ### 能力插槽与插件（已实现）
 
@@ -151,14 +153,15 @@ detected
 | 时机 | 做什么 |
 |---|---|
 | `navigate` 完成、`act` 完成（settle 之后） | 完整检测（`ChallengeBroker.onSettled`），与以前相同；另外对已有的未结束 job 重新评估（见 4.2） |
-| `read`、`snapshot` 开始前，`act` 执行动作之前 | 轻量重检（`recheck`）：一次小的 evaluate 取标题、正文长度、信号词、验证码输入框、挑战组件、iframe 数。与上次看到的不同（`probeKey`：地址、标题、各信号、iframe 数、正文长度按 64 字分档），**且**有挑战迹象或页面上有未结束 job 时，才跑完整检测。页面没变只花这一次小 evaluate |
+| `read`、`snapshot` 开始前，`act` 执行动作之前 | 轻量重检（`recheck`）：一次小的 evaluate 取标题、正文长度、信号词、验证码输入框、挑战组件、iframe 数。与上次看到的不同（`probeKey`：地址、标题、各信号、iframe 数、正文长度按 64 字分档），**且**有挑战迹象、有看得见的 iframe 或页面上有未结束 job 时，才跑完整检测。页面没变只花这一次小 evaluate，每个看得见的 iframe 再各花一次 |
 
 - 标题也算信号：标题本身就是挑战名（去掉信号词后只剩站点名，如"百度安全验证""安全验证 - 豆瓣""Security check"）。
-- 防误报：能本地处理的组件（文字图片、滑块、点选）照旧由页面脚本识别；其余情况要求页面"就是"挑战页而不只是提到它（`challengePage`）：短页面（正文不超过 1000 字）出现信号词，或有可见的挑战组件（captcha、geetest、yidun、nc_、vcode、slide-verify 等容器），或标题是挑战名且正文不超过 5000 字，或有已知挑战 iframe（reCAPTCHA、hCaptcha、Turnstile）。谈论"验证码"的长文章、帮助页不再登记为挑战。
+- 文字只说明该找什么，能操作或能看的东西才算验证（#437）。`src/challenge/checkParts.js` 按用途找出组成部分，页面和开放的 shadow root 里都找：沿图片移动的滑轨起点上有一个把手；一张图配上填写所见内容的格子或输入框；一个要勾选的方框；一组要从中挑选的图；一张要按顺序点击的图。文字只用来确认（`src/challenge/words.ts`，按语言分列）。表单不会因为页面提到什么就不再是表单：一次性验证码上方写着“安全验证”，或附一句受 CAPTCHA 保护，都不建 job；表单旁边真有组件才建。
+- 防误报：能本地处理的组件（文字图片、滑块、点选）照旧由页面脚本识别；其余情况要求页面"就是"挑战页而不只是提到它（`challengePage`）：短页面（正文不超过 1000 字）出现信号词、又没有别的东西要填，或有可见的挑战组件（captcha、geetest、yidun、nc_、vcode、slide-verify 等容器），或标题是挑战名且正文不超过 5000 字，或有已知挑战 iframe（reCAPTCHA、hCaptcha、Turnstile）。谈论"验证码"的长文章、帮助页不再登记为挑战。
 - 证据必须看得见、能作答（`src/challenge/surface.ts`）：人滚动也看不到的元素不算（收起的 `<details>`、放在页面左侧或上方之外的表单、被 `clip`/`clip-path` 裁掉的内容）；验证码图片旁边（同一表单，或三行以内）要有输入框，图标大小的方图、`data:` 地址里碰巧出现的字母不算；没有名字的 canvas 要和输入框差不多高，图表和签名板不算；名字里带 captcha 的容器里要有图或可操作的东西，只有一行声明不算；已知验证 iframe 由它自己的内容决定，后台运行的角标不算；链接文字里的“验证码”说的是另一页，不算。本地识别先按同一规则看一眼元素还在不在，不在就结束这次尝试，不会等 30 秒。测试：`tests/challenge_lookalikes.test.ts`。
-- 主文档几乎没有正文（不超过 200 字）时，iframe 也会被逐个读取（同源、跨源都在 frame 自己的上下文里 evaluate，最多 8 个、各 1.5 s）。
-
-  > **2026-12-27 · 0.40.2** — `src/challenge/widgetDetector.ts` 现最多检查 12 个仍在页面中的子框架，先判断是否可见再读取。仅凭提供方地址不能判定有挑战。分类器也会区分一次性验证码表单。
+- 让访客等待的页面按标题或大标题认（各语言写法见 `words.ts`），条件是没有要填的东西，并且页面几乎是空的，或写明正在检查访客。正在打印船票的页面不算验证。
+- 看得见的 iframe 都会问，最多 12 个，已知验证厂商的排在前面，不管外层页面写了什么（`src/challenge/widgetDetector.ts`）。旁边有其他内容时，iframe 里要真有验证组件，或明确要求验证；外层几乎没有正文（不超过 200 字）时，iframe 的文字等同于页面的文字。仅凭提供方地址不能判定有挑战。外层只是提到、表单在 iframe 里的，不算验证。
+- 第一次看一个页面时要弄清哪些 iframe 看得见，每个要好几次往返。之后一直沿用，直到页面报告看得见的 iframe 变了，或有 iframe 增减；上次没找到验证、内容计数也没变的 iframe 不再重读。iframe 第一次回答有 1.5 秒；没回答过的，以后每次只等 0.3 秒，所以它只拖慢一次，不会每次都拖。测试：`tests/issue_437_regression.test.ts`。
 
 - 本机驾驶舱页面（`server.host:port`）始终跳过。
 - 检测到 job 后，`read` / `snapshot` 的结果带 `challenge: {id, kind, status, origin, detail, updatedAt, next}`；页面上 job 未结束时每次都带，本次检查刚结束的 job 带一次。`next` 告诉调用方下一步做什么，调用方不应把这一页当业务数据。
@@ -191,7 +194,7 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
                  └─ 预算用完 -> human_required（自动读取与动作被拒，等人处理）
 ```
 
-看得见的子 iframe 是页面的一部分：至少 40×40，在自己的文档和外层每个文档里都可见、没有移出页面。`snapshot` 和 `read`/`grep` 总是带上它们，最多 10 个；0×0 或隐藏的风控 iframe 不算。`frame` 编号按全部子 iframe 计，与 `act {frame}` 一致。没应答的 iframe（1 秒）和超出数量的会在 `note` 里说明，不拖住其余部分。`outcome` 判断 `empty`/`media_only` 时计入 iframe 的正文，登录墙、下架等仍只看主文档。代码在 `src/browser/perception/shownFrames.ts`。
+看得见的子 iframe 是页面的一部分：至少 40×40，在自己的文档和外层每个文档里都可见、没有移出页面。`snapshot` 和 `read`/`grep` 总是带上它们，最多 10 个；0×0 或隐藏的风控 iframe 不算。`frame` 编号按全部子 iframe 计，与 `act {frame}` 一致。没应答的 iframe（1 秒）和超出数量的会在 `note` 里说明，不拖住其余部分。没应答的 iframe 里有什么就是不知道：`noText` 不算通过，差异里不说它的内容被移除，它的 ref 也保留。`outcome` 判断 `empty`/`media_only` 时计入 iframe 的正文，登录墙、下架等仍只看主文档。代码在 `src/browser/perception/shownFrames.ts`。
 
 检测后主文档被清空、验证放进 iframe（`title=""`、正文为空）时：
 
@@ -279,16 +282,18 @@ navigate / read / snapshot 结果里出现 challenge（status = ai_recovery_requ
 
 ### 更新时浏览器不关
 
-只管服务器模式里由 Waymark 启动的 Chrome、Edge、Chromium。代码在 `src/browser/engine/handover/`（和浏览器打交道）、`src/browser/session/Handover.ts`（标签页归谁）和 `src/http/handover.ts`（任务、求助、MCP 会话）。
+管的是由 Waymark 启动的 Chrome、Edge、Chromium，服务器模式和桌面版都一样。代码在 `src/browser/engine/handover/`（和浏览器打交道）、`src/browser/session/Handover.ts`（标签页归谁）、`src/http/handover.ts`（任务、求助、MCP 会话）和 `src/app/strip.ts`（把标签页放回窗口）。
 
 1. 旧进程启动守护进程（`keeper.ts`），它自己带看门狗：守护进程被杀，浏览器跟着结束。带指纹身份的浏览器先被它整个停住（`pagePause.ts`）。
 2. 旧进程写交接记录，放开自己的看门狗，断开连接。从这一步起只有守护进程看着浏览器，到期没人来就正常关闭它。
 3. 新进程读一次记录就删掉，核对进程号和启动时间、调试端口属于谁、浏览器版本、网络和身份设置，再凭一次性口令认领。任何一项不对都正常关闭浏览器，标签页回到“已收起”。
 4. 新进程自己也停住页面、接上 Playwright，然后 `yield`（守护进程放开时区和语言，这两项同一时刻只认一个客户端）、装好身份、`release`、再装一次、`done`。
 
-为什么要停住页面：DevTools 客户端一走，Chrome 立刻换回本机的时区、语言、平台和屏幕，另一个客户端事先设好同样的值也没用（145 和 158 实测）。只有“谁都没在运行”的时候换人才看不出来。`Debugger.pause` 停住已有的页面，新文档停在第一句 `debugger`，新的跨站框架也先跑到这一句。来自别的站点、还在加载的框架拦不住，所以旧进程最多等它 5 秒，等不到就走重启。
+为什么要停住页面：DevTools 客户端一走，Chrome 立刻换回本机的时区、语言、平台和屏幕，另一个客户端事先设好同样的值也没用（145 和 158 实测）。只有“谁都没在运行”的时候换人才看不出来。`Debugger.pause` 停住已有的页面，新文档停在第一句 `debugger`，新的跨站框架也先跑到这一句。同一个会话设过的屏幕，再设一次 Chrome 不理会，所以新进程趁一切停住时先清掉再设。手机身份有自己的视口，它的变化要等页面重新运行才传到，页面会先看到本机的屏幕，所以这种配置走重启。来自别的站点、还在加载的框架拦不住，所以旧进程最多等它 5 秒，等不到就走重启。
 
-记录有版本号。一个版本能读到自己为止的所有版本；读不懂更新的，也能凭 `pid`、`started`、`port`、`keeperPort`、`token` 把浏览器关干净，这五项在任何版本里意思都不变。
+桌面窗口里显示的只是这些标签页的画面，所以上面几步和窗口无关。旧窗口把标签页的编号从左到右写进实例记录，Waymark 自己的页面写路径，最前面的那个做上标记。新窗口最后才建画面，那时浏览器已经接管、服务器已经能应答，窗口出任何差错都丢不了标签页。窗口自带引擎的标签页随进程结束，回来时在原来的位置，用到时才加载。
+
+记录有版本号。服务器写第 1 版。桌面版写第 2 版，因为 0.43 及更早的桌面版会接过浏览器却不给标签页留位置；那些版本读到第 2 版就正常关掉浏览器，从保存的工作区打开标签页。一个版本能读到自己为止的所有版本；读不懂更新的，也能凭 `pid`、`started`、`port`、`keeperPort`、`token` 把浏览器关干净，这五项在任何版本里意思都不变。
 
 ### 把配置租给外部程序
 

@@ -52,7 +52,7 @@ export const ROUTE_POLICY_TABLE: Readonly<Record<string, RouteRule>> = {
   'POST /api/profiles/:name/park': profilesOwn, 'PATCH /api/profiles/:name': profilesOwn,
   // DevTools for another program: whoever holds it runs scripts in the profile's pages.
   'POST /api/profiles/:name/cdp-lease': { scope: 'evaluate', profiles: 'checked' }, 'DELETE /api/cdp-lease/:id': { scope: 'evaluate', profiles: 'checked' },
-  'POST /api/profiles/:name/reset-breaker': admin, 'POST /api/profiles/:name/migrate-engine': admin, 'DELETE /api/profiles/:name': admin,
+  'POST /api/profiles/:name/reset-breaker': admin, 'POST /api/profiles/:name/migrate-engine': admin, 'DELETE /api/profiles/:name': admin, 'DELETE /api/profiles/:name/site-permissions': admin,
   // Making, copying, trashing and moving profiles in or out changes the list every profile is on (#114).
   'POST /api/profiles': admin, 'POST /api/profiles/:name/duplicate': admin, 'GET /api/profiles/trash': admin, 'POST /api/profiles/trash/:name/restore': admin,
   'DELETE /api/profiles/trash/:name': admin, 'GET /api/profiles/groups': admin, 'POST /api/profiles/groups': admin, 'GET /api/profiles/templates': admin,
@@ -95,7 +95,8 @@ export const ROUTE_POLICY_TABLE: Readonly<Record<string, RouteRule>> = {
   'GET /api/sync': admin, 'POST /api/sync/offered': admin, 'POST /api/sync/folder': admin, 'POST /api/sync/:name/:verb': admin,
   'GET /api/ui-config': read, 'GET /api/ui-config/capabilities': read, 'POST /api/ui-config': admin, 'POST /api/ui-config/reset': admin,
   'GET /api/ui-behavior/insights': admin, 'POST /api/ui-behavior/events': admin, 'POST /api/ui-behavior/acknowledge': admin, 'POST /api/ui-behavior/clear': admin,
-  'GET /api/storage': read, 'POST /api/storage/cleanup': admin, 'GET /api/notifications': admin, 'POST /api/notifications': admin, 'POST /api/notifications/test': admin,
+  'GET /api/updates': read, 'POST /api/updates/ask': admin,
+  'GET /api/storage': read, 'POST /api/storage/cleanup': admin, 'GET /api/storage/copies': admin, 'POST /api/storage/copies': admin, 'GET /api/notifications': admin, 'POST /api/notifications': admin, 'POST /api/notifications/test': admin,
   'GET /api/clients': admin, 'POST /api/clients/:kind/connect': admin, 'GET /api/clients/install-skills': admin, 'POST /api/clients/install-skills': admin, 'POST /api/windows': admin,
   // Programs of this computer only, which the routes check: the Waymarks that share a window have no token of each other.
   'POST /api/window/show': 'public', 'POST /api/window/yield': 'public',

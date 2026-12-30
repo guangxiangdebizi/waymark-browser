@@ -4,7 +4,7 @@ import { HEALTH_HISTORY_RUNS } from '../core/scheduleOptions.js';
 
 /** What of a record says how its schedule is doing: the name here, and its place there. */
 const PLACES = {
-  run: 'run', at: 'at', latestAt: 'latestAt', status: 'status', code: 'code', message: 'message', netError: 'netError', retryAfterMs: 'retryAfterMs', done: 'done', durationMs: 'durationMs',
+  run: 'run', at: 'at', latestAt: 'latestAt', status: 'status', code: 'code', why: 'why', message: 'message', netError: 'netError', retryAfterMs: 'retryAfterMs', done: 'done', durationMs: 'durationMs',
   context: 'context', version: 'version', rows: 'rows', round: 'round', characters: 'features.characters', text: 'features.sha256', hits: 'result.hits', print: 'print'
 };
 const NAMES = Object.keys(PLACES), SELECTED = Object.values(PLACES).map(place => `'$.${place}'`).join(',');

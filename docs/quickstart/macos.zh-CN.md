@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/guangxiangdebizi/waymark-browser/ma
 
 <img src="../images/macos/zh/applications.png" width="760" alt="访达里的应用程序文件夹：① 应用程序，② Waymark 图标">
 
-想把它留在程序坞，就从「应用程序」里把图标拖过去。左上角菜单栏显示的名字是 “Electron”，那是 Waymark 使用的外壳，没有装错。
+想把它留在程序坞，就从「应用程序」里把图标拖过去；也可以在 Waymark 开着时，按住 Control 点它在程序坞里的图标，选「选项」→「在程序坞中保留」。左上角菜单栏显示的名字是 “Waymark”。0.43 和更早的版本显示 “Electron”，那是 Waymark 使用的外壳。
 
 关掉窗口或按 **Command+Q** 就退出了 Waymark，定时任务也会停。
 
@@ -63,7 +63,7 @@ waymark demo
 |---|---|
 | `~/.waymark/app` | Waymark 本体，以及登录、设置和记录（[清单](../local-data.zh-CN.md)） |
 | `~/.waymark/tools` | 只给 Waymark 用的 Node.js、Python 和 uv，不影响你自己装的 |
-| 「应用程序」里的 `Waymark.app` | 图标。没有权限写入「应用程序」时，放在你个人文件夹的 `Applications` 里 |
+| 「应用程序」里的 `Waymark.app` | 正在运行的程序本身，带图标。没有权限写入「应用程序」时，放在你个人文件夹的 `Applications` 里 |
 | `~/.local/bin/waymark` | 命令行。你原来就有这个命令时会保留你的 |
 | `~/.zprofile` 里的一行 | 把 `~/.local/bin` 加进 PATH，让新的终端窗口和 WorkBuddy 这类 AI 应用找得到 `waymark`。已经在 PATH 里就不加 |
 
@@ -77,6 +77,7 @@ waymark demo
 | `--apps ~/Applications` | 图标放在哪个文件夹 |
 | `--no-open` | 装完不打开 |
 | `--no-path` | 不改 `~/.zprofile` |
+| `--wheel 文件` | 安装这台 Mac 上的 `waymark_browser` wheel 文件，不用已发布的版本 |
 
 用一行命令安装时，参数写在最后：`… | bash -s -- --source china`。
 
@@ -90,6 +91,10 @@ waymark demo
 
 **要求输入“登录”钥匙串的密码。** Waymark 用钥匙串里的一把密钥加密保存的登录。更新后 macOS 可能会再问一次，输入这台 Mac 的开机密码，点「始终允许」。
 
+**提示没能把 Waymark.app 放进去（Could not put … there）。** macOS 有时不让终端改动「应用程序」里的程序。打开「系统设置」→「隐私与安全性」→「App 管理」，允许「终端」，再运行一次。也可以把图标放在自己的文件夹：`--apps ~/Applications`。
+
+**误删或移走了 Waymark.app。** 这时 `waymark start` 会提示它不见了。放回原处，或重新运行第 1 步；登录和记录都在 `~/.waymark` 里。
+
 **点了图标没有反应。** 等半分钟。启动失败时会弹出原因，也可以运行 `waymark doctor`，或查看 `~/.waymark/logs/app.log`。
 
 ## 这条路径怎么验证的
@@ -97,9 +102,10 @@ waymark demo
 | 机器 | 系统 | 验证了什么 | 结果 |
 |---|---|---|---|
 | Mac mini（Intel），真机，国内公司网络 | macOS 15.7.7 | 从零安装 0.42.1、点图标打开、演示、升级到 0.42.2 | 通过。安装 185 秒。升级 190 秒，账号、任务和记录都在 |
+| 同一台 Mac mini | macOS 15.7.7 | 0.43.0 之后的版本（系统里显示为 Waymark）：从零安装、从 0.42.2 升级、原地更新 | 通过。加密保存的登录在升级后还在 |
 | GitHub 的机器（苹果芯片），移走开发工具 | macOS 15.8.3 | 从桌面打开终端安装、打开、演示、关闭再打开、原地更新 | 通过 |
 | GitHub 的机器（Intel），移走开发工具 | macOS 15.8.3 和 26.7.3 | 同上，中文和英文界面 | 通过 |
 
-日期是 2026-12-30。脚本每次改动都会在 GitHub 的机器上[重跑这些步骤](../../.github/workflows/macos-install.yml)。还没有在个人的苹果芯片 Mac 上长期用过。接 AI 只验证到这一步：Claude Code 官方版显示已连接，Codex 登记成功，WorkBuddy 的一键连接配置按它的方式启动后能列出工具。没有在这些应用里让 AI 做完一件事。
+日期是 2026-12-30。脚本每次改动都会在 GitHub 的机器上[重跑这些步骤](../../.github/workflows/macos-install.yml)。还没有在个人的苹果芯片 Mac 上长期用过。接 AI 只验证到这一步：Claude Code 官方版显示已连接，Codex 登记成功，WorkBuddy 的一键连接配置按它的方式启动后能列出工具。从程序坞打开的应用，用 WorkBuddy 和 Claude Desktop 的配置都能找到 Waymark。没有在这些应用里让 AI 做完一件事。
 
 macOS 单元测试里还有几项偶尔不过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues/40)。

@@ -68,7 +68,7 @@
     /** The whole name, which nothing here shows: typed again, and corrected in the dialog if it is not taken. */
     async function rename(row) {
       const done = ctx.dialog({ title: t('{0} 的登录名', [hostOf(row.origin)]), body: `<form class="nw-form" id="si-name" autocomplete="off"><div class="prof-field"><label for="si-name-v">${th('填在网站上登录用的完整账号。只改存在这台电脑上的，密码不变。')}</label>
-        <input id="si-name-v" class="input" maxlength="512" autocapitalize="off" spellcheck="false" required></div><p class="nw-err" role="alert" hidden></p><button class="btn primary">${th('保存')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+        <input id="si-name-v" class="input" maxlength="512" autocapitalize="off" spellcheck="false" required></div><p class="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('保存'), submit: 'si-name', primary: true }] });
       const form = document.querySelector('#layer #si-name'), input = form.querySelector('input'), line = form.querySelector('.nw-err');
       input.focus();
       form.addEventListener('submit', async event => {

@@ -1,5 +1,5 @@
 import type { Assistant } from '../assistant/Assistant.js';
-import { languageOf } from '../assistant/about.js';
+import { aboutOf, languageOf } from '../assistant/about.js';
 import { AssistantError, scrub } from '../assistant/connections.js';
 import type { Asks, Conversation } from '../assistant/parts.js';
 import type { Decision, NewAsk, Toolbox } from '../assistant/ports.js';
@@ -126,9 +126,9 @@ export class AssistantDecisions {
     } finally { this.deciding = undefined; }
   }
 
-  private permission(one: Conversation, title: string, input: Record<string, unknown>, signal: AbortSignal) {
+  private permission(one: Conversation, call: NonNullable<Asks['call']>, input: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
-    const part = this.assistant.ask(one, { what: 'confirm', title, says: JSON.stringify(input), request: null, until: null, always: false });
+    const part = this.assistant.ask(one, { what: 'confirm', title: [call.tool, call.action].filter(Boolean).join(' '), says: JSON.stringify(input), request: null, until: null, always: false, call });
     return new Promise<Decision>((resolve, reject) => {
       const abort = () => { this.pending.delete(part); reject(signal.reason); };
       signal.addEventListener('abort', abort, { once: true });
@@ -143,9 +143,9 @@ export class AssistantDecisions {
       if (['cookies', 'traces', 'evaluate'].includes(name)) return denied('Access to credentials, raw traces and arbitrary page code is not available in chat.');
       let allowed = input;
       if (!passive(name, input)) {
-        const title = [name, input.action].filter(Boolean).join(' '), { shown, input: meant, site } = await aim(name, input);
+        const { shown, input: meant, site, about } = await aim(name, input), action = typeof input.action === 'string' ? input.action : null;
         allowed = meant;
-        if (await this.permission(one, title, shown, signal) !== 'allow') return denied('The person refused. Do not retry by another route.');
+        if (await this.permission(one, { tool: name, action, about: { ...aboutOf(name, input), ...about } }, shown, signal) !== 'allow') return denied('The person refused. Do not retry by another route.');
         signal.throwIfAborted();
         // A tab can go elsewhere while somebody thinks about the question, and a yes to one site is none to another.
         if (site && (await aim(name, meant)).site !== site) return denied(`The tab went from ${site} to another site while the person was asked. Nothing was done. Look at where it is, and ask again.`);

@@ -1,9 +1,11 @@
 {
   "$comment": "What a release should have been checked with, for scripts/release_evidence.py. `on`: the systems it has to run on, or any, when one is enough because the system makes no difference. `report`: junit, when the command writes one to {report}. `dist`: makes, when the command builds dist/; uses, when it runs what is there. `uncovered`: what no command here can show; say it plainly and take a line out only together with the check that covers it. `byHand`: end-to-end files that no check here runs, and why; every other file is in one (tests/contract_release_docs.test.ts).",
   "checks": [
+    { "id": "tree", "title": "Nothing in the published tree that a release does not list", "command": ["{python}", "scripts/release_tree.py"], "on": ["any"] },
     { "id": "build", "title": "The app builds", "command": ["npm", "run", "build"], "dist": "makes", "on": ["windows", "macos", "linux"] },
     { "id": "architecture", "title": "Module borders and state gates", "command": ["npm", "run", "lint:arch"], "on": ["any"] },
     { "id": "size", "title": "File and function sizes", "command": ["npm", "run", "lint:size"], "on": ["any"] },
+    { "id": "benchmarks", "title": "The benchmarks fit the app they measure", "command": ["npm", "run", "lint:bench"], "on": ["any"] },
     { "id": "app-tests", "title": "Unit tests of the app", "command": ["npx", "tsx", "--test", "--test-concurrency=2", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=junit", "--test-reporter-destination={report}", "tests/*.test.ts"], "report": "junit", "on": ["windows", "macos", "linux"] },
     { "id": "cli-tests", "title": "Tests of the command line and the updaters", "command": ["{python}", "-m", "pytest", "cli/tests", "--junitxml={report}"], "report": "junit", "on": ["windows", "macos", "linux"] },
     { "id": "backend", "title": "Task isolation, handback and degraded recovery in Chrome", "command": ["npm", "run", "test:backend"], "on": ["windows", "macos", "linux"] },

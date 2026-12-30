@@ -13,13 +13,17 @@ import { checkProfile, DEFAULT_PROFILE } from '../../profiles.js';
 import { parsePageRef, type CloseCause, type PageFrom, type PageRef } from '../PageRef.js';
 import { allocateTab, waitForAdoption } from '../hygiene/ProfileParking.js';
 import { enforceProfileTabCap, findReusableTabForProfile } from '../hygiene/TabEvictor.js';
+import { personAt } from '../hygiene/PersonWindow.js';
+import { passkeyNotice } from '../input/passkeys.js';
 import { assertMayClose, closedTabs, isAgent, othersTask, personsTab } from '../hygiene/tabOwners.js';
 import { settleDom } from '../actions/settle.js';
 import { untilOnShow } from '../perception/onShow.js';
+import { framesNote } from '../perception/shownFrames.js';
 import { prepareRefWorld } from '../perception/refWorld.js';
 import { grepMatcher, message, waitPageClosed } from '../runtimeHelpers.js';
 import { fastPace } from './pauses.js';
 import { DispatchLog, dispatchLogs } from './dispatchLog.js';
+import { appLinkNotice, appLinksAsked, ledToApp } from './appLinks.js';
 import { bindingOf, closedOpenError, markFailedOpen, settleFailedOpen, type TabBinding } from './failedOpen.js';
 import { commitWithReadiness, gotoCommitWithReadiness, navOutcome, safePageTitle, type CommitNavOptions, type NavOutcome, type NavResult } from './ReadinessWaiter.js';
 import { assertPageAccess, pageVisible, visibleTabs } from './pageAccess.js';
@@ -42,7 +46,7 @@ function prepareSnapshot(page: Page, nav: NavResult | undefined): void {
   if (nav?.outcome === 'complete' && nav.response) void prepareRefWorld(page).catch(() => undefined);
 }
 
-export interface WaitReply { matched: boolean; page: number; pageFrom?: PageFrom; waitedMs: number; url: string; title: string; challenge?: ChallengeSummary }
+export interface WaitReply { matched: boolean; note?: string; page: number; pageFrom?: PageFrom; waitedMs: number; url: string; title: string; challenge?: ChallengeSummary }
 
 export interface NavigateCallOptions extends DeadlineArgs {
   newTab?: boolean;
@@ -105,8 +109,12 @@ export class NavigationService {
     if (profile && /^https?:/i.test(url)) await this.s.ops.maybeAutoReuse?.(profile, url);
     const id = this.s.ids.get(page);
     const resolvedProfile = profile ?? (id !== undefined ? await this.s.profileOf(id) : DEFAULT_PROFILE);
-    const arrived = this.s.visits.enter(url, resolvedProfile, id);
-    try { return await this.gotoGated(page, url, id, resolvedProfile, options); } finally { arrived(); }
+    const arrived = this.s.visits.enter(url, resolvedProfile, id), asked = appLinksAsked(page);
+    // What the page before asked for is of no use any more.
+    appLinkNotice(page);
+    try { return await this.gotoGated(page, url, id, resolvedProfile, options); }
+    catch (error) { throw ledToApp(page, asked) ?? error; }
+    finally { arrived(); }
   }
 
   private async gotoGated(page: Page, url: string, id: number | undefined, resolvedProfile: string, options: CommitNavOptions & { recheck?: () => void }): Promise<NavResult | undefined> {
@@ -165,7 +173,7 @@ export class NavigationService {
     this.s.titles.set(id, title);
     this.s.ops.persistWorkspace();
     prepareSnapshot(page, nav);
-    return { id, url: page.url(), title, active: this.s.activePage === id, ...(profile !== DEFAULT_PROFILE ? { profile } : {}), ...(engine ? { engine } : {}), ...outcome };
+    return { id, url: page.url(), title, active: this.s.activePage === id, ...(profile !== DEFAULT_PROFILE ? { profile } : {}), ...(engine ? { engine } : {}), ...outcome, ...appLinkNotice(page) };
   }
 
   private async createPage(url: string, profile: string, reserved: number | undefined, claim: ((id: number) => Promise<void>) | undefined, still: () => void): Promise<{ page: Page; id: number }> {
@@ -291,6 +299,7 @@ export class NavigationService {
     await this.s.ops.materializeLazyTab(pageId, 'read');
     const page = this.s.page(pageId);
     await page.bringToFront();
+    this.s.person?.shown(page);
     await this.s.externalEngines.windows.shown(page);
     let note: string | undefined;
     try { await this.s.pageActivator?.(page); }
@@ -318,7 +327,7 @@ export class NavigationService {
         if (!matchesCloseFilter(ownership ?? { lastUsed: this.s.observedAt.get(id) ?? Date.now() }, caller?.taskId, filter)) continue;
         // "Idle for half an hour" is true of what others left open as well. That was not asked for (Z10).
         if (options.spared?.includes(id) || othersTask(this.s, id)) { kept.otherTasks.push(id); continue; }
-        if (isAgent(caller) && personsTab(this.s, id)) { kept.user.push(id); continue; }
+        if (isAgent(caller) && (personsTab(this.s, id) || await personAt(this.s, id))) { kept.user.push(id); continue; }
         try { this.closeGuard(id); await this.closeTab(id); closed.push(id); }
         catch (error) { errors.push({ page: id, ...errorPayload(error) }); }
       }
@@ -413,7 +422,7 @@ export class NavigationService {
       const status = Number(egressDetail?.httpStatus), refused = status >= 400 ? { httpStatus: status, ...await this.s.proxyDetails(pageId, url, { status }).catch(() => undefined) } : {};
       const challenge = partial ? null : await this.s.settledHook(pageId);
       if (!settling) prepareSnapshot(page, navResult);
-      return { pageId, ...this.s.echo(target), ...after, ...outcome, ...refused, traceId: event.id, challenge };
+      return { pageId, ...this.s.echo(target), ...after, ...outcome, ...refused, ...appLinkNotice(page), traceId: event.id, ...(partial ? {} : await passkeyNotice(this.s, pageId)), challenge };
     } catch (raw) {
       if (raw instanceof WaymarkError && REFUSED.has(raw.code)) {
         if (target.from === 'new-tab') await runAs(SYSTEM_ACTOR, () => this.closeTab(pageId)).catch(() => undefined);
@@ -505,19 +514,21 @@ export class NavigationService {
   private async waitFor(pageRef: PageRef | undefined, spec: WaitSpec): Promise<WaitReply> {
     const target = await this.s.ops.enter(pageRef, 'read'), started = Date.now();
     return await this.waitOn(target.id, page => noticing(this.s, target.id, async () => {
-      const matched = await this.waitFrom(page, spec, limitMs(spec.timeout ?? 10000));
+      const { matched, silent } = await this.waitFrom(page, spec, limitMs(spec.timeout ?? 10000));
       if (!matched && usedUp()) throw deadlineError({ dispatched: 'none', page: target.id });
       const now = this.s.page(target.id), state = await this.s.ops.pageState(now).catch(() => ({ url: now.url(), title: '' }));
       if (spec.kind !== 'time') this.s.audit.record({ pageId: target.id, action: 'wait', target: { for: spec.kind, value: spec.kind === 'url' ? redactUrl(String(spec.value)) : String(spec.value).slice(0, 200) }, status: matched ? 'success' : 'failure', detail: { matched } });
-      return { matched, ...this.s.echo(target), waitedMs: Date.now() - started, ...state };
+      const echo = this.s.echo(target), note = [echo.note, framesNote(silent)].filter(Boolean).join(' ');
+      return { matched, ...echo, ...(note ? { note } : {}), waitedMs: Date.now() - started, ...state };
     }, { patient: true }));
   }
 
-  private async waitFrom(page: Page, spec: WaitSpec, timeout: number): Promise<boolean> {
-    if (spec.kind === 'time') { const ms = Math.min(Number(spec.value), spec.timeout ?? Infinity), cut = timeLeft() < ms; await page.waitForTimeout(limitMs(ms)); return !cut; }
+  private async waitFrom(page: Page, spec: WaitSpec, timeout: number): Promise<{ matched: boolean; silent: number[] }> {
+    const matched = (matched: boolean) => ({ matched, silent: [] });
+    if (spec.kind === 'time') { const ms = Math.min(Number(spec.value), spec.timeout ?? Infinity), cut = timeLeft() < ms; await page.waitForTimeout(limitMs(ms)); return matched(!cut); }
     if (spec.kind === 'url') {
       const match = grepMatcher(String(spec.value), 'url');
-      return match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false);
+      return matched(match(page.url()) || await page.waitForURL(url => match(url.href), { timeout, waitUntil: 'commit' }).then(() => true, () => false));
     }
     return await untilOnShow(page, spec.kind, String(spec.value), timeout);
   }
@@ -615,8 +626,9 @@ export class NavigationService {
       const shouldClose = () => this.s.tabOwnership.get(id) === entry && !!entry.groupId && !entry.touched && !protectedTabs.has(id) && !this.s.tabTakeovers.has(id) && !this.s.humanHelp?.pending(id) && !this.s.held(id);
       try {
         if (shouldClose()) {
-          if (await isTabProtectedFromTidy(this.s, id)) {
-            this.s.audit.record({ pageId: id, action: 'task.tidy', status: 'info', detail: { taskId, cause: resolvedCause, retained: 'dirty_or_active' } });
+          const retained = await isTabProtectedFromTidy(this.s, id) ? 'dirty_or_active' : await personAt(this.s, id) ? 'person_at_window' : undefined;
+          if (retained) {
+            this.s.audit.record({ pageId: id, action: 'task.tidy', status: 'info', detail: { taskId, cause: resolvedCause, retained } });
           } else if ((await runAs(SYSTEM_ACTOR, () => this.closeTab(id, shouldClose, resolvedCause))).closed) {
             closed.push(id); continue;
           }

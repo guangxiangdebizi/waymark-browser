@@ -11,6 +11,13 @@ export interface ProcessFacts {
   command?: string;
 }
 
+/**
+ * The window in front, when it belongs to one of the processes that were asked about, and since when nobody has used the
+ * mouse or the keyboard. `other`: a window of another program, of which nothing more is told, or none, as on a locked
+ * screen. `unsaid`: this system has no answer to give. undefined: there was none in time.
+ */
+export type FrontAnswer = { pid: number; title?: string; idleMs: number } | 'other' | 'unsaid' | undefined;
+
 /** `gone`: no process has this number. undefined: the system did not say, so nothing may be concluded. */
 export type ProcessAnswer = ProcessFacts | 'gone' | undefined;
 
@@ -42,6 +49,8 @@ export interface HostPlatform {
   sleepMark(): SleepMark;
   /** Whether the computer slept after that moment: what the system itself recorded, not a guess from a gap. undefined: it did not say. */
   sleptSince(mark: SleepMark): Promise<boolean | undefined>;
+  /** Starts a system tool, which takes about a second on Windows. A program that moves the mouse by itself counts as a person. */
+  inFront(pids: readonly number[]): Promise<FrontAnswer>;
   /** Ends a process and everything it started, at once. Rejects when the system refuses. */
   killProcessTree(pid: number): Promise<void>;
 }
@@ -66,6 +75,9 @@ export type RunTool = (file: string, args: string[], options?: { env?: NodeJS.Pr
 export const runTool: RunTool = (file, args, options = {}) => execFileSync(file, args, {
   encoding: 'utf8', timeout: 30_000, windowsHide: true, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], ...options
 });
+
+/** The tool was ended because its time was up, or the system had no room to start it: another time it may answer. */
+export const noTime = (error: unknown): boolean => { const { killed, code } = error as { killed?: boolean; code?: unknown }; return Boolean(killed) || ['EAGAIN', 'ENOMEM', 'EMFILE'].includes(String(code)); };
 
 const COMMAND_LIMIT = 300;
 

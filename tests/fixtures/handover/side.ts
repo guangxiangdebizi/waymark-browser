@@ -16,7 +16,7 @@ import { sharedProxyBridgePool } from '../../../src/browser/network/ProxyBridge.
 import { proxyPlan } from '../../../src/profiles.js';
 
 const [role, root, persona, step, seconds, url] = process.argv.slice(2);
-const config = { browser: { userDataDir: root, executablePath: 'auto', headless: true, persona, ...(persona === 'off' ? {} : { geo: 'JP' }) }, network: { checkEgress: false } } as unknown as AppConfig;
+const config = { settingsFile: join(root, 'settings.json'), browser: { userDataDir: root, executablePath: 'auto', headless: true, persona, ...(persona === 'off' ? {} : { geo: 'JP' }) }, network: { checkEgress: false } } as unknown as AppConfig;
 const userDir = join(root, 'engine-chromium');
 if (step === 'bridge-bound') config.proxy = { default: 'http://user:fixture@127.0.0.1:9' };
 const die = (at: string) => { if (at === step) process.kill(process.pid, 'SIGKILL'); };

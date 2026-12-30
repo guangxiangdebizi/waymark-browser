@@ -68,11 +68,17 @@ export class RunFiles {
     try { return { value: JSON.parse(readFileSync(this.at(plan, run, RESULT), 'utf8')) as unknown }; } catch { return undefined; }
   }
 
-  /** Removes all that one run left, and answers how much that was. What cannot be removed now, because somebody has it open, throws. */
-  async removeRun(plan: string, run: string): Promise<number> {
+  /** How much one run left. */
+  bytes(plan: string, run: string): number {
     if (!this.root) return 0;
     let bytes = this.list(plan, run).reduce((sum, file) => sum + file.bytes, 0);
     try { bytes += statSync(this.at(plan, run, RESULT)).size; } catch { /* its result is in its record */ }
+    return bytes;
+  }
+  /** Removes all that one run left, and answers how much that was. What cannot be removed now, because somebody has it open, throws. */
+  async removeRun(plan: string, run: string): Promise<number> {
+    if (!this.root) return 0;
+    const bytes = this.bytes(plan, run);
     await rm(this.at(plan, run), { recursive: true, force: true, maxRetries: 3 });
     return bytes;
   }

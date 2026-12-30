@@ -112,8 +112,10 @@ export function attachSchedules(app: Express, config: AppConfig, runtime: Browse
   store.healthHistoryRuns = () => scheduleSettings(config).healthHistoryRuns;
   scheduler.visitorsAtOnce = () => collectSettings(config).atOnce;
   scheduler.programsAtOnce = followModulesAtOnce(config);
-  scheduler.retention = new ResultRetention(store, () => scheduleSettings(config).resultRetentionDays, Date.now,
-    ({ runs, bytes, days }) => runtime.audit.recordRetention({ folder: 'schedules', removed: runs, freedBytes: bytes, setting: 'schedules.resultRetentionDays', limit: days }));
+  const within = (setting: 'resultRetentionDays' | 'runDays', folder: string, clearFiles: ScheduleStore['clearFiles']) => new ResultRetention({ clearFiles }, () => scheduleSettings(config)[setting], Date.now,
+    ({ runs, bytes, days }) => runtime.audit.recordRetention({ folder, removed: runs, freedBytes: bytes, setting: `schedules.${setting}`, limit: days }));
+  const old = [within('runDays', 'schedule-runs', (before, _days, _now, goesOn) => store.clearRuns(before, { goesOn })), within('resultRetentionDays', 'schedules', (...of) => store.clearFiles(...of))];
+  scheduler.retention = { look: async goesOn => { for (const one of old) await one.look(goesOn); } };
   scheduler.finished = new FinishedSchedules(store, () => scheduleSettings(config).finishedDays, Date.now, (job, days) => scheduler.note('schedule.trash', job, { finished: true, setting: 'schedules.finishedDays', days }, SYSTEM_ACTOR));
   const watch = new VisitWatcher(store, scheduler.pacer, cadence.enforce);
   if (runtime.egressHealth) runtime.egressHealth.visits = watch;

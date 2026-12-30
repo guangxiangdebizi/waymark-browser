@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { t, th, at, zone } = window.WaymarkI18n;
+  const { t, th, at } = window.WaymarkI18n;
   const L = window.AgentLabels, C = window.WaymarkClients;
   const { esc } = L;
   const { patch, ago, clock } = window.WaymarkList;
@@ -25,7 +25,10 @@
   const hosts = sites => (sites || []).map(C.host).filter(Boolean);
   const waiting = help => help.status === 'pending' || help.status === 'claimed';
   /** Schedules whose last run went wrong and that nobody has looked at since. A paused one was dealt with. */
-  const broken = plans => (plans || []).filter(plan => !plan.seen && (plan.health ? ['thin', 'failing', 'stale'].includes(plan.health.state) : plan.enabled && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED'));
+  const broken = plans => (plans || []).filter(plan => !plan.seen && !plan.look && (plan.health ? ['thin', 'failing', 'stale'].includes(plan.health.state) : plan.enabled && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED'));
+
+  /** Schedules that do no more than a draft until the person has seen what was changed (#476). */
+  const looks = plans => (plans || []).filter(({ look }) => look && !look.seen);
 
   window.WaymarkHome = ({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding, extras }) => {
     let read = 0, revision = 0, plans = [], installs = [], runs = [];
@@ -45,7 +48,7 @@
       ]);
     }
     /** How much waits for the person: the number at Home in the navigation. */
-    const count = () => S.helps.filter(waiting).length + broken(plans).length + installs.length;
+    const count = () => S.helps.filter(waiting).length + broken(plans).length + looks(plans).length + installs.length;
 
     const icon = (name, tone = '') => `<span class="hm-ic ${tone}">${ic(name)}</span>`;
     const stamp = when => when.since ? `<time data-elapsed="${esc(when.since)}"></time>` : `<time>${esc(ago(when))}</time>`;
@@ -59,8 +62,9 @@
         help.createdAt, `${button('help-go', t('我来处理'), data, 'soft')}<span class="hm-wide">${button('help-done', t('完成'), data)}</span><button class="icon-btn" data-f="help-more" data-act="help-more" ${data} aria-label="${th('更多操作')}">${ic('more')}</button>`);
     }
     const planLine = plan => line('plan:' + plan.id, icon('alert', 'bad'), plan.health ? plan.name : t('定时任务没跑成：{0}', [plan.name]), plan.health?.why || window.WaymarkSchedules.why(plan.last), plan.last.latestAt || plan.last.at, button('plans-why', t('看原因'), `data-plan="${esc(plan.id)}"`));
+    const lookLine = plan => line('look:' + plan.id, icon('hand'), t('“{0}”等你看一眼', [plan.name]), plan.look.said, '', `<a class="btn sm soft" data-f="look" href="#/schedules?open=${encodeURIComponent(plan.id)}">${th('去看看')}</a>`);
     function needs(most) {
-      const asked = [...installs.map(item => line('install:' + item.id, icon(item.recipe ? 'play' : 'download'), item.recipe ? t('AI 想加一个自动化：{0}', [item.name || item.packageId]) : t('AI 请你安装：{0}', [item.packageId]), item.requestedBy || '', '', `<a class="btn sm soft" data-f="install" href="${item.recipe ? '#/automations' : '#/settings?section=acting'}">${th('去看看')}</a>`)), ...S.helps.filter(waiting).map(helpLine)];
+      const asked = [...looks(plans).map(lookLine), ...installs.map(item => line('install:' + item.id, icon(item.recipe ? 'play' : 'download'), item.recipe ? t('AI 想加一个自动化：{0}', [item.name || item.packageId]) : t('AI 请你安装：{0}', [item.packageId]), item.requestedBy || '', '', `<a class="btn sm soft" data-f="install" href="${item.recipe ? '#/automations' : '#/settings?section=acting'}">${th('去看看')}</a>`)), ...S.helps.filter(waiting).map(helpLine)];
       const failed = broken(plans), all = [...asked, ...failed.map(planLine)];
       if (all.length <= most || opened.has('needs')) return { all: all.length, rows: all };
       // Many requests must not hide that schedules fail: those keep a line, together if they are several.
@@ -75,11 +79,11 @@
     }
     const nextLine = plan => line('next:' + plan.id, `<b class="hm-at">${esc(clock(plan.nextAt).split(/,? /).at(-1))}</b>`, plan.name, [window.WaymarkSchedules.overdue(plan) && window.WaymarkSchedules.nextText(plan), plan.module || C.host(plan.items?.[0]?.url || plan.url)].filter(Boolean).join(' · '), window.WaymarkSchedules.overdue(plan) ? '' : plan.nextAt, '', '#/schedules?open=' + encodeURIComponent(plan.id));
     const doneLine = task => line('done:' + task.id, C.siteAvatar(task.sites?.[0] || task.name, 24), text(task), [C.label(task.client), ago(task.endedAt || task.startedAt)].join(' · '), '', `<span class="wl-st ${STATE[task.status]?.[0] || ''}">${esc(STATE[task.status]?.[1]() || task.status)}</span>`, '#/history/' + encodeURIComponent(task.id));
-    /** An automation that somebody started: how far it is, or what came of it. The page of automations opens at it. */
+    /** An automation that somebody started: how far it is, or what came of it. The page of that automation tells it whole. */
     function runLine(run) {
       const { done = 0, total = 0, now = '' } = run.counted ?? {}, going = run.status === 'running', name = run.recipe.name || run.recipe.id;
       const said = going ? [total ? t(run.programs ? '做了 {0}/{1}' : '看了 {0}/{1}', [done, total]) : t('正在运行'), now].filter(Boolean).join(' · ') : [run.error ? window.WaymarkMounted.whyText(run) : run.report?.summary, ago(run.endedAt || run.startedAt)].filter(Boolean).join(' · ');
-      return line('run:' + run.run, icon('play', 'calm'), name, said, going ? { since: run.startedAt } : '', going ? '' : `<span class="wl-st ${RAN[run.status] ?? ''}">${esc(window.WaymarkRecipeForm.statusName(run.status))}</span>`, '#/automations?run=' + encodeURIComponent(run.run));
+      return line('run:' + run.run, icon('play', 'calm'), name, said, going ? { since: run.startedAt } : '', going ? '' : `<span class="wl-st ${RAN[run.status] ?? ''}">${esc(window.WaymarkRecipeForm.statusName(run.status))}</span>`, `${window.WaymarkAutomation.linkTo(run.recipe.id)}&run=${encodeURIComponent(run.run)}`);
     }
     const endOf = one => one.endedAt || one.startedAt;
     const holdLine = hold => line('hold:' + hold.id, icon('hand'), hold.object, [C.host(hold.site), hold.task ? t('{0} 正在用', [L.taskName(hold.task.name)]) : t('你拿着，AI 不会动'), hold.kind === 'form' && t('有没保存的内容')].filter(Boolean).join(' · '), '',
@@ -109,16 +113,17 @@
     }
 
     /**
-     * This screen and the computer Waymark runs on have different clocks, and nobody has said which one counts. Results,
-     * reasons, files and messages are written by one, so the same run would have two times on one page: that is asked once.
+     * The clock here is another than the one Waymark goes by, and whoever sits here has not said which one they want to
+     * read: that is asked once. It is for this browser alone (src/core/readerClock.ts). Where nobody has set a clock for
+     * Waymark itself, the first who says "mine" sets that one too: the messages it sends come to them.
      */
     function clocks() {
-      const { uiTimezone, systemTimezone: there } = S.settings || {}, here = zone();
+      const { readerTimezone, uiTimezone, systemTimezone } = S.settings || {}, here = window.WaymarkI18n.here(), there = uiTimezone || systemTimezone;
       const wall = (timeZone, day) => new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(Date.now() + day * 86_400_000);
       // Two names of one clock are no difference, and in half a year one of them may have changed to another hour.
-      if (uiTimezone || !there || [0, 182].every(day => wall(here, day) === wall(there, day))) return;
+      if (readerTimezone || !there || [0, 182].every(day => wall(here, day) === wall(there, day))) return;
       const now = timeZone => at(Date.now(), { timeZone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-      return { key: 'clocks', html: `<div class="in-line in-ask">${ic('info')}<span>${th('你这里是 {0}，运行 Waymark 的电脑上是 {1}。时间都按哪边写？', [now(here), now(there)])}</span><button type="button" class="btn sm soft" data-f="here" data-act="zone" data-zone="${esc(here)}">${th('按我这里')}</button><button type="button" class="btn sm" data-f="there" data-act="zone" data-zone="${esc(there)}">${th('按那台电脑')}</button></div>` };
+      return { key: 'clocks', html: `<div class="in-line in-ask">${ic('info')}<span>${uiTimezone ? th('你这里是 {0}，这个 Waymark 用的时间是 {1}（{2}）。你看到的时间按哪边写？', [now(here), now(there), there]) : th('你这里是 {0}，运行 Waymark 的电脑上是 {1}。时间都按哪边写？', [now(here), now(there)])}</span><button type="button" class="btn sm soft" data-f="here" data-act="zone" data-zone="${esc(here)}"${uiTimezone ? '' : ' data-all'}>${th('按我这里')}</button><button type="button" class="btn sm" data-f="there" data-act="zone" data-zone="${esc(there)}">${uiTimezone ? th('按 Waymark 的') : th('按那台电脑')}</button></div>` };
     }
 
     /** The recent task list may be truncated. Count only what is visible, not a purported total. */
@@ -128,8 +133,8 @@
       const tasks = (summary.recent || []).filter(task => Date.parse(task.endedAt) > since);
       const updated = plans.filter(plan => Date.parse(plan.last?.latestAt || plan.last?.at) > since);
       if (!tasks.length && !updated.length) return;
-      const message = th('上次访问后，最近记录里有 {0} 个 AI 任务结束，{1} 个定时任务有新记录。', [tasks.length, updated.length]);
-      return { key: 'return', html: `<p class="in-line" data-return>${message} <a href="#/history">${th('AI 任务')}</a> · <a href="#/schedules">${th('定时任务')}</a></p>` };
+      const message = th('上次访问后，最近记录里有 {0} 个任务结束，{1} 个定时任务有新记录。', [tasks.length, updated.length]);
+      return { key: 'return', html: `<p class="in-line" data-return>${message} <a href="#/history">${th('运行记录')}</a> · <a href="#/schedules">${th('定时任务')}</a></p>` };
     }
 
     function draw() {

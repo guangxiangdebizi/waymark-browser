@@ -15,7 +15,7 @@ import { afterwards, moduleFailure, type RunModule } from './module.js';
 import { excerptOf, keepResult } from './results.js';
 import type { RunContext } from './context.js';
 import { ModuleLane, type ModuleRules } from './moduleLane.js';
-import { isItems, isModule, isPage, isRecipe, minutesOf, PAGE_MINUTES, ScheduleError, SitePushback, type Capture, type ItemsJob, type Job, type ModuleJob, type PageJob, type Plan } from './plan.js';
+import { isItems, isModule, isPage, isRecipe, minutesOf, PAGE_MINUTES, RunEnded, ScheduleError, SitePushback, type Capture, type ItemsJob, type Job, type ModuleJob, type PageJob, type Plan } from './plan.js';
 import { PageFailed } from './failure.js';
 import { visitRound } from './rounds.js';
 import type { Place } from './ledger.js';
@@ -24,8 +24,11 @@ import { CLOCK, isBySchedule, starterOf, type Starter } from './starter.js';
 import { assertPlanAccess, profileOf, series, type Claim, type ScheduleStore } from './store.js';
 import { triggerOf } from './trigger.js';
 import { restingPages, RunVisits, SitePaced } from './visits.js';
+import { whyOf, type Why } from './why.js';
 import { holdOf } from './due.js';
 import { FolderWatch } from './folderWatch.js';
+import { draftText } from './held.js';
+import { inEnglish } from './health.js';
 import { WatchedFolders } from './watched.js';
 
 const DEADLINE = PAGE_MINUTES * 60_000;
@@ -37,6 +40,7 @@ const LOOK_MS = 15_000, UNWATCHED_MS = 60_000;
 const WAKING_MS = 90_000, WAKING_ONE_MS = 30_000, WAKING_LOOK_MS = 3000;
 /** Why a run was ended by hand, on its signal and in its record. */
 const STOPPED = 'Stopped by hand.';
+const ENDED: Why = { code: 'WAYMARK_ENDED' }, LATE: Why = { code: 'TIME_OVER' };
 const timeBoxOver = (ms: number) => `The time box of ${Math.round(ms / 6000) / 10} minutes was over before the run was.`;
 
 /**
@@ -46,6 +50,8 @@ const timeBoxOver = (ms: number) => `The time box of ${Math.round(ms / 6000) / 1
  */
 type Places = 'modules' | 'visitors' | 'programs' | 'pages';
 type Result = Parameters<ScheduleStore['complete']>[2];
+/** What a module or a recipe came to, for whoever reads no more of it. */
+const sentenceOf = ({ summary, rows, result }: Awaited<ReturnType<typeof keepResult>>): string => summary ?? (rows !== undefined ? `${rows} rows` : result === undefined ? 'The module returned nothing.' : 'The module finished.');
 const placesFor = (plan: Plan): Places => isModule(plan) ? 'modules' : recipePlaces(plan);
 
 /** Rejects when the signal aborts, and is no unhandled rejection if nobody waits for it any more. */
@@ -358,16 +364,19 @@ export class Scheduler {
     over.catch(() => undefined);
     try {
       if (!this.runModule) throw new ScheduleError('Workflow modules are not available here.');
-      const work = this.runModule(job, visits, signal, deadline, () => this.store.files.folder(job.id, run), triggerOf(this.store, claim.cause));
+      const work = this.runModule(job, visits, signal, deadline, () => this.store.files.folder(job.id, run),
+        { ...triggerOf(this.store, claim.cause), ...(ends ? { startedBy: claim.startedBy, behind: manual ? claim.startedBy : this.store.chain.behind(claim.cause?.follows) } : {}) });
       working = work.catch(() => undefined);
-      const { value, moduleHash } = await Promise.race([work, over]);
+      const { value, moduleHash, draft } = await Promise.race([work, over]);
       const kept = await keepResult(value, job.id, run, this.store.files), turn = afterwards(value);
+      // It has not ended: what comes after it waits until a person lets it go on, or gives it up.
+      if (draft) { await complete({ ...kept, moduleHash, status: 'interrupted', code: 'GATED', recipeRun: draft.run, ...(draft.held ? { held: draft.held } : {}), message: draftText(draft.held, inEnglish()) }); return; }
       // Stopped by hand, or with Waymark: what it handed over in time is kept, like after a time box.
       const ended = turn.done ? '' : this.stopping ? 'Worker stopped.' : signal.reason === STOPPED ? STOPPED : '', code = turn.done ? 'DONE' : ended === STOPPED ? 'STOPPED' : undefined;
-      await complete({ ...kept, ...turn, ...(signal.aborted ? { more: true } : {}), ...(code ? { code } : {}), moduleHash, status: ended ? 'interrupted' : 'succeeded', message: [ended, kept.summary ?? (kept.rows !== undefined ? `${kept.rows} rows` : kept.result === undefined ? 'The module returned nothing.' : 'The module finished.'),
+      await complete({ ...kept, ...turn, ...(signal.aborted ? { more: true } : {}), ...(code ? { code } : {}), ...(ended && !code ? { why: ENDED } : {}), moduleHash, status: ended ? 'interrupted' : 'succeeded', message: [ended, sentenceOf(kept),
         turn.done ? 'It says that its work is done for good, so the schedule is off.' : ''].filter(Boolean).join(' ') });
     } catch (error) {
-      await complete(this.stopping ? { status: 'interrupted', message: 'Worker stopped.' }
+      await complete(this.stopping ? { status: 'interrupted', message: 'Worker stopped.', why: ENDED }
         : signal.reason === STOPPED ? { status: 'interrupted', message: STOPPED, code: 'STOPPED' }
         : signal.aborted && boxed ? { status: 'interrupted', message: timeBoxOver(limit), code: 'TIME_BOX', more: true }
         : signal.aborted ? { status: 'failed', message: `Execution deadline exceeded: the module was still running after ${limit / 60_000} minutes (limitMinutes).`, code: 'DEADLINE' }
@@ -381,6 +390,24 @@ export class Scheduler {
     }
   }
 
+  /**
+   * A run that waited at its draft has ended after all (#504): somebody went on with it, or gave it up, where the recipe
+   * keeps its runs. `came` says what of it, or throws why it failed, as a run of the schedule itself does. Without it the
+   * run was stopped by hand, and for good if nobody had let it go on (`givenUpBy`).
+   */
+  async wentOn(recipe: string, recipeRun: string, { came, givenUpBy }: { came?: () => unknown; givenUpBy?: Starter }): Promise<void> {
+    const waited = this.stopping ? undefined : this.store.drafted(recipe, recipeRun);
+    if (!waited) return;
+    const { plan, run } = waited, wentOnAt = new Date(this.now()).toISOString();
+    let result: Result = { status: 'interrupted', message: STOPPED, code: 'STOPPED', ...(givenUpBy ? { stoppedBy: givenUpBy } : { wentOnAt }) };
+    if (came) try {
+      const kept = await keepResult(came(), plan, run, this.store.files);
+      result = { ...kept, wentOnAt, status: 'succeeded', message: sentenceOf(kept) };
+    } catch (error) { result = { wentOnAt, status: 'failed', ...moduleFailure(error) }; }
+    await this.keep(() => this.store.wentOn(plan, run, result, this.now()));
+    this.lookAgain();
+  }
+
   /** A round over a list (rounds.ts). It stops by itself when its time is over, and every page it saw is kept. */
   private async executeRound(claim: Claim & { job: ItemsJob }, controller: AbortController, limit: number) {
     const { job } = claim, { signal } = controller, complete = this.recorder(claim);
@@ -388,10 +415,10 @@ export class Scheduler {
       const { visits, more, places } = await visitRound(job, { store: this.store, pacer: this.pacer, capture: this.capture, now: this.now, signal, deadline: this.now() + limit, claim });
       const fresh = visits.filter(visit => visit.new).length, failed = visits.filter(({ outcome }) => outcome !== 'content').length;
       const ended = this.stopping ? 'Worker stopped.' : signal.reason === STOPPED ? STOPPED : '';
-      await complete({ status: ended ? 'interrupted' : 'succeeded', ...(ended && !this.stopping ? { code: 'STOPPED' } : {}), result: { rows: visits }, rows: visits.length, pages: visits.length, round: { pages: visits.length, fresh, failed }, places, ...(more ? { more: true } : {}),
+      await complete({ status: ended ? 'interrupted' : 'succeeded', ...(!ended ? {} : this.stopping ? { why: ENDED } : { code: 'STOPPED' }), result: { rows: visits }, rows: visits.length, pages: visits.length, round: { pages: visits.length, fresh, failed }, places, ...(more ? { more: true } : {}),
         message: [ended, visits.length ? `${visits.length} pages, ${fresh} with something new${failed ? `, ${failed} without content` : ''}.` : ended ? '' : 'Nothing new can be there yet.', more && !ended ? 'The time was over before all visits were made.' : ''].filter(Boolean).join(' ') });
     } catch (error) {
-      await complete(this.stopping ? { status: 'interrupted', message: 'Worker stopped.' } : { status: 'failed', ...moduleFailure(error), ...(error instanceof SitePushback ? { code: 'SITE_PUSHBACK' } : {}) });
+      await complete(this.stopping ? { status: 'interrupted', message: 'Worker stopped.', why: ENDED } : { status: 'failed', ...moduleFailure(error), ...(error instanceof SitePushback ? { code: 'SITE_PUSHBACK' } : {}) });
     }
   }
 
@@ -400,15 +427,16 @@ export class Scheduler {
     const { signal } = controller;
     const complete = this.recorder(claim);
     let facts: (Insights & { source: string; observedAt: string; objectKey: string }) | undefined;
-    let failure = 'Browser collection failed. See the task audit.';
+    // What was being done says why it failed, unless the error knows better.
+    let failure = new RunEnded('Browser collection failed. See the task audit.', { code: 'NOT_COLLECTED' });
     const began = performance.now(), within = (ms: number) => after(ms, () => controller.abort());
     let callOff = within(limit);
     const aborted = interruption(signal);
     let capturing: Promise<unknown> | undefined;
     try {
       if (job.instruction && !this.analyze) {
-        failure = 'Local model not configured.';
-        throw new ScheduleError(failure);
+        failure = new RunEnded('Local model not configured.', { code: 'NO_MODEL' });
+        throw failure;
       }
       const capture = this.capture(job, signal, claim.made);
       // The site is free once the visit ends; what follows, such as the analysis, does not touch it.
@@ -427,25 +455,27 @@ export class Scheduler {
       const objectKey = createHash('sha256').update(sample.url).digest('hex');
       facts = { source, features, observedAt: new Date(observed).toISOString(), objectKey,
         windows: compare(observed, features, prior), change: changes(observed, features, prior) };
-      failure = 'Local model failed; observations retained.';
+      failure = new RunEnded('Local model failed; observations retained.', { code: 'MODEL_FAILED' });
       const reference = job.instruction ? await this.keep(() => this.store.reference(job, source)) : undefined;
       if (job.instruction) callOff = within(left);
       const analysis = job.instruction ? await Promise.race([this.analyze!(job, sample, facts, signal, reference), aborted]) : undefined;
       callOff();
       signal.throwIfAborted();
-      failure = 'The result could not be saved. Check schedule storage.';
+      failure = new RunEnded('The result could not be saved. Check schedule storage.', { code: 'NOT_SAVED' });
       await complete({ ...facts, pages: 1, status: 'succeeded', analysis, excerpt: excerptOf(sample), message: features.characters + ' chars / ' + features.lines + ' lines' });
     } catch (error) {
       const ended = signal.reason === STOPPED ? { message: STOPPED, code: 'STOPPED' } : signal.aborted && boxed ? { message: timeBoxOver(limit), code: 'TIME_BOX', more: true } : undefined;
-      let message = this.stopping ? 'Worker stopped.' : ended ? ended.message : signal.aborted ? `Execution deadline exceeded: the page was not done after ${Math.round(limit / 6000) / 10} minutes (limitMinutes).` : error instanceof ScheduleError ? error.message : failure;
+      const failed = error instanceof ScheduleError ? error : failure;
+      let why = this.stopping ? ENDED : ended ? undefined : signal.aborted ? LATE : whyOf(failed), message = this.stopping ? 'Worker stopped.' : ended ? ended.message : signal.aborted ? `Execution deadline exceeded: the page was not done after ${Math.round(limit / 6000) / 10} minutes (limitMinutes).` : failed.message;
       if (error instanceof SitePushback) {
         const rest = await this.keep(() => this.store.pause(claim, this.now(), { reason: error.reason, profile: profileOf(job) }));
         message += ` Other schedules for ${restingPages(place, rest)} rest until ${new Date(rest.until).toISOString()}.`;
+        if (!this.stopping) why = { code: 'SITE_REFUSED', values: { reason: error.reason, pages: restingPages(place, rest), until: new Date(rest.until).toISOString() } };
       }
       const code = ended?.code ?? (error instanceof SitePushback ? 'SITE_PUSHBACK' : error instanceof WaymarkError || error instanceof PageFailed ? error.code : undefined);
       // The limit on external browsers is a setting, and the error says who has them.
-      if (code === 'ENGINE_BUSY' || code === 'HOST_STARVED') message = error instanceof WaymarkError && error.data.reason === SLOTS_BUSY ? error.message : message + ' This computer is overloaded; the page is not at fault.';
-      await complete({ ...facts, pages: 1, status: this.stopping || ended ? 'interrupted' : 'failed', ...(code ? { code } : {}), ...(!ended && error instanceof PageFailed && error.netError ? { netError: error.netError } : {}), ...(ended?.more ? { more: true } : {}), message });
+      if (code === 'ENGINE_BUSY' || code === 'HOST_STARVED') [why, message] = [undefined, error instanceof WaymarkError && error.data.reason === SLOTS_BUSY ? error.message : message + ' This computer is overloaded; the page is not at fault.'];
+      await complete({ ...facts, pages: 1, status: this.stopping || ended ? 'interrupted' : 'failed', ...(code ? { code } : {}), ...(why ? { why } : {}), ...(!ended && error instanceof PageFailed && error.netError ? { netError: error.netError } : {}), ...(ended?.more ? { more: true } : {}), message });
     } finally {
       callOff();
       // The answer does not wait for an aborted capture, but the worker slot does, briefly: its tab gets closed

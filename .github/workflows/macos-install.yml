@@ -1,33 +1,44 @@
 name: macOS installer
 
 # installer/install-macos.sh as somebody meets it on a new Mac: from the desktop, in Terminal, without Homebrew, Xcode or a
-# Node.js of their own. It installs the published version, then opens it from Applications, runs the demo, closes it, opens it
-# again and updates it. The pictures of the desktop are kept as an artifact; the tutorials are made from them.
+# Node.js of their own. It installs the published version or the one of this commit, then opens it from Applications, runs
+# the demo, closes it, opens it again and updates it, the published one to this commit. The pictures of the desktop are kept
+# as an artifact; the tutorials are made from them.
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: [installer/install-macos.sh, .github/workflows/macos-install.yml]
+    paths: [installer/install-macos.sh, cli/src/waymark_browser/mac_app.py, cli/src/waymark_browser/mac_start.mjs, .github/workflows/macos-install.yml]
   push:
     branches: [main, "mac/**"]
-    paths: [installer/install-macos.sh, .github/workflows/macos-install.yml]
+    paths: [installer/install-macos.sh, cli/src/waymark_browser/mac_app.py, cli/src/waymark_browser/mac_start.mjs, .github/workflows/macos-install.yml]
 
 permissions:
   contents: read
 
 jobs:
+  wheel:
+    name: Wheel of this commit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run build --wheel --outdir dist cli
+      - uses: actions/upload-artifact@v4
+        with: { name: wheel, path: dist/*.whl, retention-days: 3 }
+
   install:
-    name: Install (${{ matrix.os }}, ${{ matrix.lang }})
+    name: Install (${{ matrix.os }}, ${{ matrix.lang }}, ${{ matrix.version }})
+    needs: wheel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, lang: zh }
-          - { os: macos-15-intel, lang: zh }
-          - { os: macos-15-intel, lang: en }
-          - { os: macos-26-intel, lang: zh }
+          - { os: macos-15, lang: zh, version: this commit }
+          - { os: macos-15-intel, lang: zh, version: published }
+          - { os: macos-15-intel, lang: en, version: this commit }
+          - { os: macos-26-intel, lang: zh, version: this commit }
     defaults:
       run:
         shell: bash
@@ -36,11 +47,16 @@ jobs:
       CLEAN: /usr/bin:/bin:/usr/sbin:/sbin
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: wheel, path: wheel }
 
       - name: Make this a Mac without developer tools
         run: |
           mkdir -p "$SHOTS"
           cp installer/install-macos.sh ~/Downloads/install-macos.sh
+          cp wheel/*.whl ~/Downloads/
+          echo "WHEEL=$(echo ~/Downloads/*.whl)" >> "$GITHUB_ENV"
+          if [ "${{ matrix.version }}" = published ]; then echo "FROM=" >> "$GITHUB_ENV"; else echo "FROM=--wheel $(echo ~/Downloads/*.whl)" >> "$GITHUB_ENV"; fi
           for file in ~/.zprofile ~/.zshrc ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile ~/.npmrc; do [ ! -e "$file" ] || mv "$file" "$file.aside"; done
           sudo mkdir -p /private/aside
           for tools in /Library/Developer/CommandLineTools /Applications/Xcode*.app; do [ ! -e "$tools" ] || sudo mv "$tools" /private/aside/; done
@@ -66,9 +82,9 @@ jobs:
           PS1='%1~ %# '; clear; print -z "bash ~/Downloads/install-macos.sh"
           RC
           env -u LANG -u LC_ALL -u LC_CTYPE open -a Terminal; sleep 15; screencapture -x "$SHOTS/01-terminal.png"
-          cat > ~/.zshrc <<'RC'
-          PS1='%1~ %# '; clear; print -P "${PS1}bash ~/Downloads/install-macos.sh"
-          script -q ~/install.log bash ~/Downloads/install-macos.sh; echo $? > ~/installer-exit
+          cat > ~/.zshrc <<RC
+          PS1='%1~ %# '; clear; print -P "\${PS1}bash ~/Downloads/install-macos.sh"
+          script -q ~/install.log bash ~/Downloads/install-macos.sh $FROM; echo \$? > ~/installer-exit
           RC
           killall Terminal; sleep 3; env -u LANG -u LC_ALL -u LC_CTYPE open -a Terminal
           for turn in $(seq 1 180); do
@@ -88,12 +104,16 @@ jobs:
           for turn in $(seq 1 90); do curl -fs -m 3 http://127.0.0.1:9510/health > /dev/null && break; sleep 2; done
           curl -fs http://127.0.0.1:9510/health | head -c 600; echo
           sleep 12; screencapture -x "$SHOTS/03-opened.png"
-          test -x /Applications/Waymark.app/Contents/MacOS/Waymark
+          test -x "/Applications/Waymark.app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw /Applications/Waymark.app/Contents/Info.plist)"
           test -s /Applications/Waymark.app/Contents/Resources/Waymark.icns
           env -u LANG -u LC_ALL -u LC_CTYPE open -R /Applications/Waymark.app; sleep 12; screencapture -x "$SHOTS/04-applications.png"
           env -u LANG -u LC_ALL -u LC_CTYPE open /Applications/Waymark.app; sleep 5; screencapture -x "$SHOTS/05-brought-forward.png"
           curl -fs -X POST -H 'Content-Type: application/json' -H 'X-Waymark-Local-Settings: 1' -d '{"section":"agents"}' http://127.0.0.1:9510/api/window/show
           sleep 5; screencapture -x "$SHOTS/05-agents.png"
+
+      - name: macOS knows it as Waymark, one program with one icon
+        if: matrix.version != 'published'
+        run: bash scripts/check-mac-app.sh
 
       - name: Nothing asked for developer tools
         run: |
@@ -109,7 +129,7 @@ jobs:
 
       - name: It says so when Waymark is open, and changes nothing
         run: |
-          code=0; PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open < /dev/null || code=$?
+          code=0; PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open $FROM < /dev/null || code=$?
           test $code = 4
           curl -fs http://127.0.0.1:9510/health > /dev/null
 
@@ -127,10 +147,14 @@ jobs:
         run: |
           PATH="$CLEAN" ~/.local/bin/waymark stop; sleep 3
           SECONDS=0
-          PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open < /dev/null
+          PATH="$CLEAN" bash ~/Downloads/install-macos.sh --no-open --wheel "$WHEEL" < /dev/null
           echo "Second run: $SECONDS s" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(grep -c 'local/bin' ~/.zprofile)" = 1
           du -sm ~/.waymark | tee -a "$GITHUB_STEP_SUMMARY"
+          env -u LANG -u LC_ALL -u LC_CTYPE open /Applications/Waymark.app
+          for turn in $(seq 1 60); do curl -fs -m 3 http://127.0.0.1:9510/health > /dev/null && break; sleep 2; done
+          bash scripts/check-mac-app.sh
+          sleep 6; screencapture -x "$SHOTS/08-updated.png"
 
       - uses: actions/upload-artifact@v4
         if: always()

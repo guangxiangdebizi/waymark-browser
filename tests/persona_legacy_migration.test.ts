@@ -17,7 +17,7 @@ const launch = (config: AppConfig, profile: string) => launchIdentity({ config, 
 /** A persona file as releases before #97 wrote it: any OS, up to 32 GiB, no hardware signature. */
 function storeLegacy(root: string, name: string, platform: NodeJS.Platform, deviceMemory: number): { dir: string; stored: DevicePersona } {
   const made = loadOrCreatePersona(name, join(root, 'source', name), { hostPlatform: platform });
-  const { hardwareSignature: _signature, allowCrossOs: _allow, ...rest } = made;
+  const { hardwareSignature: _signature, allowCrossOs: _allow, ownSystem: _own, ...rest } = made;
   const stored = { ...rest, deviceMemory } as DevicePersona;
   const dir = join(root, 'profiles', name);
   mkdirSync(dir, { recursive: true });

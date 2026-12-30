@@ -81,9 +81,9 @@ test('floating handoff pill renders engine/profile badges and dispatches open/re
   const html = renderHandoffPillHtml(opts);
   assert.match(html, /chrome/);
   assert.match(html, /work-chrome/);
-  assert.match(html, /waymark-toast:open/);
-  assert.match(html, /waymark-toast:resolve/);
-  assert.match(html, /waymark-toast:cancel/);
+  for (const act of ['open', 'resolve', 'cancel', 'close']) assert.match(html, new RegExp(`data-act="${act}"`));
+  assert.doesNotMatch(html, /<script/, 'the card needs no script, so none can run in it');
+  assert.match(html, /default-src 'none'/);
 
   assert.equal(triggerToastAction('resolve'), true);
   assert.equal(resolved, 1);

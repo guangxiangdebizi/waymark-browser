@@ -34,9 +34,10 @@ if os.environ.get("WAYMARK_OCR_LAZY_CV2", "1") != "0" and "cv2" not in sys.modul
 
 ocr = None
 det = None
-slide = None
 MAX_IMAGE = 5 * 1024 * 1024
 MAX_FRAMES = 60
+# A piece slides along a line; its picture and its place on the page are rounded to whole pixels.
+ROW_SLACK = 3
 
 
 def model():
@@ -54,14 +55,6 @@ def detector():
         import ddddocr
         det = ddddocr.DdddOcr(ocr=False, det=True, show_ad=False)
     return det
-
-
-def slider():
-    global slide
-    if slide is None:
-        import ddddocr
-        slide = ddddocr.DdddOcr(ocr=False, det=False, show_ad=False)
-    return slide
 
 
 # ---- the input layer: what ddddocr is shown -------------------------------------------------------------------------
@@ -325,9 +318,31 @@ def op_reveal(payload):
     return {"width": before.shape[1], "height": before.shape[0], "regions": found[:6]}
 
 
+def outlines(img):
+    """The edges in a picture. An edge is one pixel wide, and that of a piece lies beside that of its gap as often as on
+    it, so each is softened a little; otherwise one side that fits by chance beats four that are a pixel off."""
+    import cv2
+    gray = cv2.cvtColor(img.clip(0, 255).astype("uint8"), cv2.COLOR_RGB2GRAY)
+    return cv2.GaussianBlur(cv2.Canny(gray, 50, 150).astype("float32"), (0, 0), 0.7)
+
+
 def op_slide_match(payload):
-    result = slider().slide_match(raw(payload["piece"]), raw(payload["background"]), simple_target=bool(payload.get("simple")))
-    return {"target": result.get("target"), "confidence": result.get("confidence")}
+    """Where the piece fits, as the box it would cover in the background.
+
+    The picture is taken off the screen, so the piece may still lie on it, and nothing resembles the piece as much as
+    itself. `rest` is where it lies: the search leaves that place out and stays in the row the piece slides along.
+    """
+    import cv2
+    piece, field, rest = array(payload["piece"]), array(payload["background"]), payload.get("rest")
+    left, top = 0, 0
+    if rest:
+        left, top = max(0, int(rest["x"] + rest["w"])), max(0, int(rest["y"]) - ROW_SLACK)
+        field = field[top:int(rest["y"] + rest["h"]) + ROW_SLACK, left:]
+    height, width = piece.shape[:2]
+    if field.shape[0] < height or field.shape[1] < width:
+        return {"box": None}
+    _, best, _, at = cv2.minMaxLoc(cv2.matchTemplate(outlines(field), outlines(piece), cv2.TM_CCOEFF_NORMED))
+    return {"box": {"x": left + at[0], "y": top + at[1], "w": width, "h": height}, "confidence": round(float(best), 3)}
 
 
 def op_click_plan(payload):

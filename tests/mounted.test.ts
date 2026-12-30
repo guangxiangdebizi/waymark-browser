@@ -376,3 +376,20 @@ test('a script that tells of every step does not hold up the rest of Waymark', a
   // The newest is what a page shows while it runs, and what stays.
   assert.deepEqual([seen, receipt.counted], [steps, { done: steps, total: steps, now: `step ${steps}` }]);
 });
+
+test('#504 a script that waited to publish had not begun: started anew it runs once, and nobody can let the older run do the same again', async t => {
+  const { recipes, store, schedules } = lab(t), { id: script } = await recipes.mounted.add({ ...await recipes.mounted.inspect({ file: 'post.mjs', content: 'console.log(JSON.stringify({ summary: "Posted" }))' }), effect: 'publish' }, person) as { id: string };
+  const { id } = await recipes.schedule(script, { name: 'Posting', time: '09:00', timezone: 'UTC', grant: 'publish' }, person) as { id: string };
+  runAs({ agent: 'codex', source: 'mcp-client', transport: 'mcp-http' }, () => schedules.run(id));
+  const held = await settled(store, id), listed = (await schedules.list()).items[0];
+  assert.deepEqual([held.code, listed.look?.recipeRun], ['GATED', held.recipeRun]);
+  assert.match(listed.health!.why, /^Too few runs to say yet/, 'it has run');
+  assert.equal((await recipes.allow(id, { effect: 'publish', revision: listed.revision, go: listed.look!.run }, person) as { goesOn?: boolean }).goesOn, true);
+  while (store.history(id).length < 2) await new Promise(resolve => setTimeout(resolve, 20));
+  const done = await settled(store, id);
+  assert.deepEqual([done.status, done.summary, recipes.receipt(held.recipeRun).status], ['succeeded', 'Posted', 'stopped'], done.message);
+  assert.notEqual(done.result.recipeRun, held.recipeRun);
+  // Whoever starts it by hand hears of the new run and not of the one it takes the place of.
+  const first = await recipes.run(script, {}, person), { run, done: over } = await recipes.start(script, {}, person);
+  assert.deepEqual([run.run === first.run, (await over).run === run.run, recipes.receipt(first.run).status], [false, true, 'stopped']);
+});

@@ -8,7 +8,7 @@ import { freeLoopbackPort } from './freePort.js';
 import { perceptionHarness, type PerceptionHarness, type Site } from './perception.js';
 
 export interface Reply { ok: boolean; text: string; data: Record<string, any> }
-export interface Agent { call(tool: string, args?: Record<string, unknown>): Promise<Reply>; tools(): Promise<string[]>; close(): Promise<void> }
+export interface Agent { call(tool: string, args?: Record<string, unknown>, tries?: number): Promise<Reply>; tools(): Promise<string[]>; close(): Promise<void> }
 export interface WaymarkHarness extends PerceptionHarness {
   config: AppConfig;
   /** Waymark's own address: MCP, API and console. */
@@ -32,12 +32,14 @@ export async function waymarkHarness(pages: Record<string, string> | Site, adjus
       const client = new Client({ name, version: '1.0.0' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${waymark}/mcp`), { requestInit: { headers: { 'x-waymark-pace': 'fast', ...headers } } }));
       const agent: Agent = {
-        call: async (tool, args = {}) => {
+        call: async (tool, args = {}, tries = 5) => {
           const result = await client.callTool({ name: tool, arguments: args }) as { isError?: boolean; content: { type: string; text?: string }[] };
           const text = result.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
           let data: Record<string, any> = {};
-          // What comes from a page is JSON between two marks.
-          for (const part of [text, /^\{[^]*^\}$/m.exec(text)?.[0]]) try { if (part) { data = JSON.parse(part); break; } } catch { /* a page as text */ }
+          // What comes from a page is JSON between two marks, for a small tool profile in one line.
+          for (const part of [text, /^\{[^]*^\}$/m.exec(text)?.[0], /^\{.*\}$/m.exec(text)?.[0]]) try { if (part) { data = JSON.parse(part); break; } } catch { /* a page as text */ }
+          // A computer that starts several browsers at once is told to come back, and so is an agent.
+          if (data.code === 'ENGINE_BUSY' && data.reason === 'event_loop_lag' && tries) { await new Promise(resolve => setTimeout(resolve, data.retryAfter)); return await agent.call(tool, args, tries - 1); }
           return { ok: !result.isError, text, data };
         },
         tools: async () => (await client.listTools()).tools.map(tool => tool.name),

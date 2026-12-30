@@ -4,6 +4,7 @@ import type { ReadyWhenSpec, SlowResource } from '../../core/options.js';
 import { deadlineError, usedUp, limitMs } from '../../core/deadline.js';
 import type { DownloadRecord } from '../Downloads.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from '../perception/deepDom.js';
+import { cutOffByApp } from './appLinks.js';
 import { noteSending, noteSent } from './dispatchLog.js';
 import { watchForDownload, type DownloadNavResult } from './downloadNavigation.js';
 
@@ -173,7 +174,7 @@ export async function commitWithReadiness(
     const response = await start({ waitUntil: 'domcontentloaded' });
     return { response, committed: true, outcome: 'complete', readyState: 'interactive', slowResources: [] };
   }
-  const tracker = trackSubresources(page), downloads = watchForDownload(page);
+  const tracker = trackSubresources(page), downloads = watchForDownload(page), cut = cutOffByApp(page);
   const commitTimeout = Math.max(500, options.commitTimeoutMs ?? 30000);
   const readinessBudget = Math.max(100, options.readinessBudgetMs ?? 8000);
   await noteSending();
@@ -195,7 +196,7 @@ export async function commitWithReadiness(
       matchedReadyWhen = await waitForReadyWhen(page, options.readyWhen, readinessBudget);
       ready = matchedReadyWhen;
     } else {
-      ready = await page.waitForLoadState('domcontentloaded', { timeout: limitMs(readinessBudget) }).then(() => true, () => false);
+      ready = await Promise.race([page.waitForLoadState('domcontentloaded', { timeout: limitMs(readinessBudget) }).then(() => true, () => false), cut.done.then(() => true)]);
     }
     const readyState = await withFastTimeout(
       page.evaluate(() => document.readyState),
@@ -214,6 +215,7 @@ export async function commitWithReadiness(
   } finally {
     tracker.stop();
     downloads.stop();
+    cut.stop();
   }
 }
 

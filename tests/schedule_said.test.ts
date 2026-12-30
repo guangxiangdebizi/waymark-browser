@@ -7,6 +7,7 @@ import type { Place } from '../src/schedules/ledger.js';
 import { SitePushback } from '../src/schedules/plan.js';
 import { dayText, saidOf, type Ending } from '../src/schedules/said.js';
 import { ModulePushback, SitePaced } from '../src/schedules/visits.js';
+import { WHY, whyOfRecipe, type Why } from '../src/schedules/why.js';
 
 // The record of a run says in English, and with times as programs write them, why it ended. A person reads it in their
 // language and on their clock.
@@ -59,7 +60,38 @@ test('what became of a script is said in words, with its own beside them', () =>
   assert.equal(zh('PROGRAM_SAYS_FAILED', 'failed: 店铺 3 没有登录'), '店铺 3 没有登录');
 });
 
-test('every sentence Waymark itself writes into a record is said in words', () => {
+test('why a run ended goes by its code and its values, in every language, and its message is not read', () => {
+  const values = { reason: 'login_wall', pages: 'https://shop.example/item', until: new Date(UNTIL).toISOString(), site: 'shop.example', first: 'login', step: 'scroll', profile: 'shop-de', recipe: 'own.stock', wanted: '1.0.0', there: '2.0.0', path: 'C:\\kit\\stock.py', exit: 3, words: 'ValueError: no price' };
+  for (const code of WHY) for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'pt']) {
+    const text = said({ why: { code, values }, message: 'words nobody has a pattern for' }, locale)!;
+    assert.ok(text && !/words nobody|undefined|\{\d\}|\d{4}-\d\d-\d\dT/.test(text), `${locale} ${code}: ${text}`);
+    if (locale === 'zh-CN') assert.match(text, /\p{Script=Han}/u, code);
+  }
+  assert.equal(said({ why: { code: 'SITE_REFUSED', values: { reason: 'HTTP 429', pages: 'https://shop.example/item', until: new Date(UNTIL).toISOString() } } }), 'The site answered 429: too many visits for its liking. Other schedules for shop.example wait until Dec 29, 12:31 as well.');
+  assert.equal(said({ why: { code: 'NOT_A_CODE' as Why['code'] }, message: 'The words of a module' }), 'The words of a module');
+  const paced = new SitePaced(place, NOW, { at: UNTIL, why: 'day' });
+  assert.equal(said({ status: 'skipped', code: paced.code, why: paced.why }), said({ status: 'skipped', code: paced.code, message: `skipped: ${paced.message}` }), 'the same as from the message of before');
+  const push = new ModulePushback('https://www.shop.example', 'challenge', 'https://shop.example/item', UNTIL, NOW);
+  assert.equal(said({ why: push.why }), said({ message: push.message }));
+});
+
+test('what a recipe ends with has its code, whoever wrote the words in it', () => {
+  assert.deepEqual(whyOfRecipe('interrupted', undefined, true), { code: 'TIME_OVER' });
+  assert.deepEqual(whyOfRecipe('interrupted'), { code: 'WORK_LEFT' });
+  assert.deepEqual(whyOfRecipe('failed', { reason: 'PACKAGE_MISSING', about: { package: 'requests', exit: 1, said: "No module named 'requests'" } }), { code: 'PROGRAM_FAILED', values: { exit: 1, words: "No module named 'requests'" } });
+  assert.equal(whyOfRecipe('failed', { reason: 'SCRIPT_ERROR', about: { exit: 1 } }), undefined, 'its code has a sentence of its own');
+  assert.equal(whyOfRecipe('failed', { reason: 'WAIT_UNTIL' }), undefined);
+  // In 0.43.0 a Chinese page showed this one in English.
+  for (const message of ['interrupted: The time was over before everything was read. The next run of the schedule begins with what is left.', "interrupted: The run's time was over before its work was. The next run continues with what is left; nothing done is repeated."])
+    assert.equal(said({ status: 'failed', code: 'INTERRUPTED', message }, 'zh-CN'), '时间到了，还有剩余。');
+});
+
+test('no run is ended with a message alone', () => {
+  const alone = ['scheduler', 'store', 'browser', 'plan', 'module', 'visits'].flatMap(file => [...readFileSync(new URL(`../src/schedules/${file}.ts`, import.meta.url), 'utf8').matchAll(/new ScheduleError\((['`]Schedule (?:stopped|requires a read|could|tab)[^'`]*)/g)].map(([, text]) => `${file}: ${text}`));
+  assert.deepEqual(alone, [], 'end it with RunEnded and a code of why.ts');
+});
+
+test('every sentence of the records of before is still said in words', () => {
   const own = /'((?:Schedule (?:stopped|requires|could|tab)|Worker stopped|Waymark ended|Missed|Local model|Browser collection)[^']*)'|`((?:Schedule stopped|Execution deadline|Missed its time|Profile "|The schedule is for|The time box)[^`]*)`/g;
   const found = ['scheduler', 'store', 'browser', 'plan'].flatMap(file => [...readFileSync(new URL(`../src/schedules/${file}.ts`, import.meta.url), 'utf8').matchAll(own)].map(([, plain, filled]) => plain ?? filled.replace(/\$\{[^}]*\}/g, '7')));
   assert.ok(found.length >= 18, `${found.length} sentences found`);

@@ -76,6 +76,57 @@ jobs['dock: beside the page as long as that keeps what it needs, else over it, a
   await context.close();
 };
 
+jobs['lists: choosing a row moves none of them, so the next press hits the one it was meant for'] = async browser => {
+  for (const width of [1280, 1024, 1920]) {
+    const { page, context, where } = await open(browser, { width, touch: false });
+    for (const list of ['schedules', 'network', 'tabs']) {
+      await go(page, list);
+      const places = () => page.locator('.wl-table [data-row]').evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().top)));
+      const before = await places(), boxes = page.locator('.wl-table [data-pick]');
+      assert.ok(before.length > 2, `${where} ${list}`);
+      // Two presses as quick as a hand makes them: the second goes to where the box was before the first.
+      const second = (await boxes.nth(2).boundingBox())!;
+      await boxes.nth(0).click();
+      await page.mouse.click(second.x + second.width / 2, second.y + second.height / 2);
+      assert.deepEqual(await boxes.evaluateAll(all => all.map(box => (box as HTMLInputElement).checked).slice(0, 3)), [true, false, true], `${where} ${list}`);
+      assert.deepEqual(await places(), before, `${where} ${list}: the rows stay where they are`);
+      const bar = await page.evaluate(() => { const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect(), own = box('.wl-picked'), row = box('.wl-table [data-row]'); return { over: own.bottom <= row.top + 1, inside: own.left >= box('.wl-table').left && own.right <= box('.wl-table').right + 1, all: Math.round(box('[data-pick-all]').width) > 0 }; });
+      say(`${where} ${list}`, bar.over && bar.inside && bar.all, `the bar of the chosen stands over the names of the columns: ${JSON.stringify(bar)}`);
+      // It stays with them while the list scrolls.
+      await page.evaluate(() => scrollTo(0, 400));
+      say(`${where} ${list}`, await page.evaluate(() => { const bar = document.querySelector('.wl-picked')!.getBoundingClientRect(), head = document.querySelector('.wl-h')!.getBoundingClientRect(); return Math.abs(bar.top - head.top) <= 1; }), 'the bar leaves the names of the columns when the list scrolls');
+      await page.screenshot({ path: join(out, `picked-${width}-${list}.png`) });
+      await page.locator('[data-bulk=none]').click();
+      say(`${where} ${list}`, await page.locator('.wl-picked').isHidden(), 'the bar does not go');
+    }
+    await context.close();
+  }
+};
+
+jobs['dialogs: what sends a form stands beside Cancel, and Enter sends it as well'] = async browser => {
+  for (const width of [390, 1440]) {
+    const { page, context, where, served } = await open(browser, { width });
+    for (const [at, open_, form] of [['network', '新建账号', 'profile-create-form'], ['proxies', '添加', 'nw-add'], ['rules', '加一条', 'nr-form']] as const) {
+      await go(page, at);
+      await page.locator(`button:has-text("${open_}"),button[aria-label*="${open_}"],button[title*="${open_}"]`).filter({ visible: true }).first().click();
+      const [cancel, send] = [page.locator('.dialog .acts button').nth(0), page.locator(`.dialog .acts [form=${form}]`)];
+      const [a, b, box] = [await cancel.boundingBox(), await send.boundingBox(), await page.locator('.dialog').boundingBox()];
+      say(`${where} ${form}`, a && b && box && Math.abs(a.y - b.y) < 2 && b.x - a.x - a.width < 12 && b.y + b.height <= box.y + box.height + 1, `the two are apart: ${JSON.stringify([a, b])}`);
+      await page.screenshot({ path: join(out, `dialog-${width}-${form}.png`) });
+      if (form === 'profile-create-form') {
+        served.answers.set('POST profiles', () => ({ ok: true }));
+        const sent = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/profiles'));
+        await page.fill('#prof-new-label', 'shop');
+        await page.keyboard.press('Enter');
+        assert.deepEqual((await sent).postDataJSON(), { name: 'shop' });
+        await page.locator('.dialog').waitFor({ state: 'detached' }).catch(() => undefined);
+      }
+      await page.keyboard.press('Escape');
+    }
+    await context.close();
+  }
+};
+
 jobs['menu: a list, a rail or a bar, as the window has room and as somebody wants it'] = async browser => {
   const { page, context } = await open(browser, { width: 1440, touch: false });
   const seen = () => page.evaluate(() => {
@@ -124,6 +175,34 @@ jobs['menu: every name is whole on the rail, in every language'] = async browser
 
 // Test every destination from the same navigation registry. Checking only the window misses an overflow
 // that the dock or the scrolling element clips before it reaches the document.
+jobs['dialogs: the answers stay in sight in a low window, and the last line of the text can be read'] = async browser => {
+  const long: string[] = [];
+  for (const [width, at, opener] of [[390, 'agents', '[data-act="client-generic"]'], [390, 'rules', '[data-do="edit"]'], [1280, 'rules', '[data-do="edit"]'], [390, 'automations', '[data-rc="setup"]'], [1280, 'automations', '[data-rc="setup"]']] as const) {
+    const { page, context, where } = await open(browser, { width, height: 600, language: 'en' });
+    try {
+      await go(page, at);
+      await page.locator(opener).first().click();
+      const dialog = page.locator('.layer .dialog'), acts = dialog.locator('> .acts'), tag = `${where} ${at}`;
+      const look = async (when: string) => {
+        const [box, said] = await Promise.all([dialog.boundingBox(), acts.boundingBox()]);
+        say(tag, said!.y >= box!.y && said!.y + said!.height <= Math.min(box!.y + box!.height, 600) + 1, `${when} the answers are at ${Math.round(said!.y)} to ${Math.round(said!.y + said!.height)} of a dialog that ends at ${Math.round(box!.y + box!.height)}`);
+      };
+      await look('opened,');
+      say(tag, await dialog.locator('.btn.primary').count() === await acts.locator('.btn.primary').count(), 'the way on is not among the answers');
+      await page.screenshot({ path: join(out, `dialog-${width}-${at}.png`) });
+      if (await dialog.evaluate(box => box.scrollHeight > box.clientHeight + 4)) long.push(tag);
+      await dialog.evaluate(box => { box.scrollTop = box.scrollHeight; });
+      await look('at the end,');
+      const covered = await dialog.evaluate(box => box.querySelector(':scope > .acts')!.previousElementSibling!.getBoundingClientRect().bottom - box.querySelector(':scope > .acts')!.getBoundingClientRect().top);
+      say(tag, covered <= 1, `the answers cover ${Math.round(covered)} px of the text at its end`);
+      await page.screenshot({ path: join(out, `dialog-${width}-${at}-end.png`) });
+    } finally { await context.close(); }
+  }
+  say('dialogs', long.length >= 3, `too few are longer than the window for this to say anything: ${long}`);
+  return `${long.length} longer than the window`;
+};
+// The page of one automation of each kind is no place of its own, and is walked through like one.
+const PAGES = [...PLACE_NAMES, ...['own.stock', 'own.orders', 'watch.prices', 'creators.works-tracker'].map(id => `automations?open=${id}`)];
 const widths = [360, 390, 600, 820, 1024, 1280, 1440, 1920, 2560, 640];
 for (const language of ['zh-CN', 'en', 'de']) for (const width of widths) {
   jobs[`pages ${width} ${language}`] = async browser => {
@@ -131,7 +210,7 @@ for (const language of ['zh-CN', 'en', 'de']) for (const width of widths) {
     try {
       if (width === 640) await page.addStyleTag({ content: 'html { font-size: 20px; }' });
       assert.ok(PLACE_NAMES.length && PLACE_NAMES.includes('home') && PLACE_NAMES.includes('automations'));
-      for (const at of PLACE_NAMES) {
+      for (const at of PAGES) {
         await go(page, at);
         for (const dock of [0, 420]) {
           // Lists update their columns in ResizeObserver after the dock has taken its share.
@@ -140,7 +219,7 @@ for (const language of ['zh-CN', 'en', 'de']) for (const width of widths) {
             if (wide) frame.open(wide); else frame.close();
             return new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
           }, dock);
-          const tag = `${where} ${at}${dock ? ' dock' : ''}`;
+          const tag = `${where} ${at.replace('?open=', ' ')}${dock ? ' dock' : ''}`;
           const seen = await page.evaluate(() => {
             const view = document.querySelector<HTMLElement>('#view')!;
             const panes = [document.documentElement, document.querySelector<HTMLElement>('#main')!, view];
@@ -158,7 +237,7 @@ for (const language of ['zh-CN', 'en', 'de']) for (const width of widths) {
           if (process.env.WAYMARK_LAYOUT_PICTURES || seen.overflow.length || seen.clipped.length) await page.screenshot({ path: join(out, tag.replaceAll(' ', '-') + '.png') });
         }
       }
-      return `${PLACE_NAMES.length * 2} views`;
+      return `${PAGES.length * 2} views`;
     } finally { await context.close(); }
   };
 }

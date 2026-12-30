@@ -8,16 +8,16 @@
     subtitle: t('AI 在 Waymark 里做了什么、Waymark 替它做了什么、哪里还能更好'),
     loading: t('读取中…'),
     openManager: t('打开管理中心 →'),
-    allAgents: t('全部 agent'),
+    allAgents: t('全部 AI'),
     steps: t('AI 步骤'),
-    stepsNote: t('{0} 个 agent · {1} 个会话 · {2} 个标签页'),
+    stepsNote: t('{0} 个 AI · {1} 个会话 · {2} 个标签页'),
     success: t('动作成功率'),
     successNote: t('{0} 次动作，失败 {1}'),
     tokens: t('浏览器往返 token'),
     tokensNote: t('已上报真实用量 {0}'),
     saved: t('Waymark 帮省的 token'),
     savedNote: t('另省人工时间约 {0}'),
-    automationTitle: t('Waymark 替 agent 做了什么'),
+    automationTitle: t('Waymark 替 AI 做了什么'),
     automationLead: t('这些操作在本地完成，不经过模型，不花 token。'),
     ocr: t('ddddocr 识别'),
     ocrNote: t('成功 {0} · 成功率 {1}%'),
@@ -36,11 +36,11 @@
     screens: t('溯源截图'),
     screensNote: t('快照 {0} · 读取 {1}'),
     trendTitle: t('每天的 AI 步骤'),
-    trendLead: t('按 agent 堆叠；悬停查看当天明细。'),
+    trendLead: t('按 AI 堆叠；悬停查看当天明细。'),
     heatTitle: t('活跃时段'),
     heatLead: t('一周中各小时的 AI 步骤数（本机时间）。'),
-    agentsTitle: t('Agent 对比'),
-    agentsLead: t('同样的浏览器，不同 agent 的效率。'),
+    agentsTitle: t('AI 对比'),
+    agentsLead: t('同样的浏览器，不同 AI 的效率。'),
     savingsTitle: t('节省与消耗'),
     savingsLead: t('带「估算」的数字依赖下方假设，可在配置 insights 中修改。'),
     recsTitle: t('改进建议'),
@@ -64,7 +64,7 @@
     assumptionsTitle: t('估算假设'),
     foot: t('所有数据只保存在这台电脑上，Waymark 不上传任何记录。'),
     col: {
-      agent: 'Agent',
+      agent: 'AI',
       sessions: t('会话'),
       steps: t('动作'),
       rate: t('成功率'),
@@ -91,7 +91,7 @@
     },
     time: {
       browserSeconds: t('浏览器执行'),
-      thinkSeconds: t('Agent 思考（调用间隔）'),
+      thinkSeconds: t('AI 思考（调用间隔）'),
       waitSeconds: t('等待页面'),
       pacingSeconds: t('拟人节奏等待')
     },
@@ -103,7 +103,7 @@
       tokensSavedBatch: t('微动作批处理省去往返'),
       tokensWastedRedundantSnapshots: t('重复快照浪费'),
       tokensBrowserIo: t('浏览器往返总量'),
-      tokensReported: t('Agent 上报的真实用量')
+      tokensReported: t('AI 上报的真实用量')
     },
     cat: {
       stale_ref: t('元素引用过期'),
@@ -125,7 +125,7 @@
       tokensSavedDiffs: t('每次动作：(该标签页上次快照大小 − 动作返回大小) ÷ 每 token 字符数'),
       tokensSavedVsScreenshots: t('每次快照/读取：max(0, 一张截图的 token − 返回的 token)'),
       tokensSavedBatch: t('每次 batch 调用：(完成步数 - 1) × 1200 估算省去的大模型往返 token'),
-      tokensSavedTruncation: t('read 超出上限而没有发给 agent 的页面文字'),
+      tokensSavedTruncation: t('read 超出上限而没有发给 AI 的页面文字'),
       tokensWastedRedundantSnapshots: t('与本会话该标签页上一次快照完全相同的快照大小 ÷ 每 token 字符数'),
       tokensBrowserIo: t('每次工具调用的（请求 + 返回）字符数 ÷ 每 token 字符数（截图图片字节不计）')
     },
@@ -159,7 +159,7 @@
     rec: {
       agent_failure_rate: [t('{agent} 的动作成功率只有 {rate}%'), t('共失败 {failures} 次。看看失败分类：多数是引用过期或元素不可见时，让它在导航后先 snapshot，再按返回的 changes 操作。')],
       site_failure_rate: [t('{host} 上的失败偏多'), t('{actions} 次动作失败 {failures} 次。这个站点可能有动态页面或拦截，可考虑加等待条件、或为它写专门的步骤。')],
-      stale_refs: [t('元素引用过期 {count} 次'), t('页面变化后还在用旧的 ref。动作结果里已经带了 changes 和新 ref，agent 应优先使用它们而不是旧快照。')],
+      stale_refs: [t('元素引用过期 {count} 次'), t('页面变化后还在用旧的 ref。动作结果里已经带了 changes 和新 ref，AI 应优先使用它们而不是旧快照。')],
       redundant_snapshots: [t('页面没变却重复快照 {count} 次'), t('大约浪费 {tokens} token。动作返回的 changes 已经描述了变化，同一页面无需再次 snapshot。')],
       repeated_url: [t('{url} 被打开了 {count} 次'), t('分布在 {sessions} 个会话里。如果内容变化不频繁，可以缓存结果，或把这段流程做成脚本 / 技能。')],
       repeated_sequence: [t('同一串 {steps} 步操作重复了 {count} 次'), t('{sequence}。这是固定流程的信号，适合写成脚本或技能，省掉每次的推理 token。')],
@@ -167,9 +167,9 @@
       challenge_hotspot: [t('{host} 经常需要人工验证'), t('已交给人 {count} 次。可以提前人工登录保持会话，或把它加入受保护站点。')],
       large_reads: [t('有 {count} 次读取超过 2 万字符'), t('共约 {tokens} token。用 snapshot 或给 read 加 limit，只取需要的部分。')],
       long_sessions: [t('{count} 个会话超过 40 步'), t('最长 {max} 步。可以拆分任务，或检查是否在原地反复尝试。')],
-      think_bound: [t('时间主要花在 agent 思考上'), t('思考约 {think} 分钟，浏览器执行约 {browser} 分钟。提速应从减少模型往返入手，而不是浏览器。')],
-      unknown_agent: [t('有 {count} 次调用无法识别是哪个 agent'), t('给 MCP 地址加上 ?agent=名字，或设置 X-Waymark-Agent 请求头、CLI 的 --agent / WAYMARK_AGENT，溯源就能分清。')],
-      captcha_saved: [t('本地识别了 {count} 个验证码'), t('估算为 agent 省下约 {tokens} token、人工约 {seconds} 秒。')]
+      think_bound: [t('时间主要花在 AI 思考上'), t('思考约 {think} 分钟，浏览器执行约 {browser} 分钟。提速应从减少模型往返入手，而不是浏览器。')],
+      unknown_agent: [t('有 {count} 次调用无法识别是哪个 AI'), t('给 MCP 地址加上 ?agent=名字，或设置 X-Waymark-Agent 请求头、CLI 的 --agent / WAYMARK_AGENT，溯源就能分清。')],
+      captcha_saved: [t('本地识别了 {count} 个验证码'), t('估算为 AI 省下约 {tokens} token、人工约 {seconds} 秒。')]
     }
   };
   const f = (text, ...values) => String(text).replace(/\{(\d+)\}/g, (_, i) => values[i] ?? '');
@@ -222,6 +222,7 @@
     }
     catch (error) { if (mine !== revision) return; $('#main').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
     if (mine !== revision) return;
+    report.agents = WaymarkCharts.named(report.agents);
     if (!state.agent) {
       state.agentsSeen = report.agents.map(a => ({ agent: a.agent, label: a.label }));
       [...report.agents].sort((a, b) => a.agent.localeCompare(b.agent)).forEach(a => colorOf(a.agent));

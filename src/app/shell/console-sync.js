@@ -103,9 +103,9 @@
     const label = labelOf(profile);
     const done = ctx.dialog({ title: t('让“{0}”在几台电脑之间保持同步', [label]), body: `<form class="nw-form" id="sy-on" autocomplete="off">
       <p>${th('关掉浏览器后自动上传，在另一台电脑打开时自动取来：登录状态、网站数据、账号设置都在。同一时间只在一台电脑上打开。')}</p>
-      ${placeFields(sync)}${ERROR}<button class="btn primary">${th('开始同步')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      ${placeFields(sync)}${ERROR}</form>`, actions: [{ label: t('取消'), value: false }, { label: t('开始同步'), submit: 'sy-on', primary: true }] });
     const form = inDialog('#sy-on'), read = wirePlace(ctx, form);
-    (form.querySelector('#sy-new').hidden ? form.querySelector('.btn.primary') : form.querySelector('#sy-folder')).focus();
+    (form.querySelector('#sy-new').hidden ? inDialog('.acts [form=sy-on]') : form.querySelector('#sy-folder')).focus();
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const request = read(true);
@@ -171,7 +171,7 @@
   /** Brings an account from another computer here: the storage first, then the accounts it holds. */
   async function fetchAccount(ctx, sync) {
     const done = ctx.dialog({ title: t('从另一台电脑取来账号'), body: `<form class="nw-form" id="sy-get" autocomplete="off"><p>${th('选另一台电脑同步用的那个地方，填同一个口令。')}</p>
-      ${placeFields(sync)}<div id="sy-found"></div>${ERROR}<button class="btn primary">${th('看看里面有什么')}</button></form>`, actions: [{ label: t('关闭窗口'), value: false }] });
+      ${placeFields(sync)}<div id="sy-found"></div>${ERROR}</form>`, actions: [{ label: t('关闭窗口'), value: false }, { label: t('看看里面有什么'), submit: 'sy-get', primary: true }] });
     const form = inDialog('#sy-get'), read = wirePlace(ctx, form), found = form.querySelector('#sy-found');
     form.querySelector('#sy-again-row').hidden = true;
     let request;

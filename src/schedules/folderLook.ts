@@ -3,7 +3,7 @@ import { closeSync, openSync, readdirSync, statSync, type Dirent, type Stats } f
 import { join } from 'node:path';
 import { patternOf } from './patterns.js';
 
-/** What lies in a folder that a schedule watches for files (arrivals.ts). It runs in a thread of its own, because a share that is gone answers after a minute. */
+/** What lies in a folder that a schedule watches for files (arrivals.ts). It runs beside the thread that answers, because a share that is gone answers after a minute. */
 
 /** A file: its name from the folder on, its size, and when it was written last. */
 export type Seen = [name: string, size: number, at: number];

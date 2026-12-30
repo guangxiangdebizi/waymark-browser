@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { IdentityRegistry } from '../src/audit/Actor.js';
 import { handoverSettings } from '../src/browser/engine/handover/adopt.js';
 import { processMark, sameProcess } from '../src/browser/engine/handover/processMark.js';
-import { BROWSER_RECORD, HANDOVER_VERSION, INSTANCE_RECORD, INSTANCE_RECORD_TTL_MS, takeRecord, writeRecord } from '../src/core/state/handoverRecord.js';
+import { BROWSER_RECORD, FIRST_VERSION, HANDOVER_VERSION, INSTANCE_RECORD, INSTANCE_RECORD_TTL_MS, takeRecord, WINDOW_VERSION, writeRecord } from '../src/core/state/handoverRecord.js';
 import { statePlaces, takeInventory } from '../src/core/state/inventory.js';
 import { prepareState } from '../src/core/state/upgrade.js';
 import { takeInstanceRecord } from '../src/http/handover.js';
@@ -34,6 +34,10 @@ test('#142: a record is readable by its user only, good for one use, and never r
   const file = writeRecord(root, BROWSER_RECORD, { version: HANDOVER_VERSION });
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(takeRecord(root, BROWSER_RECORD), { version: HANDOVER_VERSION });
+  // A server writes what 0.33 to 0.43 take over; what a window leaves (#496) is of a later form to them, which they close cleanly.
+  assert.deepEqual([FIRST_VERSION, WINDOW_VERSION, HANDOVER_VERSION], [1, 2, 2]);
+  writeRecord(root, BROWSER_RECORD, { version: FIRST_VERSION });
+  assert.deepEqual(takeRecord(root, BROWSER_RECORD), { version: FIRST_VERSION });
   assert.equal(takeRecord(root, BROWSER_RECORD), undefined, 'gone after the first look');
   writeRecord(root, BROWSER_RECORD, { version: HANDOVER_VERSION + 1 });
   assert.equal(takeRecord(root, BROWSER_RECORD), undefined);
@@ -102,12 +106,14 @@ test('#142: tasks, help requests and what callers said go on in the next process
   assert.deepEqual(next.remember(), [['mcp-1', { agent: 'buyer', window: 'left' }]]);
 });
 
-test('#142: which profiles can stay open: the ones whose route does not run through Waymark', () => {
+test('#142: which profiles can stay open: the ones whose route does not run through Waymark, and no phone (#496)', () => {
   const config = { browser: { userDataDir: '/data/profile', headless: true }, network: {}, profiles: {
-    plain: { proxy: 'direct' }, open: { proxy: 'http://127.0.0.1:9' }, signed: { proxy: 'http://user:secret@127.0.0.1:9' }, pool: { proxy: 'pool:region:US' }
+    plain: { proxy: 'direct' }, open: { proxy: 'http://127.0.0.1:9' }, signed: { proxy: 'http://user:secret@127.0.0.1:9' }, pool: { proxy: 'pool:region:US' },
+    'anon-phone': { proxy: 'direct', cookies: { anonymous: true }, device: { form: 'phone', model: 'Pixel 7' } }
   } } as unknown as AppConfig;
   const reason = (profile: string) => handoverSettings(config, profile).reason;
   assert.deepEqual([reason('plain'), reason('open')], [undefined, undefined]);
+  assert.match(reason('anon-phone')!, /the screen of this computer/);
   for (const profile of ['signed', 'pool']) assert.match(reason(profile)!, /its proxy runs inside Waymark/);
   // The record holds a fingerprint of the route, so neither an address nor a password can be read from it.
   assert.match(handoverSettings(config, 'signed').route, /^[0-9a-f]{64}$/);

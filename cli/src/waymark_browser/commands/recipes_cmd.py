@@ -48,6 +48,7 @@ def add_recipes_parser(sub: Any) -> None:
             op.add_argument("--timezone", help="default: Waymark's reader time zone")
             op.add_argument("--every", metavar="6h|2d", help="a fixed interval instead of a time of day")
             op.add_argument("--name")
+            add_covers(op)
     runs = ops.add_parser("runs", help="receipts, newest first")
     runs.add_argument("--recipe")
     runs.add_argument("--run", help="one receipt")
@@ -66,8 +67,12 @@ def add_recipes_parser(sub: Any) -> None:
     resume.add_argument("--grant", choices=EFFECTS[2:])
     resume.add_argument("--phase", help="after 'may already have happened': the phase you looked at")
     resume.add_argument("--happened", choices=["yes", "no"], help="whether it had happened on the site")
-    ops.add_parser("stop", help="stop a run; what it did stays done").add_argument("run")
+    ops.add_parser("stop", help="stop a run, or give up one that waits at its draft; what it did stays done").add_argument("run")
     ops.add_parser("log", help="what the script of a run has said, line by line").add_argument("run")
+    allowing = ops.add_parser("allow", help="allow a schedule what was changed since you allowed it, and let the run that waits at its draft go on; of a schedule without a grant only that run")
+    allowing.add_argument("schedule")
+    allowing.add_argument("--yes", action="store_true", help="without the question")
+    add_covers(allowing)
     ungrant = ops.add_parser("ungrant", help="take a schedule's grant away; one that needs it is turned off")
     ungrant.add_argument("schedule")
     adding = ops.add_parser("add", help="make an automation of a script: a .py, .js, .ps1, .sh or .bat file, or the whole command line that starts it")
@@ -112,6 +117,33 @@ def sent(content: bytes, out: str | None) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_output(str(path), [content])
     return f"Written: {path.resolve()}"
+
+
+def add_covers(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--covers", choices=["content", "any"], help="what your grant is for: the inputs and the account as they are now, so that what an agent changes later waits for you (content, the default), or whatever is put in (any)")
+
+
+def allow(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
+    """What waits is shown before it is allowed, and only that is allowed: the revision says which it was."""
+    plan = next((item for item in client.api("schedules").get("items", []) if item["id"] == args.schedule), None)
+    recipe = (plan or {}).get("recipe") or {}
+    grant, look = recipe.get("grant"), (plan or {}).get("look") or {}
+    if not grant and not look.get("run"):
+        raise SystemExit(f"allow {args.schedule}: no schedule with this id has a grant, and no run of it waits at its draft. Give a grant with waymark recipes schedule … --grant, or in the console with Edit.")
+    if not grant and args.covers:
+        raise SystemExit(f"allow {args.schedule}: --covers goes with a grant. This schedule has none, so only the run that waits is allowed.")
+    effect = grant["effect"] if grant else recipe["effects"]
+    lines = [look.get("said") or f"{plan['name']}: nothing was changed since you allowed it."]
+    for one in [*(look.get("changed") or []), *(look.get("open") or [])]:
+        lines += [f"  {one['name']}", *([f"    was: {one['was']}"] if one.get("was") else []), f"    now: {one.get('is') or '(empty, or a password)'}"]
+    if not args.yes:
+        print("\n".join(lines), file=sys.stderr)
+        if not sys.stdin.isatty() or input(f"Allow {'it' if grant else 'this run'} to {effect}? [y/N] ").strip().lower() not in ("y", "yes"):
+            raise SystemExit("Nothing was allowed. Answer y in a terminal, or say --yes.")
+    client.headers["X-Waymark-Local-Settings"] = "cli"
+    body = {"effect": effect, "covers": args.covers or "content" if grant else "run", "revision": plan["revision"], "go": look.get("run"), "via": "cli"}
+    done = client.api(f"recipes/schedules/{quote(args.schedule)}/grant", {key: value for key, value in body.items() if value is not None})
+    return done if as_json else f"Allowed: {plan['name']}" + (". The run that waited goes on: waymark schedules runs " + args.schedule if done.get("goesOn") else "")
 
 
 def add_inputs(parser: argparse.ArgumentParser) -> None:
@@ -452,7 +484,7 @@ def recipes(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
         return receipt_json(receipt) if as_json else receipt_text(receipt)
     if op == "schedule":
         times = {"when": args.when} if args.when else {"time": args.time, "days": [int(day) for day in args.days.split(",")]}
-        body = {"inputs": inputs_of(args), "profile": args.profile, "grant": args.grant, **times,
+        body = {"inputs": inputs_of(args), "profile": args.profile, "grant": args.grant, "covers": args.covers if args.grant else None, **times,
                 "timezone": args.timezone, "name": args.name, "limitMinutes": args.limit_minutes, "via": "cli", "interval": every(args.every, time.strftime("%Y-%m-%dT%H:%M:00.000Z", time.gmtime(time.time() // 60 * 60))) if args.every else None}
         saved = client.api(f"recipes/{quote(args.id)}/schedule", {key: value for key, value in body.items() if value is not None})
         answer = saved_schedule(client, saved)
@@ -485,10 +517,12 @@ def recipes(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
         args.exit_code = exit_of(receipt)
         return receipt_json(receipt) if as_json else receipt_text(receipt)
     if op == "stop":
-        return client.api(f"recipes/runs/{quote(args.run)}/stop", {})
+        return client.api(f"recipes/runs/{quote(args.run)}/stop", {"via": "cli"})
     if op == "log":
         said = client.api(f"recipes/runs/{quote(args.run)}/log")
         return said if as_json else (f"… {said['more']:,} bytes before this\n" if said.get("more") else "") + (said["text"].rstrip("\n") or "It has said nothing.")
+    if op == "allow":
+        return allow(client, args, as_json)
     if op == "ungrant":
         return client.api(f"recipes/schedules/{quote(args.schedule)}/grant", {"effect": None, "via": "cli"})
     values = dict(item.partition("=")[::2] for item in args.value)

@@ -249,7 +249,7 @@ class AppLab(Lab):
         """`window`: how it comes from 0.39 on; an older release does not ask."""
         (self.root / "data").mkdir(parents=True)
         up.rollout.write(self.config, {"settingsFile": str(self.root / "data/electron-settings.json"), "taskDirectory": str(self.root / "data/tasks"), "server": {"host": "127.0.0.1", "port": self.port},
-                                       "browser": {"userDataDir": str(self.root / "data/profile"), "openHomeOnStartup": False, "ambientMouse": {"enabled": False}}, "audit": {"directory": str(self.root / "data/audit")}, "ecosystem": {}})
+                                       "browser": {"userDataDir": str(self.root / "data/profile"), "openHomeOnStartup": False, "headless": True, "ambientMouse": {"enabled": False}}, "audit": {"directory": str(self.root / "data/audit")}, "ecosystem": {}})
         env = {**up.rollout.clean_env(), "WAYMARK_KEY_BACKEND": "file", "WAYMARK_HOME": str(self.home), "WAYMARK_CONFIG": str(self.config), "WAYMARK_PORT": str(self.port), "WAYMARK_INPROCESS": "1", "WAYMARK_ROLLOUT_BACKGROUND": "1", "WAYMARK_START_WINDOW": window}
         with (self.root / "old.log").open("wb") as log:
             subprocess.Popen([str(self.old / "node_modules/electron/dist/electron.exe"), str(self.old / "dist/app/electron-main.js")], cwd=self.old, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -266,18 +266,39 @@ class AppLab(Lab):
         with patch.object(up.windows_firewall, "prepare_if_windows", lambda *_: None):  # the firewall is that of this computer
             return upgrade.apply()
 
+    def browsers(self):
+        """The browsers that this app drives, not the one it is itself."""
+        return sorted(item["pid"] for item in windows_process.running() if f"--user-data-dir={self.root}" in (item.get("command") or "") and "--type=" not in item["command"])
+
+    def write_letter(self):
+        self.letter = self.tool("tabs", action="new", url=f"{self.site}/letter")["id"]
+        self.tool("evaluate", page=self.letter, expression="document.querySelector('input').value = 'half a letter'; 1")
+        self.writing = self.browsers()
+
+    def check_letter(self, when):
+        """#496: an update leaves the browser of the app open, so nobody has to send or save what is typed in it before."""
+        there = self.tool("evaluate", page=self.letter, expression="document.querySelector('input').value")["result"]
+        self.check(f"{when}: what was typed in a tab in Chrome is still there, in the same browser", there == "half a letter" and self.browsers() == self.writing, f"{there!r}, {self.browsers()} after {self.writing}")
+
     def run(self):
-        second = AppLab(self.old, self.new, home=self.home)
+        second = AppLab(self.old, self.new, self.site, home=self.home)
+        stays = (self.old / "dist/app/strip.js").is_file()  # an older release closes its browsers and refuses while something is typed
         shared = [int(part) for part in up.rollout.read(self.old / "package.json")["version"].split(".")[:2]] >= [0, 39]
         try:
             self.start_old()
             second.start_old("none")
+            if stays:
+                second.write_letter()
             self.upgrade()
             self.check("the window of the app is there after the upgrade", self.settles(self.window))
             with patch.object(up, "missing", lambda *_: ["something, says this test"]), contextlib.suppress(RuntimeError):
                 second.upgrade()
             self.check("a failed upgrade: the old release runs as before, and the other one keeps its window", second.api("GET", "/health")["version"] == up.rollout.read(self.old / "package.json")["version"] and self.window())
+            if stays:
+                second.check_letter("a failed upgrade")
             second.upgrade()
+            if stays:
+                second.check_letter("the upgrade")
             keeps, away = (self, second) if shared else (second, self)
             self.check("one window afterwards: " + ("that of the one that had it" if shared else "two had one each, and it is that of the last"),
                        keeps.settles(keeps.window) and away.settles(lambda: not away.window()), f"first {self.window()}, second {second.window()}")
@@ -291,6 +312,7 @@ class AppLab(Lab):
                        has.get("WAYMARK_CONFIG") == str(second.config) and not has.get("HTTPS_PROXY") and not second.window(), f"{has.get('WAYMARK_CONFIG')}, {has.get('HTTPS_PROXY')}, window {second.window()}: {done.stdout}{done.stderr}")
         finally:
             second.stop()
+            self.checks += second.checks
 
     @staticmethod
     def settles(check):

@@ -43,7 +43,7 @@ test('#142 (c): a site that never stands still sees the persona and never the ma
     // (After a move Chrome itself shows an old document, and one whose process another tab leaves, the machine for a moment. That is so in ordinary running too.)
     const after = looks.filter(({ at }) => at > left), moved = Math.min(...moves.filter(at => at > left));
     for (const who of ['page', 'frame', 'worker']) assert.ok(after.filter(look => look.who === who).length > 20, `the ${who} goes on`);
-    const same = ({ seen, header }: Look) => JSON.stringify([seen, header]) === JSON.stringify([persona.seen, persona.header]);
+    const same = ({ seen, header, screen }: Look) => JSON.stringify([seen, header, screen ?? persona.screen]) === JSON.stringify([persona.seen, persona.header, persona.screen]);
     if (!inTransit({ looks, moves }, after[0].at)) assert.deepEqual(after.filter(look => look.at <= moved && !same(look)), []);
     const documents = requests.filter(({ at }) => at > left).filter(({ path }) => path === '/' || path === '/frame' || path === '/worker.js');
     assert.ok(documents.length > 8);

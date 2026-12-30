@@ -1,4 +1,4 @@
-import { below } from './tokensCss.js';
+import { below, from } from './tokensCss.js';
 
 /** The automations page (src/app/shell/console-recipes.js, console-recipe-form.js), #94, #330: strategies, recipe cards, run history and the generated form. */
 export const recipeCss = `
@@ -70,12 +70,17 @@ export const recipeCss = `
 .rc-form textarea.input.rc-code{font-size:var(--fs-xs);white-space:pre;overflow:auto}
 .rc-next{color:var(--text)!important}
 .rc-form{display:flex;flex-direction:column;gap:12px;margin-top:6px}
-.dialog:has(.rc-form)>.acts{position:sticky;bottom:-22px;z-index:1;margin:18px -24px -22px;padding:12px 24px;background:var(--surface);border-top:1px solid var(--line)}
+.dialog:has(.rc-form)>.acts{margin-top:18px;padding-bottom:12px;border-top:1px solid var(--line)}
 .rc-field{display:flex;flex-direction:column;gap:4px;font-size:var(--fs-s);min-width:0}
 .rc-field>span{font-weight:600}
 .rc-field small{font-size:var(--fs-xs)}
 .rc-check{display:flex;align-items:center;gap:8px;font-size:var(--fs-s)}
 .rc-grant{background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:var(--r);padding:8px 10px}
+.rc-covers{display:none;margin:0;padding:0 0 0 4px;border:0;min-width:0;gap:4px}
+.rc-form:has([data-grant]:checked) .rc-covers{display:grid}
+.rc-covers legend{font-weight:600;font-size:var(--fs-s);padding:0;margin-bottom:4px}
+.rc-covers .rc-check{align-items:flex-start}.rc-covers input{flex:none;margin-top:3px}
+@media(pointer:coarse){.rc-covers .rc-check{min-height:44px;align-items:center}.rc-covers input{margin-top:0}}
 .rc-list{border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;margin:0;min-width:0}
 .rc-list legend{font-weight:600;font-size:var(--fs-s);padding:0 4px}
 .rc-rows{display:flex;flex-direction:column;gap:8px;margin:6px 0}
@@ -89,6 +94,33 @@ export const recipeCss = `
 .rc-days summary::before,.rc-older summary::before,.rc-more summary::before,.sc-behind>summary::before,.ins-more>summary::before{content:"";display:inline-block;width:6px;height:6px;margin:0 9px 2px 2px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(-45deg)}
 .rc-days[open] summary::before,.rc-older[open] summary::before,.rc-more[open] summary::before,.sc-behind[open]>summary::before,.ins-more[open]>summary::before{transform:rotate(45deg)}
 .rc-older{border-top:1px solid var(--line);padding:10px 0}
+/* One automation on one page: what came of it last, when it runs, what was before. Where there is room for two columns the timers stand beside. */
+.rc-card h3 a{color:inherit}
+.rc-card h3 a:hover{color:var(--accent-text);text-decoration:underline}
+.rc-card h3 a::after{content:"";display:inline-block;width:6px;height:6px;margin:0 4px 2px 7px;border:solid currentColor;border-width:1.6px 1.6px 0 0;transform:rotate(45deg);opacity:.45}
+.rc-one h2.sec{margin-top:calc(var(--sec)*.7)}
+.rc-one .page-head .rc-places{margin:0 0 4px;color:var(--text-2);font-size:var(--fs-s);overflow-wrap:anywhere}
+.rc-one .page-head .rc-phases,.rc-one .page-head .rc-note{margin-top:8px}
+.rc-one h1.page{min-width:0;overflow-wrap:anywhere;outline:0}
+.rc-timers{display:grid;padding:4px 20px 14px}
+.rc-timers>p{margin:12px 0 0;font-size:var(--fs-s)}
+.rc-timer{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--line);min-width:0;font-size:var(--fs-s)}
+.rc-timer:last-child{border-bottom:0;padding-bottom:0}
+.rc-timer-head{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.rc-timer-head a{font-weight:650;min-width:0;overflow-wrap:anywhere;color:var(--text)}
+.rc-timer-head a:hover{color:var(--accent-text);text-decoration:underline}
+.rc-timer p{margin:0;overflow-wrap:anywhere}
+.rc-timer .bad{color:var(--bad)}
+.rc-timer .pz-acts{justify-content:flex-start;margin-top:4px}
+.rc-timer-add{justify-self:start;margin-top:12px}
+.rc-left{padding:4px 0 12px}
+.rc-told>.pz-acts{padding-bottom:12px}
+.rc-before{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);font-size:var(--fs-s)}
+.rc-before p{margin:0;flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.rc-none{padding:var(--pad) 20px;margin:0}
+${from('two')}{.rc-one{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,34%);grid-template-areas:"top top" "last side" "runs side";grid-template-rows:auto auto 1fr;column-gap:var(--gap);align-items:start}
+.rc-one>.pz-alert,.rc-at-top{grid-column:1/-1}.rc-at-top{grid-area:top}.rc-at-last{grid-area:last}.rc-at-side{grid-area:side}.rc-at-runs{grid-area:runs}}
+${from('three')}{.rc-one{grid-template-columns:minmax(0,1fr) 460px}}
 .rc-days .sc-days{max-width:26rem;margin-top:6px}
 .rc-choices>div{display:flex;flex-wrap:wrap;gap:6px}
 .rc-choices label{position:relative;cursor:pointer}
@@ -105,5 +137,5 @@ export const recipeCss = `
 .rc-dl dt{color:var(--text-2)}.rc-dl dd{margin:0;overflow-wrap:anywhere}
 .dialog h4{margin:14px 0 4px;font-size:var(--fs-s)}
 ${below('hand')}{.rc-runs{padding:4px 14px}.rc-card{padding:14px}.rc-filters .rc-field{flex:1 1 140px}}
-@media(pointer:coarse),(hover:none){.rc .btn,.rc-form .btn,.rc-list .btn,.dialog:has(.rc-form) .btn,.dialog:has(.rc-dl) .btn{min-height:44px;min-width:44px}.rc-form .input,.rc-form .select,.rc-filters .select{min-height:44px;font-size:var(--fs-l)}.rc-check{min-height:44px}.rc-check input{width:24px;height:24px}.rc-choices span,.rc-days .sc-days span{min-height:44px}.rc-days summary,.rc-older summary,.rc-more summary{min-height:44px;line-height:44px}.rc-warn a{display:inline-block;min-height:44px;line-height:44px}.rc-dl a{display:inline-block;min-height:44px;line-height:44px}}
+@media(pointer:coarse),(hover:none){.rc .btn,.rc-form .btn,.rc-list .btn,.dialog:has(.rc-form) .btn,.dialog:has(.rc-dl) .btn{min-height:44px;min-width:44px}.rc-form .input,.rc-form .select,.rc-filters .select{min-height:44px;font-size:var(--fs-l)}.rc-check{min-height:44px}.rc-check input{width:24px;height:24px}.rc-choices span,.rc-days .sc-days span{min-height:44px}.rc-days summary,.rc-older summary,.rc-more summary{min-height:44px;line-height:44px}.rc-timer .switch input{top:-9px;height:44px}.rc-warn a{display:inline-block;min-height:44px;line-height:44px}.rc-dl a{display:inline-block;min-height:44px;line-height:44px}}
 `;

@@ -121,6 +121,10 @@ def dialog_notes(page: dict) -> str:
     notes += "".join(f"\n[file: {item.get('name')} {str(item.get('status')).replace('_', ' ')}{', ' + str(item['path']) if item.get('path') else ''}{': ' + item['note'] if item.get('note') else ''}; id {item.get('id')}]" for item in page.get("downloads") or [])
     if page.get("fileWindow"):
         notes += f"\n[file window: {page['fileWindow'].get('answered')}; {page['fileWindow'].get('note')}]"
+    if page.get("appLink"):
+        notes += f"\n[app link: {page['appLink'].get('url')}; {page['appLink'].get('note')}]"
+    if page.get("passkey"):
+        notes += f"\n[passkey: {page['passkey'].get('note')}]"
     return notes + (f"\n[dialog: and {page['dialogsDropped']} earlier; see `waymark audit`]" if page.get("dialogsDropped") else "")
 
 

@@ -11,6 +11,8 @@ import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import type { Principal } from '../core/auth/policy.js';
 import { runtimeBuildInfo } from '../core/buildInfo.js';
+import { ASSISTANT_SETTINGS } from '../core/keepOptions.js';
+import { onSameClock, personClock, readerZone } from '../core/readerClock.js';
 import { secretsOf } from '../core/secrets/instance.js';
 import { plazaOf } from '../ecosystem/plaza/service.js';
 import { recipesOf } from '../ecosystem/recipes/service.js';
@@ -30,7 +32,7 @@ interface Dependencies {
   principalOf(req: Request): Principal;
   actor(key: string, principal: Principal): Actor;
   confirms?: PendingConfirmStore;
-  plans(): Array<{ url?: string; last?: { status: string } }>;
+  plans(): Array<{ id: string; name: string; url?: string; last?: { status: string } }>;
   clients(): number;
 }
 
@@ -70,31 +72,37 @@ async function since(store: ConversationStore, one: Conversation, req: Request, 
 export async function attachAssistantApi(app: Express, deps: Dependencies) {
   const { config, runtime, challenges, tasks, mcpOptions, sse } = deps;
   const settingsFile = config.settingsFile ? resolve(config.settingsFile) : join(dirname(runtime.audit.root), 'settings.json');
-  const store = new ConversationStore(join(dirname(settingsFile), 'assistant'), { scrub, keepDays: () => 0 });
+  const store = new ConversationStore(join(dirname(settingsFile), 'assistant'), { scrub, keepDays: () => ASSISTANT_SETTINGS.of(config.assistant).keepDays });
   // One that only waits for the person sends nothing, and may wait for weeks.
   const connections = new Connections(secretsOf({ settingsFile }), fetchModel, id => store.active().some(one => one.connection === id && assistant.working(one.id)));
-  const language = config.uiLanguage ?? 'en', zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const language = config.uiLanguage ?? 'en';
   const recipes = () => recipesOf(runtime, challenges);
   const registry = plazaOf(runtime, challenges).registry;
   const assistant: Assistant = new Assistant(store, {
     fetch: fetchModel, scrub,
     // A cost checkpoint between unattended steps. Use the provider's actual context window wherever available.
     settings: () => ({ steps: number(process.env.WAYMARK_ASSISTANT_STEPS, 25), repeats: number(process.env.WAYMARK_ASSISTANT_REPEATS, 6), contextTokens: number(process.env.WAYMARK_ASSISTANT_CONTEXT_TOKENS, 64_000), resultChars: number(process.env.WAYMARK_ASSISTANT_RESULT_CHARS, 24_000) }),
-    ready: (which, model) => connections.ready(which, model),
-    system: () => systemPrompt({ language, version: runtimeBuildInfo().version }), around: place => around(new Date(), zone, language, place),
+    ready: (which, model) => connections.ready(which, model), refuses: (which, model) => connections.refuses(which, model),
+    system: () => systemPrompt({ language, version: runtimeBuildInfo().version }), around: place => around(new Date(), readerZone(config), language, place),
     waiting: (value, one) => decisions.waiting(value, one),
     decide: (part, answer, more) => decisions.decide(part, answer, more.values?.text as string | undefined),
     toolbox: async one => {
-      const key = assistantSession(one);
+      const key = assistantSession(one), person = personClock();
       // A token actor, never the local person. Even the admin scope can only propose code; all private reads and actions are gated below.
       const principal: Principal = { kind: 'token', name: ASSISTANT_NAME, tokenId: key, profiles: '*', scopes: ['admin'] };
       const server = createMcpServer(runtime, challenges, { ...mcpOptions, principal, actor: () => deps.actor(key, principal), toolProfile: { profile: 'core' } });
       const loaded = new Set(one.loaded ?? ['automations', 'schedules']);
       const box = await assistantTools(server, loaded);
-      const tools = decisions.guard(one, box, (name, input) => aimed(runtime, principal, () => deps.actor(key, principal), name, input));
+      /** A schedule or an automation is called by its number, which says nothing to whoever has to allow it. */
+      const nameOf = (tool: string, id: unknown) => typeof id !== 'string' ? undefined : tool === 'schedules' ? deps.plans().find(plan => plan.id === id)?.name : tool === 'automations' ? recipes().listFor(language).find(recipe => recipe.id === id)?.name : undefined;
+      const tools = decisions.guard(one, box, async (name, input) => {
+        const aim = await aimed(runtime, principal, () => deps.actor(key, principal), name, input), called = nameOf(name, input.id);
+        return called ? { ...aim, about: { ...aim.about, name: called } } : aim;
+      });
       return {
         tools: tools.tools,
-        call: async (name, input, signal) => { const result = await tools.call(name, input, signal); one.loaded = [...loaded]; return result; },
+        // "Every day at nine" is nine on the clock of whoever said it, long after that request was answered.
+        call: async (name, input, signal) => { const result = await onSameClock(person, () => tools.call(name, input, signal)); one.loaded = [...loaded]; return result; },
         // The turn is over and the conversation is not: what it opened is there for the next sentence, and for the person to sign in on.
         close: async () => { tasks.rest(key); mcpOptions.identities?.forgetSession(key); await box.close(); }
       };
@@ -139,7 +147,7 @@ export async function attachAssistantApi(app: Express, deps: Dependencies) {
   app.post('/api/assistant/connections/:id/restore', handle(req => connections.restore(id(req))));
   app.post('/api/assistant/current', handle(req => connections.select(nonempty.parse(req.body?.connection), nonempty.optional().parse(req.body?.model))));
   mountConversations(app, assistant, connections, handle);
-  return { running: () => assistant.running(), close: async () => { closing = true; decisions.close(); connections.close(); await assistant.close(); } };
+  return { conversations: store, running: () => assistant.running(), close: async () => { closing = true; decisions.close(); connections.close(); await assistant.close(); } };
 }
 
 type Handler = (work: (req: Request, res: Response) => unknown, status?: number) => (req: Request, res: Response) => Promise<void>;
@@ -160,7 +168,12 @@ function mountConversations(app: Express, assistant: Assistant, connections: Con
     if (!one) throw notFound();
     return work(one, req, res);
   }, status);
-  app.get('/api/assistant/conversations', handle(req => store.find(z.object({ q: z.string().optional(), before: z.string().optional() }).parse(req.query))));
+  app.get('/api/assistant/conversations', handle((req, res) => {
+    // The next letter of a word gives up the search for the ones before.
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
+    return store.find(z.object({ q: z.string().optional(), before: z.string().optional() }).parse(req.query), gone.signal);
+  }));
   app.post('/api/assistant/conversations', handle(async req => {
     const input = checked(req.body);
     if (!connections.ready(input.connection ?? null, input.model ?? null)) throw noConnection();

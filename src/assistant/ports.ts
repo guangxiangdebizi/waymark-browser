@@ -36,6 +36,8 @@ export interface Ports {
   settings(): AssistantSettings;
   /** The connection a conversation uses, or the current one; undefined when there is none. */
   ready(connection: string | null, model: string | null): Ready | undefined;
+  /** The provider refused tools for this model. True when the turn goes on without them. */
+  refuses?(connection: string, model: string): boolean;
   toolbox(one: Conversation): Promise<Toolbox>;
   /** What stays the same through a conversation, and the line before each of the person's words. */
   system(): string;

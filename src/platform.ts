@@ -1,6 +1,6 @@
 import { platformFor } from './core/platform/index.js';
 
-export { host, platformFor, type HostPlatform, type SleepMark } from './core/platform/index.js';
+export { host, platformFor, type FrontAnswer, type HostPlatform, type SleepMark } from './core/platform/index.js';
 
 /**
  * The modifier of the platform's editing shortcuts (select all, paste): Command on macOS, Control elsewhere.

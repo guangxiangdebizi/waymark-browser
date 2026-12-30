@@ -101,7 +101,7 @@ test('MCP sessions, declared headers and anonymous callers are told apart in the
     // The cockpit refuses to be framed, so a page the agent opens cannot embed the settings and drive them.
     const home = await fetch(base + '/home');
     assert.equal(home.headers.get('x-frame-options'), 'DENY');
-    assert.equal(home.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    assert.match(home.headers.get('content-security-policy')!, /^frame-ancestors 'none'; script-src 'self' /);
     assert.equal((await fetch(base + '/api/audit/screens/..%2Fevents.jsonl')).status, 404);
     // Audit list hides call bookkeeping by default and filters by agent.
     const list = await fetch(base + '/api/audit/events?limit=100&agent=codex').then(r => r.json());

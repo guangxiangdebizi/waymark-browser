@@ -54,8 +54,12 @@ export function withChromeVersion(userAgent: string, fullVersion: string): strin
   return userAgent.replace(/\bChrome\/\d+(?:\.\d+){3}\b/, `Chrome/${fullVersion.split('.')[0]}.0.0.0`);
 }
 
-/** The host's own identity as Chrome on this machine: embedder tokens (Electron, waymark-browser) removed, Google Chrome brands. */
-export function hostUserAgentOverride(rawUa: string, fullVersion?: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch): UserAgentOverride | undefined {
+/**
+ * The host's own identity as Chrome on this machine: embedder tokens (Electron, waymark-browser) removed, Google Chrome brands.
+ * `system`: the version of this computer (core/systemVersion.ts). Left out, it is the one that was said on every computer until
+ * 0.43, for accounts whose sites know it.
+ */
+export function hostUserAgentOverride(rawUa: string, fullVersion?: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch, system?: string): UserAgentOverride | undefined {
   const match = /\bChrome\/(\d+\.\d+\.\d+\.\d+)\b/.exec(rawUa);
   const full = isChromeFullVersion(fullVersion) ? fullVersion : match?.[1];
   if (!full) return undefined;
@@ -66,18 +70,9 @@ export function hostUserAgentOverride(rawUa: string, fullVersion?: string, platf
     userAgentMetadata: {
       ...chromeBrandLists(full), fullVersion: full,
       platform: platform === 'win32' ? 'Windows' : platform === 'darwin' ? 'macOS' : 'Linux',
-      platformVersion: platform === 'win32' ? '15.0.0' : platform === 'darwin' ? '14.0.0' : '',
+      platformVersion: platform === 'win32' ? system ?? '15.0.0' : platform === 'darwin' ? system ?? '14.0.0' : '',
       architecture: arch === 'arm64' ? 'arm' : 'x86', model: '', mobile: false, bitness: '64', wow64: false, formFactors: ['Desktop']
     }
-  };
-}
-
-/** The low-entropy client hints Chrome sends on every secure request (Sec-CH-UA, -Mobile, -Platform). */
-export function lowEntropyClientHints(metadata: Pick<UaMetadata, 'brands' | 'mobile' | 'platform'>): Record<string, string> {
-  return {
-    'sec-ch-ua': metadata.brands.map(item => `"${item.brand}";v="${item.version}"`).join(', '),
-    'sec-ch-ua-mobile': metadata.mobile ? '?1' : '?0',
-    'sec-ch-ua-platform': `"${metadata.platform}"`
   };
 }
 

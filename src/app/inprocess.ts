@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AppConfig } from '../types.js';
 import { startStealthCdpProxy, type StealthProxyHandle } from '../browser/engine/StealthCdpProxy.js';
 import type { NetworkTap } from '../browser/engine/networkTap.js';
-import type { AppCapture } from '../browser/engine/targetOwners.js';
+import type { AppCapture, WorkerPorts } from '../browser/engine/targetOwners.js';
 import { networkTap } from '../browser/netlog/tap.js';
 import { openRefWorld } from '../browser/perception/refWorld.js';
 import { attachReconnectTransaction, recoveryRemainingMs } from '../browser/Recovery.js';
@@ -22,6 +22,7 @@ export interface InProcessReconnectDeps {
   startProxy?: typeof startStealthCdpProxy;
   connect?: (endpoint: string, timeout: number) => Promise<Browser>;
   capture?: AppCapture;
+  workers?: WorkerPorts;
   tap?: NetworkTap;
 }
 
@@ -74,7 +75,7 @@ export function createInProcessReconnect(
     const endpointBudget = Math.max(100, Math.min(2000, recoveryRemainingMs(signal, 2000)));
     const wsBase = await resolveEndpoint(userData, endpointBudget, signal);
     signal.throwIfAborted();
-    const next = await startProxy(wsBase, { stealthShell: true, capture: deps.capture, ...(deps.tap ? { tap: deps.tap } : {}) });
+    const next = await startProxy(wsBase, { stealthShell: true, capture: deps.capture, workers: deps.workers, ...(deps.tap ? { tap: deps.tap } : {}) });
     let restoredBrowser: Browser | undefined;
     let settled = false;
     const dispose = async () => {
@@ -118,18 +119,18 @@ export function createInProcessReconnect(
   };
 }
 
-export async function startInProcess(config: AppConfig, userData: string, shell: Record<string, (...args: any[]) => any> & Pick<ShellBridge, 'dialogs' | 'files'>, quit: () => void, listener?: StartupListener) {
+export async function startInProcess(config: AppConfig, userData: string, shell: Record<string, (...args: any[]) => any> & Pick<ShellBridge, 'dialogs' | 'files'> & { workers?: WorkerPorts }, quit: () => void, listener?: StartupListener) {
   // stealthShell: window.chrome and window geometry only; each tab's identity is set by personaApplier.ts (issue #15).
   const endpoint = await devToolsEndpoint(userData);
   ownLoopbackPort(Number(new URL(endpoint).port));
   const capture: AppCapture | undefined = shell.captureOwned && ((targetId, params) => shell.captureOwned(targetId, params));
   const tap = networkTap(config, { engine: 'electron', profile: async target => await shell.profileOfTarget?.(target) as string | undefined });
-  const proxy = await startStealthCdpProxy(endpoint, { stealthShell: true, capture, tap });
+  const proxy = await startStealthCdpProxy(endpoint, { stealthShell: true, capture, workers: shell.workers, tap });
   const browser = await chromium.connectOverCDP(proxy.endpoint, { isLocal: true });
   const context = browser.contexts()[0];
   await openRefWorld(context);
   const conn: InProcessConnectionState = { proxy, browser };
-  const reconnect = createInProcessReconnect(userData, conn, { capture, tap });
+  const reconnect = createInProcessReconnect(userData, conn, { capture, workers: shell.workers, tap });
   const call = async <T>(name: string, ...args: unknown[]) => await shell[name](...args) as T;
   const bridge: ShellBridge = {
     passwordCipher: shell.passwordCipher?.(),
@@ -175,6 +176,7 @@ export async function startInProcess(config: AppConfig, userData: string, shell:
     isWindowed: shell.isWindowed,
     reconfigureProfile: shell.reconfigureProfile,
     ...(shell.activeShellTab ? { activeShellTab: () => shell.activeShellTab() } : {}),
+    ...(shell.strip ? { strip: () => shell.strip(), openOwn: (path: string, profile?: string) => call<number | undefined>('openOwn', path, profile), arrange: (order: number[], front?: number) => call<void>('arrange', order, front) } : {}),
     ...(shell.resetNetworkSessions ? { resetNetworkSessions: (mode: 'resume' | 'network_change') => call('resetNetworkSessions', mode) } : {})
   };
   const booted = await bootRuntime(config, context, bridge, async () => { quit(); }, reconnect, listener);

@@ -310,6 +310,9 @@ async function exercise(page: Page, mobile: boolean) {
   // Behind "more", and without a question: it goes to the trash (#238).
   await act('more');
   await use('.menu .danger');
+  // It stays open with the way back, and on a phone that lies over the list.
+  await page.locator('.wl-pane [data-do=restore]').waitFor();
+  await use('.wl-pane [data-shut]');
   await page.locator('.sc .empty').waitFor();
   await inspect(page, label + '-remove');
   assert.deepEqual(await items(), []);

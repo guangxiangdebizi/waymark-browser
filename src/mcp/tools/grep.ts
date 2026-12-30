@@ -19,12 +19,12 @@ export function registerGrep({ server, runtime, wrap }: ToolContext) {
   }, wrap('grep', async ({ page, over, ...options }) => {
     const source = await runtime.grepSource(page, over);
     const found = await searchLines(source.text, options);
-    const target = { page: source.page, pageFrom: source.pageFrom, url: source.url, title: source.title, challenge: source.challenge };
+    const target = { page: source.page, pageFrom: source.pageFrom, url: source.url, title: source.title, ...(source.passkey ? { passkey: source.passkey } : {}), challenge: source.challenge };
     runtime.audit.record({ pageId: target.page, action: 'grep', status: 'success', after: { title: source.title, url: source.url },
       detail: { over, total: found.total, truncated: found.truncated } });
     const literal = !options.regex && found.total === 0 && REGEX_META.test(options.pattern)
       ? 'No literal matches found; grep matches literal substrings by default (regex: false). Pass regex: true if you intended a regular expression.'
-      : undefined, note = [literal, over === 'content' ? source.note?.replace('whole: true goes', 'read with whole: true and grep goes') : undefined].filter(Boolean).join(' ');
+      : undefined, note = [literal, source.note?.replace('whole: true goes', 'read with whole: true and grep goes')].filter(Boolean).join(' ');
     return { ...target, over, ...found, ...(note ? { note } : {}) };
   }));
 }

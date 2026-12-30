@@ -48,11 +48,11 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const word = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 
 /** Code and words out of any of the forms in use: an object, one inside `error`, a list of them, a text alone. */
-function saidIn(body: unknown): { codes: string[]; text: string } {
+export function saidIn(body: unknown): { codes: string[]; text: string } {
   const node = Array.isArray(body) ? body[0] : body;
   if (typeof node === 'string') return { codes: [], text: node };
   if (!isObject(node)) return { codes: [], text: '' };
-  const own = isObject(node.base_resp) ? node.base_resp : isObject(node.error) ? node.error : isObject(node.response) && isObject(node.response.error) ? node.response.error : node;
+  const own = isObject(node.base_resp) ? node.base_resp : isObject(node.error) ? node.error : isObject(node.response) && isObject(node.response.error) ? node.response.error : Array.isArray(node.errors) && isObject(node.errors[0]) ? node.errors[0] : node;
   const more = [own.details, own.metadata].filter(isObject);
   const codes = [own.code, own.type, own.status, own.status_code, node.code, node.type, ...more.flatMap(one => [one.error_code, one.limit_source, one.reason])].map(word).filter(Boolean);
   const inner = more.map(({ raw }) => word(raw)).find(Boolean);
@@ -74,8 +74,8 @@ const seconds = (value: string | null | undefined): number | undefined => {
   return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 };
 
-/** The meaning of what a provider answered, `body` as it came. */
-export function problemOf(connection: Connection, status: number | undefined, body: string | unknown, headers?: Headers): ModelError {
+/** The meaning of what a provider answered, `body` as it came. `otherwise`: of a refusal without a status that nothing here knows. */
+export function problemOf(connection: Connection, status: number | undefined, body: string | unknown, headers?: Headers, otherwise: Reason = 'PROVIDER_DOWN'): ModelError {
   const whose = provider(connection.provider);
   let read = body;
   const isText = typeof body === 'string';
@@ -88,7 +88,9 @@ export function problemOf(connection: Connection, status: number | undefined, bo
   // A page or an empty 404 says nothing about models: nobody answers for them there. Nor does a page refuse a key: with 403 it comes from what stands in front of the provider.
   const byWords = page ? undefined : WORDS.find(([, words]) => words.test(all))?.[0];
   const waits = codes.includes('openrouter_in_flight_budget');
-  const reason: Reason = waits ? 'TOO_FAST' : own ?? byWords ?? (status === undefined ? 'PROVIDER_DOWN' : page && status < 500 && status !== 429 ? 'WRONG_ADDRESS' : BY_STATUS[status] ?? (status >= 500 ? 'PROVIDER_DOWN' : status < 400 ? 'WRONG_ADDRESS' : 'NOT_TAKEN'));
+  // Inside an answer its code is often the status it would have had.
+  const meant = status ?? codes.map(Number).find(code => code >= 400 && code < 600);
+  const reason: Reason = waits ? 'TOO_FAST' : own ?? byWords ?? (meant === undefined ? otherwise : page && meant < 500 && meant !== 429 ? 'WRONG_ADDRESS' : BY_STATUS[meant] ?? (meant >= 500 ? 'PROVIDER_DOWN' : meant < 400 ? 'WRONG_ADDRESS' : 'NOT_TAKEN'));
   const words = withoutKeys(moved ? `it sends on to ${moved.slice(0, 200)}` : page ? 'a web page came back instead of an answer' : text.replace(/\s+/g, ' ').trim().slice(0, 500), connection) || 'no reason was given';
   const waitMs = headers ? Number(headers.get('retry-after-ms')) || seconds(headers.get('retry-after')) : undefined;
   return new ModelError(reason, `${connection.name}: ${words}${status && status >= 300 ? ` (${status})` : ''}`, {

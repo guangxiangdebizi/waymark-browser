@@ -153,21 +153,26 @@ export async function runLocalAttempt(host: SolverHost, job: ChallengeJob, solve
   }
 }
 
+/** The document and the open shadow roots in it, for the scripts below. */
+const ROOTS = `const roots = [document]; for (const root of roots) for (const el of root.querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);`;
+
+/** The picture and the piece on it, once more: they may come only when the pointer is at the handle. */
 async function markSlider(page: Page | Frame): Promise<void> {
   await page.evaluate(`(() => {
-    const handle = document.querySelector('[data-agent-challenge-handle]');
+    ${ROOTS}
+    const handle = roots.map(root => root.querySelector('[data-agent-challenge-handle]')).find(Boolean);
     if (!handle) return;
     const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
-    let box = handle.parentElement;
-    for (let i = 0; box && i < 6; i++, box = box.parentElement) {
-      const pics = [...box.querySelectorAll('img,canvas')].filter(visible).map(el => ({ el, r: el.getBoundingClientRect() })).filter(p => p.r.width >= 120 && p.r.height >= 50);
+    const pictures = box => [...box.querySelectorAll('*')].filter(el => (el.matches('img,canvas') || getComputedStyle(el).backgroundImage.includes('url(')) && visible(el)).map(el => ({ el, r: el.getBoundingClientRect() }));
+    const above = el => el.parentElement || el.getRootNode().host;
+    for (let box = above(handle), i = 0; box && i < 6; i++, box = above(box)) {
+      const found = pictures(box), pics = found.filter(p => p.r.width >= 120 && p.r.height >= 50 && !p.el.contains(handle));
       if (!pics.length) continue;
       pics.sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height);
-      document.querySelectorAll('[data-agent-challenge-bg],[data-agent-challenge-piece]').forEach(el => { el.removeAttribute('data-agent-challenge-bg'); el.removeAttribute('data-agent-challenge-piece'); });
+      roots.flatMap(root => [...root.querySelectorAll('[data-agent-challenge-bg],[data-agent-challenge-piece]')]).forEach(el => { el.removeAttribute('data-agent-challenge-bg'); el.removeAttribute('data-agent-challenge-piece'); });
       const bg = pics[0];
       bg.el.setAttribute('data-agent-challenge-bg', '1');
-      const piece = [...box.querySelectorAll('img,canvas')].filter(el => el !== bg.el && visible(el)).map(el => ({ el, r: el.getBoundingClientRect() }))
-        .find(p => p.r.width < bg.r.width * 0.45 && p.r.height < bg.r.height && p.r.top < bg.r.bottom && p.r.bottom > bg.r.top && p.r.left >= bg.r.left - 4);
+      const piece = found.find(p => p.el !== bg.el && p.r.width < bg.r.width * 0.45 && p.r.height < bg.r.height && p.r.top < bg.r.bottom && p.r.bottom > bg.r.top && p.r.left >= bg.r.left - 4);
       if (piece) piece.el.setAttribute('data-agent-challenge-piece', '1');
       return;
     }
@@ -223,8 +228,10 @@ export async function solveSliderChallenge(host: SolverHost, job: ChallengeJob):
     revealedBy = 'none';
     const piece = await captureShown(scope.locator(mark('piece')).first());
     const background = await captureShown(page, bg);
-    const target = (await vision.vision('slide_match', { piece: b64(piece), background: b64(background) })).target;
-    if (target?.length) { gapX = target[0] * scale; pieceX = pieceBox.x - bg.x; }
+    // The gap was there from the start, and so is the piece: it lies on the picture that is searched.
+    const rest = { x: Math.round((pieceBox.x - bg.x) / scale), y: Math.round((pieceBox.y - bg.y) / scale), w: Math.round(pieceBox.width / scale), h: Math.round(pieceBox.height / scale) };
+    const { box } = await vision.vision('slide_match', { piece: b64(piece), background: b64(background), rest });
+    if (box) { gapX = box.x * scale; pieceX = pieceBox.x - bg.x; }
   }
   observed(host, job, { frames: rounds * held.length + 1 + (idleFrame ? 1 : 0), rounds, revealedBy, regions: regions.length, changed: found.map(r => `${r.w}x${r.h}`), piece: pieceBox ? 'element' : 'drawn' });
   if (pieceX === undefined || gapX === undefined) { await release(page); return 'Could not locate the slider gap, before or while holding the handle'; }
@@ -261,7 +268,8 @@ export async function solveClicksChallenge(host: SolverHost, job: ChallengeJob, 
   const unique = frames.filter((f, i) => !i || !f.equals(frames[i - 1]));
   const kept = frames.map((f, i) => ({ f, t: times[i] })).filter((_, i) => !i || !frames[i].equals(frames[i - 1]) || i === frames.length - 1);
   const said = await viewportBox(scope, `(() => {
-    const prompt = document.querySelector('[data-agent-challenge-prompt]');
+    ${ROOTS}
+    const prompt = roots.map(root => root.querySelector('[data-agent-challenge-prompt]')).find(Boolean);
     if (!prompt) return null;
     const walker = document.createTreeWalker(prompt, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) if ((walker.currentNode.textContent || '').trim()) {

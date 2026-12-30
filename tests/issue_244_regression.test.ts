@@ -3,6 +3,7 @@ import test, { after, before } from 'node:test';
 import { pageTurn } from '../src/browser/input/pageTurn.js';
 import type { ClipboardCapability } from '../src/capabilities/ClipboardProvider.js';
 import { perceptionHarness, type PerceptionHarness } from './fixtures/perception.js';
+import { tellOfPress } from '../src/browser/perception/evaluateResult.js';
 
 // A field that selects its text when it is clicked, but only after one frame and one timer, so that input that follows
 // the click at once is always too early. `seen` is what the field met, in order.
@@ -37,6 +38,8 @@ before(async () => {
   // As in the test of #73: the text goes into headless Chrome's own clipboard, and the user's is left alone.
   const { page } = await h.open('/plain'), system = h.capabilities.get('action.clipboard.system') as unknown as ClipboardCapability;
   system.write = async text => {
+    // A page copies only shortly after a press.
+    await tellOfPress(page);
     await page.evaluate(value => {
       document.addEventListener('copy', event => { event.clipboardData!.setData('text/plain', value); event.preventDefault(); }, { once: true });
       document.execCommand('copy');

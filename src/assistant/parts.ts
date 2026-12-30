@@ -27,6 +27,8 @@ export type Asked = 'script' | 'package' | 'confirm' | 'grant' | 'help' | 'money
 export interface Asks extends Base {
   kind: 'asks'; what: Asked; state: 'open' | 'allowed' | 'refused' | 'gone'; for: string | null;
   title: string; says: string; request: string | null; until: string | null; always: boolean; risk?: string; page?: number; shows?: Thing;
+  /** The call that needs a yes, for the page to say it in its language. `says` has all that goes out with it. */
+  call?: { tool: string; action: string | null; about: About };
 }
 export interface Trouble extends Base { kind: 'trouble'; reason: Reason; message: string; provider: string; helps: Help[]; until?: string }
 export interface Note extends Base { kind: 'note'; code: 'stopped' | 'summed-up' | 'model-changed' | 'resumed' | 'allowed-elsewhere'; values: Record<string, unknown> }

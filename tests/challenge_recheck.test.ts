@@ -36,7 +36,7 @@ test('the cheap look: what is worth a full detect, and what counts as a change',
   assert.equal(worthChecking(facts({ textSignal: true, length: 5000 })), true);
   assert.equal(worthChecking(facts({ field: true, length: 5000 })), true);
   assert.equal(worthChecking(facts({ length: 0, frames: 1 })), true, 'an empty document with a frame');
-  assert.equal(worthChecking(facts({ length: 5000, frames: 3 })), false);
+  assert.equal(worthChecking(facts({ length: 5000, frames: 3 })), true, 'a frame is asked whatever stands around it (#437)');
   const url = 'https://tieba.baidu.com/f?kw=x';
   assert.equal(probeKey(url, facts({ title: 'a', length: 100 })), probeKey(url, facts({ title: 'a', length: 120 })), 'small text changes (a clock) are not a change');
   assert.notEqual(probeKey(url, facts({ title: 'a', length: 100 })), probeKey(url, facts({ title: '百度安全验证', length: 100 })));

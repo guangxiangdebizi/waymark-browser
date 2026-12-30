@@ -1,4 +1,4 @@
-# Waymark 0.43.0 feature reference
+# Waymark 0.44.0 feature reference
 
 Find a job, the control or tool that does it, and the conditions that can stop it.
 
@@ -69,8 +69,8 @@ Each feature links to a guide. Expand a section for more options. **CLI** entrie
 | [Task groups](../shared-control.md) | Group tabs by task and inspect or change the group. | CLI `tab-groups`<br>MCP `tab_groups` | 0.10.0 |
 | [Windows](../live-view.md) | Create, list or close desktop windows. | CLI `windows`<br>MCP `windows` | 0.10.0 |
 | [Workspace recovery](../memory.md) | Reopen saved tabs as needed after a restart. | Desktop window | 0.14.0 |
-| [Tab cleanup](../memory.md) | Inspect temporary tabs, suspend idle pages and reopen them when needed. Check for unsaved input first. | Tasks → Tabs | 0.36.0 |
-| [Crash recovery](../memory.md) | When a browser crashes, check its saved tabs and reopen work. Unsaved form edits can be lost. | Tasks → Tabs | 0.40.0 |
+| [Tab cleanup](../memory.md) | Inspect temporary tabs, suspend idle pages and reopen them when needed. Check for unsaved input first. | Runs → Tabs | 0.36.0 |
+| [Crash recovery](../memory.md) | When a browser crashes, check its saved tabs and reopen work. Unsaved form edits can be lost. | Runs → Tabs | 0.40.0 |
 | [Live handoff](../live-view.md) | See and operate an external browser tab from the Waymark window. | Live view | 0.11.1 |
 | [Pattern search](../extract.md) | Use a regular expression to narrow the page text you receive. | CLI `read` | 0.40.0 |
 | [Read outcomes](../auth-status.md) | Tell content apart from a sign-in page, a challenge or an error. | MCP `read` | 0.16.0 |
@@ -230,7 +230,7 @@ Each feature links to a guide. Expand a section for more options. **CLI** entrie
 | [Training export](../provenance.md) | Inspect or export redacted examples from recorded sessions. Check the contents before sharing. | CLI `traces`<br>MCP `traces` | 0.15.0 |
 | [Console layout](../localization.md) | Choose language, appearance and controls. Inspect or change UI preferences. | CLI `ui`<br>MCP `ui_config` | 0.18.0 |
 | [Batch management](../several-at-once.md) | Select several accounts, sign-ins, tasks, tabs or schedules and review each result. | Console lists | 0.37.0 |
-| [Display clock](tour.md) | Choose the time zone used to show times. | Settings → General | 0.40.0 |
+| [Display clock](tour.md) | Choose the time zone for Waymark and its messages, and another for the times you see in this browser. | Settings → General | 0.40.0 |
 | [Local services](../access.md) | Electron protects Waymark ports. Extra blocking of other loopback ports for pages from elsewhere is **off** by default. | Network settings | 0.30.0 |
 | [Storage health](../local-data.md) | Inspect stores, usage and past upgrades. | MCP `instance` | 0.31.0 |
 | [Disk cache](../local-data.md) | Set a disk cache limit for each profile. Clearing caches on park is **off** by default. | Browser settings | 0.33.0 |
@@ -250,7 +250,7 @@ Each feature links to a guide. Expand a section for more options. **CLI** entrie
 | `doctor` | `fingerprint` |
 | `clients` | `repair` |
 | `network` | `status`, `assign`, `nodes`, `rules` (get, set, test, explain), `settings`, `proxy`, `revoke`, `test` |
-| `recipes` | `list`, `show`, `install`, `run`, `schedule`, `runs`, `data`, `resume`, `stop`, `ungrant`, `save-script` |
+| `recipes` | `list`, `show`, `install`, `run`, `schedule`, `runs`, `data`, `resume`, `stop`, `allow`, `ungrant`, `save-script` |
 | `schedules` | `list`, `pace`, `tracks`, `pool`, `track`, `results`, `replay`, `install`, `installed`, `uninstall`, `create`, `edit`, `run`, `stop`, `enable`, `disable`, `runs`, `review`, `remove`, `restore`, `purge` |
 | `service` | `install`, `status`, `start`, `remove` |
 

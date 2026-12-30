@@ -28,7 +28,7 @@ import { removeDir } from './fixtures/removeDir.js';
 
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `wm-device-${name}-`));
 const clean = (root: string) => { identityLedger.clear(); try { removeDir(root); } catch { /* a crash handler can hold a file */ } };
-const configAt = (root: string, profiles: Record<string, ProfileOptions>, network: object = { checkEgress: false }) => ({ mode: 'desktop', network, browser: { userDataDir: root, headless: true, executablePath: 'auto' }, profiles }) as unknown as AppConfig;
+const configAt = (root: string, profiles: Record<string, ProfileOptions>, network: object = { checkEgress: false }) => ({ mode: 'desktop', settingsFile: join(root, 'settings.json'), network, browser: { userDataDir: root, headless: true, executablePath: 'auto' }, profiles }) as unknown as AppConfig;
 const HOST = { country: 'US', region: 'US', timezone: 'America/New_York', locale: 'en-US', languages: ['en-US', 'en'], acceptLanguage: 'en-US,en;q=0.9', source: 'host' as const };
 const RTX = hostGpuOf({ glVendor: 'Google Inc. (NVIDIA)', glRenderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 (0x00002D05) Direct3D11 vs_5_0 ps_5_0, D3D11)' })!;
 const agent: Actor = { agent: 'codex', source: 'declared', transport: 'mcp-http' };

@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import * as zlib from 'node:zlib';
 import type { DatabaseSync } from 'node:sqlite';
 import { domainMatches } from '../Cookies.js';
 
 /**
- * SQLite files of a browser (#87), always a copy of them: opened to write, so that SQLite brings in what the browser had
- * not written into the file itself yet (its -wal or -journal).
+ * SQLite files of a browser (#87), always a copy of them, but for readPageIcon: opened to write, so that SQLite brings in what
+ * the browser had not written into the file itself yet (its -wal or -journal).
  */
 function opened<T>(file: string, work: (db: DatabaseSync) => T): T {
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
@@ -36,6 +37,23 @@ export function readDomStorage(file: string, wanted: (storageKey: string) => boo
       })
     }));
   });
+}
+
+/**
+ * The icon a browser has for a page, as the PNG it draws itself (#508): of this page, or the last one of its site. The browser
+ * runs and holds the file, so it is read without a lock and never written (`immutable`); at a moment when the browser writes
+ * there may be nothing to be had. The tables are Chromium's own, the same since 2013.
+ */
+export function readPageIcon(file: string, page: string): Uint8Array | undefined {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite'), site = `${new URL(page).origin}/`;
+  const db = new DatabaseSync(new URL(`${pathToFileURL(file).href}?mode=ro&immutable=1`), { readOnly: true });
+  try {
+    // 32 pixels, which is sharp on every display; the end of a range over the index is the character after "/".
+    const best = 'JOIN favicon_bitmaps b ON b.icon_id = m.icon_id WHERE b.image_data IS NOT NULL AND', order = 'ORDER BY abs(b.width - 32) LIMIT 1';
+    const row = db.prepare(`SELECT b.image_data AS png FROM icon_mapping m ${best} m.page_url = ? ${order}`).get(page.split('#')[0])
+      ?? db.prepare(`SELECT b.image_data AS png FROM (SELECT icon_id FROM icon_mapping WHERE page_url >= ? AND page_url < ? ORDER BY id DESC LIMIT 1) m ${best} 1 ${order}`).get(site, `${site.slice(0, -1)}0`);
+    return row?.png as Uint8Array | undefined;
+  } finally { db.close(); }
 }
 
 interface Column { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }

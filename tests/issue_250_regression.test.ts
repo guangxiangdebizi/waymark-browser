@@ -123,6 +123,7 @@ test('#250: no code is in a reply, a snapshot or the ledger', async () => {
   const told = JSON.stringify(results), folder = join(h.dir, 'audit');
   const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(item => item.isFile()).map(item => readFileSync(join(item.parentPath, item.name), 'utf8'));
   assert.ok(codes.length > 15 && results.length > 15 && files.length);
-  for (const code of codes) assert.ok(!told.includes(code) && !files.some(file => file.includes(code)), 'a whole code');
+  // Six digits also turn up inside a time or an id, so they count only where no other digit stands beside them.
+  for (const code of codes) for (const text of [told, ...files]) assert.doesNotMatch(text, new RegExp(`(?<![\\da-f.])${code}(?![\\da-f])`, 'i'), 'a whole code');
   assert.ok(!/value=\\?"\d\\?"/.test(told + files.join('\n')), 'one digit of it');
 });

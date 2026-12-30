@@ -3,14 +3,14 @@ import test from 'node:test';
 import { CLASSES } from '../classifierSet.js';
 import { reportOnLayers, runLayeredSet, saidOf, type LayeredRow } from '../layered.js';
 import { armsMarkdown, difference, layeredMarkdown } from '../layeredReport.js';
-import { fingerprint, LAYERS, layeredSet, structureOf } from '../layeredSet.js';
+import { fingerprint, FROZEN_SEED, LAYERS, layeredSet, structureOf } from '../layeredSet.js';
 import { LAYERED_LANGUAGES, LAYERED_WORDS, PLAIN_FORMS } from '../layeredWords.js';
 import { inClusters, none } from '../metrics.js';
 import { answersOf, compare, form, kappa } from '../people.js';
 import { stateOf } from '../takeover.js';
 import { without } from '../withhold.js';
 
-const pages = layeredSet('waymark-e5a-1');
+const pages = layeredSet(FROZEN_SEED);
 /** The set that the published numbers are about. Another number here is another set: give it another seed name and measure again. */
 const FROZEN = '61b37d3c3a9bce92594f7bc9e3e3f5531346297c46fa05b7549087f4e730673d';
 
@@ -22,8 +22,16 @@ test('the layered set is 4 classes x 25 templates x 4 languages, five templates 
   for (const label of CLASSES) for (const layer of LAYERS) for (const language of LAYERED_LANGUAGES) assert.equal(pages.filter(page => page.label === label && page.layer === layer && page.language === language).length, 5, `${label} ${layer} ${language}`);
 });
 
+test('another seed builds its pages in another way, and keeps what the set is about', () => {
+  const other = layeredSet('another'), builds = (set: typeof pages, label: string) => set.filter(page => page.label === label && page.language === 'en').map(structureOf);
+  for (const label of CLASSES) assert.ok(builds(other, label).filter(build => builds(pages, label).includes(build)).length <= 5, `${label}: most templates are new`);
+  for (const label of CLASSES) for (const layer of LAYERS) assert.equal(other.filter(page => page.label === label && page.layer === layer).length, 20, `${label} ${layer}`);
+  assert.deepEqual(new Set(other.map(page => page.widget.split('+').at(-1))), new Set(pages.map(page => page.widget.split('+').at(-1))));
+  assert.equal(other.filter(page => page.label === 'otp' && page.traits.length).length, 60);
+});
+
 test('no two templates of a class are built alike, and the languages of one differ in words only', () => {
-  for (const label of CLASSES) {
+  for (const pages of [layeredSet(FROZEN_SEED), layeredSet('another'), layeredSet('a third')]) for (const label of CLASSES) {
     const own = pages.filter(page => page.label === label);
     for (const language of LAYERED_LANGUAGES) assert.equal(new Set(own.filter(page => page.language === language).map(structureOf)).size, 25, `${label} ${language}`);
     for (let template = 0; template < 25; template++) assert.equal(new Set(own.filter(page => page.template === template).map(structureOf)).size, 1, `${label} ${template}`);
@@ -93,7 +101,7 @@ test('arms are compared on the same pages only', () => {
 test('what is withheld is gone, and the rest is as it was', () => {
   const facts = { title: 'T', length: 5, textSignal: true, field: true, widget: true, knownFrame: true, frames: 2, captchaImage: true, strongSignal: true, otpForm: true, otpOnly: true, controls: true };
   assert.equal(without(facts, 'nothing'), facts);
-  assert.deepEqual(without(facts, 'code-form'), { ...facts, otpForm: false, otpOnly: false });
+  assert.deepEqual(without(facts, 'code-form'), { ...facts, otpForm: false, otpOnly: false, form: false });
   const words = without(facts, 'structure');
   assert.deepEqual([words.title, words.length, words.textSignal, words.strongSignal, words.frames], ['T', 5, true, true, 2]);
   assert.deepEqual([words.field, words.widget, words.knownFrame, words.captchaImage, words.otpForm, words.controls], [false, false, false, false, false, undefined]);

@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { readerZone } from '../core/readerClock.js';
 import { z } from 'zod';
-import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
+import { identify, LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import type { Principal } from '../core/auth/policy.js';
@@ -11,10 +11,12 @@ import { WaymarkError } from '../errors.js';
 import { TABLE_FORMATS } from '../core/tableExport.js';
 import { RunFileAnswer, sendRunFile } from '../http/runFile.js';
 import { sendStoredFile } from '../http/storedFile.js';
+import { notAPerson } from '../http/safetyApi.js';
 import { sendTable } from '../http/tableDownload.js';
 import { ScheduleError, ScheduleRefused } from '../schedules/plan.js';
 import type { Scheduler } from '../schedules/scheduler.js';
 import type { ScheduleService } from '../schedules/service.js';
+import { starterOf } from '../schedules/starter.js';
 import { revision } from '../schedules/store.js';
 
 /**
@@ -23,12 +25,12 @@ import { revision } from '../schedules/store.js';
  *   GET  /api/recipes/:id                      one recipe: its form, phases, permissions, recent runs, the diff of an update
  *   POST /api/recipes/:id/install              a person installs; a caller with a token proposes
  *   POST /api/recipes/:id/run {inputs, profile, grant, again, limitMinutes}    starts a run and answers with its receipt so far
- *   POST /api/recipes/:id/schedule {inputs, profile, when, timezone, limitMinutes, grant}   `when`: a sentence; or time and days, interval, once, after, arrives
+ *   POST /api/recipes/:id/schedule {inputs, profile, when, timezone, limitMinutes, grant, covers}   `when`: a sentence; or time and days, interval, once, after, arrives
  *   GET  /api/recipes/runs?recipe=             receipts, newest first
  *   GET  /api/recipes/runs/:run?format=        one receipt, or all it read as a file; …/screenshots/:file one of its pictures
  *   GET  /api/recipes/collected?kind=&site=&text=&of=&since=&limit=&format=   what the strategies have read up to now, newest first; as a file all of it
- *   POST /api/recipes/runs/:run/stop · /resume {inputs, grant, looked}
- *   POST /api/recipes/schedules/:id/grant {effect: null}   takes a schedule's grant away (a person may also give one)
+ *   POST /api/recipes/runs/:run/stop · /resume {inputs, grant, looked}   one that waits at its draft is given up by stop
+ *   POST /api/recipes/schedules/:id/grant {effect: null}   takes a schedule's grant away; {effect, covers, revision, go}: a person gives one, or allows what was changed since (#476); {effect, covers: "run", go}: the run that waits at its draft, and nothing after it (#504)
  *   POST /api/recipes/from-script {script, id, name, inputs, values}   "save as recipe"
  *   POST /api/recipes/inspect {path}, {file, content} or {file, bytes}   reads a script and answers with the draft of an automation; nothing runs
  *   POST /api/recipes/add {draft}              makes it one; a caller with a token proposes
@@ -41,9 +43,11 @@ export function mountRecipes(app: Express, deps: { runtime: BrowserRuntime; chal
   const recipes = () => recipesOf(deps.runtime, deps.challenges);
   recipes().reach = deps.reach;
   recipes().useScheduler(deps.scheduler, deps.scheduler?.service);
+  /** The command line is the person's. An agent that says there who it is leaves its name on what it allows, runs and installs. */
+  const cliName = (req: Request): string => { const caller = starterOf(identify({ headers: req.headers })); return caller.by === 'agent' ? `cli (${caller.name})` : 'cli'; };
   const actor = (req: Request): RecipeActor => {
     const principal = deps.principalOf(req), person = principal.kind !== 'token';
-    return { person, label: person ? (req.body?.via === 'cli' ? 'cli' : 'console') : `token:${principal.name ?? principal.tokenId ?? '?'}`, via: person ? (req.body?.via === 'cli' ? 'cli' : 'console') : 'agent' };
+    return { person, label: person ? (req.body?.via === 'cli' ? cliName(req) : 'console') : `token:${principal.name ?? principal.tokenId ?? '?'}`, via: person ? (req.body?.via === 'cli' ? 'cli' : 'console') : 'agent' };
   };
   const handle = (work: (req: Request, res: Response) => unknown) => async (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
@@ -81,16 +85,21 @@ export function mountRecipes(app: Express, deps: { runtime: BrowserRuntime; chal
     const record = recipes().journal.get(String(req.params.run));
     return (await recipes().start(record.recipe.id, { ...runBody(req), profile: record.profile, resume: record.id }, actor(req))).run;
   }));
+  const allowed = z.object({ effect: z.enum(['publish', 'delete', 'pay']), covers: z.enum(['content', 'any', 'run']).optional(), revision: z.string().length(64).optional(), go: z.uuid().optional() });
   app.post('/api/recipes/schedules/:id/grant', handle(async req => {
     const service = deps.scheduler?.service;
     if (!service) throw new WaymarkError('UNSUPPORTED', 'Schedule storage is not available in this Waymark.');
     const id = String(req.params.id), plan = deps.scheduler!.store.get(id);
     if (!plan.recipe) throw new WaymarkError('USAGE', `Schedule ${id} runs no recipe.`, { reason: 'NOT_A_RECIPE_SCHEDULE' });
-    const effect = body(req).effect, by = actor(req);
-    if (effect && !by.person) throw new WaymarkError('ACTION_DENIED', 'Only a person grants a schedule more than draft.', { reason: 'GRANT_BY_PERSON' });
-    const { grant: _grant, ...bare } = plan.recipe, recipe = effect ? { ...bare, grant: { effect, by: by.label, at: new Date().toISOString() } } : bare;
+    if (body(req).effect) {
+      // To say that one has looked takes the console or a terminal, as with every question an agent asks.
+      const why = notAPerson(req);
+      if (why) throw new WaymarkError('ACTION_DENIED', why, { reason: 'GRANT_BY_PERSON' });
+      return await recipes().allow(id, allowed.parse(body(req)), actor(req));
+    }
+    const { grant: _grant, ...recipe } = plan.recipe;
     // Without its grant a schedule that goes beyond draft cannot stay on: taking the grant away turns it off.
-    const enabled = plan.enabled && (Boolean(effect) || ['read', 'draft'].includes(plan.recipe.effects));
+    const enabled = plan.enabled && ['read', 'draft'].includes(plan.recipe.effects);
     return await service.save({ ...plan, enabled, recipe, revision: revision(plan) }, id);
   }));
   app.post('/api/recipes/from-script', handle(req => recipes().fromScript(String(body(req).script ?? ''), { id: body(req).id, name: body(req).name, inputs: body(req).inputs, values: body(req).values }, actor(req))));

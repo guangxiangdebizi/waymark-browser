@@ -4,10 +4,11 @@ import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { adoptProfiles, PROFILE_STORE_FILE } from '../profileStore.js';
 import { ALIVE_FILE } from '../downtime.js';
+import { SITE_PERMISSIONS_FILE } from '../sitePermissions.js';
 import { SYNC_JAR_FILE, SYNC_STATE_FILE } from '../syncPorts.js';
 
 /** Registration lives above the data areas. It is not part of a profile backup or a sync. */
-export const INSTANCE_ENTRY = { directory: 'instances', settings: 'config.json', windows: 'launch.cmd', posix: 'launch.sh' } as const;
+export const INSTANCE_ENTRY = { directory: 'instances', settings: 'config.json', windows: 'launch.cmd', posix: 'launch.sh', switching: 'switching.lock' } as const;
 
 /** The folders of one instance. `profiles` maps each profile's name to its own folder, `default` included. */
 export interface StatePlaces { data: string; records: string; tasks: string; audit: string; skills: string; downloads: string; settingsFile: string; profiles: Record<string, string> }
@@ -173,6 +174,7 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
   { id: 'login', title: 'Saved sign-ins', area: 'profile', files: ['waymark-login.bin', 'waymark-login-policy.json'], keep: 'must', format: 2, sealed: true,
     count: files => ({ passwordStores: files.filter(file => file.endsWith('.bin')).length }) },
   { id: 'memory', title: 'What is remembered about an account', area: 'profile', files: ['waymark-memory.json'], keep: 'must', format: 1, count: inJson(data => ({ memories: data.facts })) },
+  { id: 'site-permissions', title: 'What sites may use of this computer', area: 'profile', files: [SITE_PERMISSIONS_FILE], keep: 'must', format: 1, count: inJson(data => ({ siteAnswers: data.answers })) },
   { id: 'workspace', title: 'Open tabs', area: 'profile', files: ['waymark-workspace.json'], keep: 'must', format: 1 },
   { id: 'state', title: 'Formats of these files', area: 'profile', files: ['waymark-state.json'], keep: 'must', format: 1 },
   { id: 'handover', title: 'Browsers left open for the next start', area: 'profile', files: ['waymark-handover.json', 'waymark-browser-handover.json', 'engine-*/waymark-browser-handover.json'], keep: 'cache', format: 1, sealed: true },

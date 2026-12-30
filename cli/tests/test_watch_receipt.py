@@ -68,6 +68,29 @@ class WatchReceipts(unittest.TestCase):
         client.api.side_effect = [{"id": "a1"}, {"items": [{**PRICE, "name": "Prices: Kettle", "recipeSaid": {"tell": False, "about": ["Kettle"]}}]}]
         self.assertNotIn("Of:", self.schedule(client, False))
 
+    def test_a_rule_that_nobody_filled_in_is_said_as_well(self):
+        """The person asked for "far better than usual" and is told how much that is. One page per list is no rule."""
+        accounts = {**PRICE, "recipe": {"id": "watch.accounts", "inputs": {"links": "private link"}},
+                    "recipeSaid": {"tell": False, "set": [{"key": "links", "name": "Links", "value": "private link"}, {"key": "times", "name": "Times", "value": "3"}, {"key": "pages", "name": "Pages", "value": "1"}]}}
+        client = Mock()
+        client.api.side_effect = [{"id": "a1"}, {"items": [accounts]}] * 2
+        self.assertIn("\n  Watch for 3 times the usual count\n", self.schedule(client, False))
+        created = self.schedule(client)
+        self.assertEqual(created["rule"], "3 times the usual count")
+        self.assertNotIn("private", str(created))
+        words = {**PRICE, "recipe": {"id": "watch.words", "inputs": {"words": "rail"}}, "recipeSaid": {"tell": False, "set": [{"key": "sites", "name": "Where", "value": "a.example\nb.example"}]}}
+        client.api.side_effect = [{"items": [words]}]
+        self.assertEqual(self.schedules(client, "list")["items"][0]["rule"], "words rail · sites a.example, b.example")
+
+    def test_a_schedule_of_any_other_recipe_says_what_was_filled_in(self):
+        plan = {**PRICE, "name": "Daily video", "recipe": {"id": "studio.publish-video", "inputs": {}},
+                "recipeSaid": {"about": [], "set": [{"key": "title", "name": "标题", "value": "Three days\nin the rain"}, {"key": "text", "name": "正文", "value": "x" * 200}, {"key": "password", "name": "密码"}]}}
+        client = Mock()
+        client.api.side_effect = [{"id": "a1"}, {"items": [plan]}] * 2
+        text = self.schedule(client, False)
+        self.assertIn("\n  标题: Three days in the rain\n  正文: " + "x" * 119 + "…\n  密码: set, not shown\n", text)
+        self.assertEqual(self.schedule(client)["set"], plan["recipeSaid"]["set"])
+
     def test_a_schedule_names_the_command_for_its_first_reading_and_then_the_one_for_what_it_found(self):
         client = Mock()
         read = {**PRICE, "id": "a2", "last": {"status": "failed", "message": "None of the pages could be read. First reason: The page is gone."}}

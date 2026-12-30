@@ -186,7 +186,7 @@ test('a schedule that keeps failing is told once, and again after it had worked 
   const step = async (status: string, more?: object) => { it.onRun(plan, run(status, more)); later(3600_000); it.flush(); await it.settled(); };
   for (let n = 0; n < 5; n++) await step('failed');
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].lines, ['Prices ‹＠everyone› · shop.example: Schedule stopped: HTTP 429.']);
+  assert.deepEqual(sent[0].lines, ['Prices ‹＠everyone› · shop.example: The site answered 429: too many visits for its liking.']);
   assert.doesNotMatch(JSON.stringify(sent), /token|abc/);
   await step('succeeded');
   assert.equal(sent.length, 1, 'a run that went well is only for who asks');
@@ -202,6 +202,14 @@ test('a schedule that keeps failing is told once, and again after it had worked 
   it.flush(); await it.settled();
   assert.doesNotMatch(JSON.stringify(sent), /991|Ms Li/);
   assert.match(sent.at(-1)!.lines.join(), /The module reported an error.*SITE_PUSHBACK/);
+  // Its code says it in the language and on the clock of whoever is told, and what a script or a path says stays here.
+  const zh = createTranslator('zh-CN'), told = desk({ options: () => ({ channels: [channel({})], events: ['schedule_failed'] }), t: () => zh.t, reader: () => ({ t: zh.t, locale: 'zh-CN', zone: 'Asia/Shanghai' }) });
+  const tell = async (id: string, more: object) => { told.it.onRun({ ...(plan as object), id } as never, run('failed', more)); told.it.flush(); await told.it.settled(); return JSON.stringify(told.sent.at(-1)); };
+  assert.match(await tell('w1', { message: 'Schedule stopped: login_wall.', why: { code: 'SITE_REFUSED', values: { reason: 'login_wall', pages: 'https://shop.example', until: '2026-12-29T04:31:45.811Z' } } }), /网站要求先登录，所以没有读到。去 shop\.example 的其他任务也等到 12月29日 12:31 以后。/);
+  const failed = await tell('w2', { message: '', why: { code: 'PROGRAM_FAILED', values: { exit: 3, words: 'Order 991' } } });
+  assert.ok(failed.includes('退出码 3') && !failed.includes('991'), failed);
+  const gone = await tell('w3', { message: '', code: 'PROGRAM_GONE', why: { code: 'PROGRAM_GONE', values: { path: 'C:\\Users\\li\\x.py' } } });
+  assert.ok(gone.includes('PROGRAM_GONE') && !gone.includes('Users'), gone);
 });
 
 test('#330 what a strategy found goes out with its links where that strategy was asked to tell, and only then', async () => {

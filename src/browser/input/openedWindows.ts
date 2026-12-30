@@ -1,5 +1,6 @@
 import type { CDPSession, Page } from 'playwright-core';
 import { limitMs } from '../../core/deadline.js';
+import { noteAppLink } from '../session/appLinks.js';
 
 /**
  * The windows a page opens, known before they are tabs (#182). A tab is reported only once its site has answered, which
@@ -59,7 +60,7 @@ async function watch(page: Page): Promise<Watch | undefined> {
   try {
     const session = await page.context().newCDPSession(page);
     const seen: Watch = { announced: 0, children: () => childrenOf(session) };
-    session.on('Page.windowOpen', () => { seen.announced++; });
+    session.on('Page.windowOpen', ({ url }) => { if (!noteAppLink(page, url)) seen.announced++; });
     // A file input is named in the event; Playwright hands that window over.
     session.on('Page.fileChooserOpened', ({ backendNodeId }) => { if (!backendNodeId) fileWindows.add(page); });
     session.on('close', () => { watches.delete(page); });

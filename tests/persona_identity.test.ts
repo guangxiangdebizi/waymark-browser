@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core';
 import { ExternalEnginePool, findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
 import { alignGeo, hostGeo, parseDomesticEcho, parseGeoEcho, probeEgressGeo, type EgressGeo } from '../src/browser/network/egressGeo.js';
 import { ProfileReport } from '../src/browser/network/ProfileReport.js';
-import { chromeBrandLists, hostUserAgentOverride, lowEntropyClientHints, withChromeVersion } from '../src/browser/persona/engineUa.js';
+import { chromeBrandLists, hostUserAgentOverride, withChromeVersion } from '../src/browser/persona/engineUa.js';
 import { identityLedger } from '../src/browser/persona/identityLedger.js';
 import { launchIdentity } from '../src/browser/persona/identityLaunch.js';
 import { bindPersonaToEngine, decidePersonaMode, hasBrowsingData, PERSONA_MODE_FILE, presentedBefore, readPersonaMode, resetPersonaMode, resolveIdentity } from '../src/browser/persona/IdentityResolver.js';
@@ -23,7 +23,7 @@ import { removeDir } from './fixtures/removeDir.js';
 /** Issue #15: one module decides a profile's identity; the listing only reads; the init script covers the window instance. */
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `wm-identity-${name}-`));
 const seedCookies = (dir: string) => { mkdirSync(join(dir, 'Network'), { recursive: true }); writeFileSync(join(dir, 'Network', 'Cookies'), 'SQLite format 3\0'); };
-const configAt = (root: string, extra: Record<string, unknown> = {}) => ({ browser: { userDataDir: root }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
+const configAt = (root: string, extra: Record<string, unknown> = {}) => ({ settingsFile: join(root, 'settings.json'), browser: { userDataDir: root }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
 const HOST = hostGeo('en-US', 'America/New_York');
 const egress = (domestic: EgressGeo['domestic'], international: EgressGeo['international']): EgressGeo =>
   ({ domestic, international, mismatch: domestic && international ? domestic.ip !== international.ip : null, observedAt: new Date().toISOString() });
@@ -97,6 +97,33 @@ test('auto keeps the Persona of a profile that signed in under it on another eng
   } finally { removeDir(root); }
 });
 
+test('#502: an account without a persona names the version of this computer when its sites know no other', () => {
+  const root = temp('host-system'), at = (name: string, before?: object, persona?: object) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    if (before) writeFileSync(join(dir, PERSONA_MODE_FILE), JSON.stringify({ decidedAt: '2026-12-30T00:00:00.000Z', version: 1, ...before }));
+    if (persona) writeFileSync(personaFile(dir), JSON.stringify(persona));
+    return dir;
+  };
+  try {
+    const fresh = at('fresh'), browsed = at('browsed'), known = at('known', { mode: 'host', reason: 'config-off' }), legacy = at('legacy', { mode: 'host', reason: 'legacy-identity' });
+    seedCookies(browsed);
+    assert.equal(decidePersonaMode('off', fresh, { persist: false }).mode, 'host');
+    assert.equal(decidePersonaMode('off', fresh).ownSystem, true);
+    seedCookies(fresh);
+    assert.equal(decidePersonaMode('off', fresh).ownSystem, true, 'it stays so when the account has browsed');
+    assert.equal(decidePersonaMode('auto', fresh).ownSystem, true, 'and when the setting goes back');
+    const bytes = readFileSync(join(known, PERSONA_MODE_FILE), 'utf8');
+    for (const [dir, what] of [[browsed, 'browsed before'], [known, 'of 0.43'], [legacy, 'of before the personas']] as const) assert.equal(decidePersonaMode('off', dir).ownSystem, undefined, what);
+    assert.equal(readFileSync(join(known, PERSONA_MODE_FILE), 'utf8'), bytes);
+    // An account that gives up its persona goes on with the version the persona had.
+    const named = at('named', { mode: 'persona', reason: 'fresh-profile' }, { ownSystem: true }), told = at('told', { mode: 'persona', reason: 'fresh-profile' }, {});
+    assert.deepEqual([decidePersonaMode('off', named).ownSystem, decidePersonaMode('off', told).ownSystem], [true, undefined]);
+    const said = (system?: string) => hostUserAgentOverride('Chrome/156.0.8078.96', undefined, 'win32', 'x64', system)!.userAgentMetadata.platformVersion;
+    assert.deepEqual([said('19.0.0'), said()], ['19.0.0', '15.0.0']);
+  } finally { removeDir(root); }
+});
+
 test('persona and geo settings are validated, per profile and for the default profile', () => {
   const settings = profileSettings({ browser: { persona: 'off', geo: 'jp' }, profiles: { a: { geo: 'international' }, b: { persona: 'on', geo: 'host' } } });
   assert.deepEqual([settings.profiles.get('default')?.persona, settings.profiles.get('default')?.geo], ['off', 'JP']);
@@ -139,7 +166,7 @@ test('resolveIdentity: one decision for every engine; the persona follows the en
     const stored = JSON.parse(readFileSync(personaFile(join(root, 'profiles', 'fresh')), 'utf8'));
     assert.equal(stored.chromeFullVersion, '156.0.8078.96', 'the first real version persists across a later engine change');
     assert.deepEqual(resolveIdentity(config, 'legacy'), { mode: 'host', reason: 'legacy-identity' });
-    assert.deepEqual(resolveIdentity(config, 'off'), { mode: 'host', reason: 'config-off' });
+    assert.deepEqual(resolveIdentity(config, 'off'), { mode: 'host', reason: 'config-off', ownSystem: true });
     assert.equal(bindPersonaToEngine(electron.persona, 'not-a-version'), electron.persona);
   } finally { removeDir(root); }
 });
@@ -150,7 +177,7 @@ test('GREASE brands follow Chrome: 131 and 138 as real Chrome sends them; host U
   const host = hostUserAgentOverride('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) waymark-browser/0.17.0 Chrome/156.0.8078.96 Electron/45.3.0 Safari/537.36', '156.0.8078.96', 'win32', 'x64');
   assert(host);
   assert.equal(host.userAgent, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36');
-  assert.deepEqual(lowEntropyClientHints(host.userAgentMetadata), { 'sec-ch-ua': '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"', 'sec-ch-ua-mobile': '?0', 'sec-ch-ua-platform': '"Windows"' });
+  assert.deepEqual(host.userAgentMetadata.brands, [{ brand: 'Not:A-Brand', version: '8' }, { brand: 'Chromium', version: '156' }, { brand: 'Google Chrome', version: '156' }]);
 });
 
 test('egress echoes: ipinfo and ipapi JSON, the ipip.net text, a fallback in order, and a 4-second style budget', async () => {

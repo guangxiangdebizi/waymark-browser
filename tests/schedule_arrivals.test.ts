@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 import { dueNow } from '../src/app/due.js';
+import { LOCAL_UI_ACTOR, runAs } from '../src/audit/Actor.js';
 import { MOST_AT_ONCE } from '../src/schedules/arrivals.js';
 import { takeStock } from '../src/schedules/folderWatch.js';
 import { lookInto, notReady } from '../src/schedules/folderLook.js';
@@ -286,4 +287,45 @@ test('for the runner of the operating system one look decides: what was written 
   store.chain.forget(id);
   assert.equal(dueNow(store, id, now + HOUR).code, 'NO_FOLDER');
   renameSync(`${folder}-away`, folder);
+});
+
+// A look at an address of this computer that has no such share is refused at once, and proves that somebody looked.
+const NOWHERE = '\\\\127.0.0.1\\waymark-none\\inbox', SHARE = '\\\\127.0.0.1\\waymark-none', onWindows = { skip: process.platform === 'win32' ? false : 'a path with two slashes in front is a folder of this computer here' };
+const byAgent = <T>(work: () => T) => runAs({ agent: 'codex', source: 'mcp-client', transport: 'mcp-http' }, work), byPerson = <T>(work: () => T) => runAs(LOCAL_UI_ACTOR, work);
+
+test('#483 a folder on another computer that an agent names is looked into once a person has said yes to that place', onWindows, async t => {
+  const lab = scheduleLab(t, START, { take: () => undefined }), wanted = (more: object = {}) => ({ ...plan({ name: 'inbox', module: 'take' }), time: undefined, days: undefined, arrives: { folder: NOWHERE }, ...more });
+  let looks = 0;
+  lab.scheduler.arrivals.eyes = { look: async () => { looks++; return { place: '1:1', digest: 'x', files: [] }; }, notReady: async () => [] };
+  assert.equal((await byAgent(() => lab.service.when({ text: `when a file arrives in "${NOWHERE}"` })) as { waits?: string }).waits?.startsWith(SHARE), true, 'nor for what a sentence would mean');
+  const saved = await byAgent(() => lab.service.save(wanted())) as { id: string; enabled?: boolean; waits?: string };
+  assert.equal(saved.enabled, false);
+  assert.match(saved.waits!, /^\\\\127\.0\.0\.1\\waymark-none is on another computer.*A person allows this place once/);
+  const item = await lab.item(saved.id);
+  assert.deepEqual([item.enabled, item.look?.share, item.look?.seen], [false, SHARE, false]);
+  await assert.rejects(byAgent(() => lab.service.enable(saved.id, true)), /A person allows this place once/);
+  await lab.at(START + MINUTE);
+  assert.equal(looks, 0, 'nobody has looked there');
+
+  await byPerson(() => lab.service.enable(saved.id, true));
+  await lab.at(START + 2 * MINUTE);
+  assert.deepEqual([looks, (await lab.item(saved.id)).look], [1, undefined]);
+  // From now on that place is like any other: a schedule takes note of what is there, which fails here because there is nothing.
+  await assert.rejects(byAgent(() => lab.service.save(wanted({ arrives: { folder: NOWHERE.toUpperCase() } }))), /no folder|cannot be read/);
+  // What a module watches is a look too.
+  const module = await byAgent(() => lab.service.save({ ...plan({ name: 'watch', module: 'take' }), watch: '\\\\nas.example\\films\\new' })) as { id: string };
+  assert.deepEqual([(await lab.item(module.id)).enabled, (await lab.item(module.id)).look?.share], [false, '\\\\nas.example\\films']);
+  // Before a restart and after it.
+  lab.restart();
+  assert.deepEqual([lab.store.shares.strange({ arrives: { folder: NOWHERE } }), lab.store.shares.strange({ watch: '\\\\nas.example\\films' })], [undefined, '\\\\nas.example\\films']);
+});
+
+test('#483 a schedule of an earlier version goes on watching its share', onWindows, async t => {
+  const lab = scheduleLab(t, START, { take: () => undefined }), old = plan({ name: 'inbox', module: 'take', arrives: { folder: NOWHERE } });
+  const id = lab.store.save(old, START);
+  const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(join(lab.dir, 'schedules.sqlite'));
+  db.exec('DROP TABLE shares');
+  db.close();
+  lab.restart();
+  assert.deepEqual([lab.store.shares.strange(old), (await lab.item(id)).look, (await lab.item(id)).enabled], [undefined, undefined, true]);
 });

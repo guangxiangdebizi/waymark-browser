@@ -1,3 +1,5 @@
+import type { DevicePersona } from '../persona/PersonaCatalog.js';
+
 export const WORKER_TYPES = new Set(['worker', 'shared_worker', 'service_worker']);
 export const SYNTH_TIMEOUT_MS = 1200;
 /** Tries for a frame that Chrome says it does not have. One it is only slow to answer for is asked again until it answers or is gone. */
@@ -34,6 +36,14 @@ export interface SessionState {
   targetId?: string;
   /** Another session holds this target's identity: this one gets no overrides and takes no pictures itself (#178). */
   guestOf?: string;
+  /** The session that reported this one; none for a target the browser itself reported. */
+  parentSid?: string;
+  /** The first of the pages that opened each other, up to this one. They can reach each other, so those of one site share a process. */
+  group?: string;
+  /** The browser context (in the desktop app: the profile's session) this target belongs to. */
+  context?: string;
+  /** What a service worker was given. */
+  persona?: DevicePersona;
   rootFrameId?: string;
   /** During a move through the history: frames that wait for their page (pageRestore.ts). */
   held?: HeldFrames;

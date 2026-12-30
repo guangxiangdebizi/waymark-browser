@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { normalizeLanguage } from '../i18n.js';
 import { bulkCss } from './bulkCss.js';
 import { instancesCss } from './instancesCss.js';
@@ -15,6 +16,7 @@ import { syncCss } from './syncCss.js';
 import { notificationCss } from './notificationCss.js';
 import { pageCss } from './pageCss.js';
 import { resultCss } from './resultCss.js';
+import { requestsCss } from './requestsCss.js';
 import { scheduleCss } from './scheduleCss.js';
 import { searchCss } from './searchCss.js';
 import { connectionsCss } from './connectionsCss.js';
@@ -45,10 +47,17 @@ export interface ConsoleOptions {
 }
 
 /** What the page is made of, in the order it is read. consoleRoutes.ts serves each. */
-export const CONSOLE_SCRIPTS = ['i18n.cjs', 'console-frame.js', 'labels.js', 'clients.js', 'console-clients.js', 'charts.js', 'menu-keys.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'patch.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-results.js', 'console-drafts.js', 'console-when.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-mounted.js', 'console-recipes.js', 'console-state.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console-assistant-words.js', 'console-assistant-parts.js', 'console-assistant-setup.js', 'console-assistant.js', 'console.js'];
+export const CONSOLE_SCRIPTS = ['i18n.cjs', 'console-frame.js', 'labels.js', 'clients.js', 'console-clients.js', 'charts.js', 'menu-keys.js', 'console-pace.js', 'console-insights.js', 'console-places.js', 'instance-rows.js', 'console-instances.js', 'patch.js', 'console-list.js', 'console-bulk.js', 'console-home.js', 'console-tasks.js', 'console-requests.js', 'console-results.js', 'console-drafts.js', 'console-when.js', 'console-schedules.js', 'console-network.js', 'console-accounts.js', 'console-proxies.js', 'console-rules.js', 'console-slots.js', 'console-plaza.js', 'console-recipe-form.js', 'console-mounted.js', 'console-automation.js', 'console-recipes.js', 'console-state.js', 'console-updates.js', 'console-export.js', 'console-notifications.js', 'console-memory.js', 'console-sync.js', 'console-signins.js', 'console-tabs.js', 'console-downloads.js', 'console-settings-registry.js', 'console-settings.js', 'console-search.js', 'console-confirm.js', 'console-assistant-words.js', 'console-assistant-parts.js', 'console-assistant-setup.js', 'console-assistant.js', 'console.js'];
 /** i18n/<locale>.js is the one language's catalog, written by consoleRoutes.ts from src/app/shell/i18n/<locale>.json. */
 const SCRIPTS = (locale: string) => [`i18n/${locale}.js`, ...CONSOLE_SCRIPTS];
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
+
+/** Before anything is drawn: the theme and the width of the menu, or the page would show another one for a moment. */
+const FIRST_SCRIPT = `try{var d=document.documentElement.dataset,t=JSON.parse(localStorage.getItem('wm.theme')||'"system"'),m=localStorage.getItem('waymark.menu');if(t==='light'||t==='dark')d.theme=t;if(m==='full'||m==='rail')d.menu=m}catch(e){}`;
+/** Pictures come from this server or are made in the page. One of a site would be asked for past the proxy of the account it belongs to (#508). */
+export const OWN_PICTURES = "img-src 'self' data: blob:";
+/** Only the files of this page and that one line run here, whatever ends up in the HTML (#477). */
+export const CONSOLE_POLICY = `frame-ancestors 'none'; script-src 'self' 'sha256-${createHash('sha256').update(FIRST_SCRIPT).digest('base64')}'; object-src 'none'; base-uri 'none'; ${OWN_PICTURES}`;
 
 export function consoleHtml(language: string | undefined, options: ConsoleOptions = {}): string {
   const locale = normalizeLanguage(language);
@@ -58,7 +67,7 @@ export function consoleHtml(language: string | undefined, options: ConsoleOption
   return `<!doctype html><html lang="${locale}"${options.timezone ? ` data-timezone="${options.timezone}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Waymark</title><link rel="icon" href="data:,">
-<script>try{var d=document.documentElement.dataset,t=JSON.parse(localStorage.getItem('wm.theme')||'"system"'),m=localStorage.getItem('waymark.menu');if(t==='light'||t==='dark')d.theme=t;if(m==='full'||m==='rail')d.menu=m}catch(e){}</script>
+<script>${FIRST_SCRIPT}</script>
 <style>${CONSOLE_CSS}</style></head>
 <body>
 <div class="app" id="app">
@@ -299,6 +308,7 @@ table.t td.num,table.t th.num{text-align:right}
 /* task detail */
 .back{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:var(--fs-s);margin-bottom:16px}
 .back:hover{color:var(--text)}
+@media(pointer:coarse),(hover:none){.back{min-height:44px;margin-bottom:0}}
 .detail-head{display:flex;gap:22px;align-items:flex-start}
 .detail-head .thumb{width:280px;flex:none}
 .detail-head .thumb-btn{position:relative;padding:0;cursor:zoom-in;text-align:left;border:1px solid var(--line)}
@@ -385,11 +395,13 @@ table.t td.num,table.t th.num{text-align:right}
 
 /* layers */
 .layer{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(14,15,24,.45);padding:24px}
-.dialog{container:dialog/inline-size;width:min(560px,100%);max-height:calc(100vh - 48px);overflow:auto;background:var(--surface);border-radius:var(--r-l);box-shadow:var(--shadow-pop);padding:22px 24px}
+.dialog{container:dialog/inline-size;width:min(560px,100%);max-height:calc(100vh - 48px);overflow:auto;scroll-padding-bottom:80px;background:var(--surface);border-radius:var(--r-l);box-shadow:var(--shadow-pop);padding:22px 24px}
 .dialog:focus{outline:none}
 .dialog h3{margin:0 0 8px;font-size:var(--fs-xl)}
 .dialog p{margin:0 0 14px;color:var(--text-2)}
 .dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+/* In a low window the answers stay in sight and the rest scrolls under them; what gets the focus stops above them (scroll-padding). */
+.dialog>.acts{position:sticky;bottom:-22px;z-index:1;margin:6px -24px -22px;padding:12px 24px 22px;background:var(--surface)}
 .dialog pre{margin:0;padding:12px 14px;border-radius:var(--r);background:var(--surface-2);border:1px solid var(--line);font:var(--fs-xs)/1.6 "Cascadia Mono",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 .dialog label.check{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:var(--fs-s)}
 .dialog label.check input{accent-color:var(--accent);width:16px;height:16px}
@@ -422,5 +434,5 @@ ${below('hand')}{
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* A finger needs 44 px, and a phone zooms into a field whose text is smaller than 16 px. */
 @media(pointer:coarse){.btn,.btn.sm,.copyline .btn,.icon-btn,.seg button{min-height:44px;min-width:44px}.input,.select,.search .input,.home-head .search .input{min-height:44px;font-size:var(--fs-l)}.home-head .search .input{border-radius:var(--round)}.setting .seg{flex-wrap:wrap}}
-${pageCss}${dockCss}${connectionsCss}${placesCss}${listCss}${homeCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}${assistantCss}
+${pageCss}${dockCss}${connectionsCss}${placesCss}${listCss}${homeCss}${requestsCss}${scheduleCss}${resultCss}${networkCss}${accountsCss}${rulesCss}${notificationCss}${syncCss}${signInsCss}${confirmCss}${plazaCss}${recipeCss}${tabsCss}${downloadsCss}${bulkCss}${instancesCss}${profileCss}${settingsCss}${searchCss}${assistantCss}
 `;

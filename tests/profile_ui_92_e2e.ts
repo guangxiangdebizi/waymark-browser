@@ -182,7 +182,9 @@ async function runViewportFlow(
     await page.fill('#prof-new-name', opts.profileName);
     await page.selectOption('#prof-new-engine', 'chrome');
     await page.click('#prof-new-submit');
-    await page.waitForSelector(row(opts.profileName), { timeout: 10_000 });
+    // What was made is open; on a phone that lies over the list, which has it as well.
+    await page.waitForSelector(`${row(opts.profileName)}.on`, { state: 'attached', timeout: 10_000 });
+    await page.locator('.wl-pane h2', { hasText: `QA ${opts.name}` }).waitFor();
     assert.equal(JSON.parse(readFileSync(settingsPath, 'utf8')).profiles[opts.profileName].proxy, 'direct');
     await page.waitForTimeout(150);
     await assertLayoutInvariants(page, opts.viewport.width, `${opts.name}:after-create`, opts.hasTouch);

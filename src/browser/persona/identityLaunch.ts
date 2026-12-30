@@ -2,7 +2,8 @@ import { totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { ConcreteEngine } from '../../core/options.js';
 import { fromRoot } from '../../core/paths.js';
-import { chromeDeviceMemory, type HostOsFamily } from '../../core/personaSpec.js';
+import { chromeDeviceMemory, hostOsFamily, personaOsToFamily, type HostOsFamily } from '../../core/personaSpec.js';
+import { systemVersion } from '../../core/systemVersion.js';
 import { deviceSettingsOf, identitySettings } from '../../profiles.js';
 import type { AppConfig } from '../../types.js';
 import type { ReadEcho } from '../network/egress.js';
@@ -62,7 +63,9 @@ export async function launchIdentity(input: LaunchIdentityInput): Promise<Launch
   identityLedger.noteVersion(input.profile, identity.mode === 'persona' ? identity.persona.chromeFullVersion : undefined, input.engineChrome);
   if (identity.mode === 'host') return { identity, alignment: 'host' };
 
-  const { shown, kept } = await settleDevice(input, identity.persona);
+  // Its folder can have come from a computer with another system.
+  const ownSystem = Boolean(identity.persona.ownSystem) && personaOsToFamily(identity.persona.os) === hostOsFamily(input.hostPlatform);
+  const { shown, kept } = await settleDevice(input, ownSystem ? await namingSystem(input, identity.persona) : identity.persona);
   identity.persona = shown;
   const validationOpts: PersonaValidationOptions = {
     engine: input.engine,
@@ -94,9 +97,18 @@ export async function launchIdentity(input: LaunchIdentityInput): Promise<Launch
   // persona.json keeps the place's own languages; the profile's `languages` only shape what is presented (#79).
   // persona.json keeps the device as drawn as well: what `device` sets is laid over it (#144).
   persona = withDeviceSettings(persona, device, device?.gpu ? await input.readGpu?.() : undefined);
-  persona = bindPersonaToEngine({ ...persona, geo: withLanguages(persona.geo, languages) }, input.engineChrome, input.engine);
+  persona = bindPersonaToEngine({ ...persona, geo: withLanguages(persona.geo, languages) }, input.engineChrome, input.engine, ownSystem && !input.config.browser.headless);
   assertValidPersona(persona, validationOpts);
   return { identity: { ...identity, persona }, alignment: decided.alignment, ...(decided.countries ? { countries: decided.countries } : {}), ...(egress ? { egress } : {}) };
+}
+
+/** The persona with the version of this computer's system. It moves on with an update of the system, as in every browser. */
+async function namingSystem({ config, profile, hostPlatform }: LaunchIdentityInput, persona: DevicePersona): Promise<DevicePersona> {
+  const platformVersion = await systemVersion(hostPlatform);
+  if (!platformVersion || platformVersion === persona.platformVersion) return persona;
+  const next = { ...persona, platformVersion, updatedAt: new Date().toISOString() };
+  savePersona(next, identityDir(config, profile));
+  return next;
 }
 
 /** The persona with a card that agrees with this machine's (#144), and what is stored of it. Gecko engines tell none. */

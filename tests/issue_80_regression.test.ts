@@ -107,7 +107,7 @@ test('#80: a real browser presents the country\'s zone, languages and position',
   const server = createServer((req, res) => { accept = String(req.headers['accept-language']); res.end('<title>geo</title>'); });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const config = { browser: { userDataDir: root, executablePath: 'auto', headless: true }, network: { checkEgress: false }, profiles: { no: { geo: 'NO', proxy: 'direct' }, jp: { geo: 'JP', proxy: 'direct' } } } as unknown as AppConfig;
+  const config = { settingsFile: join(root, 'settings.json'), browser: { userDataDir: root, executablePath: 'auto', headless: true }, network: { checkEgress: false }, profiles: { no: { geo: 'NO', proxy: 'direct' }, jp: { geo: 'JP', proxy: 'direct' } } } as unknown as AppConfig;
   const seen = async (profile: string) => {
     const started = await launchStealthChromium({ config, profile, engine: 'chromium', userDir: join(root, 'profiles', profile, 'engine-chromium'), managedProxyPort: async () => 0 });
     try {

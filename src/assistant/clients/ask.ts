@@ -2,7 +2,7 @@ import type { Ask, Connection, Fetch, ModelApi, ModelEvent } from '../types.js';
 import { anthropic } from './anthropic.js';
 import { openaiChat } from './openaiChat.js';
 import { openaiResponses } from './openaiResponses.js';
-import { ModelError, notReached, problemOf } from './problems.js';
+import { ModelError, notReached, problemOf, saidIn } from './problems.js';
 import type { Node, Protocol } from './protocol.js';
 import { piecesOf, sentBy, within } from './stream.js';
 
@@ -58,11 +58,24 @@ async function* read(ask: Ask, protocol: Protocol, fetch: Fetch, silenceMs: numb
   const response = await within(fetch(connection.baseUrl + protocol.path, { method: 'POST', headers: headersOf(connection, protocol.headers(connection)), body: JSON.stringify(body), signal }), silenceMs, signal,
     () => new ModelError('PROVIDER_DOWN', `${connection.name}: no answer for ${Math.round(silenceMs / 1000)} seconds`, { provider: connection.provider, again: true })).catch((error: unknown) => { if (signal.aborted) throw error; throw notReached(connection, error); });
   if (!response.ok) throw problemOf(connection, response.status, await within(response.text(), 30_000, signal, () => new Error('no body')).catch(() => ''), response.headers);
-  const refused = (piece: unknown) => piece === undefined
-    ? new ModelError('ANSWER_BROKEN', `${connection.name}: the answer ended in the middle`, { provider: connection.provider, again: true })
-    : problemOf(connection, undefined, piece);
-  try { yield* protocol.read(piecesOf(sentBy(response, connection, silenceMs, signal), connection), ask, refused); }
-  catch (error) {
+  // Gateways refuse with status 200 and an object of their own, `{"success": false, "message": …}`: no piece of any protocol.
+  let beside: Node | undefined;
+  const no = (piece: Node) => problemOf(connection, undefined, piece, undefined, 'NOT_TAKEN');
+  async function* heard() {
+    for await (const one of piecesOf(sentBy(response, connection, silenceMs, signal), connection)) {
+      if (one.piece.success === false) throw no(one.piece);
+      if (!one.piece.choices && saidIn(one.piece).text) beside = one.piece;
+      yield one;
+    }
+  }
+  const refused = (piece: unknown) => piece !== undefined ? problemOf(connection, undefined, piece)
+    : beside ? no(beside) : new ModelError('ANSWER_BROKEN', `${connection.name}: the answer ended in the middle`, { provider: connection.provider, again: true });
+  try {
+    for await (const event of protocol.read(heard(), ask, refused)) {
+      if (beside && event.type === 'end' && !event.answer.text && !event.answer.calls.length) throw no(beside);
+      yield event;
+    }
+  } catch (error) {
     if (signal.aborted || error instanceof ModelError) throw error;
     throw new ModelError('ANSWER_BROKEN', `${connection.name}: the line broke in the middle of the answer`, { provider: connection.provider, again: true });
   }

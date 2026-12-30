@@ -13,6 +13,12 @@ body:has(.sc-form,.sc-log) .toast{display:none}
 .sc-item .sub{margin:4px 0 10px}
 .sc-item time.sub{margin:0}
 .sc-waiting{margin:12px 0 0;padding:8px 12px;border-radius:var(--r);background:var(--accent-soft);color:var(--accent-text);font-size:var(--fs-s)}
+.sc-look{margin:12px 0 0;padding:12px;border:1px solid var(--warn-line);border-radius:var(--r);background:var(--warn-soft);font-size:var(--fs-s);overflow-wrap:anywhere}
+.sc-look h3{margin:0 0 4px}.sc-look p{margin:0 0 8px}
+.sc-look dl{display:grid;gap:8px;margin:0 0 12px}.sc-look dt{font-weight:600}
+.sc-look dd{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;margin:2px 0 0}
+.sc-look dd>div{max-height:9.5rem;overflow:auto;white-space:pre-wrap}.sc-look dd>div.was{color:var(--text-2);text-decoration:line-through}.sc-look dd>div .sub{display:inline-block}
+.sc-look .wl-acts{flex-wrap:wrap}
 .sc-waiting a{color:inherit;text-decoration:underline}
 .sc-log .sc-recent{border-top:1px solid var(--line);margin:14px 0;padding-top:12px}
 .sc-runs{border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px}

@@ -233,7 +233,10 @@ def _run(args, home: Path) -> dict:
                 coverage = backend.targets(home, __version__)
                 return {"enabled": True, "hours": hours, "channel": "stable", "externalPorts": sorted(external),
                         "againstCli": [{key: value for key, value in row.items() if key != "app"} for row in coverage]}
-            return _step(home, backend, stage, scheduled=args.scheduled, retry=args.retry)
+            result = _step(home, backend, stage, scheduled=args.scheduled, retry=args.retry)
+            if not result.get("held") and any(row["state"] == "updated" for row in result.get("rows", [])):
+                fleet.old_copies.after_update(home)
+            return result
 
 
 def run(args) -> tuple[dict, int]:

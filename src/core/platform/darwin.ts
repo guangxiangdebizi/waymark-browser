@@ -1,6 +1,6 @@
 import { killGroup } from './posix.js';
 import { macAdapters } from './routes.js';
-import { askTool, programOf, runTool, type AskTool, type HostPlatform, type ProcessAnswer, type RunTool } from './HostPlatform.js';
+import { askTool, noTime, programOf, runTool, type AskTool, type FrontAnswer, type HostPlatform, type ProcessAnswer, type RunTool } from './HostPlatform.js';
 
 /** `ps -o lstart=,command=`: "Wed Dec 23 13:48:27 2026 node dist/index.js". lstart is read in UTC: a local time is ambiguous for an hour each autumn. */
 export function parsePsStart(line: string): Exclude<ProcessAnswer, 'gone'> {
@@ -17,12 +17,28 @@ export function parseWakeTime(text: string): number | undefined {
   return found ? Number(found[1]) * 1000 + Math.floor(Number(found[2]) / 1000) : undefined;
 }
 
+/**
+ * LaunchServices names the program in front, and the input system says how long it has had nothing to do, in nanoseconds.
+ * Neither asks for a permission. The title of a window would, so it is left out.
+ */
+async function macFront(ask: AskTool, pids: readonly number[]): Promise<FrontAnswer> {
+  try {
+    const front = /ASN:\S+?(?=:?\s*$)/m.exec(await ask('/usr/bin/lsappinfo', ['front']))?.[0];
+    const pid = front && Number(/"?pid"?\s*=\s*(\d+)/i.exec(await ask('/usr/bin/lsappinfo', ['info', '-only', 'pid', front]))?.[1]);
+    if (!pid) return 'unsaid';
+    if (!pids.includes(pid)) return 'other';
+    const idle = /"HIDIdleTime"\s*=\s*(\d+)/.exec(await ask('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4']))?.[1];
+    return idle ? { pid, idleMs: Number(idle) / 1e6 } : 'unsaid';
+  } catch (error) { return noTime(error) ? undefined : 'unsaid'; }
+}
+
 export function darwinPlatform(run: RunTool = runTool, ask: AskTool = askTool): HostPlatform {
   return {
     id: 'darwin', startSpreadMs: 2000, primaryModifier: 'Meta', processStartToken: () => '', hasEnded: () => false, killProcessTree: killGroup,
     uptimeMs: () => performance.now(), // libuv reads mach_continuous_time, which counts sleep
     sleepMark: () => ({ at: Date.now() }),
     adapters: () => macAdapters(ask),
+    inFront: pids => macFront(ask, pids),
     async sleptSince({ at }) {
       try { const woke = parseWakeTime(await ask('/usr/sbin/sysctl', ['-n', 'kern.waketime'])); return woke === undefined ? undefined : woke > at; }
       catch { return undefined; }

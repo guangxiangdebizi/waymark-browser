@@ -7,10 +7,13 @@ import { Assistant } from '../src/assistant/Assistant.js';
 import { messagesOf, weightOf } from '../src/assistant/context.js';
 import type { Conversation, Did, Part } from '../src/assistant/parts.js';
 import type { AssistantSettings, NewAsk, Ports, Ready, ToolOutcome } from '../src/assistant/ports.js';
+import { Connections } from '../src/assistant/connections.js';
 import { ConversationStore } from '../src/assistant/store.js';
 import type { ModelApi, ToolSpec } from '../src/assistant/types.js';
+import { ASSISTANT_CONNECTIONS } from '../src/core/secrets/artifacts.js';
 import { startModelServer, type ModelServer } from './fixtures/modelServer.js';
 import { removeDir } from './fixtures/removeDir.js';
+import { fakeSecretStore } from './fixtures/secretStores.js';
 
 /** The assistant at work, with a model that runs in this test and tools that only write down what was asked of them. */
 
@@ -104,9 +107,9 @@ test('after an end in the middle nothing is repeated by itself: the call that ra
   const first = made({ act: name => name === 'write' ? new Promise(() => undefined) : { text: 'seen' } });
   model.next({ calls: [{ name: 'look', input: { page: 1 } }, { name: 'write', input: { page: 2 } }] });
   const { id } = await first.assistant.start({ text: 'Go, the password is hunter2' });
-  const file = join(root, 'assistant', id, 'conversation.json');
-  while (!/"write","action":null,"state":"running"/.test((() => { try { return readFileSync(file, 'utf8'); } catch { return ''; } })())) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.doesNotMatch(readFileSync(file, 'utf8'), /hunter2/, 'a secret is not written');
+  const files = ['conversation.json', 'changes.jsonl'].map(name => join(root, 'assistant', id, name)), written = () => files.map(file => { try { return readFileSync(file, 'utf8'); } catch { return ''; } }).join('');
+  while (!/"write","action":null,"state":"running"/.test(written())) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.doesNotMatch(written(), /hunter2/, 'a secret is not written');
   // Another process: nothing of the first one is asked.
   const second = made();
   await second.assistant.recover();
@@ -127,11 +130,16 @@ test('an end between any two writes leaves no conversation that is at work for e
   await first.store.close();
   const { store, assistant, settled } = made();
   await assistant.recover();
-  const disk = new Map([own, join(folder, 'index.json')].map(path => [path, readFileSync(path, 'utf8')])), flying = new Set<[string, string]>(), states = new Set<string>();
-  // What an end at this moment can leave: each write that is under way has happened or not.
+  const more = join(folder, id, 'changes.jsonl'), disk = new Map([[own, readFileSync(own, 'utf8')], [join(folder, 'index.json'), readFileSync(join(folder, 'index.json'), 'utf8')], [more, '']]), flying = new Set<[string, string]>(), states = new Set<string>();
+  // What an end at this moment can leave: each write that is under way has happened or not, and a line that is added also in half.
   const look = () => { const open = [...flying]; for (let some = 0; some < 2 ** open.length; some++) states.add(JSON.stringify([...new Map([...disk, ...open.filter((_, i) => some >> i & 1)])])); };
-  const inner = store as unknown as { write(path: string, text: string): Promise<void> }, write = inner.write.bind(store);
-  inner.write = async (path, text) => { if (!disk.has(path)) return await write(path, text); const one: [string, string] = [path, text]; flying.add(one); look(); await write(path, text); flying.delete(one); disk.set(path, text); look(); };
+  const fly = async (path: string, text: string, work: () => Promise<void>) => { if (!disk.has(path)) return await work(); const one: [string, string] = [path, text]; flying.add(one); look(); await work(); flying.delete(one); disk.set(path, text); look(); };
+  type Files = { replace(path: string, data: string | readonly string[]): Promise<void>; append(path: string, text: string, first: boolean): Promise<void>; drop(path: string): Promise<void> };
+  const list = store as unknown as { write(path: string, text: string): Promise<void>; files: Files }, write = list.write.bind(store), { files } = list, [replace, append, drop] = [files.replace.bind(files), files.append.bind(files), files.drop.bind(files)];
+  list.write = (path, text) => fly(path, text, () => write(path, text));
+  files.replace = (path, data) => fly(path, [data].flat().join(''), () => replace(path, data));
+  files.append = async (path, text, first) => { const before = first ? '' : disk.get(path)!; disk.set(path, before + text.slice(0, text.length / 2)); look(); disk.set(path, before); await fly(path, before + text, () => append(path, text, first)); };
+  files.drop = path => fly(path, '', () => drop(path));
   model.next({ calls: [{ name: 'write' }] }, { text: 'Written.' });
   const one = (await store.open(id))!;
   assistant.say(one, 'Write');
@@ -192,6 +200,26 @@ test('refusals become a part with a next step, and going on starts where it was'
   assert.equal(shape(one.parts).at(-1), 'assistant: There it is.');
   const nobody = made({ ports: { ready: () => undefined } }), alone = await nobody.settled(await nobody.assistant.start({ text: 'Hello' }), 'trouble');
   assert.deepEqual(shape(alone.parts), ['person: Hello', 'trouble NO_CONNECTION']);
+});
+
+test('a connection of 0.43.0 that was taken for one without tools is asked again, and one that refuses them goes on talking', async () => {
+  const { store: secrets } = fakeSecretStore(root, join(root, 'keys'));
+  // What 0.43.0 wrote for a refusal, and for an answer in words as well.
+  secrets.write(join(secrets.root, ASSISTANT_CONNECTIONS), 'settings', JSON.stringify({ version: 1, current: { connection: 'k_1', model: 'stand-in' }, connections: [{ id: 'k_1', api: 'openai-chat', baseUrl: `${model.url}/v1`, key: null, headers: {}, provider: 'other', name: 'Mine', model: 'stand-in', models: [{ id: 'stand-in' }, { id: 'other' }], works: true, tools: false }] }));
+  const kept = () => new Connections(secrets, fetch), connections = kept();
+  const { assistant, settled } = made({ ports: { ready: (id, name) => connections.ready(id, name), refuses: (id, name) => connections.refuses(id, name) } });
+  const talk = async (text: string, name?: string) => await settled(await assistant.start({ text, model: name }), 'idle');
+  await talk('Hello');
+  assert.deepEqual(model.asked.at(-1)!.tools, ['look', 'write'], 'words were no refusal');
+
+  model.think(({ tools }) => tools.length ? { error: { status: 400, body: { error: 'library/x does not support tools' } } } : { text: 'Only words.' });
+  assert.deepEqual(shape((await talk('Hello')).parts), ['person: Hello', 'assistant: Only words.'], 'the person has known that it only talks, and still can');
+  const before = model.asked.length;
+  await talk('Hello');
+  assert.deepEqual(model.asked.slice(before).map(({ tools }) => tools.length), [0], 'what the provider has said is kept');
+  assert.equal(kept().ready(null, null)!.tools, false, 'also after a restart');
+  const other = await settled(await assistant.start({ text: 'Hello', model: 'other' }), 'trouble');
+  assert.deepEqual(shape(other.parts), ['person: Hello', 'trouble NO_TOOLS'], 'of another model nobody knew it');
 });
 
 test('while a provider wants a pause the conversation says so, and nothing else is written', async () => {

@@ -5,6 +5,7 @@ import type { Notifier } from '../capabilities/notifier.js';
 import { formatOf, WEBHOOK_FORMATS, webhookFormat } from '../capabilities/webhookFormats.js';
 import { CHANNEL_LIMIT, channelProblem, DEFAULT_NOTIFY_EVENTS, NOTIFY_EVENTS, notificationSettings, type NotificationOptions } from '../core/notifications.js';
 import type { ServerHooks } from '../core/ports.js';
+import { readerZone } from '../core/readerClock.js';
 import { secretsOf } from '../core/secrets/instance.js';
 import { revealSettings, saveSettings } from '../core/secrets/settingsSecrets.js';
 import { readSettingsFile } from '../core/settingsFile.js';
@@ -40,7 +41,7 @@ export interface NotificationParts { config: AppConfig; runtime: BrowserRuntime;
 export function attachNotifications(app: Express, { config, runtime, tasks, help, hooks, schedules }: NotificationParts): { /** Before the schedules start: from then on what was due is no longer. */ resumed(): void; close(): void } {
   const notifications = new Notifications({
     options: () => config.notifications, notifier: () => runtime.slotProvider<Notifier>('notifier'), audit: runtime.audit, base: `http://${config.server.host}:${config.server.port}`,
-    t: () => createTranslator(config.uiLanguage).t, taskOf: id => tasks.get(id), siteOf: page => runtime.pageLocation(page).origin
+    t: () => createTranslator(config.uiLanguage).t, reader: () => { const { t, locale } = createTranslator(config.uiLanguage); return { t, locale, zone: readerZone(config) }; }, taskOf: id => tasks.get(id), siteOf: page => runtime.pageLocation(page).origin
   });
   const changed = notifications.onHelp.bind(notifications);
   help.on('change', changed);

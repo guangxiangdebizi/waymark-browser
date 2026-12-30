@@ -57,7 +57,7 @@ export function redactUrl(url: string): string {
 
 function redactPlace(place?: { url: string; title: string }) { return place ? { ...place, url: redactUrl(place.url) } : place; }
 
-export interface PruneResult { cutoff: string; kept: number; removed: number; snapshotsRemoved: number; screenshotsRemoved: number; dryRun: boolean }
+export interface PruneResult { cutoff: string; kept: number; removed: number; snapshotsRemoved: number; screenshotsRemoved: number; /** Of the entries with their snapshots, and of the pictures. */ removedBytes: { steps: number; screenshots: number }; dryRun: boolean }
 
 export class AuditLog {
   private readonly directory: string;

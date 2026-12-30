@@ -3,6 +3,7 @@ import type { RunContext } from './context.js';
 import type { Limit, Place, Refusal, Rest, VisitLedger } from './ledger.js';
 import { SiteDeadlock, type SitePacer, type Visitor } from './pacing.js';
 import { ScheduleError, SitePushback } from './plan.js';
+import type { Why } from './why.js';
 
 /** What a run's visits need of the scheduler and its store. */
 export interface VisitRules {
@@ -36,10 +37,13 @@ export class SitePaced extends ScheduleError {
   readonly origin: string;
   readonly until: string;
   readonly retryAfterMs: number;
+  readonly why: Why;
   constructor(place: Place, now: number, cause: Rest | { at: number; why: Limit }) {
     const until = 'until' in cause ? cause.until : cause.at;
     super('until' in cause ? `site_cooldown. ${restingPages(place, cause)} answered "${cause.reason}"; visits resume after ${iso(until)}.`
       : `site_paced. ${place.site} ${LIMITS[cause.why]}; visits resume after ${iso(until)}.`);
+    this.why = 'until' in cause ? { code: 'SITE_RESTS', values: { pages: restingPages(place, cause), until: iso(until) } }
+      : { code: cause.why === 'gap' || cause.why === 'break' ? 'SITE_JUST_VISITED' : 'SITE_FULL', values: { site: place.site, until: iso(until) } };
     this.origin = place.origin;
     this.until = iso(until);
     this.retryAfterMs = Math.max(0, until - now);
@@ -56,6 +60,7 @@ export class ModulePushback extends SitePushback {
     this.until = iso(until);
     this.retryAfterMs = Math.max(0, until - now);
     this.message = `${origin} answered "${reason}". This and other schedules stay away from ${pages} until ${this.until}.`;
+    this.why = { code: 'SITE_REFUSED', values: { reason, pages, until: this.until } };
   }
 }
 

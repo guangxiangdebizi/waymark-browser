@@ -176,6 +176,7 @@ try {
   await checkStorage(tabA, 'alice', true);
   await checkStorage(tabB, 'empty');
   await checkStorage(tabB, 'bob', true);
+  const stored = Date.now();
   await checkStorage(tabA, 'alice');
   await checkStorage(plain, 'empty');
 
@@ -267,6 +268,8 @@ try {
     assert.ok(Date.now() < until, `Waymark kept no copy of the sign-ins of ${copied('a') ? 'b' : 'a'}:\n${log}`);
     await new Promise(r => setTimeout(r, 200));
   }
+  // Chromium writes what a page stored to the disk up to five seconds later.
+  await new Promise(r => setTimeout(r, Math.max(0, stored + 6000 - Date.now())));
   await stop();
   await start();
   const againA = (await call('tabs', { action: 'new', url: `${siteUrl}/me`, profile: 'a' })).id;

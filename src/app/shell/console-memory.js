@@ -27,7 +27,7 @@
       <div class="prof-field"><label for="mm-facts">${th('事实（一行一条，最多 25 条）')}</label><textarea class="input" id="mm-facts" placeholder="${th('工作台: Acme 欧洲区')}"></textarea></div>
       <div class="prof-field"><label for="mm-url">${th('从哪个网址开始')}</label><input class="input" id="mm-url" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="https://"></div>
       <p class="muted" id="mm-who"></p><p class="nw-err" id="mm-err" role="alert" hidden></p>
-      <div class="mm-acts"><button class="btn primary">${th('保存')}</button><button class="btn danger" type="button" id="mm-forget">${th('全部忘掉')}</button></div></form>`, actions: [{ label: t('取消'), value: false }] });
+      <button class="btn danger" type="button" id="mm-forget">${th('全部忘掉')}</button></form>`, actions: [{ label: t('取消'), value: false }, { label: t('保存'), submit: 'mm-form', primary: true }] });
     const form = document.querySelector('#layer #mm-form'), field = id => form.querySelector('#mm-' + id);
     const fill = () => {
       field('notes').value = memory.notes || ''; field('sop').value = memory.sopPlaybook || ''; field('facts').value = factLines(memory.facts); field('url').value = memory.lastUrl || '';
@@ -51,7 +51,7 @@
       try { await ctx.api.patch(address, { ...change, expectedRevision: memory.revision }); ctx.toast(t('已保存')); ctx.closeLayer(true); }
       catch (error) {
         form.classList.remove('nw-busy');
-        fail(error.code === 'CONFLICT' ? t('你编辑时，AI 改过这里的内容，所以没有保存。先复制你的改动，关掉再重新打开。') : /seems to hold/.test(error.message) ? t('里面好像有密码、密钥或验证码，所以没有保存。记忆是明文，请去掉它们。') : error.message);
+        fail(error.code === 'CONFLICT' ? t('你编辑时，AI 改过这里的内容，所以没有保存。先复制你的改动，关掉再重新打开。') : error.reason === 'memory-secret' ? t('里面好像有密码、密钥或验证码，所以没有保存。记忆是明文，请去掉它们。') : error.message);
       }
     });
     field('forget').addEventListener('click', async event => {

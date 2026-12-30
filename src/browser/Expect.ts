@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 import { timeLeft } from '../core/deadline.js';
 import { evalInIsolatedWorld } from './perception/isolatedTarget.js';
 import { holds, LAST_LOOK_MS, looksAt } from './perception/onShow.js';
+import { framesNote } from './perception/shownFrames.js';
 import { bounded, grepMatcher } from './runtimeHelpers.js';
 
 export interface ExpectSpec {
@@ -39,12 +40,14 @@ export type OpenedSoFar = () => number | Promise<number>;
 async function runChecksOnce(page: Page, spec: ExpectSpec, opened: OpenedSoFar, withinMs: number): Promise<ExpectCheckResult[]> {
   const { text, noText, selector } = spec, place = placeMatchers(spec), checks: ExpectCheckResult[] = [];
   const settled: Parameters<typeof looksAt>[2] = main => (text === undefined || holds(main, text)) && (noText === undefined || holds(main, noText)) && (selector === undefined || main[0].found || main[0].wrongSelector);
-  const looks = await looksAt(page, selector, settled, withinMs), [{ url, title, wrongSelector }] = looks;
+  const { looks, silent } = await looksAt(page, selector, settled, withinMs), [{ url, title, wrongSelector }] = looks;
+  // What was not found may be in a frame that said nothing.
+  const unknown = silent.length ? { actual: framesNote(silent) } : {}, found = looks.some(look => look.found);
   if (place.url) checks.push({ kind: 'url', passed: place.url(url), actual: url });
   if (place.title) checks.push({ kind: 'title', passed: place.title(title), actual: title });
-  if (text !== undefined) checks.push({ kind: 'text', passed: holds(looks, text) });
-  if (noText !== undefined) checks.push({ kind: 'noText', passed: !holds(looks, noText) });
-  if (selector !== undefined) checks.push({ kind: 'selector', passed: looks.some(look => look.found), ...(wrongSelector ? { actual: `${JSON.stringify(selector)} is not a CSS selector` } : {}) });
+  if (text !== undefined) checks.push({ kind: 'text', passed: holds(looks, text), ...(holds(looks, text) ? {} : unknown) });
+  if (noText !== undefined) checks.push({ kind: 'noText', passed: !holds(looks, noText) && !silent.length, ...(holds(looks, noText) ? {} : unknown) });
+  if (selector !== undefined) checks.push({ kind: 'selector', passed: found, ...(wrongSelector ? { actual: `${JSON.stringify(selector)} is not a CSS selector` } : found ? {} : unknown) });
   if (spec.opened !== undefined) { const count = await opened(); checks.push({ kind: 'opened', passed: spec.opened ? count > 0 : count === 0, actual: String(count) }); }
   return checks;
 }

@@ -35,6 +35,13 @@ class PageFiles(unittest.TestCase):
         self.assertEqual(notes, "Page: A\n[file: 报表.csv running; id 20261225T010203-0a1b2c3d]\n[file: 报表.csv saved, /d/报表.csv; id 20261225T010203-0a1b2c3d]"
                                 "\n[file: 报表.csv not saved: the browser closed; id 20261225T010203-0a1b2c3d]\n[file window: cancelled; use upload]")
 
+    def test_passkey(self):
+        self.assertEqual(show_snapshot({"text": "Page: A", "passkey": {"note": "go on another way"}}), "Page: A\n[passkey: go on another way]")
+
+    def test_app_link(self):
+        self.assertEqual(show_snapshot({"text": "Page: A", "appLink": {"scheme": "shop", "url": "shop://item", "note": "shop: needs a program"}}),
+                         "Page: A\n[app link: shop://item; shop: needs a program]")
+
     def test_unfinished_is_not_quarantined(self):
         for status, words in (("running", "ARRIVING"), ("not_saved", "NOT SAVED")):
             record = {**FILE, "status": status, "note": "why"}

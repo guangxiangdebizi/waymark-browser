@@ -1,7 +1,8 @@
 import type { Frame } from 'playwright-core';
 
 // The functions up to `relatedField` are serialized into the pages they look at. None names a function inside itself (tsx
-// would wrap that in a helper the page does not have, #30); `relatedField` needs `besideField` in scope under its name.
+// would wrap that in a helper the page does not have, #30); `relatedField` needs `besideField` in scope under its name,
+// and `checkPicture` needs `pictureName`.
 
 /**
  * What a person could see of an element, now or after scrolling. Marks a page keeps out of sight say nothing about a
@@ -58,13 +59,17 @@ export function visibleSurface(el: Element): boolean {
   return true;
 }
 
-/** A picture that calls itself a check and has room for characters in a row; an icon beside a field is square. */
-export function checkPicture(img: HTMLImageElement): boolean {
-  const { width, height } = img.getBoundingClientRect();
-  if (width < 30 || height < 14 || (width < 50 && width < height * 1.25)) return false;
+/** A picture that calls itself a check. */
+export function pictureName(img: HTMLImageElement): boolean {
   // The body of a data URL is the picture itself: any five letters turn up in it sooner or later.
   const src = /^(?:data|blob):/i.test(img.src) ? '' : img.src;
   return /captcha|seccode|kaptcha|checkcode|vcode|\u9a8c\u8bc1\u7801/i.test([src, img.alt, img.id, img.getAttribute('class') ?? ''].join(' '));
+}
+
+/** The same with room for characters in a row; an icon beside a field is square. */
+export function checkPicture(img: HTMLImageElement): boolean {
+  const { width, height } = img.getBoundingClientRect();
+  return width >= 30 && height >= 14 && (width >= 50 || width >= height * 1.25) && pictureName(img);
 }
 
 /** The picture is within three lines of the field, whichever way: that is where an answer to it is typed. */

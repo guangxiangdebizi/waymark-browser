@@ -66,7 +66,7 @@ function checkReceipts(tier: string, tasks: Task[]) {
   received.length = 0;
 }
 
-const actor = (session: string): Actor => ({ agent: `bench-${session}`, session, source: 'header', isolation: 'shared' });
+const actor = (session: string): Actor => ({ agent: `bench-${session}`, session, source: 'declared', transport: 'mcp-session', isolation: 'per-connection' });
 type Track = <T>(result: T) => T;
 type Pass = (runtime: BrowserRuntime, page: number, task: Task, url: string, track: Track) => Promise<void>;
 const byName = (refs: Record<string, { ref: string; name: string }>, name: string) => Object.values(refs).find(item => item.name === name)!.ref;

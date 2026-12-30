@@ -1,3 +1,4 @@
+import type { SitePermission } from '../core/sitePermissions.js';
 import { createTranslator, languageCodes } from '../i18n.js';
 
 // The words of Waymark's small windows (the confirmation pill and a page's dialogs), in the shell's language (#122).
@@ -19,7 +20,16 @@ export function dialogText(language?: string) {
   return {
     locale, dir, says: t('{0} 显示'), saysPage: t('此网页显示'), ok: t('确定'), cancel: t('取消'), mute: t('不再允许此网页弹出对话框'),
     leaveTitle: t('要离开此网站吗？'), leaveText: t('你所做的更改可能未保存。'), leaveAgain: t('你所做的更改可能未保存。允许离开后，请再次点击刚才的链接。'),
-    leave: t('离开'), allowLeave: t('允许离开'), stay: t('留下')
+    leave: t('离开'), allowLeave: t('允许离开'), stay: t('留下'), wants: t('{0} 想使用'), allow: t('允许'), refuse: t('不允许')
+  };
+}
+
+/** What a site can ask for, as the question on its tab names it. The console has the same words (console-accounts.js). */
+export function permissionNames(language?: string): Record<SitePermission, string> {
+  const { t } = createTranslator(language);
+  return {
+    camera: t('摄像头'), microphone: t('麦克风'), location: t('你的位置'), notifications: t('桌面通知'), clipboard: t('剪贴板里的内容'), midi: t('MIDI 设备'),
+    screens: t('所有显示器和窗口位置'), presence: t('你是否在电脑前'), network: t('本地网络里的设备'), files: t('修改你为它打开的文件')
   };
 }
 

@@ -3,13 +3,14 @@ import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import type { PageRef } from '../browser/PageRef.js';
 import { runtimeStateOf } from '../browser/session/profileCookieJar.js';
 import type { RuntimeState } from '../browser/session/RuntimeState.js';
+import type { About } from '../assistant/parts.js';
 import { withAccess } from '../core/auth/access.js';
 import type { Principal } from '../core/auth/policy.js';
 import { isWriteCall } from '../mcp/pipeline.js';
 
 type Input = Record<string, unknown>;
-/** `shown`: the call for the person who is asked. `input`: the call as it then goes out. `site`: where its tab is. */
-export interface Aimed { shown: Input; input: Input; site?: string }
+/** `shown`: the call for the person who is asked, and `about` what it is about. `input`: the call as it then goes out. `site`: where its tab is. */
+export interface Aimed { shown: Input; input: Input; site?: string; about?: About }
 
 /** These work in the tab of the conversation, or look at the one in the window, when a call names none. */
 const ON_A_PAGE = new Set(['snapshot', 'read', 'grep', 'diff', 'screenshot', 'act', 'batch', 'wait', 'pdf', 'upload']);
@@ -30,5 +31,6 @@ export async function aimed(runtime: BrowserRuntime, principal: Principal, actor
   if (page === undefined) return { shown: input, input };
   const { origin, title } = runtime.pageLocation(page), refs = runtimeStateOf<RuntimeState>(runtime)?.refs.get(page);
   const named = [...new Set(stringsIn(input))].flatMap(ref => { const found = refs?.get(ref); return found ? [`${ref} = ${found.role} "${short(found.name)}"`] : []; });
-  return { site: origin, input: { ...input, page }, shown: { ...input, page: [short(title), origin, `(${page})`].filter(Boolean).join(' '), ...(named.length ? { target: named.join(', ') } : {}) } };
+  const control = short(refs?.get(String(input.ref))?.name);
+  return { site: origin, about: { ...origin && URL.canParse(origin) && { site: new URL(origin).hostname.replace(/^www\./, '') }, ...title && { title: short(title) }, ...control && { name: control } }, input: { ...input, page }, shown: { ...input, page: [short(title), origin, `(${page})`].filter(Boolean).join(' '), ...(named.length ? { target: named.join(', ') } : {}) } };
 }

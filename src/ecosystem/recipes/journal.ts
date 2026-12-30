@@ -8,7 +8,9 @@ import type { Found } from '../../core/notifications.js';
 import type { InputValues, RecipeEffect } from '../../core/plaza/recipe.js';
 import { WaymarkError } from '../../errors.js';
 import type { RunContext } from '../../schedules/context.js';
+import type { Held } from '../../schedules/held.js';
 import { RunFiles } from '../../schedules/runFiles.js';
+import type { Starter } from '../../schedules/starter.js';
 
 /**
  * The run journal of recipes (#94): one file per run, written before and after every phase. It is what a rerun reads to
@@ -43,6 +45,10 @@ export interface RunRecord {
   trigger: 'console' | 'cli' | 'agent' | 'schedule';
   by: string;
   schedule?: string;
+  /** Of a schedule: who set the run off, who had changed its inputs or account last if that was no person, and why it went no further than its draft. */
+  startedBy?: Starter;
+  filled?: { by?: string; at: string };
+  held?: Held;
   status: RunStatus;
   /** The process that runs it; a `running` record of another process was ended by a crash. */
   owner: string;

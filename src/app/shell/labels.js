@@ -144,6 +144,7 @@
       case 'idle.skip': return { icon: 'mouse', what: detail.reason === 'live console' ? t("识别到在线控制台，已停止空闲行为") : t("跳过了一次空闲行为") };
       case 'page.dialog': return { icon: 'tab', what: t(detail.repeated ? "网页反复弹出对话框" : { alert: "网页弹出提示", confirm: "网页请求确认", prompt: "网页请求输入", beforeunload: "离开网页前的确认" }[detail.type] || "网页弹出提示")
         + (detail.message ? ` “${detail.message}”` : '') + (detail.repeated ? ` × ${detail.repeated}` : ` · ${t({ accepted: "已接受", dismissed: "已拒绝", closed: "已自行关闭" }[detail.answer] || "已拒绝")}`) };
+      case 'site.permission': return { icon: 'shield', what: t("网站想使用这台电脑的功能") + ` · ${host(detail.site)} · ${detail.by === 'nobody' ? t("没人能回答，当作不同意") : detail.allowed ? t("已允许") : t("未允许")}` };
       case 'settings.instance': return { icon: 'gear', what: detail.name ? t('把 {0} 端口的 Waymark 叫做“{1}”', [detail.port, detail.name]) : t('去掉了 {0} 端口的 Waymark 的名字', [detail.port]) };
       case 'settings.control': return { icon: 'gear', what: detail.paused ? t("用户暂停了 AI") : t("用户恢复了 AI") };
       case 'safety.confirm': return { icon: 'shield', what: t("你回答了 AI 的确认请求") + ' · ' + ({ allow: t("允许"), deny: t("拒绝"), 'deny-takeover': t("已拒绝并接管"), timeout: t("没人回答，当作不同意"), cancelled: t("已取消") }[detail.decision] || detail.decision) };
@@ -155,7 +156,8 @@
       case 'settings.ui_behavior_cleared': return { icon: 'gear', what: t("清空了本机界面习惯统计") };
       case 'system/lifecycle': return { icon: 'power', what: t("系统生命周期状态切换") + (detail.state ? ` · ${detail.state}` : '') };
       case 'system/stalled': return { icon: 'power', what: t(detail.cause === 'memory' ? "这台电脑内存不足，Waymark 停顿了 {0} 秒" : "这台电脑太忙，Waymark 停顿了 {0} 秒", [Math.round((detail.lostMs || 0) / 1000)]) };
-      case 'audit.retention': return { icon: 'gear', what: t(detail.folder === 'screens' ? "已删除 {0} 张最旧的截图（{1}）" : detail.folder === 'schedules' ? "已删除 {0} 次旧定时运行的结果文件（{1}）" : "已删除 {0} 份最旧的页面快照（{1}）", [detail.removed || 0, detail.setting || '']) };
+      case 'audit.retention': return { icon: 'gear', what: t(detail.folder === 'screens' ? "已删除 {0} 张最旧的截图（{1}）" : detail.folder === 'schedules' ? "已删除 {0} 次旧定时运行的结果文件（{1}）" : detail.folder === 'schedule-runs' ? "已删除 {0} 次旧定时运行的记录（{1}）" : "已删除 {0} 份最旧的页面快照（{1}）", [detail.removed || 0, detail.setting || '']) };
+      case 'storage.copies': return { icon: 'gear', what: t("清理了 {0} 个旧版本和更新备份", [detail.removed || 0]) };
       case 'cdp.external.lease': return { icon: 'power', what: t("外部程序开始驱动这个配置") };
       case 'cdp.external.navigate': return { icon: 'nav', what: t("外部程序打开了页面") + (detail.url ? ' · ' + host(detail.url) : '') };
       case 'cdp.external.input': return { icon: 'click', what: t("外部程序操作了页面") };
@@ -164,7 +166,7 @@
       case 'cdp.external.cookies': return { icon: 'globe', what: t("外部程序读写了 Cookie") };
       case 'cdp.external.command': return { icon: 'globe', what: t("外部程序发送了浏览器指令") };
       case 'cdp.external.end': return { icon: 'power', what: t("外部程序已结束") };
-      case 'signin.use': return { icon: 'key', what: ({ signed_in: t("用保存的登录进入了 {0}", [detail.site]), refused: t("{0} 没接受保存的登录", [detail.site]), needs_code: t("{0} 还要验证码，等你来填", [detail.site]) }[detail.outcome] || t("在 {0} 填了保存的登录，结果不明", [detail.site])) };
+      case 'signin.use': return { icon: 'key', what: ({ signed_in: t("用保存的登录进入了 {0}", [detail.site]), refused: t("{0} 没接受保存的登录", [detail.site]), needs_code: t("{0} 还要验证码，等你来填", [detail.site]), not_sent: t("{0} 的页面还没有提交登录，它要先做别的事（比如勾选同意）", [detail.site]) }[detail.outcome] || t("在 {0} 填了保存的登录，结果不明", [detail.site])) };
       case 'signin.save': return { icon: 'key', what: t("保存了 {0} 的登录", [detail.site]) };
       case 'signin.edit': case 'signin.settings': return { icon: 'key', what: t("你改了保存的登录") };
       case 'schedule.run': return { icon: 'globe', what: t("定时任务“{0}”开始运行", [detail.name]) + ' · ' + starter(detail.startedBy)[1] };

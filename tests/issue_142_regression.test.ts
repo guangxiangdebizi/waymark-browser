@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { statSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
+import { host } from '../src/platform.js';
 import { browsersOf, Instance, keepersOf, noChromium, site, until } from './fixtures/handover/rig.js';
 
 const DRAFT = '<title>Draft</title><textarea id="draft"></textarea><script>window.count = 0; setInterval(() => { window.count += 1; }, 20)</script>';
@@ -121,6 +122,17 @@ test('#142: nobody comes before the deadline: the browser closes by itself and t
   assert.equal(left.waymark.hasRecord(), false);
   await left.waymark.start();
   await cameBack(left, /closed before this Waymark was ready/);
+});
+
+// `waymark stop`, the way back of an update and the task manager end a program that hangs with every process below it. A browser that
+// was taken over is not below it, but whoever watches over it was. Elsewhere a watcher has a group of its own.
+test('#496: a Waymark that is ended with everything below it takes the browser along that it had taken over', { ...live, skip: live.skip || process.platform !== 'win32' && 'only Windows ends a process with those below it' }, async t => {
+  const { waymark, browser } = await twoTabsLeft(t);
+  await waymark.start();
+  assert.deepEqual(browsersOf(waymark.root), [browser]);
+  await until('the keeper has ended', () => !keepersOf(waymark.root).length);
+  await host.killProcessTree(waymark.running!.proc.pid!);
+  await until('the browser has ended', () => !browsersOf(waymark.root).length);
 });
 
 test('#142: settings that a running browser cannot take on mean a restart, and the reason names them', live, async t => {

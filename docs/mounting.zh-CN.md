@@ -33,7 +33,7 @@ Python 和 PowerShell 的脚本由它们自己的解析器读，里面的代码�
 
 ### 用哪个 Python
 
-先用项目自己的环境：脚本旁边或往上三层以内（不超出所在仓库）的 `.venv`、`venv`、`env`。脚本里写了[内联依赖](https://peps.python.org/pep-0723/)，并且装了 `uv`，就用 `uv`。都没有就用搜索路径里的第一个 `python`。也可以在表单里指定。
+先用项目自己的环境：脚本旁边或往上三层以内（不超出所在仓库）的 `.venv`、`venv`、`env`。脚本里写了[内联依赖](https://peps.python.org/pep-0723/)，并且装了 `uv`，就用 `uv`。都没有就用搜索路径里的第一个 `python`。也可以在表单里指定。缺包时，会去问搜索路径上的、安装程序在注册表里登记过的、你自己文件夹里的和 `Program Files` 里的 Python。只是放在 `C:\` 下面的不会启动，因为这台电脑上的任何账户都能在那里建文件夹。
 
 ### 在脚本里直接写明
 
@@ -90,12 +90,12 @@ print(json.dumps({"summary": "3 件快没了", "rows": [...]}))            # 最
 
 ## 让它自己跑
 
-在卡片上点“让它自己定时跑…”，或者用 `waymark recipes schedule`、`automations {"action": "schedule"}`。定时、历史和导出与其他自动化完全一样（[recipes.md](recipes.md)，英文）。
+在卡片上点“让它自己定时跑…”，或者用 `waymark recipes schedule`、`automations {"action": "schedule"}`。定时、历史和导出与其他自动化完全一样（[recipes.md](recipes.md)，英文）。点它的名字就打开它自己的页面：什么时候跑、上次的结果和全部运行都在那里。
 
 - 不另外设置的话，一次最多跑 60 分钟。到时间会结束，记为没跑完，之前说过的话都留着。
 - 同一个脚本的两个定时任务不会同时运行。能同时跑几个脚本，由 `ecosystem.modulesAtOnce` 决定。
 - 停止一次运行时，脚本启动的其他程序也会一起结束。Waymark 退出时也是这样。
-- 会发布、删除或付款的脚本，可以在“更多设置”里标出来。之后每次运行或每个定时任务都要先得到你的允许，和[其他自动化](recipes.md#effects-and-grants)一样。
+- 会发布、删除或付款的脚本，可以在“更多设置”里标出来。之后每次运行或每个定时任务都要先得到你的允许，和[其他自动化](recipes.md#effects-and-grants)一样。除非你允许定时任务“填什么就做什么”，否则 AI 改了输入参数，或者脚本文件变了以后，它不会启动脚本，会[先给你看](recipes.md#what-a-grant-for-a-schedule-covers)。
 
 ## 修改和移除
 

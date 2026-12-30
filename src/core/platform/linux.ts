@@ -32,6 +32,8 @@ export function linuxPlatform(read: ReadProc = path => readFileSync(path, 'utf8'
     hasEnded(pid) { try { return statOfEnded(read(`/proc/${pid}/stat`)); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; } },
     sleepMark: () => ({ at: Date.now(), asleepMs: asleepMs() }),
     adapters: linuxAdapters,
+    // X11 and Wayland differ, and Wayland tells no program about the windows of another.
+    inFront: async () => 'unsaid',
     sleptSince: async mark => mark.asleepMs === undefined ? undefined : asleepMs() - mark.asleepMs > SLEPT_MS,
     describeProcess(pid) {
       let ticks: string;

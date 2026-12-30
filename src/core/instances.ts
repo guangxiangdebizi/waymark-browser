@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +17,8 @@ export interface InstanceRow extends Partial<InstanceCounts> {
   port: number;
   name?: string;
   self?: true;
-  /** `locked`: it runs and wants a token for more. `silent`: something holds the port and does not answer in time. */
-  state: 'running' | 'starting' | 'locked' | 'silent' | 'stopped';
+  /** `locked`: it runs and wants a token for more. `silent`: something holds the port and does not answer in time. `updating`: an updater has it closed. */
+  state: 'running' | 'starting' | 'locked' | 'silent' | 'stopped' | 'updating';
   version?: string;
 }
 
@@ -102,29 +102,45 @@ export async function lookAt(port: number): Promise<Omit<InstanceRow, 'port' | '
   return { state: 'running', ...about, ...(counts.status === 200 && counts.body ? { waiting: number(counts.body.waiting), running: number(counts.body.running) } : {}) };
 }
 
+/** Whether an updater has the instance of this folder closed and starts it again itself: `switching` in cli/src/waymark_browser/instance_files.py. Nobody can read the byte that it holds. */
+function isSwitched(folder: string): boolean {
+  let file: number | undefined;
+  try {
+    file = openSync(join(folder, INSTANCE_ENTRY.switching), 'r');
+    readSync(file, Buffer.alloc(1), 0, 1, 0);
+    return false;
+  } catch (error) { return (error as NodeJS.ErrnoException).code === 'EBUSY'; } finally { if (file !== undefined) closeSync(file); }
+}
+
+/** The same with what the folder of an installed one tells about it while nobody answers at its port. */
+export async function stateOf(port: number, home = waymarkHome()): ReturnType<typeof lookAt> {
+  const found = await lookAt(port);
+  return found.state === 'stopped' && isSwitched(join(home, INSTANCE_ENTRY.directory, String(port))) ? { state: 'updating' } : found;
+}
+
 /** `console`: it runs and has no window to show, as a server and a release from before this. `missing`: nothing here can start it. */
-export type Opened = 'shown' | 'starting' | 'console' | 'silent' | 'missing';
+export type Opened = 'shown' | 'starting' | 'updating' | 'console' | 'silent' | 'missing';
 
 /** What was set for this process is not for another one. */
 const FOREIGN = /^(?:WAYMARK_(?!HOME$)|ELECTRON_|NODE_OPTIONS$|PYTHONPATH$)/i;
+export const environmentForOthers = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([name]) => !FOREIGN.test(name)));
 function startThere(folder: string): void {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !FOREIGN.test(name)));
   // Named from its own folder: cmd takes a path with & or a bracket apart, and may have been told not to look here by itself.
   // Not `detached`, which leaves cmd without a console: the script then cannot switch to UTF-8 and does not find a folder
   // such as C:\Users\Jörg. What the script starts outlives this process all the same.
-  spawn('cmd.exe', ['/d', '/c', '.\\launch.cmd'], { cwd: folder, env: { ...env, WAYMARK_START_WINDOW: 'front' }, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined).unref();
+  spawn('cmd.exe', ['/d', '/c', '.\\launch.cmd'], { cwd: folder, env: { ...environmentForOthers(), WAYMARK_START_WINDOW: 'front' }, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined).unref();
 }
 
 /** The window of this computer is to show the Waymark at `port` (#338). One that does not run is started, and then shows itself. */
 export async function openInstance(port: number, section?: string, home = waymarkHome(), start = startThere): Promise<Opened> {
-  const { state } = await lookAt(port);
+  const { state } = await stateOf(port, home);
   if (state === 'stopped') {
-    const folder = join(home, 'instances', String(port));
+    const folder = join(home, INSTANCE_ENTRY.directory, String(port));
     if (process.platform !== 'win32' || !existsSync(join(folder, 'launch.cmd'))) return 'missing';
     start(folder);
     return 'starting';
   }
-  if (state === 'silent' || state === 'starting') return state;
+  if (state === 'silent' || state === 'starting' || state === 'updating') return state;
   const answer = await tellInstance(port, '/api/window/show', section === undefined ? {} : { section });
   return answer?.window === true ? 'shown' : 'console';
 }

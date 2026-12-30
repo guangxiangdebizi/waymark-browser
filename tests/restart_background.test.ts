@@ -25,7 +25,7 @@ test('#427 a pageless manual program blocks both planning and shutdown through i
     assert.equal(refused.status, 409);
     assert.equal(server.runtime.isPaused(), false);
   } finally {
-    recipes.stop(run.run);
+    await recipes.stop(run.run);
     await done;
   }
   assert.equal((await plan()).ready, true);

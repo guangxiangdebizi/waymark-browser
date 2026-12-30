@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import type { MenuItemConstructorOptions } from 'electron';
 import { primaryModifier } from '../src/platform.js';
-import { applicationMenu, historyShortcut, occlusionFeatures, titleBar, titleBarOverlay } from '../src/app/macos.js';
+import { applicationMenu, historyShortcut, disabledFeatures, titleBar, titleBarOverlay } from '../src/app/macos.js';
 
 const I = createRequire(import.meta.url)('../src/app/shell/i18n.cjs');
 const OTHERS = ['win32', 'linux'] as const;
@@ -25,7 +25,7 @@ test('Windows and Linux keep no menu bar, the drawn title bar overlay and Alt+ar
     assert.equal(applicationMenu(platform, key => key), null);
     assert.deepEqual(titleBar(platform, false), { titleBarStyle: 'hidden', titleBarOverlay: { color: '#e9ebf2', symbolColor: '#3b3d4a', height: 40 } });
     assert.deepEqual(titleBarOverlay(platform, true), { color: '#1b1c22', symbolColor: '#e6e7ee', height: 40 });
-    assert.equal(occlusionFeatures(platform), 'CalculateNativeWinOcclusion');
+    assert.equal(disabledFeatures(platform), 'CalculateNativeWinOcclusion');
     assert.equal(historyShortcut({ key: 'ArrowLeft', alt: true, meta: false }, platform), 'back');
     assert.equal(historyShortcut({ key: 'ArrowRight', alt: true, meta: false }, platform), 'forward');
     assert.equal(historyShortcut({ key: '[', alt: false, meta: true }, platform), undefined);
@@ -46,8 +46,9 @@ test('macOS gets an Edit and app menu, traffic lights inside the tab strip, and 
   assert.equal('titleBarOverlay' in bar, false);
   assert.deepEqual(bar, { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 13 } });
   assert.equal(titleBarOverlay('darwin', true), undefined, 'BrowserWindow.setTitleBarOverlay does not exist on macOS');
-  assert.match(occlusionFeatures('darwin'), /(^|,)MacWebContentsOcclusion(,|$)/);
-  assert.match(occlusionFeatures('darwin'), /(^|,)CalculateNativeWinOcclusion(,|$)/);
+  assert.match(disabledFeatures('darwin'), /(^|,)MacWebContentsOcclusion(,|$)/);
+  assert.match(disabledFeatures('darwin'), /(^|,)CalculateNativeWinOcclusion(,|$)/);
+  assert.match(disabledFeatures('darwin'), /(^|,)AsyncDns(,|$)/, 'or macOS asks to allow a search of the local network at the first start');
 
   assert.equal(historyShortcut({ key: '[', alt: false, meta: true }, 'darwin'), 'back');
   assert.equal(historyShortcut({ key: ']', alt: false, meta: true }, 'darwin'), 'forward');

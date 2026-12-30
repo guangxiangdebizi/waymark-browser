@@ -52,7 +52,9 @@ async function stage(t: TestContext) {
   const seen: string[] = [];
   const site = await listen(t, (_request, response) => { response.setHeader('content-type', 'text/html'); response.end('<title>inside</title>'); }, LAN);
   const proxy = await listen(t, (request, response) => {
-    seen.push(new URL(request.url!).host);
+    const { host } = new URL(request.url!);
+    // Chrome looks for its own updates when it likes; these tests are about the pages.
+    if (host !== 'update.googleapis.com') seen.push(host);
     if (request.url!.includes(`:${site.port}/`)) return void request.socket.resetAndDestroy();
     response.setHeader('content-type', 'text/html'); response.end('<title>outside</title>');
   }, '127.0.0.1');

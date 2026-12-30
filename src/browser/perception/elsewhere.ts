@@ -1,7 +1,7 @@
 import type { Frame, Page } from 'playwright-core';
 import { bounded } from '../runtimeHelpers.js';
 import { evalInRefWorld, REGISTRY_SOURCE } from './refWorld.js';
-import { childFrames } from './shownFrames.js';
+import { childFrames, framesNote } from './shownFrames.js';
 import { TARGET_POOL_SOURCE } from './targetPool.js';
 import type { TargetQuery } from './targetQuery.js';
 
@@ -17,13 +17,13 @@ export interface Elsewhere { frame: number; found: number; ref?: string }
  */
 export async function foundElsewhere(page: Page, query: TargetQuery, asked: Frame): Promise<{ places: Elsewhere[]; note: string }> {
   if (page.frames().length < 2) return { places: [], note: '' };
-  const { list, note = '' } = await childFrames(page, false).catch(() => ({ list: [], note: '' }));
+  const { list, silent, left } = await childFrames(page, false).catch(() => ({ list: [], silent: [] as number[], left: 0 }));
   const others = [{ frame: 0, at: page.mainFrame() }, ...list].filter(({ at }) => at !== asked);
   // In the world of the refs, which also knows the names that the last snapshot gave.
   const look = `(() => {${REGISTRY_SOURCE} const pool = (${TARGET_POOL_SOURCE})(${JSON.stringify({ ...query, frame: undefined })}); return { found: pool.length, ref: pool.length === 1 ? registry.of.get(pool[0].el) : undefined }; })()`;
-  const answers = await Promise.all(others.map(async ({ frame, at }) => ({ frame, ...await bounded(evalInRefWorld<{ found: number; ref?: string }>(at, look, ANSWER_MS), ANSWER_MS).catch(() => ({ found: 0 })) })));
+  const answers = await Promise.all(others.map(async ({ frame, at }) => ({ frame, ...await bounded(evalInRefWorld<{ found: number; ref?: string }>(at, look, ANSWER_MS), ANSWER_MS).catch(() => { silent.push(frame); return { found: 0 }; }) })));
   const places = answers.filter(({ found }) => found > 0) as Elsewhere[];
-  return { places, note: [say(places), note].filter(Boolean).join(' ') };
+  return { places, note: [say(places), framesNote(silent.filter(frame => frame > 0), left)].filter(Boolean).join(' ') };
 }
 
 function say(places: Elsewhere[]): string {

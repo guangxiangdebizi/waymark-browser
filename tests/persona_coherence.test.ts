@@ -18,7 +18,7 @@ import { removeDir } from './fixtures/removeDir.js';
 
 const HOST_GEO = hostGeo('en-US', 'America/New_York');
 const configAt = (root: string, extra: Record<string, unknown> = {}) =>
-  ({ browser: { userDataDir: root }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
+  ({ settingsFile: join(root, 'settings.json'), browser: { userDataDir: root }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
 
 test('same-OS-first sampling without replacement across simulated win32 / darwin / linux (10 profiles each)', () => {
   const scenarios: Array<{ platform: NodeJS.Platform; release?: string; expectedOs: 'Windows' | 'macOS' | 'Linux' }> = [

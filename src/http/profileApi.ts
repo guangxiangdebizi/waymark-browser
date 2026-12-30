@@ -13,6 +13,7 @@ import { changeGroup, exportProfiles, groupsOf, importProfiles, removeTemplate, 
 import { deleteProfile, migrateProfileEngine } from '../browser/session/ProfileUpdate.js';
 import type { RuntimeState } from '../browser/session/RuntimeState.js';
 import { withCallSignal } from '../core/callSignal.js';
+import { SitePermissions } from '../core/sitePermissions.js';
 import { hasLegacyElectronBrowsingData, readEngineMode } from '../core/engineState.js';
 import { breakerFor } from '../ecosystem/CircuitBreaker.js';
 import {
@@ -197,6 +198,7 @@ export function publicProfileSettings(config: AppConfig, runtime?: BrowserRuntim
     const engine = resolveEnginePolicy(config, entry.name);
     const effectiveEngine = resolveEffectiveEngine(config, engine);
     const dir = config.browser?.userDataDir ? profileDataDir(config, entry.name) : '';
+    const answers = dir ? new SitePermissions(dir).list() : [];
     const legacyElectron = Boolean(
       effectiveEngine === 'electron' && (
         entry.engine === 'electron' ||
@@ -222,6 +224,7 @@ export function publicProfileSettings(config: AppConfig, runtime?: BrowserRuntim
       ...(keepsNoSignIns(config, entry.name) ? { anonymous: true } : {}),
       ...(records.get(entry.name)?.group ? { group: records.get(entry.name)!.group } : {}),
       openTabs: openTabCountOf(runtime, entry.name),
+      ...(answers.length ? { siteAnswers: answers } : {}),
       ...(signInsLost && ['chrome', 'edge', 'chromium'].includes(effectiveEngine) && !isAnonymousProfile(config, entry.name) ? { signInsKept: false } : {}),
       ...(stopped?.state === 'open' ? { workflowStopped: { reason: stopped.reason, since: stopped.trippedAt } } : {}),
     };

@@ -40,6 +40,7 @@ import time
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import old_copies  # noqa: E402
 import registered_clients  # noqa: E402
 import rollout_windows as rollout  # noqa: E402
 import staged_release  # noqa: E402
@@ -269,9 +270,9 @@ def keep_packs(old: Path, new: Path) -> None:
 class Upgrade:
     def __init__(self, port, app, config=None, *, home=None, force=False, allow_downgrade=False, launcher=rollout.launch_detached,
                  describe=windows_process.describe, environment=windows_process.environment, running=windows_process.running,
-                 python_exe=sys.executable, manage_firewall=True):
+                 elevated=windows_process.elevated, python_exe=sys.executable, manage_firewall=True):
         self.port, self.app, self.force, self.launcher = port, Path(app).resolve(), force, launcher
-        self.allow_downgrade, self.describe, self.environment, self.running = allow_downgrade, describe, environment, running
+        self.allow_downgrade, self.describe, self.environment, self.running, self.elevated = allow_downgrade, describe, environment, running, elevated
         self.home, self.python_exe = home or Path(os.environ.get("WAYMARK_HOME") or Path.home() / ".waymark"), python_exe
         self.root = self.home / "instances" / str(port)
         self.given = Path(config).resolve() if config else None
@@ -282,6 +283,7 @@ class Upgrade:
         self.manage_firewall = manage_firewall
         self.browsers, self.handover = [], False
         self.user = None  # another signed-in account the instance belongs to; the new release has to run as it too
+        self.account = None  # whom Task Scheduler starts it as, when a plain start would give it another account or other rights
         self.window = False  # it has a window on the desktop and cannot leave word of it
         self.hung = False  # it closed its data and its port and then did not end by itself
 
@@ -309,6 +311,8 @@ class Upgrade:
         facts = self.describe(self.pid)
         self.desktop = runs_desktop(call(self.port, "GET", "/api/settings")[1].get("mode"), facts, self.config)
         self.user = windows_process.foreign_owner(facts)
+        # From an administrator's terminal the release would get rights that the instance never had, and keep them (#475).
+        self.account = self.user or (facts.get("me") if self.elevated() and self.elevated(self.pid) is False else None)
         # Before 0.39 the window was there at all times, and nothing answers this (#338). Nobody sees the one of a service (session 0).
         self.window = self.desktop and facts.get("session") != 0 and call(self.port, "POST", "/api/window/yield", {})[0] == 404
         if status != 200:  # before 0.29: no blockers list, only the busy count
@@ -418,7 +422,7 @@ class Upgrade:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
             trial = Upgrade(port, self.app, home=folder, launcher=self.launcher, running=self.running, manage_firewall=self.manage_firewall)
-            trial.desktop, trial.root, trial.user, trial.old = self.desktop, folder, self.user, getattr(self, "old", None)
+            trial.desktop, trial.root, trial.account, trial.old = self.desktop, folder, self.account, getattr(self, "old", None)
             config = absolute({"settingsFile": "data/electron-settings.json" if self.desktop else "data/settings.json",
                                "server": {"host": "127.0.0.1", "port": port}, "browser": {"openHomeOnStartup": False, "headless": not self.desktop}}, folder)
             trial.proxies = self.proxies
@@ -447,7 +451,7 @@ class Upgrade:
         """The end of the startup log, or how it was launched when there is no log to read."""
         logs = [log for log in rollout.startup_logs(self.root / "startup.log") if log.is_file()]
         tail = max(logs, key=lambda log: log.stat().st_mtime).read_text(encoding="utf-8", errors="replace")[-600:].strip() if logs else ""
-        return tail or f"Nothing was written to startup.log. Launch: {self.launched}, as {self.user or 'this account'}."
+        return tail or f"Nothing was written to startup.log. Launch: {self.launched}, as {self.account or 'this account'}."
 
     def start(self, app: Path, config: Path, version: str):
         exe = app / "node_modules/electron/dist/electron.exe" if self.desktop else Path(shutil.which("node"))
@@ -465,7 +469,7 @@ class Upgrade:
             # #190: the new electron.exe gets the old one's firewall decision before it starts, so no dialog waits.
             self.firewall = windows_firewall.prepare_if_windows(app, getattr(self, "old", None)) or self.firewall
         self.launched = "failed"
-        self.launched = self.launcher(script, app, env, desktop=self.desktop, **({"user": self.user} if self.user else {}))
+        self.launched = self.launcher(script, app, env, desktop=self.desktop, **({"user": self.account} if self.account else {}))
 
         def ready():
             status, health = call(self.port, "GET", "/health", timeout=4)
@@ -636,7 +640,8 @@ def main():
             result = upgrade.apply() if opts.apply else upgrade.plan()
             # The port stays, so nobody is moved. Clients that reached nobody before still do, and this is the moment to say it (#49).
             left = registered_clients.stranded(upgrade.home)
-            print(json.dumps({**result, **({"clients": left} if left else {})}, indent=2, ensure_ascii=False))
+            gone = old_copies.after_update(upgrade.home) if opts.apply else None
+            print(json.dumps({**result, **({"clients": left} if left else {}), **({"tidied": gone} if gone else {})}, indent=2, ensure_ascii=False))
         except RuntimeError as error:
             raise SystemExit(str(error)) from None
 

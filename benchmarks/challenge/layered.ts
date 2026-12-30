@@ -6,6 +6,7 @@ import { CLASSES, type PageClass } from './classifierSet.js';
 import { fingerprint, layeredSet, type LayeredPage } from './layeredSet.js';
 import { LAYERED_LANGUAGES, type LayeredLanguage } from './layeredWords.js';
 import { confusion, inClusters, none, scores, share, type Matrix, type Score, type Share } from './metrics.js';
+import { mine, WHOLE, type Part } from './part.js';
 import { AGENT, startSite, startStand, type Site, type Stand } from './stand.js';
 import { withhold, type Withheld } from './withhold.js';
 
@@ -80,11 +81,12 @@ export async function whole(live: Page, page: LayeredPage): Promise<void> {
   await Promise.all(live.frames().map(frame => frame.waitForLoadState('load', { timeout: 15_000 })));
 }
 
-export async function runLayeredSet(opts: { seed: string; templates?: number; languages?: readonly LayeredLanguage[]; without?: Withheld; headless: boolean; log(line: string): void }): Promise<LayeredReport> {
-  const pages = layeredSet(opts.seed, opts.templates, opts.languages ?? LAYERED_LANGUAGES), what = opts.without ?? 'nothing', site = await serve(pages), rows: LayeredRow[] = [];
+export async function runLayeredSet(opts: { seed: string; templates?: number; languages?: readonly LayeredLanguage[]; without?: Withheld; part?: Part; headless: boolean; log(line: string): void }): Promise<LayeredReport> {
+  // The number of the set is that of all its pages, also when this run looks at a part of them.
+  const all = layeredSet(opts.seed, opts.templates, opts.languages ?? LAYERED_LANGUAGES), set = fingerprint(all), pages = all.filter(page => mine(opts.part ?? WHOLE, page.template)), what = opts.without ?? 'nothing', site = await serve(pages), rows: LayeredRow[] = [];
   // Whether a check is passed is another question: here nothing is tried.
   const stand = await startStand(opts.headless, config => { config.challenge.maxOcrAttempts = 0; config.challenge.ocrPrewarm = 'off'; });
-  opts.log(`${pages.length} pages, set ${fingerprint(pages).slice(0, 16)}, without: ${what}`);
+  opts.log(`${pages.length} pages, set ${set.slice(0, 16)}, without: ${what}`);
   let undo = () => undefined as void;
   try {
     await runAs(AGENT, async () => {
@@ -96,7 +98,7 @@ export async function runLayeredSet(opts: { seed: string; templates?: number; la
       }
     });
   } finally { undo(); await stand.close(); await site.close(); }
-  return reportOnLayers(rows, opts.seed, fingerprint(pages), what);
+  return reportOnLayers(rows, opts.seed, set, what);
 }
 
 async function look(stand: Stand, site: Site, page: LayeredPage): Promise<LayeredRow> {

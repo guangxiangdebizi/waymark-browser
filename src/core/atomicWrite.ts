@@ -179,7 +179,7 @@ export function atomicRenameSync(from: string, to: string, options: AtomicRename
   withRetrySync(() => ops.renameSync(from, to), options);
 }
 
-async function writeOnce(resolved: string, data: string | Buffer, options: AtomicWriteOptions, slot: Slot): Promise<void> {
+async function writeOnce(resolved: string, data: Content, options: AtomicWriteOptions, slot: Slot): Promise<void> {
   const ops = options.fsOps ?? nodeOps;
   await ops.mkdir(dirname(resolved), { recursive: true });
   const temporary = temporaryFor(resolved);
@@ -187,7 +187,7 @@ async function writeOnce(resolved: string, data: string | Buffer, options: Atomi
   try {
     const handle = await ops.open(temporary, 'wx', options.mode);
     try {
-      await handle.writeFile(data);
+      for (const piece of typeof data === 'string' || Buffer.isBuffer(data) ? [data] : data) await handle.writeFile(piece);
       await handle.sync();
     } finally { await handle.close(); }
     const replace = displacesOnWindows(options) ? () => replaceDisplacing(temporary, resolved) : () => ops.rename(temporary, resolved);
@@ -198,7 +198,9 @@ async function writeOnce(resolved: string, data: string | Buffer, options: Atomi
 }
 
 interface Waiter { resolve(): void; reject(error: unknown): void }
-interface Queued { data: string | Buffer; options: AtomicWriteOptions; waiters: Waiter[] }
+/** Pieces are written one after the other: a text of megabytes would hold this thread while it is made into bytes. */
+type Content = string | Buffer | readonly string[];
+interface Queued { data: Content; options: AtomicWriteOptions; waiters: Waiter[] }
 /** `outdated`: a synchronous write has put newer content there since, which this one must not replace. */
 interface Slot { next?: Queued; outdated?: boolean }
 /** Per resolved path: whether a write is in flight, and the latest content queued behind it. */
@@ -223,7 +225,7 @@ function startCycle(key: string, job: Queued): void {
  * coalesce: while a write is in flight, later calls replace each other's queued content, and every caller whose
  * content was written or superseded resolves when the cycle that wrote the newest content finishes.
  */
-export function atomicWriteFile(targetPath: string, data: string | Buffer, options: AtomicWriteOptions = {}): Promise<void> {
+export function atomicWriteFile(targetPath: string, data: Content, options: AtomicWriteOptions = {}): Promise<void> {
   const key = resolve(targetPath);
   return new Promise<void>((resolvePromise, rejectPromise) => {
     const waiter: Waiter = { resolve: resolvePromise, reject: rejectPromise };

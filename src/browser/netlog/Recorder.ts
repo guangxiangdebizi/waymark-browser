@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { NetLog } from '../../audit/netlog/netlog.js';
 import type { KeepRule } from '../../audit/netlog/keepRules.js';
 import { isSignInOrPayment, redactAddress, redactBody, redactHeaders, scrub, type Scope } from '../../audit/netlog/redact.js';
-import type { Body, Origin, ShownDevice } from '../../audit/netlog/rows.js';
+import type { Body, NewRow, Origin, ShownDevice } from '../../audit/netlog/rows.js';
 import type { UpCall } from '../engine/stealthWorlds.js';
 import type { NetworkTap, TapConnection, TappedTarget } from '../engine/networkTap.js';
 import { header, isNetwork, isStatic, postData, startExchange, takeResponse, type Exchange } from './exchange.js';
@@ -22,10 +22,12 @@ export interface NetSource {
 
 /**
  * `visits`: by the loader of the document, which every request names. A new one counts from its arrival; until then the old
- * page is still there. `going`: it is about to be left.
+ * page is still there. `going`: it is about to be left. `unowned`: the rows of a new tab until somebody can say whose it is.
  */
-interface Tab { target: string; profile: string; current: Visit; visits: Map<string, Visit>; left?: { visit?: string; at: number }; going?: boolean; known: Promise<void> }
+interface Tab { target: string; profile: string; unowned?: NewRow[]; current: Visit; visits: Map<string, Visit>; left?: { visit?: string; at: number }; going?: boolean; known: Promise<void> }
 interface Visit { id?: string; kept: number; answers: number; notKept: number; writing: Set<Promise<void>> }
+/** A row without the tab it is of. */
+type Unplaced = NewRow extends infer Row ? Row extends NewRow ? Omit<Row, 'profile' | 'target' | 'tab' | 'task' | 'visit'> : never : never;
 const newVisit = (id?: string): Visit => ({ id, kept: 0, answers: 0, notKept: 0, writing: new Set() });
 interface Session { origin: Origin; target: string; tab: Tab }
 
@@ -39,6 +41,8 @@ const FRAMES_KEPT = 200;
 const EARLY_MAX = 200;
 /** How long leaving a page may wait for the last of its reads. */
 const LAST_ASK_MS = 300;
+/** Whoever opened a tab is known by then, also of one that a click opened. After that it is nobody's, such as the person's own. */
+const OWNER_COMES_MS = 60_000;
 /** A request the old document sent on its way out is announced after the new one has arrived. */
 const JUST_LEFT_MS = 1000;
 /** An answer's end follows its head at once, or it may never be told: then the row is written without it. */
@@ -70,11 +74,14 @@ class Recorder implements TapConnection {
   private readonly leaving: LeavingWatch;
   private readonly reads: ReadsWatch;
 
+  private readonly ownerKnown = (target: string): void => { const tab = this.tabs.get(target); if (tab) this.owned(tab); };
+
   constructor(private readonly log: NetLog, private readonly source: NetSource, private readonly call: UpCall) {
+    log.ownerKnown.add(this.ownerKnown);
     this.leaving = new LeavingWatch(call, (sid, params) => this.leftBehind(sid, params));
     this.reads = new ReadsWatch(call, (sid, reads) => {
       const session = this.sessions.get(sid);
-      if (session) this.log.store.append({ k: 'r', at: Date.now(), ...this.place(session.tab, session.tab.current.id), reads });
+      if (session) this.write(session.tab, session.tab.current.id, { k: 'r', at: Date.now(), reads });
     });
   }
 
@@ -97,9 +104,10 @@ class Recorder implements TapConnection {
     let tab = this.tabs.get(target);
     if (!tab) {
       const { profile } = this.source;
-      const made: Tab = tab = { target, profile: typeof profile === 'string' ? profile : 'unknown', visits: new Map(), current: newVisit(), known: Promise.resolve() };
+      const made: Tab = tab = { target, profile: typeof profile === 'string' ? profile : 'unknown', unowned: [], visits: new Map(), current: newVisit(), known: Promise.resolve() };
       if (typeof profile !== 'string') made.known = profile(target).then(name => { if (name) made.profile = name; }, () => undefined);
       this.tabs.set(target, tab);
+      setTimeout(() => { made.unowned = undefined; }, OWNER_COMES_MS).unref();
     }
     return tab;
   }
@@ -122,6 +130,7 @@ class Recorder implements TapConnection {
     this.sessions.clear();
     for (const tab of this.tabs.values()) this.visitOver(tab);
     this.tabs.clear();
+    this.log.ownerKnown.delete(this.ownerKnown);
     void this.log.store.flush();
   }
 
@@ -219,7 +228,7 @@ class Recorder implements TapConnection {
   private noteOpen(exchange: Exchange): void {
     if (this.open.get(exchange.requestId) !== exchange || exchange.noted || exchange.sentFrames) return;
     exchange.noted = { id: this.log.store.newId(), written: Promise.resolve() };
-    exchange.noted.written = this.write(exchange, true);
+    exchange.noted.written = this.record(exchange, true);
     this.noted.add(exchange);
     if (this.noted.size > NOTED_MAX) { const [oldest] = this.noted; this.noted.delete(oldest); this.open.delete(oldest.requestId); }
   }
@@ -233,7 +242,7 @@ class Recorder implements TapConnection {
     if (tab.visits.size > 20) tab.visits.delete(tab.visits.keys().next().value!);
     void tab.known.then(() => {
       const device = this.source.device?.(tab.profile);
-      this.log.store.append({ k: 'v', id, at: Date.now(), ...this.place(tab, id), url: this.address(url, { document: true, fragment }), engine: this.source.engine, ...(device ? { device } : {}) });
+      this.write(tab, id, { k: 'v', id, at: Date.now(), url: this.address(url, { document: true, fragment }), engine: this.source.engine, ...(device ? { device } : {}) });
     });
   }
 
@@ -260,6 +269,22 @@ class Recorder implements TapConnection {
 
   private place(tab: Tab, visit?: string): { profile: string; target?: string; tab?: number; task?: string; visit?: string } {
     return { profile: tab.profile, target: tab.target, ...this.log.tabOf(tab.target), ...(visit ? { visit } : {}) };
+  }
+
+  private write(tab: Tab, visit: string | undefined, row: Unplaced): string {
+    const place = this.place(tab, visit);
+    if (place.task) this.owned(tab);
+    const id = this.log.store.append({ ...row, ...place } as NewRow);
+    if (!place.task) tab.unowned?.push({ ...row, id, ...place } as NewRow);
+    return id;
+  }
+
+  /** What was recorded of a tab until its first owner was known is that one's too: the rows are written again, each in place of itself. */
+  private owned(tab: Tab): void {
+    const rows = tab.unowned, place = this.log.tabOf(tab.target);
+    if (!rows || !place?.task) return;
+    tab.unowned = undefined;
+    for (const row of rows) this.log.store.append({ ...row, ...place });
   }
 
   private address(url: string, options: { document?: boolean; fragment?: string } = {}): string {
@@ -309,20 +334,20 @@ class Recorder implements TapConnection {
     this.noted.delete(exchange);
     if (exchange.noted && open) return;
     await exchange.noted?.written;
-    await this.write(exchange, open);
+    await this.record(exchange, open);
   }
 
-  private async write(exchange: Exchange, open: boolean): Promise<void> {
+  private async record(exchange: Exchange, open: boolean): Promise<void> {
     const { tab, visit } = this.owner.get(exchange)!;
     try {
       await tab.known;
-      const { log } = this, place = this.place(tab, exchange.visit), detailed = !isStatic(exchange.type) || (exchange.status ?? 0) >= 400;
+      const detailed = !isStatic(exchange.type) || (exchange.status ?? 0) >= 400;
       const url = this.address(exchange.url, { document: exchange.isDocument, fragment: exchange.fragment });
       // Headers first: the cookies and tokens in them are then known when the bodies are read.
       const sent = detailed ? redactHeaders(exchange.headers) : undefined, received = detailed ? redactHeaders(exchange.received) : undefined;
-      const [body, answer] = await Promise.all([exchange.sentAs ??= this.sentBody(exchange), exchange.error ? undefined : open ? this.answerSoFar(exchange) : this.answer(exchange, visit, place.profile)]);
-      log.store.append({
-        k: 'x', ...(exchange.noted ? { id: exchange.noted.id } : {}), at: exchange.startedAt, ...place, from: exchange.from, type: exchange.type, method: exchange.method, url,
+      const [body, answer] = await Promise.all([exchange.sentAs ??= this.sentBody(exchange), exchange.error ? undefined : open ? this.answerSoFar(exchange) : this.answer(exchange, visit, tab.profile)]);
+      this.write(tab, exchange.visit, {
+        k: 'x', ...(exchange.noted ? { id: exchange.noted.id } : {}), at: exchange.startedAt, from: exchange.from, type: exchange.type, method: exchange.method, url,
         ...(exchange.frame ? { frame: this.address(exchange.frame, { document: true }).slice(0, 500) } : {}), ...(exchange.by ? { by: scrub(exchange.by) } : {}),
         ...(sent && Object.keys(sent).length ? { sent } : {}), ...(body ? { body } : {}), ...(exchange.status !== undefined ? { status: exchange.status } : {}),
         ...(exchange.mime ? { mime: exchange.mime } : {}), ...(exchange.protocol ? { protocol: exchange.protocol } : {}), ...(exchange.ip ? { ip: exchange.ip } : {}),
@@ -414,17 +439,17 @@ class Recorder implements TapConnection {
     const { opcode, payloadData = '' } = params.response, content = Buffer.from(payloadData, opcode === 2 ? 'base64' : 'utf8'), total = answer ? socket.receivedFrames! : socket.sentFrames!;
     total[0]++; total[1] += content.length;
     if (total[0] > FRAMES_KEPT) return;
-    const tab = this.owner.get(socket)!.tab, place = this.place(tab, socket.visit);
-    const rule = answer && this.log.mayKeep(place.profile) && !isSignInOrPayment(socket.url) ? this.log.rules.match({ profile: place.profile, target: socket.target, url: socket.url, mime: /^\s*[[{]/.test(payloadData) ? 'json' : 'text' }) : undefined;
+    const tab = this.owner.get(socket)!.tab, { profile } = tab;
+    const rule = answer && this.log.mayKeep(profile) && !isSignInOrPayment(socket.url) ? this.log.rules.match({ profile, target: socket.target, url: socket.url, mime: /^\s*[[{]/.test(payloadData) ? 'json' : 'text' }) : undefined;
     if (answer && !rule) return;
     const at = Date.now(), of = socket.rowId ?? '';
-    void this.store(content, { ...(rule ? { scope: 'content' as const } : {}) }).then(body => this.log.store.append({ k: 'f', at, ...place, of, ...(answer ? { answer: true } : {}), size: content.length, body }), () => undefined);
+    void this.store(content, { ...(rule ? { scope: 'content' as const } : {}) }).then(body => this.write(tab, socket.visit, { k: 'f', at, of, ...(answer ? { answer: true } : {}), size: content.length, body }), () => undefined);
   }
 
   private openSocket(socket: Exchange, response?: any): void {
     const tab = this.owner.get(socket)!.tab;
-    socket.rowId = this.log.store.append({
-      k: 'x', at: socket.startedAt, ...this.place(tab, socket.visit), from: socket.from, type: 'WebSocket', method: 'GET', url: this.address(socket.url), sent: redactHeaders(socket.headers),
+    socket.rowId = this.write(tab, socket.visit, {
+      k: 'x', at: socket.startedAt, from: socket.from, type: 'WebSocket', method: 'GET', url: this.address(socket.url), sent: redactHeaders(socket.headers),
       ...(response ? { status: response.status, received: redactHeaders(response.headers) } : {}), ...(socket.error ? { error: socket.error } : {})
     });
   }
@@ -432,6 +457,6 @@ class Recorder implements TapConnection {
   private endSocket(socket: Exchange): void {
     this.open.delete(socket.requestId);
     const tab = this.owner.get(socket)!.tab;
-    this.log.store.append({ k: 'e', at: Date.now(), ...this.place(tab, socket.visit), of: socket.rowId!, sent: socket.sentFrames!, received: socket.receivedFrames! });
+    this.write(tab, socket.visit, { k: 'e', at: Date.now(), of: socket.rowId!, sent: socket.sentFrames!, received: socket.receivedFrames! });
   }
 }

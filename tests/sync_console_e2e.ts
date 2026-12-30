@@ -90,7 +90,7 @@ for (const language of ['zh-CN', 'en'] as const) {
     await page.locator('#sync-card').scrollIntoViewIfNeeded();
     await look(page, `${at}-settings`, language === 'en', phone);
     await page.locator('[data-sy-set=get]').click();
-    await page.locator('#sy-get .btn.primary').click();
+    await page.locator('[form=sy-get]').click();
     await page.locator('#sy-found .sy-version').first().waitFor();
     await look(page, `${at}-settings-get`, language === 'en', phone);
     await close();
@@ -100,7 +100,7 @@ for (const language of ['zh-CN', 'en'] as const) {
       await page.evaluate(() => { location.hash = '#/network'; });
       await page.locator('[data-row="plain-2"]').waitFor();
       await menu('plain-2');
-      const submit = page.locator('#sy-on .btn.primary'), say = page.locator('#sy-err');
+      const submit = page.locator('[form=sy-on]'), say = page.locator('#sy-err');
       await page.locator('#sy-folder').fill(cloud); await page.locator('#sy-pass').fill('short'); await submit.click();
       assert.match(await say.innerText(), /至少要 12 个字/);
       await page.locator('#sy-pass').fill('correct horse battery'); await page.locator('#sy-again').fill('correct horse batter'); await submit.click();

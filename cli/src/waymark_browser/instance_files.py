@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import tempfile
@@ -29,6 +30,33 @@ def remove_tree(folder: Path) -> bool:
             return True
         time.sleep(0.5)
     return False
+
+
+def folder_bytes(folder: Path) -> int:
+    """How much is in a folder, links left out. A release has some 13,000 files, so the sizes come with the names of a folder and none is asked for."""
+    total, folders = 0, [extended(folder)]
+    while folders:
+        with contextlib.suppress(OSError), os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+    return total
+
+
+UPDATE_BACKUP = re.compile(r"(\d+\.\d+\.\d+)-(\d{8}-\d{6})")
+
+
+def update_backups(home: Path) -> dict[int, list[Path]]:
+    """The copies of its data that updates made of each instance, the newest first. One with any other name is somebody's own."""
+    found: dict[int, list[Path]] = {}
+    for folder in (home / "instances").glob("*/backups/*"):
+        port = folder.parent.parent.name
+        if port.isdecimal() and UPDATE_BACKUP.fullmatch(folder.name) and folder.is_dir() and folder.resolve() == folder.parent.parent.parent.resolve() / port / "backups" / folder.name:
+            found.setdefault(int(port), []).append(folder)
+    return {port: sorted(folders, key=lambda folder: folder.name.rsplit("-", 2)[1:], reverse=True) for port, folders in sorted(found.items())}
 
 
 @contextlib.contextmanager

@@ -1,6 +1,4 @@
 import type { Express, Response } from 'express';
-import { unlink } from 'node:fs/promises';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AppConfig } from '../types.js';
@@ -16,9 +14,7 @@ import { installSkills, skillLength } from './skillInstall.js';
 import { skillFields, type SkillStore } from './skills.js';
 import type { AuditEvent, AuditLog } from '../audit/AuditLog.js';
 import { entryWith } from '../audit/ledgerRead.js';
-import { eachInTurn, inventory } from '../core/files.js';
 import { savedTokensInWindow } from '../insights/Insights.js';
-import { spaceOf, taskFolderOf } from './space.js';
 import { buildTaskSteps } from './stepFormat.js';
 import { createSseHub, type SseHub } from './sseHub.js';
 import { WaymarkError } from '../errors.js';
@@ -187,22 +183,11 @@ function attachHelpAndStorageRoutes(
       res.json(decorateHelp(item));
     });
   }
-  const space = spaceOf(runtime, taskFolderOf(runtime, config.taskDirectory));
-  app.get('/api/storage', (_req, res) => { const { found, ...count } = space.ask(); res.json({ ...found, ...count }); });
-  app.post('/api/storage/cleanup', async (req, res) => {
-    const days = req.body?.olderThanDays ?? req.body?.days ?? runtime.taskSettings.historyDays;
-    if (!Number.isInteger(days) || days < 0 || days > 3650) return error(res, 400, 'days must be an integer from 0 to 3650');
-    const dryRun = req.body?.dryRun === true;
-    if (!days) return res.json({ ok: true, dryRun, audit: null, recordingsRemoved: 0, freedBytes: 0 });
-    const before = dryRun ? 0 : (await space.now()).totalBytes;
-    const audit = await runtime.audit.prune(days, dryRun);
-    const expired = (await inventory(join(runtime.audit.root, 'recordings'))).filter(file => file.modifiedAt < Date.parse(audit.cutoff));
-    if (!dryRun) await eachInTurn(expired, file => unlink(file.path).catch(() => undefined));
-    const withTabs = new Set([...runtime.tabOwnership.values()].flatMap(tab => tab.taskId ? [tab.taskId] : []));
-    const tasksRemoved = dryRun ? 0 : await tasks.prune(audit.cutoff, withTabs);
-    res.json({ ok: true, dryRun, audit, recordingsRemoved: expired.length, tasksRemoved, freedBytes: dryRun ? 0 : Math.max(0, before - (await space.now()).totalBytes) });
-  });
 }
+
+/** What the ledger has of a task. Whoever looks at one asks again after every step of any task, and other tasks fill most of the ledger. */
+export const timelineOf = (runtime: BrowserRuntime, { id, startedAt }: Pick<Task, 'id' | 'startedAt'>): Promise<AuditEvent[]> => runtime.audit.follow(id, startedAt,
+  event => event.actor?.taskId === id && !event.action.startsWith('idle.') && event.action !== 'trace.screenshot' && event.action !== 'history.visit', entryWith('taskId', id));
 
 function attachTaskRoutes(
   app: Express,
@@ -234,9 +219,7 @@ function attachTaskRoutes(
     const task = tasks.get(req.params.id);
     if (!task) return error(res, 404, 'Unknown task');
     const pinned = await runtime.taskTabs(task.id, undefined, true, { cachedTitles: true });
-    // Whoever looks at a task asks again after every step of any task, and other tasks fill most of the ledger.
-    const timeline = await runtime.audit.follow(task.id, task.startedAt, event => event.actor?.taskId === task.id &&
-      !event.action.startsWith('idle.') && event.action !== 'trace.screenshot' && event.action !== 'history.visit', entryWith('taskId', task.id));
+    const timeline = await timelineOf(runtime, task);
     const live = new Set(pinned.mine.map(tab => tab.id));
     const historical = new Map<string, TaskTab & { closed: true; run?: string }>();
     for (const step of timeline) {

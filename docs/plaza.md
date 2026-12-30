@@ -20,7 +20,7 @@ The package hash is sha256 over the manifest (key order ignored) and every file 
 
 1. **Built in**: the site packs, the example providers in `examples/plugins/*.waymark.json` and the example workflows.
 2. **Imported as they are**: saved step sequences (`script.<name>`; a read-only one is also a schedule recipe) and workflow plugins (`workflow.<id>`). Their steps, tracks, guardrails and modules are carried unchanged.
-3. **Local folders**: `ecosystem.plazaFolders` in the settings file. If you share a folder through Git, update your checkout yourself.
+3. **Local folders**: `ecosystem.plazaFolders` in the settings file. If you share a folder through Git, update your checkout yourself. Put `* -text` into its `.gitattributes`: Git for Windows may otherwise change line ends, and a package with files of its own then has another hash there.
 
 4. **Your own**: `recipes/local/` beside the plaza folder, where recipes saved from a script go.
 

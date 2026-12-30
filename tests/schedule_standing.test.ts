@@ -42,7 +42,7 @@ test('the short answer about schedules says the same as the long one, and both k
   assert.deepEqual(listed.map(({ name, seen }) => [name, seen === true]), listed.map(({ name, id }) => [name, before.get(id, id) !== undefined]));
   assert.deepEqual(listed.filter(({ seen }) => seen).map(({ name }) => name).sort(), ['looked at', 'looked at, fails on', 'never, looked at']);
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(store.standing()), plain(listed.map(({ enabled, url, seen, last }) => ({ enabled, url, seen, last: last && { status: last.status, code: last.code } }))));
+  assert.deepEqual(plain(store.standing()), plain(listed.map(({ id, name, enabled, url, seen, last }) => ({ id, name, enabled, url, seen, last: last && { status: last.status, code: last.code } }))));
 });
 
 test('neither grows with the runs, and the short one leaves the results alone', t => {

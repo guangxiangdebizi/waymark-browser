@@ -60,6 +60,55 @@ def running(*, runner=subprocess.run) -> list[dict]:
     return found
 
 
+def elevated(pid: int | None = None) -> bool | None:
+    """Whether a process, without `pid` this one, has the rights of an administrator. None: Windows does not say."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    system, security = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    system.OpenProcess.restype = system.GetCurrentProcess.restype = wintypes.HANDLE
+    process = wintypes.HANDLE(system.GetCurrentProcess() if pid is None else system.OpenProcess(0x1000, False, pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    token, answer, size = wintypes.HANDLE(), wintypes.DWORD(), wintypes.DWORD()
+    try:
+        if not process or not security.OpenProcessToken(process, 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+            return None
+        told = security.GetTokenInformation(token, 20, ctypes.byref(answer), ctypes.sizeof(answer), ctypes.byref(size))  # TokenElevation
+        return bool(answer.value) if told else None
+    finally:
+        for handle in (token, process):
+            if handle:
+                system.CloseHandle(handle)
+
+
+# What starts by itself or with a click: the scheduled tasks, the shortcuts and the entries for a sign-in.
+STARTERS = "; ".join((
+    "$ErrorActionPreference = 'Stop'",
+    "function Words($of) { ($of | Where-Object { $_ }) -join ' ' }",
+    "$all = @(Get-ScheduledTask | ForEach-Object { $_.Actions } | ForEach-Object { Words($_.Execute, $_.Arguments, $_.WorkingDirectory) })",
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "$start = @('Startup', 'CommonStartup' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ })",
+    "$places = $start + @('Desktop', 'CommonDesktopDirectory', 'Programs', 'CommonPrograms' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ }) + @($env:APPDATA + '\\Microsoft\\Internet Explorer\\Quick Launch')",
+    "$all += @(Get-ChildItem -LiteralPath $start -File | ForEach-Object { $_.FullName })",
+    "$shell = New-Object -ComObject WScript.Shell",
+    "$all += @(Get-ChildItem -LiteralPath $places -Filter *.lnk -Recurse | ForEach-Object { $link = $shell.CreateShortcut($_.FullName); Words($link.TargetPath, $link.Arguments, $link.WorkingDirectory) })",
+    "$all += @('HKCU:', 'HKLM:' | ForEach-Object { Get-Item ($_ + '\\Software\\Microsoft\\Windows\\CurrentVersion\\Run') } | ForEach-Object { $key = $_; $key.GetValueNames() | ForEach-Object { [string]$key.GetValue($_) } })",
+    "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @($all | ForEach-Object { [string]$_ }))))",
+))
+
+
+def starters(*, runner=subprocess.run) -> list[str]:
+    """What the scheduled tasks, shortcuts and sign-in entries of this account run, as text. Raises RuntimeError when Windows does not say."""
+    try:
+        done = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", STARTERS], capture_output=True, timeout=120)
+        found = json.loads(base64.b64decode(done.stdout)) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Windows did not list its scheduled tasks and shortcuts: {error}") from error
+    if not isinstance(found, list):
+        raise RuntimeError("Windows did not list its scheduled tasks and shortcuts")
+    return [text for text in found if isinstance(text, str)]
+
+
 def children_without_windows() -> None:
     """For a process without a console, which pythonw.exe from Task Scheduler is: the programs it starts open no window.
 

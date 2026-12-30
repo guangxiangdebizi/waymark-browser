@@ -3,10 +3,11 @@ import { isItems, isPage, periodMs, waits, type ItemsJob, type Job } from './pla
 import { placesOf, worthARound } from './rounds.js';
 import { MAX_LATE, type ScheduleStore } from './store.js';
 import { SitePaced } from './visits.js';
+import type { Why } from './why.js';
 import { changedSince } from './watched.js';
 
 /** Why a due schedule is not run: `skip` uses its time up and is recorded, `at` is when a site it needs is free again. */
-export type Hold = { skip: { message: string; code: string; retryAfterMs?: number } } | { at: number; place: Place };
+export type Hold = { skip: { message: string; code: string; retryAfterMs?: number; why?: Why } } | { at: number; place: Place };
 
 const HOUR = 3600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 /** From this many failures in a row on, a schedule is tried less often. */
@@ -28,8 +29,8 @@ export function holdOf(store: ScheduleStore, job: Job, now: number, changed: typ
 }
 
 function paced(place: Place, now: number, cause: Rest | Turn): Hold {
-  const { message, code, retryAfterMs } = new SitePaced(place, now, 'until' in cause ? cause : { at: cause.at, why: cause.why! });
-  return { skip: { message, code, retryAfterMs } };
+  const { message, code, retryAfterMs, why } = new SitePaced(place, now, 'until' in cause ? cause : { at: cause.at, why: cause.why! });
+  return { skip: { message, code, retryAfterMs, why } };
 }
 
 function pageHold(store: ScheduleStore, job: Job & { url: string }, now: number): Hold | undefined {

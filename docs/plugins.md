@@ -130,7 +130,7 @@ challenges go to the AI step. Images are base64 PNGs, coordinates are image pixe
 |---|---|---|
 | `classify_frames` | `frames`: one image over time (characters blinking in one by one) | `text` read from all frames merged into one |
 | `reveal` | `before`, `frames`: the slider image before and while the handle is held | `regions`: what the press revealed (piece, gap) as `{x, y, w, h, area}` |
-| `slide_match` | `piece`, `background` | `target`: where the piece fits |
+| `slide_match` | `piece`, `background`, and `rest`: where the piece lies on that background now, as `{x, y, w, h}` | `box`: the gap it fits into, as `{x, y, w, h}` with its left edge in `x`, or `null`. `rest` itself is never the answer. Up to 0.43 this was `target`, which is not read any more |
 | `click_plan` | `frames`, `times`, `canvas` and `prompt` regions, optional `tokens` (targets the page spells out) and `exclude` (the instruction text) | `points` to click, in order |
 
 `click_plan` in the built-in worker: a prompt that plays is split into its items in order, starting after the longest

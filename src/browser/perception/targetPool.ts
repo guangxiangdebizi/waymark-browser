@@ -128,7 +128,7 @@ export const TARGET_POOL_SOURCE = `(Q => {
       const seen = new Set();
       pool = pool.map(h => {
         const el = controlOf(h.el);
-        return el === h.el ? h : { ...h, el, aim: shownText(el) === shownText(h.el) ? el : h.el };
+        return el === h.el ? h : { ...h, el, aim: el.localName === 'label' || shownText(el) === shownText(h.el) ? el : h.el };
       }).filter(h => !seen.has(h.el) && seen.add(h.el));
       const names = pool.filter(h => h.el.matches(CONTROLS)).flatMap(h => namesOf(h.el).map(name => ({ name, of: h.el })));
       pool = pool.filter(h => {

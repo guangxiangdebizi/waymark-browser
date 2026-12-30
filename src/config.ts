@@ -20,6 +20,8 @@ import { checkSettings, noteSettingProblems } from './core/settingsCheck.js';
 import { moduleHashes } from './core/liveSettings.js';
 import { modulesAtOnceProblem } from './core/modulesAtOnce.js';
 import { COLLECT_SETTINGS } from './core/collectOptions.js';
+import { ASSISTANT_SETTINGS } from './core/keepOptions.js';
+import { UPDATE_SETTINGS } from './core/updateOptions.js';
 import { SCHEDULE_SETTINGS } from './core/scheduleOptions.js';
 import { noteDeclaredProfiles, settingsCandidates } from './core/settingsProvenance.js';
 import { secretsOf } from './core/secrets/instance.js';
@@ -115,9 +117,11 @@ export function loadConfig(mode: 'server' | 'desktop' = 'server', paths: { defau
   return config;
 }
 
-function applyNumbers(config: AppConfig, { schedules, collecting }: { schedules?: unknown; collecting?: unknown }): void {
+function applyGroups(config: AppConfig, { schedules, collecting, assistant, updates }: { schedules?: unknown; collecting?: unknown; assistant?: unknown; updates?: unknown }): void {
   if (schedules !== undefined) config.schedules = { ...config.schedules, ...SCHEDULE_SETTINGS.options(schedules) };
   if (collecting !== undefined) config.collecting = { ...config.collecting, ...COLLECT_SETTINGS.options(collecting) };
+  if (assistant !== undefined) config.assistant = { ...config.assistant, ...ASSISTANT_SETTINGS.options(assistant) };
+  if (updates !== undefined) config.updates = { ...config.updates, ...UPDATE_SETTINGS.options(updates) };
 }
 
 function applyNetlog(config: AppConfig, raw: unknown): void { if (record(raw)) config.netlog = { ...config.netlog, ...raw }; }
@@ -164,7 +168,7 @@ export function applyLocalSettings(config: AppConfig, raw: unknown): void {
   }
   if (record((local as { safety?: unknown }).safety)) config.safety = normalizeSafety({ ...config.safety, ...((local as { safety: Partial<AppConfig['safety']> }).safety) });
   applyEcosystem(config, (local as { ecosystem?: unknown }).ecosystem); applyNotifications(config, local); applyNetlog(config, (local as { netlog?: unknown }).netlog);
-  applyNumbers(config, local as { schedules?: unknown; collecting?: unknown });
+  applyGroups(config, local as { schedules?: unknown; collecting?: unknown; assistant?: unknown });
   if (Array.isArray(local.capabilities?.plugins)) config.capabilities.plugins = [...(config.capabilities.plugins ?? []), ...local.capabilities.plugins];
   if (typeof local.browser?.ambientMouse?.enabled === 'boolean') config.browser.ambientMouse.enabled = local.browser.ambientMouse.enabled;
   // Kept apart from the config file's list, so the console edits only what the owner added there.

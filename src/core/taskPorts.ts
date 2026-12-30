@@ -94,6 +94,7 @@ export interface HumanHelpPort {
   byChallenge(id: string): HelpRequest | undefined;
   request(taskId: string, input: HelpInput, challengeId?: string): HelpRequest;
   finish(id: string, status: 'resolved' | 'cancelled', note?: string): HelpRequest | undefined;
+  tellAgain?(): void;
   on(event: 'change', listener: (request: HelpRequest) => void): unknown;
 }
 

@@ -46,12 +46,13 @@ export function registerInstance({ server, runtime, wrap, instance }: ToolContex
     return instance;
   };
   server.registerTool('instance', {
-    description: 'This Waymark. stored: what it keeps on disk (accounts, cookies, proxies, schedules, skills...), where, how many at countedAt (ask again while counting) and at start, and past upgrades. health: browser, tabs and processes. status: version, work in progress, memory, what a restart would cut off. space: disk use. settings: what you may set, with values. change: {settings: {name: value}} when somebody asks for it; the answer has undo.',
-    inputSchema: { action: z.enum(['stored', 'health', 'status', 'space', 'settings', 'change']).default('stored'), settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional() }
+    description: 'This Waymark. stored: what it keeps on disk (accounts, cookies, proxies, schedules, skills...), where, how many at countedAt (ask again while counting) and at start, and past upgrades. health: browser, tabs and processes. status: version, work in progress, memory, what a restart would cut off. space: disk use. updates: a newer version, and how automatic updates stand. settings: what you may set, with values. change: {settings: {name: value}} when somebody asks for it; the answer has undo.',
+    inputSchema: { action: z.enum(['stored', 'health', 'status', 'space', 'updates', 'settings', 'change']).default('stored'), settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional() }
   }, wrap('instance', async ({ action, settings }) => {
     if (action === 'health') return await runtime.health();
     if (action === 'status') return await desk().status();
     if (action === 'space') return desk().space();
+    if (action === 'updates') return await desk().updates.look();
     if (action === 'settings') return settingsOf(desk());
     if (action === 'change') return change(desk(), settings, changed => runtime.audit.record({ action: 'settings.change', status: 'info', detail: changed }));
     return runtime.stored();

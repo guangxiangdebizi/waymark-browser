@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import { challengePage } from './classifier.js';
-import { bounded, type PageFacts } from './settle.js';
+import { answerOf, type PageFacts } from './settle.js';
+import { framesInSight } from './widgetDetector.js';
 
 /**
  * What a document has drawn, as a few counts (#170). A challenge is often recognised by its words before its widget is
@@ -8,16 +9,21 @@ import { bounded, type PageFacts } from './settle.js';
  * looked at again when these counts change.
  */
 export const DRAWN = `(() => {
-  const all = document.querySelectorAll('*');
-  let boxes = 0;
-  for (let i = 0; i < all.length && i < 2000; i++) { const box = all[i].getBoundingClientRect(); if (box.width > 2 && box.height > 2) boxes++; }
-  return [document.readyState, all.length, boxes, document.body ? document.body.innerText.length : 0].join(' ');
+  const roots = [document];
+  let count = 0, boxes = 0;
+  for (const root of roots) for (const el of root.querySelectorAll('*')) {
+    if (el.shadowRoot) roots.push(el.shadowRoot);
+    if (count++ < 2000) { const box = el.getBoundingClientRect(); if (box.width > 2 && box.height > 2) boxes++; }
+  }
+  return [document.readyState, count, boxes, document.body ? document.body.innerText.length : 0].join(' ');
 })()`;
 
-/** Counts of every frame, and of the top document when that is the challenge; a frame that does not answer reads "?". */
+/** Which frames are in sight with the counts of each, and of the top document when that is the challenge; a frame that does not answer reads "?". */
 export async function renderState(page: Page, facts: PageFacts): Promise<string> {
-  const main = page.mainFrame();
-  const frames = page.frames().filter(frame => frame !== main && !frame.isDetached()).slice(0, 12);
+  const main = page.mainFrame(), { frames } = facts.frames || page.frames().length > 1 ? await framesInSight(page, facts.sight) : { frames: [] };
   const looked = challengePage(facts) ? [main, ...frames] : frames;
-  return (await Promise.all(looked.map(async frame => `${frame === main ? '' : frame.url()} ${await bounded(frame.evaluate(DRAWN), 1500).catch(() => '?')}`))).join('\n');
+  return [facts.sight, ...await Promise.all(looked.map(async frame => `${frame === main ? '' : frame.url()} ${await answerOf(frame, frame.evaluate(DRAWN)).catch(() => '?')}`))].join('\n');
 }
+
+/** Every frame in sight has answered, so that the same state means the same frames with the same in them. */
+export const allAnswered = (state: string): boolean => !/ \?$/m.test(state);

@@ -30,7 +30,7 @@
     EMPTY: () => t('还没写什么时候运行。'), NOT_UNDERSTOOD: ({ rest }) => rest ? t('没看懂“{0}”。', [rest]) : t('这句话里没有时间。'),
     NO_TIME: () => t('没说几点。'), NO_DAY: () => t('没说是只一次，还是每天都要。'), NO_WEEKDAY: () => t('没说是星期几。'),
     ONCE_OR_WEEKLY: ({ day }) => t('可以是只有下个{0}，也可以是每个{0}。', [dayNames[day - 1]]),
-    WHICH_WEEK: either, WHICH_DATE: either, WHICH_MIDNIGHT: about => about.dates ? either(about) : t('24:00 已经是第二天了，要说清楚是哪一天。'),
+    WHICH_WEEK: either, WHICH_DATE: either, WHICH_MIDNIGHT: about => about.dates ? either(about) : about.days ? either({ dates: about.days.map(day => `${dayNames[day - 1]} 00:00`) }) : t('24:00 已经是第二天了，要说清楚是哪一天。'),
     WHICH_HOUR: ({ time }) => t('{0} 和写的上午、下午对不上。', [time]), EVERY_OR_GAP: ({ days }) => t('可以是每 {0} 天，也可以是每 {1} 天。', [days, days + 1]),
     MANY_TIMES: () => t('一个任务只有一个钟点。几个钟点就建几个任务，或者改成每隔一段时间。'), MANY_DAYS: () => t('隔几周一次的话，只能选一个星期几。'), TWO_WAYS: () => t('里面说了两种时间，只能留一种。'),
     TOO_OFTEN: ({ least }) => t('间隔最短 {0} 分钟。', [least]), TOO_FAR: () => t('太久了，最长十年。'), BY_MONTH: () => t('不能按月或按年。可以按星期几，或者每隔多少天。'),
@@ -41,6 +41,7 @@
     NO_SCHEDULE: ({ name }) => t('没有叫“{0}”的定时任务。', [name]), SEVERAL_SCHEDULES: ({ name, ids }) => t('有 {0} 个定时任务都叫“{1}”，在下面选一个。', [ids.length, name]),
     ONLY_FAILED: () => t('不能只接在失败的运行后面。可以接在每次结束后，或者每次成功后。'), NO_FOLDER: () => t('没说是哪个文件夹。要写完整的路径。'),
     CRON: ({ why }) => why === 'dates' ? t('按几号来的 crontab 用不了，可以按星期几。') : why === 'uneven' ? t('这几次之间隔得不一样长，一个任务只有一个钟点。') : t('这不是一行能用的 crontab。'),
+    NEEDS_GRANT: ({ effect }) => t('要先允许它{0}：点“编辑”，勾上允许再保存。', [window.WaymarkRecipeForm.grantText(effect)]), CHANGED_SINCE: () => t('你看过以后它又变了，所以没有允许。再看一眼。'),
     CIRCLE: ({ names }) => { const turn = [...names].reverse(); return t('这样会绕成一圈，自己触发自己：{0}', [[...turn, turn[0]].join(' → ')]); },
     IN_TRASH: ({ name }) => t('“{0}”在回收站里，先把它还原。', [name]), NO_SUCH_FOLDER: ({ folder }) => t('没有这个文件夹：{0}', [folder]),
     FOLDER_CLOSED: ({ folder, why }) => why === 'TOO_MANY_FILES' ? t('{0} 里的文件太多。写明看哪种文件，或者换一个专门放新文件的文件夹。', [folder]) : t('打不开这个文件夹：{0}', [folder])

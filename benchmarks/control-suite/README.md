@@ -6,7 +6,7 @@ node benchmarks/control-suite/run.mjs --repeat 1 --no-biometrics          # the 
 node benchmarks/control-suite/run.mjs --only html5-drag,popup --no-biometrics
 ```
 
-Writes `result.json` and `report.md` to `benchmarks/control-suite/results/latest` (`--out FOLDER`). The exit code is 1 when a scenario fails that is not a documented limit. `--headed` shows the browser, `--repeat` runs each scenario so often (3), `--rounds` goes round the targets so often (2). `WAYMARK_CHROME` names another browser. Committed results are in `results/`.
+Writes `result.json` and `report.md` to `benchmarks/control-suite/results/latest` (`--out FOLDER`). The exit code is 1 when a scenario fails, or when Waymark's input lies in no more of the ranges than that of Playwright alone. `--headed` shows the browser, `--repeat` runs each scenario so often (3), `--rounds` goes round the targets so often (2). `WAYMARK_CHROME` names another browser. Committed results are in `results/`.
 
 It is a measuring tool. Nothing in `src/` is adjusted to what it prints, and a value inside a range does not say that a site takes the input for a person's.
 
@@ -20,7 +20,7 @@ The time of every action is split into stages by wrapping the runtime from outsi
 
 ## Input
 
-The same task for each arm: 33 clicks across a circle of 16 targets, a text of 149 characters, a scroll. Arms are Waymark as it comes, and Playwright alone (`click`, `pressSequentially` and `mouse.wheel` with their defaults) as the control.
+The same task for each arm: 33 clicks across a circle of 16 targets, a text of 149 characters, a scroll. Arms are Waymark as it comes, on a page that counts as any other site (`browser.inputRules`; it would take the short way on one of this computer), and Playwright alone (`click`, `pressSequentially` and `mouse.wheel` with their defaults) as the control.
 
 `human.ts` holds the ranges. Each has a source with year and sample. Where a paper gives mean and standard deviation over its participants, the range is the mean plus and minus two. A measure for which no published figure was found is shown and not judged; if you know a source, add it there. The circle has the layout of MacKenzie et al. (2001), so their figures for the path apply to it.
 

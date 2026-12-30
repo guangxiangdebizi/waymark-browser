@@ -20,7 +20,7 @@
 **相关操作**　`waymark status` 和 `waymark tasks`。
 
 <details>
-<summary><b>AI 任务</b></summary>
+<summary><b>运行记录</b></summary>
 
 <img src="../images/v040/zh/history.png" width="940" alt="可以按状态、客户端和网站查找任务">
 
@@ -89,7 +89,7 @@
 
 <img src="../images/v040/zh/automations.png" width="940" alt="五种现成的采集策略、技能入口和其他自动化">
 
-先确定公开来源允许采集。点卡片上的「填一下就用…」打开表单。关心商品就选「盯价格」，想跟踪公告就选「盯网页改动」。
+先确定公开来源允许采集。点卡片上的「填一下就用…」打开表单。关心商品就选「盯价格」，想跟踪公告就选「盯网页改动」。点自动化的名字，就能看到它什么时候跑、上次的结果和每一次运行。
 
 **相关操作**　`waymark recipes list`。
 
@@ -184,9 +184,9 @@
 <details>
 <summary><b>搜索一切</b></summary>
 
-<img src="../images/v040/zh/search.png" width="940" alt="搜索「报告」，结果包括标签、AI 任务、定时任务和下载文件">
+<img src="../images/v040/zh/search.png" width="940" alt="搜索「报告」，结果包括标签、运行记录、定时任务和下载文件">
 
-点「主页」上方的「搜索一切」跨页面查找。要看某次操作就选 AI 任务，要看周期安排就选定时任务。主页右上角还有一个单独的网址框。
+点「主页」上方的「搜索一切」跨页面查找。要看某次操作就选运行记录，要看周期安排就选定时任务。主页右上角还有一个单独的网址框。
 
 **相关操作**　控制台可以跨栏目搜索。`waymark sessions --query report` 只搜会话记录。
 

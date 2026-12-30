@@ -17,7 +17,7 @@ import type { AppConfig } from '../../types.js';
 import type { Captured, CapturedItem } from '../perception/captureScript.js';
 import { evalInRefWorld } from '../perception/refWorld.js';
 import { FIND_SIGN_IN_SOURCE, type SignInForm } from './form.js';
-import { readSignInState, SignInWatch, type Attempt, type SignInOutcome } from './SignInWatch.js';
+import { readSignInState, SignInWatch, type Attempt, type Sending, type SignInOutcome } from './SignInWatch.js';
 
 export const LOGIN_POLICY = 'waymark-login-policy.json';
 
@@ -58,6 +58,7 @@ interface Entry { user: string; secret: string; origin: string; documents: Set<s
 /** After an attempt nobody could judge, the same tab is not signed in again by itself for this long. */
 const REST_MS = 10 * 60_000;
 const NEXT_STEP_MS = 12_000;
+const NOT_PRESSED = new Set(['TARGET_DRIFT', 'TARGET_NOT_FOUND', 'STALE_REF']);
 const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref?.(); });
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
 
@@ -194,7 +195,7 @@ export class SavedSignIns {
     this.entries.set(page, entry);
     typedPasswords.note(same.secret);
     seenSecrets.note(same.secret, 4);
-    let outcome: SignInOutcome = 'unknown', sent = false;
+    let outcome: SignInOutcome = 'unknown', sending: Sending | undefined, pressed = false, sent = false;
     try {
       for (let step = 0, form: SignInForm = first; ; step++) {
         entry.documents.add(form.document);
@@ -204,27 +205,38 @@ export class SavedSignIns {
         // A page may have gone elsewhere while its fields were filled in.
         if (originOf(page.url()) !== origin) throw this.changed(pageId);
         const last = form.step === 'password';
-        if (last) sent = true;
+        sending?.stop();
+        sending = this.watch.sending(page);
+        pressed = last;
         if (form.submit) await hands.click(form.submit); else await hands.enter();
-        if (last) { outcome = await this.watch.outcome(page, { ...same, origin, before: { ...before, document: form.document }, at: Date.now() }, () => false, false); break; }
+        if (last) { sent = true; outcome = await this.watch.outcome(page, { ...same, origin, before: { ...before, document: form.document }, at: Date.now() }, () => false, false); break; }
         const next: SignInForm | undefined = step ? undefined : await this.nextStep(page, form, origin, hands);
         if (!next) { const state = await readSignInState(page); outcome = state?.asksCode ? 'needs_code' : state?.refuses ? 'refused' : 'unknown'; break; }
         form = next;
       }
+      // A page that wants a box ticked first says so and sends nothing: that was no attempt, whatever words it uses.
+      if ((outcome === 'unknown' || outcome === 'refused') && !sending.any && await this.stillAsks(page, entry)) { outcome = 'not_sent'; sent = false; }
       return outcome;
     } catch (error) {
+      // Something lay over the button, or it was gone: it was not pressed. After any other error it may have been.
+      if (pressed && !(error instanceof WaymarkError && NOT_PRESSED.has(error.code))) sent = true;
       // Whatever failed, its message must not quote what was typed.
       const said = error instanceof WaymarkError ? error : new WaymarkError('TARGET_DRIFT', `The saved sign-in could not be entered: ${this.scrubbed(entry, error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 200)}`, { page: pageId, reason: 'sign_in_failed' });
       throw said;
     } finally {
+      sending?.stop();
       if (outcome !== 'signed_in') await this.takeBack(page, hands).catch(() => undefined);
-      if (sent) {
-        // One attempt: what was refused stays out of use until a person signs in or says so, and an unclear end rests.
-        if (outcome === 'unknown') this.resting.set(page, Date.now() + REST_MS);
-        await this.vault.used(account.id, by, outcome).catch(() => undefined);
-      } else if (outcome === 'refused') await this.vault.used(account.id, by, outcome).catch(() => undefined);
+      // One attempt: what was refused stays out of use until a person signs in or says so, and an unclear end rests.
+      if (sent && outcome === 'unknown') this.resting.set(page, Date.now() + REST_MS);
+      if (outcome !== 'not_sent' && (sent || outcome === 'refused')) await this.vault.used(account.id, by, outcome).catch(() => undefined);
       this.s.audit.record({ pageId, action: 'signin.use', status: outcome === 'signed_in' ? 'success' : 'info', detail: { site: origin, account: maskAccount(account.user), profile, outcome, sent } });
     }
+  }
+
+  /** The form is where it was, in the document it was filled in. */
+  private async stillAsks(page: Page, { documents }: Entry): Promise<boolean> {
+    const state = await readSignInState(page);
+    return Boolean(state && documents.has(state.document) && (state.asksPassword || (await this.find(page))?.step === 'account'));
   }
 
   private taskName(): string | undefined {

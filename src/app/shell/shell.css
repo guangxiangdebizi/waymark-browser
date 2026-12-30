@@ -352,7 +352,7 @@ body[data-density="compact"] .ev { padding: 4px 6px 4px 4px; gap: 6px; }
 .menu-pop .in-row { height: auto; min-height: 46px; padding: 5px 10px; }
 .in-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .in-dot.stopped { background: none; box-shadow: inset 0 0 0 1.5px var(--text-3); }
-.in-dot.locked, .in-dot.silent, .in-dot.starting { background: var(--warn); }
+.in-dot.locked, .in-dot.silent, .in-dot.starting, .in-dot.updating { background: var(--warn); }
 .in-t { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.35; }
 .in-t b, .in-t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .in-t b { font-weight: 600; }

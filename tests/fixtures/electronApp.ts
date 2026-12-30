@@ -32,9 +32,12 @@ export async function servePages(pages: Record<string, string>, upgrade?: (reque
 
 export interface LedgerEvent { id: string; action: string; status: string; timestamp: string; pageId?: number; detail?: Record<string, any>; actor?: { source?: string } }
 
-/** The production layout with its own port and data: Electron started directly, the runtime in its main process. */
-export async function startElectronApp(options: { main?: string; config?: Record<string, any>; env?: Record<string, string> } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), 'waymark-app-'));
+/**
+ * The production layout with its own port and data: Electron started directly, the runtime in its main process. `args`:
+ * switches of Electron. `directory`: that of an app which was stopped with `keep`, whose data the next start finds.
+ */
+export async function startElectronApp(options: { main?: string; config?: Record<string, any>; env?: Record<string, string>; args?: string[]; directory?: string } = {}) {
+  const directory = options.directory ?? mkdtempSync(join(tmpdir(), 'waymark-app-'));
   const probe = createServer();
   await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
   const { port } = probe.address() as { port: number };
@@ -46,7 +49,7 @@ export async function startElectronApp(options: { main?: string; config?: Record
     browser: { engine: 'electron', userDataDir: join(directory, 'profile'), ambientMouse: { enabled: false }, ...browser }
   }));
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  const child = spawn(electronPath as unknown as string, [...extra, resolve(options.main ?? 'dist/app/electron-main.js')], {
+  const child = spawn(electronPath as unknown as string, [...extra, ...options.args ?? [], resolve(options.main ?? 'dist/app/electron-main.js')], {
     env: { ...desktopEnv(), ...options.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe']
   });
   let log = '';
@@ -105,12 +108,13 @@ export async function startElectronApp(options: { main?: string; config?: Record
       return await until('a matching page', () => browser.contexts().flatMap(context => context.pages()).find(page => match(page.url())));
     },
     shell: () => app.page(url => url.includes('agent-shell=1')),
-    async stop() {
+    async stop({ keep = false } = {}) {
       await devtools?.close().catch(() => undefined);
       const gone = new Promise(done => child.once('exit', done));
       child.kill();
       await Promise.race([gone, sleep(5000)]);
       if (child.exitCode === null) child.kill('SIGKILL');
+      if (keep) return;
       // Windows can hold on to an ended process for minutes; that must not hide how the test went.
       try { removeDir(directory); } catch (error) { console.warn(`${directory} is still in use: ${(error as Error).message}`); }
     }

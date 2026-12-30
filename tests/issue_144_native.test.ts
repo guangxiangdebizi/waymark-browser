@@ -31,8 +31,8 @@ function sameBrands(native: Brand[], shown: Brand[] | undefined): boolean {
   const others = (list: Brand[] = []) => list.filter(item => !PRODUCT.test(item.brand)).map(item => `${item.brand} ${item.version}`).sort();
   return JSON.stringify(others(native)) === JSON.stringify(others(shown)) && shown?.length === native.length + 1;
 }
-/** Values that name the product or this persona's machine: only their form is compared with this machine's Chrome. */
-const FORM_ONLY = new Set(process.platform === 'linux' ? ['architecture'] : ['architecture', 'platformVersion']);
+/** Names this persona's machine: only its form is compared with this machine's Chrome. The version of the system is the computer's own (#316). */
+const FORM_ONLY = new Set(['architecture']);
 
 async function measure(page: Page, fixture: ProbeFixtureHandle): Promise<Look> {
   await page.goto(fixture.mainUrl, { waitUntil: 'load' });
@@ -58,7 +58,7 @@ test('#144: the client hints of a persona have every field of this Chrome, with 
   if (!engine) { t.skip('No Chrome on this host'); return; }
   const executablePath = findEngineExecutable(engine, process.env.WAYMARK_CHROME)!, root = temp('table');
   identityLedger.clear();
-  const config = { mode: 'desktop', network: { checkEgress: false }, browser: { userDataDir: root, headless: true, executablePath: process.env.WAYMARK_CHROME }, profiles: { p: { engine, geo: 'JP' } } } as unknown as AppConfig;
+  const config = { mode: 'desktop', settingsFile: join(root, 'settings.json'), network: { checkEgress: false }, browser: { userDataDir: root, headless: true, executablePath: process.env.WAYMARK_CHROME }, profiles: { p: { engine, geo: 'JP' } } } as unknown as AppConfig;
   const pool = new ExternalEnginePool(config, async () => 0), nativeFixture = await startProbeFixture(), personaFixture = await startProbeFixture();
   const native = await chromium.launchPersistentContext(join(root, 'native'), { executablePath, headless: true, viewport: null, args: ['--remote-debugging-port=0', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])] });
   try {
@@ -94,7 +94,7 @@ test('#144: the client hints of a persona have every field of this Chrome, with 
       for (const header of ['sec-ch-ua-form-factors', 'sec-ch-ua-mobile', 'sec-ch-ua-model', 'sec-ch-ua-bitness', 'sec-ch-ua-wow64', 'sec-ch-ua-platform']) {
         if (request.headers?.[header] !== other.headers?.[header]) wrong.push(`${name} ${header}: Chrome ${String(request.headers?.[header])}, persona ${String(other.headers?.[header])}`);
       }
-      // A site sees the order without any script. The User-Agent of a worker's own script still comes early: only an override gives it the persona's platform version.
+      // A site sees the order without any script. The User-Agent of a worker's own script comes early without a window: there an override has to name the browser. With one: worker_headers_e2e.ts.
       if (languageLast(request) !== languageLast(other)) wrong.push(`${name}: Accept-Language comes ${languageLast(other) ? 'after' : 'before'} Accept-Encoding, in Chrome it does not`);
       if (other.acceptLanguage !== language) wrong.push(`${name} Accept-Language ${other.acceptLanguage}, page ${language}`);
       if (other.userAgent !== shown.env.page.ua) wrong.push(`${name} User-Agent ${other.userAgent}`);
@@ -132,7 +132,7 @@ test('#144: a profile that leaves from another country starts with its languages
   if (!findEngineExecutable('chrome')) { t.skip('No Chrome on this host'); return; }
   const root = temp('place'), fixture = await startProbeFixture();
   identityLedger.clear();
-  const config = { mode: 'desktop', network: { checkEgress: true }, browser: { userDataDir: root, headless: true }, profiles: { p: { engine: 'chrome' } } } as unknown as AppConfig;
+  const config = { mode: 'desktop', settingsFile: join(root, 'settings.json'), network: { checkEgress: true }, browser: { userDataDir: root, headless: true }, profiles: { p: { engine: 'chrome' } } } as unknown as AppConfig;
   let starts = 0;
   const launchGate = { run: async <T>(boot: () => Promise<T>) => { starts++; return await boot(); } } as never;
   const open = async () => {

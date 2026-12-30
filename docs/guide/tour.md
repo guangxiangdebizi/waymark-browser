@@ -20,7 +20,7 @@ Start with **Needs you**. One site asks for a new sign-in and another shows a pu
 **Related controls** · `waymark status` and `waymark tasks`.
 
 <details>
-<summary><b>Tasks</b></summary>
+<summary><b>Runs</b></summary>
 
 <img src="../images/v040/en/history.png" width="940" alt="Task list with filters for status, client and site">
 
@@ -89,7 +89,7 @@ Select **New schedule**. Choose what to run, enter a URL and check the account. 
 
 <img src="../images/v040/en/automations.png" width="940" alt="Five watch cards, the Skills tab and other automations">
 
-Pick a public source you may collect from. **Set up…** opens the strategy form. Choose **Prices** for products or **Changes on pages** for a notice.
+Pick a public source you may collect from. **Set up…** opens the strategy form. Choose **Prices** for products or **Changes on pages** for a notice. The name of an automation opens its own page: when it runs, its last result and every run.
 
 **Related controls** · `waymark recipes list`.
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { closeSync, cpSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { APP, askToClose, close, endAll, freePort, gone, newData, ready, root, start, type Data } from './fixtures/desktopStart.js';
-import { sleep, until } from './fixtures/electronApp.js';
+import { servePages, sleep, until } from './fixtures/electronApp.js';
 
 // #245: a start that fails says why and leaves no process, whatever it fails at. #246: one Waymark per data folder; a
 // second start brings its window forward. #338: a start nobody made shows no window, and closing one ends only what a
@@ -228,4 +229,22 @@ test('#338: the Waymarks of a computer share one icon in the start menu, and it 
   await ready(one, again.child);
   assert.deepEqual([opens(), readdirSync(menu)], [one.port, ['Waymark Browser.lnk']]);
   await close(one, again.child);
+});
+
+test('#247: on a computer without Node and Python it starts, and an agent opens a page and reads it', { skip: process.platform !== 'win32' }, async () => {
+  // The programs of Windows and nothing that a developer has added.
+  const PATH = ['System32', 'System32\\Wbem', 'System32\\WindowsPowerShell\\v1.0'].map(folder => join(process.env.SystemRoot!, folder)).join(';');
+  for (const program of ['node', 'python', 'py']) assert.equal((spawnSync(program, ['--version'], { env: { SystemRoot: process.env.SystemRoot, PATH } }).error as NodeJS.ErrnoException | undefined)?.code, 'ENOENT', program);
+  const site = await servePages({ '/': '<title>Orders</title><p>Three parcels today</p>' }), data = await newData(), { child, sees } = start(data, { env: { PATH } });
+  try {
+    await ready(data, child);
+    await until('the window', () => sees());
+    const call = async (name: string, args: object) => {
+      const response = await fetch(`http://127.0.0.1:${data.port}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+      return JSON.stringify(await response.text());
+    };
+    const page = Number(/\\+"id\\+": ?(\d+)/.exec(await call('tabs', { action: 'new', url: `${site.url}/` }))![1]);
+    assert.match(await call('read', { page }), /Three parcels today/);
+    await close(data, child);
+  } finally { site.server.close(); }
 });

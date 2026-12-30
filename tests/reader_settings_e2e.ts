@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import { resolveBrowserExecutable } from '../src/browser/runtimeHelpers.js';
 import { consoleHtml } from '../src/web/console.js';
 import { shellAsset } from './fixtures/shellAsset.js';
+import { waymarkHarness } from './fixtures/waymarkServer.js';
 
 const output = process.env.WAYMARK_E2E_SHOTS || resolve('.wm-e2e-shots');
 mkdirSync(output, { recursive: true });
@@ -84,5 +85,55 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+  await twoPeople();
   console.log('Reader clock and skill length: PASS');
 } finally { await browser.close(); }
+
+/** One Waymark, and two people in two zones (#481). */
+async function twoPeople(): Promise<void> {
+  const h = await waymarkHarness({}), errors: string[] = [], inZone = (one: import('playwright-core').Page) => one.evaluate(() => (window as any).WaymarkI18n.zone());
+  try {
+    const open = async (name: string, form: import('playwright-core').BrowserContextOptions) => {
+      const context = await browser.newContext(form);
+      const visit = async (hash: string) => { const page = await context.newPage(); page.setDefaultTimeout(8000); page.on('pageerror', error => errors.push(`${name}: ${error.message}`)); await page.goto(`${h.waymark}/home#${hash}`); return page; };
+      return { context, visit };
+    };
+    const anna = await open('anna', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Pacific/Auckland' }), ben = await open('ben', { viewport: { width: 1440, height: 900 }, timezoneId: 'America/New_York' });
+    const answer = async (page: import('playwright-core').Page, which: string) => {
+      const asked = page.locator('[data-key=clocks]');
+      await asked.waitFor();
+      await page.screenshot({ path: join(output, `clock-asked-${page.viewportSize()!.width}.png`) });
+      await Promise.all([page.waitForEvent('load'), asked.locator(which).click()]);
+      await page.locator('.hm-top').waitFor({ state: 'attached' });
+      await page.waitForTimeout(500);
+      assert.equal(await asked.count(), 0, 'asked once');
+    };
+    const phone = await anna.visit('/');
+    await answer(phone, '[data-f=here]');
+    assert.equal(await inZone(phone), 'Pacific/Auckland');
+    const desk = await ben.visit('/');
+    assert.match(await desk.locator('[data-key=clocks]').innerText(), /Pacific\/Auckland/, 'the other clock is named');
+    await answer(desk, '[data-f=here]');
+    assert.deepEqual([await inZone(desk), await inZone(phone)], ['America/New_York', 'Pacific/Auckland']);
+    assert.equal((await h.api('/api/settings')).body.uiTimezone, 'Pacific/Auckland', 'what Waymark writes unasked stays with the first');
+
+    // What is chosen in one window counts in the others of the same person at once, and in nobody else's.
+    const beside = await ben.visit('/settings?section=general&setting=reader-timezone');
+    const row = beside.locator('[data-setting=reader-timezone]');
+    await row.locator('select').scrollIntoViewIfNeeded();
+    assert.equal(await row.locator('select').inputValue(), 'America/New_York');
+    await beside.screenshot({ path: join(output, 'clock-setting-1440.png') });
+    let left = false;
+    phone.on('load', () => { left = true; });
+    await Promise.all([desk.waitForEvent('load'), beside.waitForEvent('load'), row.locator('select').selectOption('Asia/Tokyo')]);
+    await row.locator('.set-also').filter({ hasText: 'Asia/Tokyo' }).waitFor();
+    assert.deepEqual([await inZone(desk), await inZone(beside), await inZone(phone), left], ['Asia/Tokyo', 'Asia/Tokyo', 'Pacific/Auckland', false]);
+    await phone.goto(`${h.waymark}/home#/settings?section=general&setting=reader-timezone`);
+    const own = phone.locator('[data-setting=reader-timezone] select');
+    await own.scrollIntoViewIfNeeded();
+    assert.ok((await own.boundingBox())!.height >= 40, 'high enough for a finger');
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await phone.screenshot({ path: join(output, 'clock-setting-390.png') });
+    assert.deepEqual(errors, []);
+  } finally { await h.close(); }
+}

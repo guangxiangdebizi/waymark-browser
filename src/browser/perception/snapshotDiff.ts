@@ -2,7 +2,20 @@ import { createHash } from 'node:crypto';
 import type { SnapshotResult } from '../../types.js';
 import type { SnapshotParts } from './snapshotView.js';
 
-export interface SnapshotLines { text: string; document: string }
+/** `silent`: the frames that did not answer this capture. What they held before is not known to be gone. */
+export interface SnapshotLines { text: string; document: string; silent?: readonly number[] }
+
+/** The lines of some frames in a snapshot, as partsOf in snapshotView.ts lays them out: a part begins with an empty line and its name. */
+function linesOfFrames(text: string, frames: readonly number[]): Set<string> {
+  const lines = new Set<string>();
+  let within = false, begins = false;
+  for (const line of text.split('\n')) {
+    if (begins) { const [, a, b] = /^Frame (\d+): |^\[(?:modal dialog active|dialog)\] .* in frame (\d+)$/.exec(line) ?? []; within = frames.includes(Number(a ?? b)); }
+    begins = !line;
+    if (within && line) lines.add(line);
+  }
+  return lines;
+}
 
 // Capturing the same page gives it a new id. Ignore only a Snapshot header in line three,
 // exactly as visitLines does. Never equate refs across different documents.
@@ -44,7 +57,8 @@ function compare(before: SnapshotLines, after: SnapshotLines) {
       previous.delete(key);
     }
   });
-  return { same: false, delta: { added, removed: [...previous.values()], changed } };
+  const unknown = after.silent?.length ? linesOfFrames(before.text, after.silent) : undefined;
+  return { same: false, delta: { added, removed: [...previous.values()].filter(line => !unknown?.has(line)), changed } };
 }
 
 export function compareSnapshotLines(before: SnapshotLines, after: SnapshotLines) {
@@ -159,16 +173,16 @@ export class SessionPerceptionCache {
 export function buildIncrementalSnapshotReply(
   saved: SnapshotResult,
   diff: ReturnType<SessionPerceptionCache['diffSnapshot']>,
-  opts: { since?: string; echo: Record<string, unknown>; note?: string; framesCount: number; frames: unknown[]; idle: Record<string, unknown> }
+  opts: { since?: string; echo: Record<string, unknown>; note?: string; unasked?: string; framesCount: number; frames: unknown[]; idle: Record<string, unknown> }
 ) {
   if (diff.mode === 'unchanged') {
-    return { id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: true, basisSnapshotId: diff.basisSnapshotId, text: '', refs: {}, ...opts.echo, ...opts.idle };
+    return { id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: true, basisSnapshotId: diff.basisSnapshotId, text: '', refs: {}, ...opts.echo, ...(opts.unasked ? { note: [opts.echo.note, opts.unasked].filter(Boolean).join(' ') } : {}), ...opts.idle };
   }
   if (diff.mode === 'delta') {
     return {
       id: saved.id, pageId: saved.pageId, url: saved.url, title: saved.title, hash: saved.hash, unchanged: false, basisSnapshotId: diff.basisSnapshotId,
       added: diff.delta.added, changed: diff.delta.changed, removed: diff.removedRefs, removedLines: diff.delta.removed,
-      text: [...diff.delta.added, ...diff.delta.changed].join('\n'), refs: saved.refs, ...opts.echo,
+      text: [...diff.delta.added, ...diff.delta.changed].join('\n'), refs: saved.refs, ...opts.echo, ...(opts.unasked ? { note: [opts.echo.note, opts.unasked].filter(Boolean).join(' ') } : {}),
       ...(opts.frames.length ? { frames: opts.frames } : {}), ...opts.idle
     };
   }

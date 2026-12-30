@@ -1,6 +1,8 @@
 """`waymark service`: instances come back after the computer restarted (#221)."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import plistlib
@@ -14,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from waymark_browser import instance_files, instances, os_schedules, service
+from waymark_browser import app, instance_files, instances, os_schedules, service
 from waymark_browser.client import WaymarkError
 
 
@@ -142,6 +144,10 @@ class Service(unittest.TestCase):
                     self.assertRaisesRegex(WaymarkError, "An update has closed the Waymark at port 7 and starts it again itself"):
                 service.start_one({"port": 7}, seconds=-1)
             service.start_one({"port": 7})  # no update any more: as ever
+            looks.clear()
+            with instance_files.switching(own), patch.object(app, "Client", return_value=SimpleNamespace(url="http://127.0.0.1:7", health=lambda: False)), \
+                    patch.object(service.subprocess, "call", side_effect=AssertionError("the release from before was started")), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(app.start(None, 7, True, 5, None), 0, "`waymark start --foreground` waits like the others (#475)")
         self.assertEqual(len(launched), 1)
 
     def test_an_entry_somebody_deleted_is_noticed(self):

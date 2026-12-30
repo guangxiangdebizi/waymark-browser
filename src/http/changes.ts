@@ -4,11 +4,12 @@ import type { ServerHooks } from '../core/ports.js';
 import type { SseHub } from '../tasks/sseHub.js';
 
 /** What a page shows: the console reads it again when an agent, a program, another screen or Waymark itself has changed it. */
-export type Shown = 'schedules' | 'automations' | 'accounts' | 'network' | 'sign-ins' | 'settings';
+export type Shown = 'schedules' | 'automations' | 'accounts' | 'network' | 'sign-ins' | 'settings' | 'skills';
 
 /** By what the ledger calls the act, so that it makes no difference through which door it came. */
 const LEDGER: readonly (readonly [RegExp, Shown])[] = [
-  [/^schedule\./, 'schedules'], [/^(?:recipe|plaza)\./, 'automations'], [/^profiles?\./, 'accounts'], [/^signin\./, 'sign-ins'], [/^settings\./, 'settings']
+  [/^schedule\./, 'schedules'], [/^(?:recipe|plaza)\./, 'automations'], [/^profiles?\./, 'accounts'], [/^signin\./, 'sign-ins'], [/^settings\./, 'settings'],
+  [/^(?:save_skill|mark_skill_run)$/, 'skills']
 ];
 const changesNetwork = ({ action = 'status', op = 'get' }: { action?: string; op?: string } = {}) => action === 'rules' ? op === 'set' : !['status', 'nodes', 'test'].includes(action);
 /** Acts of the console that the ledger has no entry for: that somebody has seen why a schedule failed, and the proxies. */

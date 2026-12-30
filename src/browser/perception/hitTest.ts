@@ -14,9 +14,14 @@ export const HIT_SOURCE = `
 /** What is pressed or filled itself, unlike a text that only stands there. */
 export const CONTROLS = 'a[href],button,input,select,textarea,summary,label,[onclick],' + ['button', 'link', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'checkbox', 'radio', 'switch', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'].map(role => `[role="${role}"]`).join(',');
 
+/** What is ticked by a press, and what in a label keeps a press for itself: HTML passes it on to the field from anywhere else. */
+export const TICKS = 'input[type="checkbox" i],input[type="radio" i],' + ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].map(role => `[role="${role}"]`).join(',');
+const KEEPS_PRESS = 'a[href],button,input,select,textarea,summary,iframe,audio[controls],video[controls],[contenteditable]:not([contenteditable="false" i]),' + ['button', 'link', 'menuitem', 'tab', 'option', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'].map(role => `[role="${role}"]`).join(',');
+
 /**
- * `takes(el, hit, came)`: whether a click that lands on `hit` is one on `el`: on a part of it or of its label, on a link to
- * the same place, or on what `el` is in when that lets the pointer through. In a card it may also be what is spread over
+ * `takes(el, hit, came, exact)`: whether a click that lands on `hit` is one on `el`: on a part of it or of its label, on a link to
+ * the same place, or on what `el` is in when that lets the pointer through. In a label and in a tick box a link or another
+ * control is not a part of it, unless the caller gave the `exact` point. In a card it may also be what is spread over
  * the whole of it: the link over its text, a see-through field over what stands for it, and what only showed there when
  * the pointer `came`. Anything else lies over `el` and does something else. Needs HIT_SOURCE.
  */
@@ -31,9 +36,14 @@ export const TAKES_SOURCE = `
       const edges = [[x, b.top + 3], [x, b.bottom - 3], [b.left + 3, y], [b.right - 3, y]].map(at => hitAt(...at)).filter(Boolean);
       return (b.width < innerWidth || b.height < innerHeight) && edges.filter(edge => within(over, edge)).length > edges.length / 2;
     };
-    const takes = (el, hit, came) => {
+    // The field that a press on a label or a tick box is for.
+    const fieldFor = el => el.localName === 'label' ? el.control : el.matches(${JSON.stringify(TICKS)}) ? el : null;
+    const keepsPress = n => n.matches(${JSON.stringify(KEEPS_PRESS)}) && !n.matches(${JSON.stringify(TICKS)});
+    const otherIn = (el, hit) => { const field = fieldFor(el), first = field && nearest(hit, n => n === el || n === field || keepsPress(n)); return Boolean(first) && first !== el && first !== field; };
+    const takes = (el, hit, came, exact) => {
       if (!hit) return false;
-      if (within(el, hit) || Array.from(el.labels || []).some(label => within(label, hit))) return true;
+      if (within(el, hit)) return Boolean(exact) || !otherIn(el, hit);
+      if ([fieldFor(el), ...Array.from(el.labels || [])].some(part => part && within(part, hit) && (exact || !otherIn(part, hit)))) return true;
       if (pageItself(hit)) return false;
       if (within(hit, el)) return getComputedStyle(el).pointerEvents === 'none';
       if (leadsTo(el) && leadsTo(el) === leadsTo(hit)) return true;

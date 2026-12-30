@@ -9,6 +9,7 @@ export interface Cleared { runs: number; bytes: number; days: number }
  * Lets go of the files of old runs: results too large for their record, and what modules wrote (runFiles.ts). The record
  * of the run stays, with the beginning of its result, and says that the rest was removed. Off until the owner sets
  * `schedules.resultRetentionDays`. The newest files of a schedule stay whatever their age (ScheduleStore.clearFiles).
+ * With another `clearFiles` it does the same for whole runs and `schedules.runDays`.
  *
  * It looks once the scheduler trusts the clock, then once a day. A number changed in between counts from a day later, so that a slip
  * in the settings can be taken back before anything is gone.

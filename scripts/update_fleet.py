@@ -31,6 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import old_copies  # noqa: E402
 import registered_clients  # noqa: E402
 import rollout_windows as rollout  # noqa: E402
 import staged_release  # noqa: E402
@@ -230,7 +231,8 @@ def main():
         started = time.monotonic()
         rows = update(home, opts.to.resolve(), instances=opts.instance, venvs=opts.venv, apply=opts.apply, generations=not opts.no_generations)
         notes = registered_clients.stranded(home)
-    print(json.dumps({"release": verified, "rows": rows, "clients": notes, "seconds": round(time.monotonic() - started, 1)}, indent=2, ensure_ascii=False) if opts.json else "\n".join([table(rows), *notes]))
+        gone = old_copies.after_update(home) if opts.apply and all(row["state"] == "updated" for row in rows) else None
+    print(json.dumps({"release": verified, "rows": rows, "clients": notes, **({"tidied": gone} if gone else {}), "seconds": round(time.monotonic() - started, 1)}, indent=2, ensure_ascii=False) if opts.json else "\n".join([table(rows), *notes]))
     raise SystemExit(1 if any(row["state"] == "blocked" for row in rows) else 0)
 
 

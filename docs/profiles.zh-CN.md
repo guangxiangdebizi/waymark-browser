@@ -92,6 +92,16 @@ AI 或你可以记下下一个 AI 不必重新摸索的事：打开哪个工作�
 
 profile 用 Persona 时，网站看到的设备也是各自的（见下一节）。
 
+## 网站能用这台电脑的什么
+
+窗口标签页里的网站想用摄像头、麦克风、你的位置、桌面通知、剪贴板里的内容、MIDI 设备、所有显示器、你是否在电脑前、本地网络里的设备，或者要修改你为它打开的文件时，会先在它的标签页上问你。每个网站的每一项只问一次，以标签页里那个页面的名义问，回答留在 profile 里。控制台的账号详情里有“网站权限”，点“下次重新询问”就收回一条。
+
+- 你自己的标签页会一直留着这个问题，等你看到它。AI 的标签页只在有人看得见时才问，最多等到一次确认的时限（`safety.confirmTimeoutMs`，90 秒）。超时、标签页在别的标签页后面、或者没有窗口时，网站得到的是“不允许”；这种回答不保存，账本里有记录（`site.permission`）。
+- 没有任何工具、命令或请求能代你回答，只能在标签页上按。
+- Chrome 不问的，这里也不问：点击后复制、全屏、保持屏幕常亮、受保护的视频。
+- Chrome 会说“询问”的地方，这个引擎只能对网站说是或否，所以你回答之前 `navigator.permissions.query` 得到的是 `granted`。摄像头和麦克风的名字在那之前不给。这台电脑的字体列表（`queryLocalFonts`）从不给。
+- 用 Chrome、Edge 或别的独立浏览器的 profile，由那个浏览器自己来问、自己管理。
+
 ## 身份：Persona 还是本机
 
 每个 profile 呈现两种身份之一，在它跑的每种引擎上都一样（桌面版自己的标签、`chrome`/`edge`、`camoufox`/`firefox`）：
@@ -107,11 +117,37 @@ Persona 怎么生效：
 - **账号一直用它得到的那张卡。** 0.37 及以前，新 Persona 得到的是本机同架构的另一张卡（WebGPU 会报架构，而且改不了；装 RTX 5060 的机器给出 RTX 5050 到 5090）。这些账号继续用原来的卡。只有引擎显示不了它的时候（文件夹搬到了别的机器，或者当前会话没有显卡驱动），才临时报本机的卡，恢复后又是原来那张。profile 摘要里的 `gpuBasis` 是 `host`（本机的卡）、`family`（给这个账号的另一张）、`set`（在 `device.gpu` 里指定的）、`unsettled`（还没启动过）或 `kept`（原有的）。
 - **保持本机原样的：** 内存（`navigator.deviceMemory`）、字体、canvas 和音频输出、HDR 和色域、触点数。Firefox 和 Camoufox 仍用脚本应用 Persona。
 - 在此之前建的 profile 保留网站已经认识的那张卡（`kept`），即使和 WebGPU 对不上。`profiles --retire NAME` 会换一台新设备，同时退出登录。
+- **系统版本就是这台电脑自己的**（0.44 起新建的账号），写法和 Chrome 一样（`Sec-CH-UA-Platform-Version`：Windows 11 24H2 是 19.0.0）。你更新系统后它跟着变，和任何浏览器一样。这样在 Chrome 的窗口里就没有什么要改写的了：UA 和 Client Hints 由浏览器自己说，请求 worker 脚本时各个请求头的顺序也和 Chrome 一致。没有窗口时、在 Chromium 里、以及在桌面版自己的标签页里，仍由 Persona 来说，因为那里的浏览器会报出自己的名字，或者不报 `Google Chrome`。没有窗口时和在 Chromium 里，请求 DedicatedWorker 和 SharedWorker 脚本的 `User-Agent` 会靠前一些；桌面版会自己把请求头排好（见下文）。同一台电脑上的新账号报同一个版本。**以前建的账号保留网站已经认识的版本**（Windows 11 是 15.0.0），升级或恢复备份之后也一样。
 - 在 Edge 上，新的 Persona 就显示为 Edge，因为 SharedWorker 和它发的请求无论如何都会这么说。
 - **截图不影响身份。** 每个标签页的身份由一个 DevTools 会话持有，所有截图都由它来拍：账本照常留证，网页看到的屏幕不变。只有长页面的 `fullPage` 截图会被网页察觉到一次 `resize`；上一个动作打开的菜单或对话框还在时，只截可见部分并说明。
 - profile 的窗口真的以 Persona 的 `devicePixelRatio` 打开（`--force-device-scale-factor`），所以看起来可能比你的其他窗口大或小。如果只是模拟，在某些显示缩放下会读出 1.4999999330593994，滚轮事件的数值也会小于实际滚动距离。桌面版自己的标签页仍是模拟的。
 
 `waymark doctor fingerprint --profile NAME` 在该 profile 的真实浏览器里测量以上各项：`natives`、`gpu_agreement`、`request_parity`、`window_fits_screen`，以及 iframe 和各种 worker 是否一致。
+
+### 桌面版自己的标签页发出的请求
+
+桌面版的引擎发送请求头的顺序和 Chrome 不同，Client Hints 也要由外面的程序来补。从 0.44 起由 Waymark 排好（`src/app/requestHeaders.ts`）：文档、iframe、图片、脚本、`fetch`、表单、事件流、WebSocket 和各种 worker 的请求头，名字和顺序都和同一台电脑上的 Chrome 一致；worker 和 WebSocket 不带 Client Hints；网站用 `Accept-CH` 要浏览器方面的 Client Hints，从下一个请求起就会得到，直到 Waymark 退出。所有账号都是这样。值还是账号原来的那些，页面里的脚本一直读得到。`tests/worker_headers_e2e.ts` 会拿标签页和这台电脑上的 Chrome 对比。
+
+仍然不同的地方：
+
+- `Critical-CH`。网站说某一项必不可少而请求里没有时，Chrome 会把页面再请求一次。这里要到下一个请求才带上。
+- 和浏览器无关的几项（内存、窗口宽度、网速、深色模式）网站要了也不会得到；网站转授给别的网站的（`Permissions-Policy`、`Delegate-CH`）也不会给。
+- 带 `download` 的链接：引擎不经过 Waymark 直接去取，请求头仍是引擎的顺序。
+- 网页脚本自己加的请求头（比如 `x-csrf`），以及预取和 `ping` 特有的几个，可能和 Chrome 差一两个位置，只在网站要过更多 Client Hints 时才会这样。
+
+页面要离开去别的网站时，发出的最后一次上报里，正文和请求头都是账号的时区、语言、核数和浏览器名字。Chrome 和 Edge 里正文也是这样。但 0.44 以前建的账号，这一次上报的请求头可能带上这台电脑真实的 Windows 版本（网站要过这一项时）：那时已经没有任何 DevTools 会话能替它说别的了。
+
+### 网页自己打开的标签页
+
+网页打开、并且还能互相访问的标签页（`window.open`，或带 `rel=opener` 的 `target=_blank`）一开始和打开它的网页在同一个进程里，而 Chrome 每个进程只让一个页面指定区域设置（locale）。0.43 及以前一直由第一个页面占着：新标签页再去别的网站时，最先运行的脚本和 worker 从 `Intl` 和日期里读到的是这台电脑的区域设置，单独用 Chrome 和 Edge 各试 25 次，次次如此。现在谁在用就归谁（`src/browser/persona/localeHolder.ts`）：新标签页在打开第一个地址之前拿到，之后在哪个页面里点击、让哪个页面打开地址，就归哪个。`tests/popup_language_electron_e2e.ts` 在桌面窗口、Chrome 和 Edge 里核对第一个脚本、第一个 worker 和打开它的网页。
+
+浏览器不让我们管到的：
+
+- **打开它的那个网页会有一瞬间没有账号的区域设置**，就在新标签页离开这个进程去别的网站的时候：中位数 3 到 4 毫秒，最长 38 毫秒，75 个这样的标签页里有 72 个。那个网页的脚本恰好在这时去读，读到的是这台电脑的。时区、`navigator.languages` 和请求不受影响；同一网站的新标签页也没有这个问题。
+- **最近没人用的那个页面**，如果在它打开的标签页还开着时自己跳去别的网站，要等新文档到达时才重新拿到区域设置。试了 30 次，都赶在第一个脚本之前，但没有什么能保证。你在 Chrome 或 Edge 窗口里亲手点击时也一样，因为 Waymark 看不到。
+- **Edge 里同一网站的新标签页**，最初 2 到 5 毫秒 `navigator.languages` 是 `en-US`。在设置里选了日语的普通 Edge 也是这样，所以 Waymark 不去改它。
+
+**看页面不算点击。** `navigator.userActivation` 和 `Sec-Fetch-User` 会告诉网站有没有人在页面里点过。0.43 及以前，Waymark 每看一次页面都算一次点击，页面加载后约 300 毫秒就这样了。现在只有真的点击才算，不管是你还是 AI；交给 `evaluate` 的脚本如果自己去点什么，也算（[page-scripts.md](page-scripts.md#presses)，英文）。所以没人点过的页面不能自己开窗口、放声音，离开时也不能弹窗询问，和任何 Chrome 一样。
 
 ### 自己选设备，以及什么时候换
 
@@ -159,7 +195,7 @@ Persona 怎么生效：
 
 ### Persona 还是本机由什么决定
 
-`persona: "auto"` 只在 profile 第一次启动时决定一次，结果存在 profile 文件夹的 `persona-mode.json` 里（`{"mode", "decidedAt", "reason", "version"}`）：
+`persona: "auto"` 只在 profile 第一次启动时决定一次，结果存在 profile 文件夹的 `persona-mode.json` 里（`{"mode", "decidedAt", "reason", "version"}`，还有下面说的 `ownSystem`）：
 
 | 第一次启动时 profile 文件夹的状态 | 身份 | `reason` |
 |---|---|---|
@@ -168,6 +204,8 @@ Persona 怎么生效：
 | 已经在 `chrome`、`edge`、`chromium`、`camoufox` 或 `firefox` 上浏览过（它的 `engine-<名字>` 文件夹里有浏览数据） | Persona | `legacy-persona` |
 
 0.17 之前，桌面版自己的标签页给网站看的是本机，其他引擎给的是 Persona。profile 保持它的账号登录时用的那个身份，这些账号看到的设备不会变。两边都用过的 profile，保持它设定的引擎（`engine`，没有就看 `browser.engine`）当时给的身份：`chrome`、`edge`、`chromium`、`camoufox`、`firefox` 是 Persona，其余是本机。`persona: "on"` 和 `"off"` 会替换这个决定（`config-on`、`config-off`），之后设置改回 `auto` 也保持不变。`waymark profiles --retire NAME`（MCP `profiles {"action": "retire"}`）给 profile 换一个新的 Persona 和新的 cookie，并从下次启动起改用 Persona（`retired`）。
+
+桌面版里，“本机”身份的 Client Hints 也会报 Windows 或 macOS 的版本。0.43 及以前，每台电脑上报的都是 15.0.0（macOS 是 14.0.0）。网站还没见过这个版本的账号，`persona-mode.json` 里会记 `ownSystem`，报这台电脑真实的版本；其他账号继续报网站已经认识的那个。
 
 ### 时区和语言（`geo`）
 

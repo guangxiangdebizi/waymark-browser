@@ -187,6 +187,8 @@ Reasons to raise the number: separate sign-ins for accounts you run yourself, la
 
 Everything of the tab and its profile: page loads, the page's own requests, WebSockets, `download`, and `auth_status` probes. The last two are sent by Waymark, on the profile's route whichever browser the profile runs in; for tabs in the window they use the same session as the tabs (cookies and TLS). Behind a proxy, WebRTC stays on the proxied path. Loopback stays direct.
 
+The icon in the tab strip belongs to it, too. For a tab in the window, the tab's own session asks for it, as Chrome would. Chrome and Edge ask for it themselves, and the window reads it from the files of their profile, about ten seconds after the first visit to a site. Waymark's own pages (strip, console, notices) load nothing from a site: their policy allows only pictures of Waymark, and their session reaches only this computer and the address Waymark listens on.
+
 ## Proxies that ask for a user name
 
 `http://user:password@host:port`, `https://...` or `socks5://...`. A profile with such a proxy has a local bridge of its own, a port on `127.0.0.1` that its tabs and Waymark's own requests for it go through in every engine. The bridge signs in to the proxy with the name and password of that profile. So several profiles can rent their exits from one gateway, with the same host and port and only another user name, and each leaves through its own. The bridge knows the `Basic` sign-in, and user name and password for SOCKS5; when the proxy refuses them the request fails with `407`, and nothing goes direct. SOCKS4 has no passwords, so such a setting is refused at startup.

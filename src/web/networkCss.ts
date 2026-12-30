@@ -16,7 +16,7 @@ export const networkCss = `
 .nw-form{display:flex;flex-direction:column;gap:12px;margin:14px 0}
 .nw-form textarea{width:100%;min-height:128px;height:auto;padding:10px 12px;resize:vertical;font-family:"Cascadia Mono",Consolas,monospace;font-size:var(--fs-xs);line-height:1.5}
 .nw-form details summary{cursor:pointer;color:var(--text-2);font-size:var(--fs-s);margin-bottom:10px}
-.nw-busy{opacity:.6;pointer-events:none}
+.nw-busy,.dialog:has(form.nw-busy)>.acts [form]{opacity:.6;pointer-events:none}
 .nw-busy .btn svg,.spinning svg,.px-wait svg{animation:spin 1s linear infinite}
 .prof-field .nw-check{font-size:var(--fs-s);color:var(--text)}.nw-check{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer}.nw-check input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0;flex:none;margin:0;accent-color:var(--accent)}
 .nw-form>.seg{align-self:flex-start}.nw-form>p{margin:0}

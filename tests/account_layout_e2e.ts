@@ -6,6 +6,7 @@ import { chromium, type Page } from 'playwright-core';
 import { consoleHtml } from '../src/web/console.js';
 import { resolveBrowserExecutable } from '../src/browser/runtimeHelpers.js';
 import { publicProfileSettings } from '../src/http/profileApi.js';
+import { SitePermissions } from '../src/core/sitePermissions.js';
 import { identityDir } from '../src/browser/persona/IdentityResolver.js';
 import { loadOrCreatePersona, savePersona } from '../src/browser/persona/PersonaCatalog.js';
 import { updateProfile } from '../src/browser/session/ProfileUpdate.js';
@@ -24,7 +25,9 @@ async function inspect(page:Page, mobile:boolean, name:string) {
     // On a phone the pane lies over the list.
     const pane=document.querySelector('.wl-pane:not([hidden])'), over=pane&&getComputedStyle(pane).position==='fixed';
     const selector=over ? '.wl-pane button' : document.getElementById('profile-create-form') ? '#layer :is(input,select,summary,button)' : '.wl-top button,.wl-table button,.wl-pane button';
-    const nodes=Array.from(document.querySelectorAll(selector));
+    // The buttons of a dialog stay in sight at its edge, and what is scrolled behind them is reached by scrolling on.
+    const acts=document.querySelector('.dialog .acts'), edge=acts && getComputedStyle(acts).position==='sticky' ? acts.getBoundingClientRect().top : Infinity;
+    const nodes=Array.from(document.querySelectorAll(selector)).filter(el=>acts?.contains(el) || el.getBoundingClientRect().bottom<=edge);
     // A box to tick is pressed anywhere on its label.
     const boxes=nodes.filter(el=>el.checkVisibility()).map(el=>(el.matches('[type=checkbox]')?el.closest('label')!:el).getBoundingClientRect());
     const invalid=boxes.filter((r,i)=> r.width<least || r.height<least || r.left<0 || r.right>innerWidth+1 ||
@@ -52,6 +55,10 @@ async function check(mobile:boolean,locale:string){
     const [{family,device}]=findGpus(card), dir=identityDir(config,name), drawn=loadOrCreatePersona(name,dir);
     savePersona({...drawn,gpu:{basis,...family},webgl:{...drawn.webgl,...angleStrings(family.vendor,device)}},dir);
   }
+  // What the person told two sites in the window (#477).
+  const answers=new SitePermissions(identityDir(config,'design'));
+  answers.keep('https://meet.example.com',['camera','microphone'],true);
+  answers.keep('https://a-rather-long-name-of-a-site.maps.example.com',['location'],false);
   const patches:any[]=[];
   await page.route('**/*',async route=>{
     const request=route.request();
@@ -70,6 +77,7 @@ async function check(mobile:boolean,locale:string){
       try { return await route.fulfill({json:await updateProfile(s,path.split('/').pop()!,patch)}); }
       catch(error){ errors.push(String(error)); return route.fulfill({status:400,json:{error:String(error)}}); }
     }
+    if(path==='/api/profiles/design/site-permissions' && request.method()==='DELETE'){ const {site,permission}=request.postDataJSON(); return route.fulfill({json:{ok:true,forgotten:answers.forget(site,permission)}}); }
     return route.fulfill({json:path==='/api/human-help'?[]:{}});
   });
   const press = (selector:string)=>mobile?page.locator(selector).tap():page.locator(selector).click();
@@ -123,6 +131,14 @@ async function check(mobile:boolean,locale:string){
   await page.locator('.wl-pane h2').filter({hasText:'Design review'}).waitFor();
   assert.match((await page.locator('.wl-pane .wl-dl dd').allInnerTexts()).filter(text=>/RTX/.test(text)).join(),zh?/^NVIDIA GeForce RTX 5070，不是这台电脑的：仔细检查的网站看得出显卡名改过$/:/^NVIDIA GeForce RTX 5070, not this computer's: sites that check closely can tell/);
   await inspect(page,mobile,key+'-another-card');
+  const told=()=>page.locator('.wl-pane [data-do="ask"]').count();
+  assert.equal(await told(),3);
+  await page.locator('.wl-pane [data-do="ask"]').last().scrollIntoViewIfNeeded();
+  await inspect(page,mobile,key+'-site-permissions');
+  await press('.wl-pane [data-do="ask"][data-permission="location"]');
+  await page.locator('.wl-pane [data-permission="location"]').waitFor({state:'detached'});
+  assert.equal(await told(),2);
+  assert.deepEqual(answers.list().map(item=>item.permission),['camera','microphone'],'taken back, and the site asks again');
   if(mobile) await press('.wl-pane [data-shut]');
   await press('[data-do="new"]');
   await page.fill('#prof-new-label','Desktop lab');

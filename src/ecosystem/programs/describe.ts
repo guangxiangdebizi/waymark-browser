@@ -10,6 +10,7 @@ import { headerOf } from './header.js';
 import { callsOf } from './literals.js';
 import { powershellSays } from './powershell.js';
 import { pythonSays } from './pythons.js';
+import { learnCodePage } from './registry.js';
 import { asFile, decoded } from './text.js';
 import { prefilled } from './words.js';
 
@@ -156,7 +157,9 @@ export interface ScriptSource { path?: string; file?: string; content?: string; 
  * They have one box, and may put a path where a text can stand. From anybody else a text is a text: whoever has to be
  * asked before a file is read goes by which of the two was given (http/assistantDecisions.ts).
  */
-export async function describeScript({ path, file, bytes: whole, content = whole === undefined ? undefined : decoded(Buffer.from(whole, 'base64')) }: ScriptSource, trusted = true): Promise<MountDraft> {
+export async function describeScript({ path, file, bytes: whole, content: written }: ScriptSource, trusted = true): Promise<MountDraft> {
+  await learnCodePage();
+  const content = written ?? (whole === undefined ? undefined : decoded(Buffer.from(whole, 'base64')));
   const line = path === undefined && content !== undefined && !file && !content.trim().includes('\n') ? commandIn(content) : undefined, given = path ?? (trusted ? line?.path : undefined);
   if (line && !trusted) throw new WaymarkError('USAGE', `content is the text of a script, and this names one: ${line.path}. Give it as path. Nothing was read.`, { reason: 'SCRIPT_PATH' });
   if (given === undefined && !content?.trim()) throw new WaymarkError('USAGE', 'Give the path of a script, or its text.', { reason: 'SCRIPT_PATH' });

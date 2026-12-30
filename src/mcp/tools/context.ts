@@ -56,6 +56,7 @@ export type Wrap = (tool: string, handler: (args: any, actor: Actor, extra?: Req
 export interface InstanceDesk {
   status(): Promise<object>;
   space(): object;
+  updates: { look(): Promise<object> };
   settings: { current(): Record<string, unknown>; change(body: Record<string, unknown>): void };
 }
 

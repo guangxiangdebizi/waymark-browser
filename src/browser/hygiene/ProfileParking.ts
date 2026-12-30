@@ -12,6 +12,7 @@ import { DEFAULT_PROFILE, isAnonymousProfile, profileDataDir } from '../../profi
 import type { LazyTabState } from '../WorkspaceStore.js';
 import type { ParkedTab, RuntimeState } from '../session/RuntimeState.js';
 import { assertUnleased, hasUnsavedInput, leased, parkableTabs, tabLease, type LeaseOptions } from './leases.js';
+import { personAt } from './PersonWindow.js';
 import { keepCookies, lastCookies, noteCookies, restoreCookies } from './parkedCookies.js';
 
 /** A tab to bring back without loading it yet: it keeps its id, profile and opener and loads on its next use. */
@@ -170,6 +171,8 @@ export async function parkUnleasedProfile(s: RuntimeState, profile: string, opti
   assertUnleased(s, profile, parkableTabs(s, profile), options);
   return await whileParking(s, profile, async () => {
     if (await hasUnsavedInput(s, parkableTabs(s, profile))) throw leased(profile, 'unsaved_input');
+    // The whole browser goes, and with it the window that a person may have in front of them.
+    for (const id of parkableTabs(s, profile)) if (await personAt(s, id)) throw leased(profile, 'human_tab');
     return await parkProfile(s, profile, {
       requireCookies: true,
       lastCheck: () => {

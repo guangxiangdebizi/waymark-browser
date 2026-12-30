@@ -26,7 +26,7 @@
     { id: 'acting', icon: 'hand', name: '操作方式', about: '打字、节奏、鼠标、剪贴板和验证码识别' },
     { id: 'signins', icon: 'key', name: '保存的登录', about: '保存、使用，以及用之前问不问你' },
     { id: 'storage', icon: 'history', name: '存储与同步', about: '任务历史、占用空间、留底和多台电脑同步' },
-    { id: 'help', icon: 'info', name: '帮助', about: '使用指南、诊断信息、快捷键和设置文件' }
+    { id: 'help', icon: 'info', name: '帮助', about: '使用指南、新版本、诊断信息和快捷键' }
   ];
 
   /** A row of times, with the value of now among them. `none` says what 0 means. */
@@ -37,12 +37,13 @@
   const keptFrom = (...usual) => value => [...new Set([0, ...usual, Number(value)])].filter(day => day >= 0).sort((a, b) => a - b).map(day => [day, day === 0 ? t('一直保留') : day === 1 ? t('1 天') : t('{0} 天', [day])]);
   const kept = keptFrom(30, 90, 180, 365);
   /** Every zone this browser knows, after "as this computer". One that it does not know but that is set stays in the list. */
-  const zones = value => [['', t('跟随运行 Waymark 的电脑')], ...[...new Set([value, 'Asia/Shanghai', 'UTC', ...Intl.supportedValuesOf('timeZone')])].filter(Boolean).map(zone => [zone, zone])];
+  const zonesAfter = first => value => [['', t(first)], ...[...new Set([value, 'Asia/Shanghai', 'UTC', ...Intl.supportedValuesOf('timeZone')])].filter(Boolean).map(zone => [zone, zone])];
+  const clockNow = zone => zone ? t('现在是 {0}（{1}）', [new Date().toLocaleString(I.locale, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), zone]) : '';
   const setting = key => ({ from: 'settings', key, usual: usual => usual[key] });
   const look = key => ({ from: 'ui', key, usual: usual => usual[key] });
   /** A setting of those the server keeps together in one place of their own: of the schedules, or of what collects. */
   const within = place => key => ({ from: 'settings', read: data => data[place]?.[key], write: value => ({ [place]: { [key]: value } }), usual: usual => usual[place]?.[key] });
-  const ofSchedules = within('schedules'), ofCollecting = within('collecting');
+  const ofSchedules = within('schedules'), ofCollecting = within('collecting'), ofAudit = within('audit'), ofAssistant = within('assistant');
 
   /** Who does a step of the browser (console-plaza.js): found by the names and the words of everybody who could. */
   function step(slot, group) {
@@ -52,8 +53,10 @@
 
   const SETTINGS = [
     { id: 'language', group: 'general', was: 'appearance', name: '语言', hint: '界面语言，浏览器外壳和这个控制台一起切换。', words: 'language locale english chinese', from: 'settings', key: 'uiLanguage', control: 'select', options: () => I.codes.map(code => [code, I.languages[code]]) },
-    { id: 'timezone', group: 'general', name: '时区', hint: '控制台、采集结果、导出的文件和消息都按这个时区写时间，新建的定时任务也用它。账号自己的时区不受影响。', words: 'time zone timezone clock utc shanghai new york', ...setting('uiTimezone'), usual: () => '', control: 'select', options: zones,
-      also: data => { const zone = data.uiTimezone || data.systemTimezone; return zone ? t('现在是 {0}（{1}）', [new Date().toLocaleString(I.locale, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), zone]) : ''; } },
+    { id: 'timezone', group: 'general', name: '时区', hint: '消息和 Waymark 自己写下的时间都按它。每个人看到的时间也按它，除非那个人另选了。账号自己的时区不受影响。', words: 'time zone timezone clock utc shanghai new york', ...setting('uiTimezone'), usual: () => '', control: 'select', options: zonesAfter('跟随运行 Waymark 的电脑'),
+      also: data => clockNow(data.uiTimezone || data.systemTimezone) },
+    { id: 'reader-timezone', group: 'general', name: '你看到的时间', hint: '只管这个浏览器：页面上的时间、从这里导出的文件，和在这里新建的定时任务。别人看到的不变。', words: 'time zone timezone clock mine own reader browser person', from: 'settings', read: data => data.readerTimezone ?? '', write: zone => ({ readerTimezone: zone }), usual: () => '', control: 'select', options: zonesAfter('自动'),
+      also: () => clockNow(I.zone()) },
     { id: 'theme', group: 'general', was: 'appearance', name: '主题', hint: '跟随系统时，会随操作系统的深浅色切换。', words: 'theme dark light mode colour', ...setting('theme'), control: 'seg', options: [['light', '浅色', 'sun'], ['dark', '深色', 'moon'], ['system', '跟随系统', 'monitor']] },
     { id: 'ui-preset', group: 'general', was: 'appearance', name: '界面样式', hint: '按你同时用多少 AI 来选，随时能换。也可以直接让 AI 帮你调。', words: 'preset style layout simple pro', from: 'ui', key: 'preset', usual: () => 'standard', control: 'cards',
       options: [['simple', '简洁', '只留网页和接管按钮。'], ['standard', '标准', '任务、数据和技能都在手边。'], ['pro', '多任务', '更宽更紧凑，后台标签自动折叠。']], acts: [{ act: 'ui-reset', label: '恢复默认界面' }] },
@@ -99,17 +102,25 @@
     { id: 'signins-sessions', group: 'signins', name: '重启后保持登录', hint: '有些网站的登录只管这一次，浏览器一关就退出。Waymark 会把它加密留在这台电脑上，下次启动接着用。关掉后，已经留的会马上删除。匿名账号从不保留。', words: 'session cookies stay signed in restart keep remember', ...setting('persistSessionCookies'), control: 'switch' },
     { id: 'signins-list', group: 'signins', was: 'signins', name: '已存登录', words: 'saved sign-ins passwords list', from: 'signins', html: data => window.WaymarkSignIns.linkHtml(data) },
 
-    { id: 'history-days', group: 'storage', was: 'storage', name: '任务历史保留', hint: '更早的任务、截图和录像会被自动删除。', words: 'history retention days keep', ...setting('historyDays'), control: 'select', number: true, options: days, said: value => t('已保存：保留 {0} 天', [value]) },
+    { id: 'history-days', group: 'storage', was: 'storage', name: '“立即清理”清多久以前的', hint: '点“立即清理”时先按这个时间算，删之前会列出有哪些、有多大。任务历史不会自动删除。', words: 'history retention days keep clean up', ...setting('historyDays'), control: 'select', number: true, options: days, said: value => t('已保存：保留 {0} 天', [value]) },
+    { id: 'step-days', group: 'storage', name: '操作记录', hint: '每一步操作和当时的页面内容留多久。改动在一天后或下次启动时生效。', words: 'steps ledger audit provenance retention days keep', ...ofAudit('retentionDays'), control: 'select', number: true, options: kept },
+    { id: 'screenshot-days', group: 'storage', name: '截图', hint: '网页截图留多久。改动在一天后或下次启动时生效。', words: 'screenshots pictures retention days keep', ...ofAudit('screenshotRetentionDays'), control: 'select', number: true, options: keptFrom(7, 14, 30, 90) },
+    { id: 'run-days', group: 'storage', name: '定时任务的运行记录', hint: '每次运行的记录和返回的内容留多久。每个任务最近 50 次、最近一次成功和你审过的一直都在。改动在一天后或下次启动时生效。', words: 'schedule runs records history retention days keep', ...ofSchedules('runDays'), control: 'select', number: true, options: kept },
+    { id: 'conversation-days', group: 'storage', name: '助手对话', hint: '这么久没有新消息的对话会被删掉，等你回答的除外。改动在一天后或下次启动时生效。', words: 'assistant conversations chat retention days keep', ...ofAssistant('keepDays'), control: 'select', number: true, options: kept },
     { id: 'result-days', group: 'storage', was: 'storage', name: '定时任务的结果文件', hint: '过大的结果和模块生成的文件保留多久。运行记录和结果开头一直都在，每个任务最近一次的文件也不会删。改动在一天后或下次启动时生效。', words: 'schedule result files retention days keep', ...ofSchedules('resultRetentionDays'), control: 'select', number: true, options: kept },
     { id: 'finished-days', group: 'storage', name: '只跑一次的定时任务', hint: '跑完以后留在列表里多久，之后移到回收站，在那里随时可以还原。', words: 'one-time once finished schedules trash days', ...ofSchedules('finishedDays'), control: 'select', number: true, options: keptFrom(7, 14, 30, 90) },
     { id: 'schedule-health', group: 'storage', name: '定时任务对比最近几次运行', hint: '用同一任务的近期结果判断是否变少、变慢或长期没有更新。填 0 关闭判断，不影响记录和导出。', words: 'schedule health history comparison trend', ...ofSchedules('healthHistoryRuns'), control: 'number', least: 0 },
     { id: 'collect-raw-days', group: 'storage', name: '采集的网站原文', hint: '网站当时返回的内容原样保留多久，从中读出来的数据一直都在。', words: 'collect collecting strategies raw answers retention days keep', ...ofCollecting('keepRawDays'), control: 'select', number: true, options: kept },
     { id: 'space', group: 'storage', was: 'storage', name: '已用空间', words: 'disk space used storage cleanup screenshots recordings', from: 'storage', html: (data, ctx) => window.WaymarkStored.space(data, ctx) },
+    { id: 'copies', group: 'storage', name: '旧版本和更新备份', words: 'old versions releases backups updates disk space cleanup tidy', from: 'copies', none: data => !data || data.none, html: data => window.WaymarkStored.copies(data) },
     { id: 'sync', group: 'storage', was: 'storage', name: '多台电脑之间同步', words: 'sync synchronise computers onedrive webdav s3 backup', from: 'sync', control: 'mount', mount: (place, sync, ctx) => window.WaymarkSync.settings(ctx, place, sync) },
     step('sync.storage', 'storage'),
     { id: 'stored', group: 'storage', was: 'storage', name: 'Waymark 替你保存的东西', words: 'backup state upgrade restore kept inventory', from: 'state', html: data => window.WaymarkStored.kept(data) },
 
     { id: 'guide', group: 'help', was: 'help', name: '使用指南', hint: '一步步教你连接 AI、处理验证、用好任务和技能。', words: 'guide documentation manual readme', link: ['https://github.com/guangxiangdebizi/waymark-browser#readme', '打开指南'], control: 'link' },
+    { id: 'newest', group: 'help', name: '最新版本', hint: '每个版本改了什么，写在发布页上。', words: 'update new version release latest upgrade changelog', link: ['https://github.com/guangxiangdebizi/waymark-browser/releases', '打开发布页'], from: 'updates', control: 'none', also: data => data && window.WaymarkUpdates.said(data), acts: [{ act: 'updates-ask', label: '现在看看' }] },
+    { id: 'new-version', group: 'help', name: '有新版本时告诉我', hint: '有人打开控制台时，每天最多去发布页问一次。不带这台电脑的任何信息，也不会自己下载或安装。', words: 'update check notify new version release privacy', from: 'settings', read: data => data.updates?.check, write: check => ({ updates: { check } }), control: 'switch', none: data => !data.updates },
+    { id: 'automatic-updates', group: 'help', name: '自动更新', words: 'automatic update upgrade schedule', from: 'updates', control: 'none', none: data => !data?.automatic, also: data => window.WaymarkUpdates.automatic(data.automatic) },
     { id: 'diagnostics', group: 'help', was: 'help', name: '诊断信息', release: true, hint: '版本、系统和运行状态，出问题时附在 issue 里。', words: 'diagnostics version bug report', control: 'none', acts: [{ act: 'diagnostics', label: '复制诊断信息', icon: 'copy' }] },
     { id: 'settings-file', group: 'help', was: 'help', name: '设置文件', words: 'settings file path json config', from: 'settings', control: 'none', also: data => data.settingsProvenance?.writeTarget || data.settingsFile || '', path: true },
     { id: 'keys', group: 'help', was: 'help', name: '快捷键', words: 'keyboard shortcuts hotkeys', col: true, control: 'keys',

@@ -98,7 +98,7 @@ export interface Served {
   /** What the page asked to have done, in order. */
   sent: { method: string; path: string; body: unknown }[];
   /** Answers in place of the made-up ones: path without /api/, for one method or all. */
-  answers: Map<string, (body: unknown) => unknown>;
+  answers: Map<string, (body: unknown, query: URLSearchParams) => unknown>;
   /** The server's part of acts on several rows: the real one (src/tasks/BulkJobs.ts), and here why it keeps some. A slow one has `bulk.wait`. */
   bulk: { jobs: BulkJobs; keeps: Map<string, string>; wait: number };
 }
@@ -152,7 +152,7 @@ export async function serveConsole(page: Page, load: ConsoleLoad, language = 'en
     if (method !== 'GET' && !path.startsWith('ui-behavior')) served.sent.push({ method, path, body });
     const saw = method === 'POST' && /^schedules\/([^/]+)\/seen$/.exec(path);
     if (saw) Object.assign(load.schedules.find(({ id }) => id === saw[1])!, { seen: true });
-    if (given) return await route.fulfill({ json: given(body) ?? null });
+    if (given) return await route.fulfill({ json: given(body, url.searchParams) ?? null });
     if (method === 'POST' && path === 'schedules/when') {
       const { text, timezone } = body as { text: string; timezone: string }, now = Date.now();
       const result = parseWhen(text, { now, zone: timezone, schedules: load.schedules });

@@ -1,5 +1,6 @@
 import type { Frame, Page, Request } from 'playwright-core';
 import { redactUrl } from '../../audit/AuditLog.js';
+import { appAddress } from '../../core/appAddress.js';
 
 /** The document a tab has asked for and not got yet. */
 export interface AwaitedDocument { url: string; since: number }
@@ -19,7 +20,8 @@ const ARRIVES_MS = 10_000;
  */
 export function followDocuments(page: Page): void {
   page.on('request', request => {
-    if (!request.isNavigationRequest()) return;
+    // There is no document behind the address of an app (appLinks.ts).
+    if (!request.isNavigationRequest() || appAddress(request.url())) return;
     noteUnderWay(page, request);
     if (!isMain(request, page)) return;
     const from = request.redirectedFrom(), since = (from && begun.get(from)) ?? Date.now(), next = { url: redactUrl(request.url()), since };

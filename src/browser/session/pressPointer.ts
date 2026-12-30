@@ -1,3 +1,5 @@
+import type { Frame, Page } from 'playwright-core';
+import { redactUrl } from '../../audit/AuditLog.js';
 import { pageInput } from '../input/device.js';
 import { longPress, tap } from '../input/TouchExecutor.js';
 import { WaymarkError } from '../../errors.js';
@@ -19,15 +21,29 @@ const TURNS = 4;
  * out anew meanwhile (a late picture, a bar that opens). Returns the input for the point it has come to.
  */
 async function arrive(actor: PointerActor, given: PointerInput, purpose?: 'click' | 'hover' | 'ambient'): Promise<PointerInput> {
-  for (let input = given, turn = 1; ; turn++) {
-    await actor.move(input, purpose);
-    // What shows over the target now that the pointer is on it is what a hover is for.
-    const covered = (error: unknown) => { if (purpose === 'hover' && error instanceof WaymarkError && error.data.reason === 'occluded') return undefined; throw error; };
-    const now = input.signal?.aborted ? undefined : await input.follow?.().catch(covered);
-    if (!now || Math.abs(now.x - input.x) < 1 && Math.abs(now.y - input.y) < 1) return input;
-    if (turn === TURNS) throw new WaymarkError('TARGET_DRIFT', 'The target keeps moving, and the pointer did not reach it. It was not clicked. Wait a moment and try again.', { reason: 'moving' });
-    input = { ...input, ...now };
-  }
+  const left = given.follow && purpose !== 'ambient' ? watchLeaving(given.page) : undefined;
+  try {
+    for (let input = given, turn = 1; ; turn++) {
+      await actor.move(input, purpose);
+      const now = input.signal?.aborted ? undefined : await input.follow?.().catch((error: unknown) => {
+        // What shows over the target now that the pointer is on it is what a hover is for, and so is the page it opens (#474).
+        if (purpose === 'hover' && (left?.to !== undefined || error instanceof WaymarkError && error.data.reason === 'occluded')) return undefined;
+        if (left?.to === undefined) throw error;
+        throw new WaymarkError('TARGET_DRIFT', `The page went on to ${redactUrl(left.to)} as the pointer came to the target, so the target was not clicked. Look at the page before you go on.`, { reason: 'navigated', navigatedTo: redactUrl(left.to), outcome: 'observed', dispatched: 'part' });
+      });
+      if (!now || Math.abs(now.x - input.x) < 1 && Math.abs(now.y - input.y) < 1) return input;
+      if (turn === TURNS) throw new WaymarkError('TARGET_DRIFT', 'The target keeps moving, and the pointer did not reach it. It was not clicked. Wait a moment and try again.', { reason: 'moving' });
+      input = { ...input, ...now };
+    }
+  } finally { left?.stop(); }
+}
+
+/** Where the page itself has gone since, if it went. */
+function watchLeaving(page: Page): { to?: string; stop(): void } {
+  const note = (frame: Frame) => { if (!frame.parentFrame()) watch.to = frame.url(); };
+  const watch: { to?: string; stop(): void } = { stop: () => { page.off('framenavigated', note); } };
+  page.on('framenavigated', note);
+  return watch;
 }
 
 /** Moves the pointer through the provider, or puts it there at once where nobody watches the way. */

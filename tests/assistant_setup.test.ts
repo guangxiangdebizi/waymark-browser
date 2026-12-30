@@ -44,6 +44,18 @@ test('a model on this computer that was loaded again with more room is used as i
   assert.match((await call(`/conversations/${conversation.id}?after=3`)).body.epoch, /^[0-9a-f]{12}$/, 'a page knows whose numbers these are');
 });
 
+test('a model that answers the test of its connection in words still gets its tools', async () => {
+  model.think(({ tools }) => tools.includes('waymark_ping') ? { text: 'pong' } : { text: 'Fine.' });
+  const { id: connection } = await connect();
+  await talk('Hello', { connection });
+  assert.ok(model.asked.at(-1)!.tools.includes('automations'), model.asked.at(-1)!.tools.join());
+  // Its list may say otherwise than what it does.
+  model.list = { data: [{ id: 'stand-in', features: ['cache'] }] };
+  model.think(({ tools }) => tools.includes('waymark_ping') ? PONG : { text: 'Fine.' });
+  await talk('Hello', { connection: (await connect()).id });
+  assert.ok(model.asked.at(-1)!.tools.length, 'a call that was seen counts for more than a list');
+});
+
 const pasted = async (text: string): Promise<string> => (await call('/connections/recognise', { text })).body.ticket;
 
 test('an address that is typed is read like one that is pasted', async () => {

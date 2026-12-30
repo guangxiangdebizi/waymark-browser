@@ -247,6 +247,30 @@ chrome('sign-ups, codes, guests and forgetful profiles', async t => {
   assert.deepEqual((await w.accounts()).map(item => item.account), ['ann***@example.test']);
 });
 
+chrome('a page that wants a box ticked first has sent nothing, so the saved sign-in is not used up', async t => {
+  const w = await withAnna(t);
+  for (const path of ['/agree', '/required']) {
+    const id = await w.open(path), before = site.attempts.length, first = await w.click(id, (await w.marked(id))!.ref);
+    assert.equal(site.attempts.length, before);
+    assert.equal(first.signIn.outcome, 'not_sent', path);
+    assert.match(first.signIn.note, /sent nothing/);
+    const shown = await w.snapshot(id), box = Object.values(shown.refs).find(ref => ref.role === 'checkbox')!;
+    assert.equal([ANNA.user, ANNA.secret].some(value => JSON.stringify([first, shown]).includes(value)), false);
+    await w.click(id, box.ref);
+    const button = await w.marked(id);
+    assert.match(button!.line, /click to sign in/, path);
+    assert.equal((await w.click(id, button!.ref)).signIn.outcome, 'signed_in', path);
+    assert.equal(site.attempts.length, before + 1);
+    await w.leave(id);
+  }
+  // A button that something lies over was not pressed either.
+  const id = await w.open('/covered'), before = site.attempts.length;
+  await assert.rejects(w.click(id, (await w.marked(id))!.ref), { code: 'TARGET_DRIFT' });
+  await w.click(id, Object.values((await w.snapshot(id)).refs).find(ref => ref.name === 'Fine')!.ref);
+  assert.equal((await w.click(id, (await w.marked(id))!.ref)).signIn.outcome, 'signed_in');
+  assert.equal(site.attempts.length, before + 1);
+});
+
 chrome('it works through the proxy of a profile', async t => {
   let tunnels = 0;
   const proxy = createServer();

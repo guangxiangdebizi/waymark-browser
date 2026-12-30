@@ -184,7 +184,7 @@ class Setup(InstallCase):
     def test_the_command_passes_both_flags(self):
         with patch.object(app, "setup") as setup:
             cli.main(["setup", "--ref", "main", "--allow-unverified", "--allow-downgrade", "--no-build"])
-        setup.assert_called_once_with(None, "main", True, None, True, True)
+        setup.assert_called_once_with(None, "main", True, None, True, True, applications=None, port=None)
 
 
 class Rules(unittest.TestCase):

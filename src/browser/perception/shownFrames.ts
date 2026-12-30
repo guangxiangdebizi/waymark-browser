@@ -1,6 +1,6 @@
 import type { Frame, Page } from 'playwright-core';
 import { redactUrl } from '../../audit/AuditLog.js';
-import { bounded } from '../runtimeHelpers.js';
+import { bounded, message } from '../runtimeHelpers.js';
 import { compiled } from './aimPoint.js';
 import type { Clip } from './captureScript.js';
 import { DEEP_DOM_SOURCE, DEEP_TEXT_SOURCE } from './deepDom.js';
@@ -17,8 +17,15 @@ const ANSWER_MS = 1000;
  * screen. `dialog`: it is in a dialog, its own or that of a frame around it.
  */
 export interface ChildFrame { frame: number; at: Frame; shown: boolean; clip?: Clip; dialog?: boolean }
-export interface ChildFrames { list: ChildFrame[]; note?: string }
-export interface FrameText { frame: number; url: string; name: string; text: string }
+/** `silent`: the numbers of those that could not be asked. What they hold is not known. */
+export interface ChildFrames { list: ChildFrame[]; silent: number[]; left: number }
+export interface FrameText { frame: number; url: string; name: string; text: string; silent?: true }
+
+/** What a look at a page says of the frames that are not in it. '' when all of them are. */
+export function framesNote(silent: readonly number[], left = 0): string {
+  const quiet = [...new Set(silent)].sort((a, b) => a - b), one = quiet.length === 1;
+  return [quiet.length ? `Frame ${quiet.join(', ')} did not answer (still loading?), so what ${one ? 'it holds' : 'they hold'} is not known; try again in a moment.` : '', left ? `${left} more visible frame${left > 1 ? 's are' : ' is'} not included.` : ''].filter(Boolean).join(' ');
+}
 
 export const PAGE_TEXT_SCRIPT = `(() => {${DEEP_DOM_SOURCE}${DEEP_TEXT_SOURCE}
     return document.body ? deepText(document.body) : '';
@@ -47,26 +54,49 @@ function clipOf(frame: Frame, places: ReadonlyMap<Frame, Placed | undefined>): C
 }
 
 /**
+ * Whether a frame is there. On its way to a document it holds the answer back until that has come. A frame of another site
+ * gets another process then, and the question ends with the old one, so the new document is asked. One that came while it
+ * was asked is looked at when it has been read to its end, as far as there is time.
+ */
+async function answers(at: Frame): Promise<void> {
+  const until = Date.now() + ANSWER_MS, before = at.url();
+  const ask = (): Promise<unknown> => at.evaluate('true').catch(error => { if (Date.now() < until && /context was destroyed/i.test(message(error))) return ask(); throw error; });
+  await bounded(ask(), ANSWER_MS);
+  if (at.url() !== before) await bounded(at.waitForLoadState('domcontentloaded'), until - Date.now()).catch(() => undefined);
+}
+
+/**
+ * Every child frame and whether it is on show. That is asked in the document around it, so a frame that hangs answers here
+ * as well. `unsure`: those whose surroundings said nothing within the time.
+ */
+export async function placedFrames(page: Page, withinMs = ANSWER_MS): Promise<{ known: ChildFrame[]; unsure: number[] }> {
+  const every = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached());
+  const places = new Map(await Promise.all(every.map(async frame => [frame, await bounded(placeOf(frame), withinMs).catch(() => undefined)] as const)));
+  const outwards = (frame: Frame | null): Array<Placed | undefined> => !frame || frame === page.mainFrame() ? [] : [places.get(frame), ...outwards(frame.parentFrame())];
+  const known = every.map((at, index): ChildFrame & { unsure: boolean } => {
+    const around = outwards(at), hidden = around.some(place => place && !place.shown);
+    return { frame: index + 1, at, shown: around.every(place => place?.shown), unsure: !hidden && around.includes(undefined) && !at.isDetached(), clip: clipOf(at, places), dialog: around.some(place => place?.dialog) };
+  });
+  return { known: known.map(({ unsure: _unsure, ...item }) => item), unsure: known.filter(item => item.unsure).map(item => item.frame) };
+}
+
+/**
  * The child frames that belong to what a person sees: laid out with area, on show in their own document and in every
  * document around it. `all` also returns the others, for a page that shows nothing itself or is a challenge.
  */
 export async function childFrames(page: Page, all: boolean): Promise<ChildFrames> {
-  const every = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached());
-  const places = new Map(await Promise.all(every.map(async frame => [frame, await bounded(placeOf(frame), ANSWER_MS).catch(() => undefined)] as const)));
-  const outwards = (frame: Frame | null): Placed[] => !frame || frame === page.mainFrame() ? [] : [places.get(frame) ?? { shown: false } as Placed, ...outwards(frame.parentFrame())];
-  const known: ChildFrame[] = every.map((at, index) => ({ frame: index + 1, at, shown: outwards(at).every(place => place.shown), clip: clipOf(at, places), dialog: outwards(at).some(place => place.dialog) }));
+  const { known, unsure } = await placedFrames(page);
   const wanted = [...known.filter(item => item.shown), ...all ? known.filter(item => !item.shown) : []];
-  const answers = await Promise.all(wanted.slice(0, MAX_FRAMES).map(async item => await bounded(item.at.evaluate('true'), ANSWER_MS).then(() => item, () => undefined)));
-  const list = answers.filter(item => item !== undefined).sort((a, b) => a.frame - b.frame);
-  const silent = wanted.slice(0, MAX_FRAMES).filter(item => item.shown && !list.includes(item)).map(item => item.frame), left = wanted.slice(MAX_FRAMES).filter(item => item.shown).length;
-  const note = [silent.length ? `Frame ${silent.join(', ')} did not answer (still loading?); try again in a moment.` : '', left ? `${left} more visible frame${left > 1 ? 's are' : ' is'} not included.` : ''].filter(Boolean).join(' ');
-  return { list, ...(note ? { note } : {}) };
+  const answered = await Promise.all(wanted.slice(0, MAX_FRAMES).map(async item => await answers(item.at).then(() => item, () => undefined)));
+  const list = answered.filter(item => item !== undefined).sort((a, b) => a.frame - b.frame);
+  const silent = wanted.slice(0, MAX_FRAMES).filter(item => item.shown && !list.includes(item) && !item.at.isDetached()).map(item => item.frame);
+  return { list, silent: [...unsure, ...silent], left: wanted.slice(MAX_FRAMES).filter(item => item.shown).length };
 }
 
 export async function frameTexts(frames: ChildFrame[], script = PAGE_TEXT_SCRIPT): Promise<FrameText[]> {
   return await Promise.all(frames.map(async ({ frame, at }) => ({
     frame, url: redactUrl(at.url()), name: at.name(),
-    text: await bounded(at.evaluate(script) as Promise<string>, 2000).catch(() => '')
+    ...await bounded(at.evaluate(script) as Promise<string>, 2000).then(text => ({ text }), () => ({ text: '', silent: true as const }))
   })));
 }
 

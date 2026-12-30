@@ -25,7 +25,7 @@
     signins: { path: '/api/sign-ins', save: '/api/sign-ins', take: answer => answer },
     notifications: { path: '/api/notifications', save: '/api/notifications', take: answer => answer },
     plaza: { path: '/api/plaza' }, cards: { path: '/api/plaza/ui-slots' }, sync: { path: '/api/sync' },
-    storage: { path: '/api/storage', late: true }, state: { path: '/api/state', late: true }
+    storage: { path: '/api/storage', late: true }, state: { path: '/api/state', late: true }, copies: { path: '/api/storage/copies', late: true }, updates: { path: '/api/updates', late: true }
   };
   /** What the last visit knew, so that the next one is there at once. */
   const known = {};
@@ -73,7 +73,7 @@
   const back = `<button type="button" class="set-back" data-f="back" data-back hidden><i class="set-dot"></i>${th('恢复默认')}</button>`;
   function rowHtml(one, ic, release) {
     const acts = (one.acts || []).map(({ act, label, icon }) => `<button type="button" class="btn sm" data-f="${act}" data-act="${act}">${icon ? ic(icon) : ''}${th(label)}</button>`).join('');
-    const link = one.link && one.control !== 'link' ? ` <a href="${esc(one.link[0])}">${th(one.link[1])}</a>` : '';
+    const link = one.link && one.control !== 'link' ? ` <a href="${esc(one.link[0])}"${one.link[0].startsWith('#') ? '' : ' target="_blank" rel="noopener"'}>${th(one.link[1])}</a>` : '';
     return `<div class="setting${one.needs || one.under ? ' child' : ''}${wide(one) ? ' col' : ''}" data-setting="${one.id}"><div class="txt"><div class="set-name"><b>${th(one.name)}</b>${one.usual ? back : ''}</div>
       ${one.release && release ? `<p translate="no">${esc(release)}</p>` : ''}${one.hint ? `<p>${th(one.hint)}${link}</p>` : ''}<p class="set-also"${one.path ? ' translate="no"' : ''} hidden></p>${acts && one.control !== 'none' ? `<div class="after">${acts}</div>` : ''}</div>${CONTROLS[one.control](one, ic)}${one.control === 'none' ? acts : ''}</div>`;
   }
@@ -262,6 +262,7 @@
         if (one.id === 'ambient-mouse') known.settings.ambientMouse = { ...known.settings.ambientMouse, enabled: value };
         ctx.toast(one.said?.(value) || t('已保存'));
         if (one.id === 'language') { ctx.languageChanged(value); return true; }
+        if (one.id === 'new-version') void refresh('updates');
         // Every time on every page changes with it.
         if (one.id === 'timezone') { location.reload(); return true; }
         draw();

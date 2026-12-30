@@ -45,7 +45,8 @@ function pickPython(opts: ExtractOptions): string {
   const configured = opts.pythonCommand;
   const primary = configured && /[\\/]/.test(configured) ? fromRoot(configured) : configured;
   if (primary && existsSync(primary)) return primary;
-  return opts.pythonFallback || configured || (process.platform === 'win32' ? (['C:\\Python313\\python.exe', 'C:\\Python312\\python.exe'].find(existsSync) ?? 'python') : 'python3');
+  // Not one that merely lies in C:\, where every account of the computer may put a folder.
+  return opts.pythonFallback || configured || (process.platform === 'win32' ? 'python' : 'python3');
 }
 
 const sameSiteName = (n: number): CookieRecord['sameSite'] => (n === 2 ? 'Strict' : n === 0 ? 'None' : 'Lax');

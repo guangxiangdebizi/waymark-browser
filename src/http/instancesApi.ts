@@ -2,13 +2,13 @@ import type { Express, Request } from 'express';
 import { LOCAL_UI_ACTOR } from '../audit/Actor.js';
 import type { AuditLog } from '../audit/AuditLog.js';
 import { runtimeBuildInfo } from '../core/buildInfo.js';
-import { installedPorts, instanceNames, instancePorts, lookAt, nameInstance, NAME_LENGTH, openInstance, type InstanceCounts, type InstanceRow } from '../core/instances.js';
+import { installedPorts, instanceNames, instancePorts, nameInstance, NAME_LENGTH, openInstance, stateOf, type InstanceCounts, type InstanceRow } from '../core/instances.js';
 import { activeTask, openHelp, type HelpRequest, type Task } from '../core/taskPorts.js';
 
 interface Counted {
   tasks: { active(): Task[] };
   help: { list(): HelpRequest[] };
-  plans(): Array<{ enabled: boolean; seen?: boolean; last?: { status?: string; code?: string } }>;
+  plans(): Array<{ enabled: boolean; seen?: boolean; waits?: boolean; last?: { status?: string; code?: string } }>;
   requests(): Array<{ status: string }>;
 }
 
@@ -17,7 +17,7 @@ const inWindow = (req: Request): boolean => req.get('x-waymark-window') === '1';
 
 /** The number at Home in the console (app/shell/console-home.js) and what is under way, as numbers. */
 export function countsOf({ tasks, help, plans, requests }: Counted): InstanceCounts {
-  const wrong = plans().filter(({ enabled, seen, last }) => enabled && !seen && ['failed', 'interrupted'].includes(last?.status ?? '') && last?.code !== 'STOPPED');
+  const wrong = plans().filter(({ enabled, seen, waits, last }) => waits || enabled && !seen && ['failed', 'interrupted'].includes(last?.status ?? '') && !['STOPPED', 'GATED'].includes(last?.code ?? ''));
   return { waiting: help.list().filter(openHelp).length + wrong.length + requests().filter(({ status }) => status === 'pending').length, running: tasks.active().filter(activeTask).length };
 }
 
@@ -43,7 +43,7 @@ export function attachInstancesApi(app: Express, { audit, port, counted, home, s
     const self = port(req), names = instanceNames(home), installed = installedPorts(home);
     const items: InstanceRow[] = await Promise.all(known(self).map(async at => ({
       port: at, ...(names[at] ? { name: names[at] } : {}),
-      ...(at === self ? { self: true as const, state: 'running' as const, version: runtimeBuildInfo().version, ...own() } : await lookAt(at))
+      ...(at === self ? { self: true as const, state: 'running' as const, version: runtimeBuildInfo().version, ...own() } : await stateOf(at, home))
     })));
     res.set('Cache-Control', 'no-store').json({ items: items.filter(({ port: at, state }) => state !== 'stopped' || installed.has(at)), ...(inWindow(req) ? { window: true } : {}) });
   });

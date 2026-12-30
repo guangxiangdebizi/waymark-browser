@@ -28,7 +28,7 @@ From now on, open **Waymark** in Applications. If it is open already, this bring
 
 <img src="../images/macos/en/applications.png" width="760" alt="The Applications folder in Finder: 1 Applications, 2 the Waymark icon">
 
-To keep it in the Dock, drag the icon there from Applications. The menu bar says "Electron", the shell that Waymark uses. That is as it should be.
+To keep it in the Dock, drag the icon there from Applications, or hold Control, click the icon of the running Waymark and choose **Options**, **Keep in Dock**. The menu bar says "Waymark"; up to version 0.43 it said "Electron", the shell that Waymark uses.
 
 Closing the window or pressing **Command+Q** quits Waymark, and its schedules stop with it.
 
@@ -63,7 +63,7 @@ The address is `http://127.0.0.1:9510/mcp`. If another program uses port 9510, t
 |---|---|
 | `~/.waymark/app` | Waymark, with your sign-ins, settings and records ([the list](../local-data.md)) |
 | `~/.waymark/tools` | Node.js, Python and uv for Waymark alone. Your own ones are not touched |
-| `Waymark.app` in Applications | The icon. It goes to `Applications` in your home folder when you may not write to the shared one |
+| `Waymark.app` in Applications | The program that runs, with its icon. It goes to `Applications` in your home folder when you may not write to the shared one |
 | `~/.local/bin/waymark` | The command. If you have one of your own there, it stays |
 | One line in `~/.zprofile` | Puts `~/.local/bin` on the PATH, where new Terminal windows and AI apps such as WorkBuddy look for `waymark`. Left out when it is there already |
 
@@ -77,6 +77,7 @@ The script asks the official download servers and a mirror, takes the faster one
 | `--apps ~/Applications` | The folder for the icon |
 | `--no-open` | Do not open Waymark at the end |
 | `--no-path` | Leave `~/.zprofile` alone |
+| `--wheel FILE` | A `waymark_browser` wheel on this Mac instead of the published version |
 
 With the one-line form, options go at the end: `… | bash -s -- --source global`.
 
@@ -90,6 +91,10 @@ With the one-line form, options go at the end: `… | bash -s -- --source global
 
 **macOS asks for the password of the "login" keychain.** Waymark encrypts saved sign-ins with a key kept there. After an update macOS may ask once more. Enter the password you unlock this Mac with and choose **Always Allow**.
 
+**"Could not put Waymark.app there."** macOS can keep Terminal from changing programs in Applications. Allow Terminal in System Settings, **Privacy & Security**, **App Management**, then run it again. Or keep the icon in a folder of your own: `--apps ~/Applications`.
+
+**You moved Waymark.app or put it in the Trash by mistake.** `waymark start` then says that it is gone. Put it back, or run step 1 again; sign-ins and records are in `~/.waymark`.
+
 **Nothing happens after you click the icon.** Give it half a minute. When it cannot start, a message says why. You can also run `waymark doctor` or read `~/.waymark/logs/app.log`.
 
 ## How this path was checked
@@ -97,9 +102,10 @@ With the one-line form, options go at the end: `… | bash -s -- --source global
 | Machine | System | What was checked | Result |
 |---|---|---|---|
 | Mac mini (Intel), a real one in a company network in China | macOS 15.7.7 | 0.42.1 installed from nothing, opened from its icon, the demo, updated to 0.42.2 | Passed. 185 seconds to install. 190 to update, with accounts, tasks and records in place |
+| The same Mac mini | macOS 15.7.7 | The version after 0.43.0, with a program of its own name: installed from nothing, updated from 0.42.2 and over itself | Passed. A sign-in that is kept encrypted was still there after the update |
 | GitHub runner (Apple silicon), developer tools moved away | macOS 15.8.3 | Installed from Terminal on the desktop, opened, the demo, closed and opened again, updated in place | Passed |
 | GitHub runners (Intel), developer tools moved away | macOS 15.8.3 and 26.7.3 | The same, with a Chinese and an English desktop | Passed |
 
-The date is 2026-12-30. [The same steps run again](../../.github/workflows/macos-install.yml) on GitHub whenever the script changes. Nobody has used it for long on an Apple silicon Mac of their own yet. AI apps were checked this far: the official Claude Code says it is connected, Codex registered the server, and the entry that one-click connect writes for WorkBuddy lists the tools when it is started the way WorkBuddy does. No AI finished a job in any of these apps on a Mac.
+The date is 2026-12-30. [The same steps run again](../../.github/workflows/macos-install.yml) on GitHub whenever the script changes. Nobody has used it for long on an Apple silicon Mac of their own yet. AI apps were checked this far: the official Claude Code says it is connected, Codex registered the server, and the entry that one-click connect writes for WorkBuddy lists the tools when it is started the way WorkBuddy does. An app that is opened from the Dock finds Waymark with the entries for WorkBuddy and Claude Desktop. No AI finished a job in any of these apps on a Mac.
 
 A few unit tests still fail now and then on macOS. [They are listed in public](https://github.com/guangxiangdebizi/waymark-browser/issues/40).

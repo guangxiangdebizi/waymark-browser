@@ -51,7 +51,7 @@ export class ConnectionManager {
     if (!this.s.driver) prepareIdentityMode(this.s.config, DEFAULT_PROFILE);
     if (!this.s.driver) this.lockUserData();
     if (process.env.WAYMARK_SHARD_WORKER === '1' && !this.s.driver) return;
-    if (this.s.driver) { await this.launchDefault(); return; }
+    if (this.s.driver) { await this.launchDefault(); await this.takeOver(); return; }
     // Server mode (#61): ready without a browser. The default profile's browser starts with its first tab, like any
     // named profile's, and the restored workspace waits as parked tabs, so an instance serving named profiles (or one
     // started with openHomeOnStartup: false) runs no idle default browser.

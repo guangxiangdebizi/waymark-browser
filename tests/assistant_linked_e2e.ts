@@ -104,7 +104,8 @@ try {
       assert.match(await page.locator('.as-ask .as-fields').innerText(), /My shop http/);
       await review('allow', 'look');
       await page.waitForSelector('.as-ask .as-fields');
-      assert.match(await page.locator('.as-ask .as-fields').innerText(), /目标\s+e\d+ = button "Delete account"/);
+      assert.equal(await page.locator('.as-ask h3').innerText(), '点“Delete account”');
+      assert.match(await page.locator('.as-ask .rc-more').first().evaluate(box => box.textContent!), /targete\d+ = button "Delete account"/, 'and the call as it goes out is there to be read');
       await review('refuse', 'press');
       await page.locator('.as-log').getByText('没有删除。', { exact: true }).waitFor();
       const requests = provider.asked.length;

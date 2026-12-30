@@ -1,7 +1,8 @@
 import { WebContentsView, ipcMain, type BaseWindow, type Session, type WebContents } from 'electron';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dialogText } from './windowText.js';
+import { dialogText, permissionNames } from './windowText.js';
+import type { PermissionGuardDeps } from './sitePermissions.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { UNATTENDED_ANSWER, type DialogAnswer, type DialogKind, type DialogPlace, type DialogRequest, type DialogSurface } from '../browser/dialogs/dialogTypes.js';
 
@@ -17,6 +18,7 @@ export interface PageDialogDeps {
   getActiveId: () => number;
   pageBounds: (tabId: number) => Bounds;
   isOverlayOpen: () => boolean;
+  isWindowShown: () => boolean;
   getUiSession: () => Session;
   getLanguage: () => string;
   getRuntime: () => BrowserRuntime | undefined;
@@ -26,7 +28,7 @@ export interface PageDialogDeps {
 
 type NativeAnswer = (accept: boolean, text: string) => void;
 interface NativeDialog { dialogType: 'alert' | 'confirm' | 'prompt'; messageText: string; defaultPromptText: string; frame?: { url: string } }
-interface Prompt { tabId: number; view: WebContentsView; window: BaseWindow; request: DialogRequest; height: number; finish: (answer?: DialogAnswer) => void }
+interface Prompt { tabId: number; view: WebContentsView; window: BaseWindow; request: DialogRequest; height: number; finish: (answer?: DialogAnswer) => void; over?: Promise<unknown> }
 
 const PROMPT_WIDTH = 440;
 /** The broker takes a dialog up within milliseconds. A page it cannot hear must not stay blocked for good. */
@@ -45,6 +47,8 @@ export class PageDialogs implements DialogSurface {
   private readonly mayLeave = new Map<number, number>();
   /** The address the window itself is opening in a tab, until a page is there. */
   private readonly entered = new Map<number, string>();
+  /** Questions that wait until their tab is looked at. */
+  private readonly unseen = new Set<() => void>();
 
   constructor(private readonly deps: PageDialogDeps) {
     const promptOf = (sender: WebContents) => [...this.prompts.values()].find(prompt => prompt.view.webContents === sender);
@@ -89,7 +93,7 @@ export class PageDialogs implements DialogSurface {
     const tab = this.deps.getTab(tabId), window = this.deps.getPageWindow(tabId) ?? this.deps.getShell();
     if (!tab || !window || window.isDestroyed() || signal?.aborted) return Promise.resolve(undefined);
     this.prompts.get(tabId)?.finish();
-    return new Promise(resolve => {
+    const asked = new Promise<DialogAnswer | undefined>(resolve => {
       const view = new WebContentsView({ webPreferences: { preload: join(__dirname, 'page-dialog-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, session: this.deps.getUiSession() } });
       const contents = view.webContents;
       const finish = (answer?: DialogAnswer) => {
@@ -116,9 +120,47 @@ export class PageDialogs implements DialogSurface {
         window.contentView.addChildView(view);
         this.layOut(prompt);
         contents.send('waymark-dialog:show', { ...request, lang: this.deps.getLanguage(), text: dialogText(this.deps.getLanguage()) });
-        // Typing in the tab goes on in its prompt; focus anywhere else is left where it is.
-        if (tab.view.webContents.isFocused()) contents.focus();
+        // Typing in the tab goes on in its prompt; focus anywhere else is left where it is. A page could time its wish for
+        // something of this computer to the next key, so that one has to be clicked.
+        if (!request.wants && tab.view.webContents.isFocused()) contents.focus();
       }, () => finish());
+    });
+    const prompt = this.prompts.get(tabId);
+    if (prompt) prompt.over = asked;
+    return asked;
+  }
+
+  /**
+   * The site of a tab wants something of this computer (sitePermissions.ts). On a person's own tab the question waits until
+   * they look at it. Any other tab is asked about while somebody can see it, and no longer than a step of an AI waits for a
+   * yes (safety.confirmTimeoutMs). A dialog of the page comes first, and the question again after it.
+   */
+  readonly permission: PermissionGuardDeps['ask'] = async (tabId, { site, permissions }, known, signal) => {
+    const tab = this.deps.getTab(tabId), theirs = tab?.owner === 'user';
+    const limit = theirs ? signal : AbortSignal.any([signal, AbortSignal.timeout(this.deps.getRuntime()?.confirmTimeout() ?? 0)]);
+    while (tab && this.deps.getTab(tabId) === tab && !limit.aborted) {
+      const settled = known();
+      if (settled !== undefined) return settled;
+      const seen = this.deps.isWindowShown() && this.isForeground(tabId), before = this.prompts.get(tabId);
+      if (!seen && !theirs) return undefined;
+      if (!seen) await this.lookedAt(limit);
+      else if (before) await before.over;
+      else {
+        const names = permissionNames(this.deps.getLanguage());
+        const answer = await this.ask(tabId, { kind: 'confirm', message: '', defaultValue: '', origin: hostOf(site), repeated: false, wants: permissions.map(name => names[name]) }, limit);
+        if (answer) return answer.accept;
+        if (this.isForeground(tabId) && !this.prompts.has(tabId)) return undefined;
+      }
+    }
+    return undefined;
+  };
+
+  /** Resolves when the layout or the tab in front changes. */
+  private lookedAt(signal: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      const done = () => { this.unseen.delete(done); signal.removeEventListener('abort', done); resolve(); };
+      this.unseen.add(done);
+      signal.addEventListener('abort', done, { once: true });
     });
   }
 
@@ -128,6 +170,7 @@ export class PageDialogs implements DialogSurface {
       if (this.isForeground(prompt.tabId)) this.layOut(prompt);
       else prompt.finish();
     }
+    for (const done of [...this.unseen]) done();
   }
 
   private isForeground(tabId: number): boolean {

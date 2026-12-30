@@ -795,7 +795,7 @@
       if (Array.isArray(settings.profiles)) state.profiles = settings.profiles;
       const theme = settings.theme;
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
-      document.documentElement.dataset.timezone = settings.uiTimezone ?? '';
+      document.documentElement.dataset.timezone = settings.readerTimezone || settings.uiTimezone || '';
     } catch { /* defaults */ }
   }
   shell.onProfiles?.(list => { if (Array.isArray(list)) state.profiles = list; });

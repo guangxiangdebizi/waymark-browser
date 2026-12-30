@@ -47,7 +47,7 @@ box opens.
 
 ## In the console
 
-**Tasks → Downloads** has the same list as `waymark downloads`, for a person: name, state, site, size, time, the task a
+**Runs → Downloads** has the same list as `waymark downloads`, for a person: name, state, site, size, time, the task a
 file came for and its account; with search, filters by state and kind of file, groups, and several deleted at once. It is
 there while agents are paused, too.
 

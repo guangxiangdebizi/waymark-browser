@@ -275,8 +275,12 @@ def run(args: argparse.Namespace) -> int:
     routing.apply(args)
     command, as_json = args.command, args.json
     if command == "setup":
-        app.setup(args.dir, args.ref, args.no_build, args.archive, args.allow_unverified, args.allow_downgrade)
+        app.setup(args.dir, args.ref, args.no_build, args.archive, args.allow_unverified, args.allow_downgrade,
+                  applications=args.applications, port=args.port)
         return 0
+    if command == "start" and args.as_process:
+        from . import mac_app
+        return mac_app.become(args.as_process, args.program, args.port, args.timeout)
     if command == "start":
         return app.start(args.app_dir, args.port, args.foreground, args.timeout, args.url)
     if command == "stop" and not args.id:
@@ -298,6 +302,9 @@ def run(args: argparse.Namespace) -> int:
         result, lines, code = clients_cmd.run(args)
         emit(result if as_json else "\n".join(lines), as_json)
         return code
+    if command == "tidy":
+        from . import tidy
+        return tidy.run(args, Client(args.url, headers=identity.detect(getattr(args, "agent", None), getattr(args, "session", None), None).cli_headers()), as_json, emit)
     if command == "experiment":
         from .commands.experiment_cmd import run_experiment_cmd
         return run_experiment_cmd(args)

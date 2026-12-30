@@ -3,7 +3,7 @@ import test from 'node:test';
 import { keyPresses, measure, movements, resampled, shapeOf, type KeyEvent, type MoveEvent, type Recording } from '../biometrics.js';
 import { order } from '../collect.js';
 import { judge, METRICS, SOURCES } from '../human.js';
-import { judgeArm, markdown } from '../report.js';
+import { controlIsBlind, judgeArm, markdown, type ArmResult } from '../report.js';
 
 const key = (t: number, code: string, down: boolean, repeat = false): KeyEvent => ({ t, code, down, ...(repeat ? { repeat } : {}) });
 
@@ -66,4 +66,10 @@ test('clicks without any path lie outside the ranges, and a measure without a pu
 test('every click goes across the circle', () => {
   assert.deepEqual(order(1).slice(0, 6), [0, 8, 1, 9, 2, 10]);
   assert.equal(new Set(order(1).slice(0, 16)).size, 16);
+});
+
+test('a run in which Waymark does no better than Playwright alone says that it measured nothing', () => {
+  const arm = (id: string, outside: number) => ({ id, outside: Array(outside).fill('x') }) as unknown as ArmResult;
+  assert.deepEqual([[1, 7], [7, 7]].map(([own, control]) => controlIsBlind([arm('waymark', own), arm('playwright', control)])), [false, true]);
+  assert.equal(controlIsBlind([]), false, 'without the part about input there is nothing to compare');
 });

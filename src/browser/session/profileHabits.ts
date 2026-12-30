@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { Page } from 'playwright-core';
 import { experiment } from '../../core/experiment.js';
+import { FileMemo } from '../../core/fileMemo.js';
 import { drawHabits, setPageHabits, type ProfileHabits } from '../../core/profileHabits.js';
 import type { AppConfig } from '../../core/options.js';
 import { resolveCadenceOptions, wordsPerMinute } from '../../capabilities/providers/typingCadence.js';
@@ -41,13 +42,24 @@ export interface ProfilePerson {
   typing?: number | 'at-once';
 }
 
+/**
+ * Whom each profile presents, as long as its file and its settings stay the same (#484). To read, check and bring up one takes
+ * about a millisecond, and the console asks for all of them again and again. For a profile without a file yet this is who its
+ * first launch would draw now; a listing takes only the system from it, which its settings and this computer decide.
+ */
+const personas = new FileMemo<DevicePersona>();
+function presented(config: AppConfig, profile: string): DevicePersona {
+  const dir = identityDir(config, profile), options = { ...profileCrossOsOptions(config, profile) };
+  return personas.get(JSON.stringify([profile, dir, options]), goesBy => { goesBy(personaFile(dir)); return peekPersona(profile, dir, options); });
+}
+
 /** Reads and decides without writing anything but the seed of the habits. */
 export function personOf(config: AppConfig, profile: string): ProfilePerson {
   const layout = deviceSettingsOf(config, profile)?.layout;
   if (layout) return { device: { phone: layout.model }, ...(layout.input === 'touch' ? { typing: 'at-once' as const } : typingOf(config, profile)) };
   if (prepareIdentityMode(config, profile, false).mode !== 'persona') return { device: { computer: 'host' }, ...typingOf(config, profile) };
   // As stored; before the first launch, the one it will draw.
-  const persona = peekPersona(profile, identityDir(config, profile), { ...profileCrossOsOptions(config, profile) });
+  const persona = presented(config, profile);
   return { device: { computer: personaOsToFamily(persona.os) }, ...cardOf(config, persona), ...typingOf(config, profile) };
 }
 

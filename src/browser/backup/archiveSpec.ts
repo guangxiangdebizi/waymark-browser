@@ -41,7 +41,7 @@ export const ARCHIVE_SPEC: readonly SpecLine[] = [
   { area: 'skills', files: ['*'], kind: 'folder' },
   { area: 'audit', files: ['declarative-scripts.json', 'netlog/keep.json'], kind: 'file' },
   // waymark-state.json says in which forms the rest is: the next start brings it to its own, or refuses a newer one.
-  { area: 'profile', files: ['waymark-instance.json', 'waymark-state.json', 'persona.json', 'persona-mode.json', 'engine-mode.json', 'waymark-memory.json', 'waymark-workspace.json', 'waymark-login-policy.json', 'waymark-sync.json', 'Local State', 'engine-*/Local State',
+  { area: 'profile', files: ['waymark-instance.json', 'waymark-state.json', 'persona.json', 'persona-mode.json', 'engine-mode.json', 'waymark-memory.json', 'waymark-workspace.json', 'waymark-login-policy.json', 'waymark-site-permissions.json', 'waymark-sync.json', 'Local State', 'engine-*/Local State',
     ...CHROMIUM.map(base => `${base}/Bookmarks`)], kind: 'file' },
   { area: 'profile', files: ['Cookies', 'Network/Cookies', ...CHROMIUM.flatMap(base => [`${base}/Cookies`, `${base}/Network/Cookies`]), 'engine-*/cookies.sqlite'], kind: 'sqlite' },
   // Newer Chromes keep Local Storage in one SQLite file (seen in 159).

@@ -8,7 +8,7 @@ import type { RuntimeState } from '../session/RuntimeState.js';
 import { alike, isBlank, markOf, nextAcross, nextDown, placeOf, type Mark } from './bands.js';
 import { evalInRefWorld } from './refWorld.js';
 import { lookScript, scrollersScript, scrollToScript, sidewaysScript, type Look, type ScrollerInfo } from './scrollScripts.js';
-import { childFrames } from './shownFrames.js';
+import { childFrames, framesNote } from './shownFrames.js';
 
 /** What is looked at again after a scroll, and how soon. */
 const LOOK_MS = 40;
@@ -46,8 +46,9 @@ export async function findScrollers(s: RuntimeState, pageId: number, page: Page,
     throw wrong ? usage(`${JSON.stringify(wrong[1])} is not a CSS selector.`, { whole: '#content' }) : error;
   });
   if (near && main.found) return main.list;
-  const inside = await Promise.all((await childFrames(page, false)).list.map(({ at, clip, frame }) => ask(at, clip, frame).catch(() => ({ found: false, list: [] }))));
-  if (near && !inside.some(({ found }) => found)) throw new WaymarkError('TARGET_NOT_FOUND', `Nothing on page ${pageId} matches ${JSON.stringify(near.ref ?? near.selector)}.`, { page: pageId });
+  const { list, silent, left } = await childFrames(page, false);
+  const inside = await Promise.all(list.map(({ at, clip, frame }) => ask(at, clip, frame).catch(() => { silent.push(frame); return { found: false, list: [] }; })));
+  if (near && !inside.some(({ found }) => found)) throw new WaymarkError('TARGET_NOT_FOUND', [`Nothing on page ${pageId} matches ${JSON.stringify(near.ref ?? near.selector)}.`, framesNote(silent, left)].filter(Boolean).join(' '), { page: pageId });
   return [...main.list, ...inside.flatMap(({ list }) => list)].sort((a, b) => b.fit - a.fit);
 }
 

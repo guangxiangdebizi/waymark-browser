@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 
 /** What one script saw, at the moment it looked. */
-export interface Look { at: number; who: string; where: string; /** One document or worker. */ doc: string; first: boolean; seen: Record<string, unknown>; header: Record<string, unknown>; leaving: boolean }
+export interface Look { at: number; who: string; where: string; /** One document or worker. */ doc: string; first: boolean; seen: Record<string, unknown>; /** Of a page or a frame: a worker knows of none. */ screen?: string; header: Record<string, unknown>; leaving: boolean }
 
 /**
  * A site that is never still (#142): its page, a frame of its own, a frame of another origin and a worker each send what
@@ -12,9 +12,9 @@ export interface Look { at: number; who: string; where: string; /** One document
  */
 export async function restless(t: TestContext): Promise<{ url: string; looks: Look[]; /** When the page set out for another origin. */ moves: number[]; requests: Array<{ at: number; path: string; header: Record<string, unknown> }> }> {
   const looks: Look[] = [], moves: number[] = [], requests: Array<{ at: number; path: string; header: Record<string, unknown> }> = [];
-  const pump = (who: string) => `const look = () => { const zone = Intl.DateTimeFormat().resolvedOptions(); return { zone: zone.timeZone, locale: zone.locale, offset: new Date(1e12).getTimezoneOffset(), languages: navigator.languages.join(), cores: navigator.hardwareConcurrency, agent: navigator.userAgent }; };
+  const pump = (who: string) => `const look = () => { const zone = Intl.DateTimeFormat().resolvedOptions(); return { zone: zone.timeZone, locale: zone.locale, offset: new Date(1e12).getTimezoneOffset(), languages: navigator.languages.join(), cores: navigator.hardwareConcurrency, agent: navigator.userAgent}; };
 let first = true, leaving = false; const doc = Math.random().toString(36).slice(2, 7); self.addEventListener('pagehide', () => { leaving = true; });
-const tell = () => { const at = Date.now(), body = JSON.stringify({ at, who: '${who}', first, leaving, where: location.host, doc, seen: look() }); first = false; fetch('/look', { method: 'POST', body }).catch(() => {}); }; tell(); setInterval(tell, 15);`;
+const tell = () => { const at = Date.now(), body = JSON.stringify({ at, who: '${who}', first, leaving, where: location.host, doc, seen: look(), ...(typeof screen === 'undefined' ? {} : { screen: [screen.width, screen.height, devicePixelRatio].join() }) }); first = false; fetch('/look', { method: 'POST', body }).catch(() => {}); }; tell(); setInterval(tell, 15);`;
   const server = http.createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url!, 'http://x'), { port } = server.address() as AddressInfo;
     const header = { agent: req.headers['user-agent'], languages: req.headers['accept-language'] };

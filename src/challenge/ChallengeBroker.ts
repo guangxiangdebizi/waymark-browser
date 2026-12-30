@@ -7,9 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { currentActor } from '../audit/Actor.js';
 import { bounded, originOf, probeKey, type PageFacts } from './settle.js';
 export { probeKey, type PageFacts } from './settle.js';
-import { challengeFrameUrl, challengePage, detectInFrames, detectWidgetOnTarget, FACTS, INTERSTITIAL_TITLE, tencentDragTemplate, titleNamesChallenge, worthChecking, type Detection } from './widgetDetector.js';
+import { challengeFrameUrl, challengePage, checkStands, detectInFrames, detectWidgetOnTarget, FACTS, ordinaryForm, tencentDragTemplate, titleNamesChallenge, waitingPage, worthChecking, type Detection } from './widgetDetector.js';
 export { challengeFrameUrl, challengePage, FACTS, tencentDragTemplate, titleNamesChallenge, worthChecking };
-import { renderState } from './renderState.js';
+import { allAnswered, renderState } from './renderState.js';
 import { runLocalAttempt, runOcrAttempt, solveClicksChallenge, solveSliderChallenge, type SolverHost } from './localSolvers.js';
 
 const OPEN: ChallengeStatus[] = ['detected', 'ocr_running', 'ai_recovery_required', 'human_required', 'human_takeover'];
@@ -36,6 +36,8 @@ export class ChallengeBroker {
   private probes = new Map<number, string>();
   /** What the page had drawn before the last look, for challenges whose widget is not known yet (#170). */
   private drawn = new Map<number, string>();
+  /** The frames as they were when a look found no check in them: as long as they stay so, an act does not ask them again. */
+  private clear = new Map<number, string>();
   readonly frames = new Map<string, Frame>();
 
   constructor(readonly runtime: BrowserRuntime, readonly config: AppConfig, readonly capabilities: CapabilityRegistry) {
@@ -49,6 +51,7 @@ export class ChallengeBroker {
       this.byPage.delete(pageId);
       this.probes.delete(pageId);
       this.drawn.delete(pageId);
+      this.clear.delete(pageId);
     });
   }
 
@@ -77,8 +80,9 @@ export class ChallengeBroker {
       closed = existing;
     }
     if (this.cockpit(page.url())) return closed ?? null;
-    const detection = await this.detectSafely(page, { facts });
+    const state = this.drawn.get(pageId), detection = await this.detectSafely(page, { facts, clear: state !== undefined && state === this.clear.get(pageId) });
     if (detection === undefined || detection?.unread) this.probes.delete(pageId);
+    if (detection === null && state !== undefined && allAnswered(state)) this.clear.set(pageId, state); else this.clear.delete(pageId);
     if (!detection || page.isClosed()) return closed ?? null;
     const concurrent = this.activeForPage(pageId);
     if (concurrent && this.isOpen(concurrent)) return concurrent;
@@ -159,10 +163,10 @@ export class ChallengeBroker {
 
   /**
    * `interactive` says that no known widget was found, which holds only for what had been drawn by then. So does "no
-   * challenge" where a known frame stands: the page around it stays as it is when the frame fills itself (#364).
+   * challenge" where a frame stands: the page around it stays as it is when the frame fills itself (#364, #437).
    */
   private async drewMore(job: ChallengeJob | undefined, pageId: number, page: Page, facts: PageFacts): Promise<boolean> {
-    const again = job && this.isOpen(job) ? job.kind === 'interactive' && job.status !== 'human_takeover' : facts.knownFrame && job?.checkpointUrl !== page.url();
+    const again = job && this.isOpen(job) ? job.kind === 'interactive' && job.status !== 'human_takeover' : (facts.knownFrame || facts.frames > 0) && job?.checkpointUrl !== page.url();
     return again && await renderState(page, facts) !== this.drawn.get(pageId);
   }
 
@@ -288,7 +292,7 @@ export class ChallengeBroker {
     }
   }
 
-  async detectSafely(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null | undefined> {
+  async detectSafely(page: Page, options: { facts?: PageFacts; frames?: boolean; clear?: boolean } = {}): Promise<Detection | null | undefined> {
     try { return await this.detect(page, options); }
     catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -303,8 +307,9 @@ export class ChallengeBroker {
     }
   }
 
-  private async detect(page: Page, options: { facts?: PageFacts; frames?: boolean } = {}): Promise<Detection | null | undefined> {
-    const interstitial = (facts?: PageFacts): Detection | undefined => facts && (facts.interstitial || INTERSTITIAL_TITLE.test(facts.title))
+  /** `clear`: the frames are as they were when nothing was found in them. */
+  private async detect(page: Page, options: { facts?: PageFacts; frames?: boolean; clear?: boolean } = {}): Promise<Detection | null | undefined> {
+    const interstitial = (facts?: PageFacts): Detection | undefined => facts && waitingPage(facts)
       ? { kind: 'interstitial', hasImage: false, hasInput: false, hasSubmit: false, local: false, detail: 'Turnstile or Cloudflare interstitial detected' } : undefined;
     const knownInterstitial = interstitial(options.facts);
     if (knownInterstitial) return knownInterstitial;
@@ -314,9 +319,14 @@ export class ChallengeBroker {
     const discovered = interstitial(facts);
     if (discovered) return discovered;
     const isChallenge = challengePage(facts);
-    const inspectFrames = options.frames || (facts.frames > 0 && (facts.length <= 200 || facts.knownFrame || isChallenge));
-    const inFrames = inspectFrames ? await detectInFrames(page, frame => this.facts(frame), isChallenge) : null;
+    // Every frame in sight is asked, whatever stands around it: a check beside the form for a code is in a frame more often than not.
+    // As they were when nothing was found in them, that stands, also where the page speaks of a check and a frame has the form.
+    if (options.clear && !checkStands(facts)) return null;
+    const inside: PageFacts[] = [], look = async (frame: Frame) => { const said = await this.facts(frame); inside.push(said); return said; };
+    const inFrames = options.frames || facts.frames > 0 ? await detectInFrames(page, look, isChallenge, facts) : null;
     if (inFrames && inFrames.kind !== 'interactive') return inFrames;
+    // The page only says it, and what it speaks of is a form in one of its frames.
+    if (isChallenge && inFrames === null && !checkStands(facts) && inside.some(ordinaryForm)) return null;
     if (isChallenge) return { kind: 'interactive', hasImage: false, hasInput: facts.field, hasSubmit: false, ...(inFrames === undefined || inFrames?.unread ? { unread: true } : {}), detail: 'Interactive or unrecognized challenge signal detected' };
     return inFrames;
   }

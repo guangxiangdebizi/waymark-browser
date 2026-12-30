@@ -22,7 +22,7 @@ export function registerAudit({ server, runtime, wrap, fullList }: ToolContext) 
   }, wrap('audit', async (args, actor) => {
     const visible = visibleTo(actor.taskId);
     if (args.action === 'list') return await runtime.audit.latest(args.limit, visible);
-    if (args.action !== 'get') return await runtime.record(args as RecordArgs, actor.taskId);
+    if (args.action !== 'get') return await runtime.record(args as RecordArgs, { task: actor.taskId });
     const event = await runtime.audit.get(args.id ?? '');
     return event && visible(event.event) ? event : { error: 'Audit event not found' };
   }));

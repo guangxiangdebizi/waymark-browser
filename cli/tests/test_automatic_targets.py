@@ -45,7 +45,7 @@ class AutomaticTargets(unittest.TestCase):
         self.facts = {"owner": "me", "me": "me", "session": 1, "image": "node.exe", "command": str(self.old / "dist/index.js")}
         self.restart = {"ok": True, "ready": True, "canQuit": True, "blockers": [], "strict": True, "userDataDir": str(self.profile)}
         self.quit_status, self.ready, self.processes = 200, 200, []
-        self.quits, self.stopped, self.answer = [], False, None
+        self.quits, self.stopped, self.answer, self.mode = [], False, None, "server"
         self.probe = self.mocked(auto.rollout, "get", return_value=self.health)
         self.calls = self.mocked(auto.upgrade, "call", side_effect=self.call)
         self.mocked(auto.windows_process, "describe", return_value=self.facts)
@@ -69,8 +69,10 @@ class AutomaticTargets(unittest.TestCase):
             return (0, {}) if self.stopped else (200, self.health)
         if path == "/readyz":
             return (0, {}) if self.stopped else (self.ready, {})
+        if path == "/api/window/yield":
+            return 200, {}
         if path == "/api/settings":
-            return 200, {"mode": "server"}
+            return 200, {"mode": self.mode}
         if path in ("/api/restart", "/api/restart?strict=1"):
             return 200, self.restart
         if path == "/api/restart/quit" and method == "POST":
@@ -214,6 +216,17 @@ class AutomaticTargets(unittest.TestCase):
         self.restart.update(handover={"profiles": [{"profile": "open"}]})
         self.assertEqual(self.activate()["state"], "waiting")
         self.assertFalse(self.quits)
+
+    def test_the_app_with_external_data_closes_its_browsers_for_the_backup_instead_of_waiting_for_ever(self):
+        self.external()
+        self.enroll()
+        self.mode = "desktop"
+        (self.new / "dist/browser/engine/handover").mkdir(parents=True)
+        (self.new / "dist/browser/engine/handover/keeperEntry.js").touch()
+        self.restart.update(handover={"profiles": [{"profile": "open", "engine": "chrome", "pages": [1]}], "blockers": []})
+        self.state.side_effect = lambda action, config: {"files": [str(self.profile), str(self.settings)]} if action == "backup-files" else None
+        self.assertEqual(self.activate()["state"], "updated")
+        self.assertEqual([body.get("handover") for body in self.quits], [None])
 
     def test_registered_desktop_data_layout_is_supported(self):
         self.external()

@@ -22,13 +22,13 @@
     return {
       title: t('数据面板'),
       subtitle: t('AI 在 Waymark 里做了什么、本地自动化省下了多少 Token 与人工时间'),
-      allAgents: t('全部 Agent'),
+      allAgents: t('全部 AI'),
       steps: t('AI 步骤'),
-      stepsNote: t('{0} 个 Agent · {1} 个会话 · {2} 个标签页'),
+      stepsNote: t('{0} 个 AI · {1} 个会话 · {2} 个标签页'),
       success: t('动作成功率'),
       successNote: t('{0} 次动作，失败 {1}'),
       tokens: t('浏览器往返 Token'),
-      tokensNote: t('Agent 上报真实用量：{0}'),
+      tokensNote: t('AI 上报真实用量：{0}'),
       saved: t('Waymark 帮省的 Token'),
       estimate: t('估算'),
       autoTitle: t('Waymark 替 AI 做了什么（本地零 Token）'),
@@ -57,7 +57,7 @@
       noFail: t('暂无失败记录。'),
       recsTitle: t('自动诊断建议'),
       noRecs: t('当前链路健康，暂无需优化项。'),
-      agentsTitle: t('Agent 横向效率对比'),
+      agentsTitle: t('AI 横向效率对比'),
       sitesTitle: t('高频站点加载与风控统计'),
       days: [t('周日'), t('周一'), t('周二'), t('周三'), t('周四'), t('周五'), t('周六')],
       sec: t('{0} 秒'), min: t('{0} 分'), hour: t('{0} 时'),
@@ -69,11 +69,11 @@
         tokensSavedTruncation: t('长页面按 limit 截断未发送'),
         tokensWastedRedundantSnapshots: t('重复无变化快照浪费'),
         tokensBrowserIo: t('浏览器往返 I/O 总估算'),
-        tokensReported: t('Agent 主动上报真实用量')
+        tokensReported: t('AI 主动上报真实用量')
       },
       timeLabels: {
         browserSeconds: t('浏览器执行'),
-        thinkSeconds: t('Agent 思考间隔'),
+        thinkSeconds: t('AI 思考间隔'),
         waitSeconds: t('等待页面加载'),
         pacingSeconds: t('拟人节奏等待')
       },
@@ -167,7 +167,7 @@
         ${auto('camera', num(m.screenshots || 0), D.screens, f(D.screensNote, num(m.snapshots || 0), num(m.reads || 0)))}
       </section></details>
       <h2 class="sec">${esc(D.agentsTitle)}</h2>
-      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>Agent</th><th class="num">${t('会话')}</th><th class="num">${t('动作')}</th><th class="num">${t('成功率')}</th><th class="num">${th('token/会话（估）')}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span class="ins-who">${entry(a.agent, a.label, colorOf(a.agent))}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
+      <div class="card ins-box" style="overflow:auto">${(r.agents || []).length ? `<table class="t"><thead><tr><th>AI</th><th class="num">${t('会话')}</th><th class="num">${t('动作')}</th><th class="num">${t('成功率')}</th><th class="num">${th('token/会话（估）')}</th></tr></thead><tbody>${r.agents.map(a => `<tr><td><span class="ins-who">${entry(a.agent, a.label, colorOf(a.agent))}</span></td><td class="num">${num(a.sessions)}</td><td class="num">${num(a.actions)}</td><td class="num">${a.actions ? a.successRate + '%' : '—'}</td><td class="num">${num(a.tokensPerSession)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div>
       <h2 class="sec">${esc(D.sitesTitle)}</h2>
       <div class="card ins-box" style="overflow:auto">${(r.sites || []).length ? `<table class="t"><thead><tr><th>${t('站点')}</th><th class="num">${t('打开')}</th><th class="num">${t('动作')}</th><th class="num">${t('失败')}</th><th class="num">p50</th><th class="num">p90</th><th class="num">${t('验证')}</th></tr></thead><tbody>${r.sites.slice(0, 12).map(s => `<tr><td>${esc(s.host)}</td><td class="num">${s.navigations}</td><td class="num">${s.actions}</td><td class="num">${s.failures}</td><td class="num">${s.p50NavigateMs ? (s.p50NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.p90NavigateMs ? (s.p90NavigateMs / 1000).toFixed(1) + 's' : '—'}</td><td class="num">${s.challenges}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">—</div>'}</div></div>`;
 

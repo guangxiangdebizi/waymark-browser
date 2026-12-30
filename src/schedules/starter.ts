@@ -1,6 +1,5 @@
-import { basename } from 'node:path';
-import { agentLabel, type Actor } from '../audit/Actor.js';
-import type { Cause } from './chain.js';
+import { agentLabel, currentActor, type Actor } from '../audit/Actor.js';
+import { currentPrincipal } from '../core/auth/access.js';
 
 /**
  * Who set a run off, or ended it (Z6). `clock`: its time came. `catch-up`: its time had passed while nobody looked, because
@@ -22,12 +21,23 @@ export interface Starter {
 }
 
 export const CLOCK: Starter = { by: 'clock' };
-/** Of a run that no clock set off. */
-export const startedByCause = ({ follows, arrived = [] }: Cause): Starter => follows ? { by: 'after', ...follows } : { by: 'files', name: arrived[0] === undefined ? undefined : basename(arrived[0]), count: arrived.length };
 /** Nobody did it; it is what the schedule says. */
 export const isBySchedule = ({ by }: Starter): boolean => ['clock', 'catch-up', 'after', 'files'].includes(by);
 
 const viaOf = ({ transport }: Actor): Starter['via'] => transport === 'cockpit' ? 'console' : transport === 'cli' ? 'cli' : transport.startsWith('mcp') ? 'mcp' : 'api';
+
+/** Whoever sent this call, as far as giving grants goes: a token or an MCP connection is an agent. */
+export function callerIsPerson(): boolean {
+  return currentPrincipal()?.kind !== 'token' && !String(currentActor()?.transport ?? '').startsWith('mcp');
+}
+/**
+ * Whether a person has seen what this call puts into a schedule (#476). That is asked more closely than who may give a
+ * grant: a command line inside an agent, or a program that does not say whose it is, has shown it to nobody.
+ */
+export function personLooks(): boolean {
+  const actor = currentActor();
+  return callerIsPerson() && (!actor || starterOf(actor).by === 'person');
+}
 
 /** The caller as the record of a run names it. It is only as sure as what the caller said of itself (audit/Actor.ts). */
 export function starterOf(actor: Actor | undefined): Starter {

@@ -1,4 +1,4 @@
-// What the agents did (#232, #237): a line for each task by day, newest first. The pane has the gist of one; every step
+// What was done, by an AI or by the clock (#232, #237, #481): a line for each task by day, newest first. The pane has the gist of one; every step
 // of it is on its own page. The server hands out the newest first; older ones come when asked for, or when searched.
 (function () {
   'use strict';
@@ -16,11 +16,11 @@
   const kindOf = (ctx, state) => {
     const lasted = task => live(task) ? `<span data-elapsed="${esc(task.startedAt)}"></span>` : esc(ctx.took(task));
     return {
-      route: 'history', title: t('AI 任务'), search: t('搜索任务名或网站'), lede: t('AI 用 Waymark 做过的每件事，最新的在最上面。点开一个任务可以看到每一步。'), className: 'tk',
-      empty: `<div class="empty"><div class="ill">${ctx.ic('history')}</div><b>${th('还没有任务')}</b><p>${th('AI 通过 Waymark 完成的任务会按天列在这里，保留天数可以在设置里改。')}</p><a class="btn" href="#/agents">${th('连接一个 AI')}</a></div>`,
+      route: 'history', title: t('运行记录'), search: t('搜索任务名或网站'), lede: t('用 Waymark 做过的每件事，最新的在最上面。AI 做的、定时任务和脚本自己跑的都在这里，点开一个可以看到每一步。'), className: 'tk',
+      empty: `<div class="empty"><div class="ill">${ctx.ic('history')}</div><b>${th('还没有任务')}</b><p>${th('AI 和定时任务用 Waymark 做过的事会按天列在这里，保留天数可以在设置里改。')}</p><a class="btn" href="#/agents">${th('连接一个 AI')}</a></div>`,
       name: task => taskName(task.name),
       columns: [
-        { id: 'name', label: t('AI 任务'), p: 0, slot: 'name', min: 220, width: 'minmax(220px,2.2fr)', sort: task => taskName(task.name), cell: task => `${C.siteAvatar(task.sites?.[0] || task.name, 22)}<span class="ellipsis">${esc(taskName(task.name))}</span>` },
+        { id: 'name', label: t('任务'), p: 0, slot: 'name', min: 220, width: 'minmax(220px,2.2fr)', sort: task => taskName(task.name), cell: task => `${C.siteAvatar(task.sites?.[0] || task.name, 22)}<span class="ellipsis">${esc(taskName(task.name))}</span>` },
         { id: 'status', label: t('状态'), p: 1, slot: 'side', min: 100, width: 'minmax(100px,max-content)', sort: task => task.status, cell: task => `<span class="wl-st ${LOOK[task.status]?.[0] || ''}">${esc(LOOK[task.status]?.[1]() || task.status)}</span>` },
         { id: 'ai', label: 'AI', p: 1, slot: 'second', min: 130, width: 'minmax(130px,max-content)', sort: task => C.label(task.client), cell: task => `<span class="tb-who">${C.avatar(task.client, 16)}<span class="ellipsis">${esc(C.label(task.client))}</span><i class="tk-at"> · ${esc(time(task.startedAt))}</i></span>` },
         { id: 'site', label: t('网站'), p: 3, min: 140, width: 'minmax(140px,1fr)', sort: task => hosts(task)[0], cell: task => `<span class="sub" translate="no">${esc(hosts(task).slice(0, 3).join(', ') || '–')}</span>` },
@@ -30,7 +30,8 @@
       text: task => [taskName(task.name), task.name, C.label(task.client), ...(task.sites || []), task.profile].join(' '),
       filters: [
         { id: 'live', label: t('进行中'), test: live }, { id: 'needs', label: t('需要看一下'), alarm: true, test: task => Boolean(task.needsLook) }, { id: 'failed', label: t('失败'), test: task => task.status === 'failed' },
-        ...C.ORDER.filter(kind => kind !== 'unknown').map(kind => ({ id: 'ai-' + kind, label: C.meta(kind).label, test: task => task.client?.kind === kind || kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(task.client?.label) }))
+        ...C.ORDER.filter(kind => kind !== 'unknown').map(kind => ({ id: 'ai-' + kind, label: C.meta(kind).label, test: task => task.client?.kind === kind || kind === 'claude-desktop' && /^(claude[-_ ]desktop|claude-ai)$/i.test(task.client?.label) })),
+        { id: 'scheduled', label: t('定时任务'), test: task => C.scheduled(task.client) }
       ],
       groups: [{ id: 'day', label: t('日期'), of: task => L.dayLabel(task.startedAt), asFound: true }, { id: 'ai', label: 'AI', of: task => C.label(task.client) }, { id: 'account', label: t('账号'), of: task => task.profile || '' }], group: 'day', sort: '-start', near: true,
       act: () => ({ id: 'steps', label: t('查看每一步'), icon: 'arrow' }),

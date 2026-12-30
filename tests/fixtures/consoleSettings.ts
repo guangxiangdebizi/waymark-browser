@@ -33,7 +33,10 @@ export function settingsAnswers(language: string, load: { theme: string; ui: obj
     'ui-config': mergeUiConfig(presetUiConfig('standard'), load.ui), safety: { config: { ...DEFAULT_SAFETY } },
     'sign-ins': { enabled: true, autoSave: true, approval: 'auto', available: true, accounts: load.signIns },
     notifications: { limit: 5, channels: [{ name: 'Operations', type: 'feishu', label: 'Feishu', server: 'open.feishu.cn', last: { ok: true, at: ago(300) } }, { name: 'Phone', type: 'bark', label: 'Bark', server: 'api.day.app', last: { ok: false, at: ago(90), error: 'HTTP 404' } }], events: [...notifyEvents], allEvents: [...NOTIFY_EVENTS], types: [] },
+    updates: { version: '0.36.0', check: true, newer: false, latest: '0.36.0', askedAt: ago(200), automatic: { enabled: false, waiting: [] } },
     storage: { counting: false, countedAt: new Date().toISOString(), totalBytes: 5_300_000_000, screenshotsBytes: 3_100_000_000, recordingsBytes: 1_800_000_000, auditBytes: 400_000_000, historyDays: 30 },
+    'storage/copies': { counting: false, countedAt: new Date().toISOString(), freedBytes: 13_900_000_000, keep: { releases: 2, backups: 3 }, always: null, last: null, kept: [], failed: [],
+      removed: [...Array.from({ length: 21 }, (_, n) => ({ folder: `releases/0.${40 - n}.0-auto-${'c0ffee12'.repeat(2)}`, bytes: 606_000_000 })), ...['0.40.2-20261228-095327', '0.39.1-20261227-022838'].map(name => ({ folder: `instances/9563/backups/${name}`, bytes: 580_000_000 }))] },
     state: { app: '0.36.0', counting: false, countedAt: new Date().toISOString(), now: { items: [['settings', { profiles: 11, feeds: 2, nodes: 1 }], ['cookies', { cookies: 4210 }], ['schedules', { schedules: 6 }], ['tokens', { tokens: 1 }], ['skills', { skills: 3 }], ['scripts', { scripts: 9 }]].map(([id, counts]) => ({ id, counts, place: 'C:/Users/somebody/.waymark/data/electron-settings.json' })) }, upgrades: [{ from: '0.35.1', to: '0.36.0', at: ago(600) }] }
   };
   answers['ui-config/capabilities'] = { defaults: Object.fromEntries(UI_PRESETS.map(preset => [preset, presetUiConfig(preset)])) };
@@ -43,6 +46,13 @@ export function settingsAnswers(language: string, load: { theme: string; ui: obj
     if (path === 'ui-config') { answers[path] = mergeUiConfig(answers[path] as ReturnType<typeof presetUiConfig>, body); return { ok: true, config: answers[path] }; }
     if (path === 'safety') { const { config } = answers.safety as { config: object }; Object.assign(config, body); return { ok: true, config }; }
     if (path === 'sign-ins') return Object.assign(answers[path] as object, body);
+    if (path === 'storage/copies') { const copies = answers[path] as { keep: object; always: object | null; removed: unknown[]; freedBytes: number }, { removed, freedBytes } = copies; Object.assign(copies, body.folders ? { removed: [], freedBytes: 0 } : { always: body.always ? copies.keep : null }); return { ...copies, removed: body.folders ? removed : [], freedBytes, failed: [] }; }
+    if (path === 'storage/cleanup') {
+      // The older the limit, the less there is.
+      const share = 30 / Number(body.olderThanDays), all = { steps: [41_200, 380_000_000], screenshots: [900, 2_400_000_000], recordings: [0, 0], tasks: [2100, 8_600_000], runs: [9400, 88_000_000], conversations: [37, 4_100_000] };
+      const parts = Object.entries(all).filter(([kind]) => (body.kinds as string[]).includes(kind === 'screenshots' ? 'steps' : kind)).map(([kind, [count, bytes]]) => ({ kind, count: Math.round(count * share), bytes: Math.round(bytes * share) }));
+      return { ok: true, dryRun: body.dryRun === true, parts, freedBytes: body.dryRun ? 0 : parts.reduce((sum, { bytes }) => sum + bytes, 0) };
+    }
     if (path === 'notifications' && body.action === 'events') return Object.assign(answers[path] as object, { events: body.events });
     return undefined;
   };

@@ -1,6 +1,6 @@
 // What the assistant did, in the words of this console (docs/assistant.md). The server says which tool was called, with
 // what action and about what; a line of STEPS makes a sentence of it. What is being done, and what came to nothing, is said
-// by the kind of step. tests/assistant_console.test.ts asks for a line for every tool there is.
+// by the kind of step. What is asked before a step is made the same way (WILL). tests/assistant_words.test.ts asks for a line for every tool there is.
 (function () {
   'use strict';
 
@@ -73,6 +73,73 @@
     const thing = of === 'tool' ? tool : about[of], said = named && thing !== undefined && thing !== '' ? t(named, [thing]) : t(bare);
     return { icon, text: ROWS.has(name) && Number.isFinite(about.count) ? t('{0}：{1} 行', [said, about.count]) : said };
   }
+  /**
+   * What somebody is asked to allow: the step as it will be done, [without the name, with it, what the name is of]. One
+   * that has no line of its own is asked by its kind.
+   */
+  const WILL = {
+    'navigate.back': ['退回上一页'], 'navigate.forward': ['前进一页'], 'navigate.reload': ['刷新网页'], download: ['下载一个文件', '从 {0} 下载一个文件', 'site'], 'download.delete': ['删掉一个下载的文件'], 'download.table': ['把内容存成表格文件'],
+    screenshot: ['给网页截一张图', '给 {0} 截一张图', 'site'], pdf: ['把网页存成 PDF'], batch: ['在网页上连着做几步', '在 {0} 上连着做几步', 'site'], upload: ['把文件交给网页', '把文件交给 {0}', 'site'],
+    'act.click': ['点一下网页', '点“{0}”'], 'act.fill': ['填写一个输入框', '填写“{0}”'], 'act.type': ['输入文字', '在“{0}”里输入文字'], 'act.press': ['按一个键', '按 {0}', 'key'], 'act.scroll': ['翻一翻网页'], 'act.hover': ['把鼠标移过去看看'],
+    'act.select': ['选一项', '在“{0}”里选一项'], 'act.drag': ['拖动一处'], 'act.paste': ['粘贴内容', '粘贴到“{0}”'], 'act.copy': ['复制网页上的内容'], 'act.guide': ['在网页上给你标出一处'],
+    tabs: ['看打开着哪些标签'], 'tabs.close': ['关掉一个标签', '关掉 {0} 的标签', 'site'], 'tabs.active': ['切到另一个标签', '切到 {0} 的标签', 'site'], 'tabs.activate': ['切到另一个标签', '切到 {0} 的标签', 'site'],
+    tab_groups: ['整理标签组'], windows: ['整理窗口'], history: ['看浏览记录'],
+    profiles: ['看有哪些账号'], 'profiles.create': ['新建一个账号', '新建账号“{0}”', 'profile'], 'profiles.duplicate': ['复制一个账号', '复制账号“{0}”', 'profile'], 'profiles.configure': ['改账号的设置', '改账号“{0}”的设置', 'profile'],
+    'profiles.delete': ['把一个账号移到回收站', '把账号“{0}”移到回收站', 'profile'], 'profiles.restore': ['还原一个账号', '还原账号“{0}”', 'profile'], 'profiles.remember': ['记下账号的备忘', '记下账号“{0}”的备忘', 'profile'],
+    network: ['改代理的设置'], 'network.status': ['看代理的情况'], 'network.nodes': ['看代理的情况'], 'network.test': ['看代理的情况'], auth_status: ['查账号还登录着没有'],
+    schedules: ['看有哪些定时任务'], 'schedules.create': ['新建一个定时任务', '新建定时任务“{0}”'], 'schedules.edit': ['修改一个定时任务', '修改定时任务“{0}”'], 'schedules.enable': ['恢复一个定时任务', '恢复定时任务“{0}”'], 'schedules.disable': ['暂停一个定时任务', '暂停定时任务“{0}”'],
+    'schedules.run': ['现在运行一个定时任务', '现在运行定时任务“{0}”'], 'schedules.remove': ['把一个定时任务移到回收站', '把定时任务“{0}”移到回收站'], 'schedules.restore': ['还原一个定时任务', '还原定时任务“{0}”'],
+    'schedules.runs': ['看定时任务的运行记录', '看“{0}”的运行记录'], 'schedules.run_result': ['看定时任务的运行记录', '看“{0}”的运行记录'], 'schedules.pool': ['改一组要跟踪的网页'], 'schedules.track': ['改一组要跟踪的网页'],
+    'automations.check': ['检查一个脚本', '检查脚本“{0}”'], 'automations.add': ['把一个脚本加到自动化', '把脚本“{0}”加到自动化'], 'automations.stop': ['停下一个自动化', '停下“{0}”'], 'automations.schedule': ['让一个自动化到点自己运行', '让“{0}”到点自己运行'],
+    'automations.result': ['看定时任务的运行记录', '看“{0}”的运行记录'], 'automations.log': ['看定时任务的运行记录', '看“{0}”的运行记录'],
+    'scripts.save': ['存下操作步骤', '存下操作步骤“{0}”'], 'scripts.delete': ['删掉存着的操作步骤', '删掉操作步骤“{0}”'], 'scripts.run': ['照存好的步骤做一遍', '照“{0}”的步骤做一遍'], 'plugins.plaza_propose': ['请你安装一个插件', '请你安装“{0}”'],
+    'skills.save': ['存下一个技能', '存下技能“{0}”'], save_skill: ['存下一个技能', '存下技能“{0}”'], challenge: ['处理人机验证'], request_human_help: ['请你来帮忙'], await_human_help: ['等你处理好'], name_session: ['给这件事起个名字', '把这件事叫做“{0}”'],
+    'instance.change': ['改 Waymark 的设置'], 'ui_config.update': ['改界面设置'], 'ui_config.reset': ['改界面设置']
+  };
+  const SEES = '看到的内容会发给你接的那家模型。';
+  /** By kind: the same three as in WILL, and what somebody gives away with a yes. */
+  const BY_KIND = {
+    open: [['打开一个网页', '打开 {0}', 'site']], look: [['看网页上的内容', '看 {0} 上的内容', 'site'], SEES], find: [['看 Waymark 里存着的东西'], SEES], wait: [['等网页变化', '等 {0} 上的变化', 'site'], SEES],
+    act: [['在网页上操作', '在 {0} 上操作', 'site'], '它会用你在这个网站上的登录来做，做了不一定能撤回。'], run: [['运行一个自动化', '运行“{0}”'], '它会照写好的步骤自己做完，用的是你的账号和这台电脑。'], make: [['改动 Waymark 里存着的东西', '改动“{0}”']]
+  };
+  /** What one has to know to judge a step, in words. A field without one is shown by the name the tool has for it. */
+  const FIELDS = {
+    url: '网址', page: '页面', target: '目标', selector: '目标', find: '目标', ref: '目标', text: '内容', value: '内容', fields: '内容', promptText: '内容', query: '要找的内容', pattern: '要找的内容', files: '文件', file: '文件', path: '文件', reason: '原因', when: '什么时候跑',
+    program: '程序', args: '参数', effect: '权限范围', replaces: '替换', action: '操作', name: '名称', label: '名称', title: '名称', profile: '账号', inputs: '输入参数', id: '编号', run: '编号', settings: '设置', steps: '步骤', proxy: '代理', languages: '语言', timezone: '时区', onDialog: '网页弹窗时'
+  };
+  /** How a step goes about it, and not what it does. It stands with the whole call. */
+  const HOW = new Set(['action', 'kind', 'deadlineAt', 'deadlineMs', 'readinessMs', 'readyWhen', 'timeout', 'timeoutMs', 'budgetMs', 'ifSnapshot', 'ifNoneMatch', 'maxChars', 'maxItems', 'maxElements', 'maxBytes', 'maxWidth', 'limit', 'offset', 'detail', 'scope', 'rest', 'layout',
+    'format', 'as', 'inline', 'keepOnError', 'reuseTab', 'newTab', 'dryRun', 'stopOnFailure', 'caret', 'speed', 'typing', 'position', 'at', 'nth', 'exact', 'frame', 'expect', 'changes', 'context', 'caseSensitive', 'regex', 'role']);
+  const EFFECT = { read: '只读', draft: '草稿', publish: '发布', pay: '付款', delete: '删除' };
+  const isNode = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+  /** The elements a call names, by their number: the server says what each is called (src/http/assistantTargets.ts). */
+  const controlsIn = target => new Map([...String(target ?? '').matchAll(/(\S+) = \S+ "(.*?)"(?=, \S+ = |$)/g)].map(([, ref, name]) => [ref, name]));
+  /** `controls`: of the steps of a call. */
+  function wordOf(name, value, controls) {
+    if (name === 'effect' && Object.hasOwn(EFFECT, value)) return t(EFFECT[value]);
+    if (name === 'onDialog') return t(value === 'accept' ? '点确定' : '点取消');
+    if (name === 'steps' && Array.isArray(value)) return value.map((step, at) => `${at + 1}. ${isNode(step) ? stepWords(step, controls) : wordOf('', step)}`).join('\n');
+    if (Array.isArray(value)) return value.every(one => !isNode(one) && !Array.isArray(one)) ? value.join('\n') : JSON.stringify(value);
+    if (isNode(value)) return Object.entries(value).filter(([, one]) => one !== null && one !== undefined && one !== '').map(([key, one]) => `${Object.hasOwn(FIELDS, key) ? t(FIELDS[key]) : key}: ${wordOf(key, one)}`).join('\n');
+    return typeof value === 'string' && value.trim() ? value : JSON.stringify(value);
+  }
+  const stepWords = (step, controls) => { const name = controls?.get(step.ref), { title, rows } = will({ tool: Object.hasOwn(STEPS, `act.${step.kind}`) ? 'act' : step.kind, action: null, about: name ? { name } : {}, input: step }); return [title, ...rows.map(([, value]) => value)].join(' · '); };
+  /** [label, value] of each field that says what a step does. */
+  const rowsOf = (input, told = new Set()) => Object.entries(input).filter(([name, value]) => !HOW.has(name) && !told.has(name) && value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && !value.length))
+    .map(([name, value]) => [Object.hasOwn(FIELDS, name) ? t(FIELDS[name]) : name, wordOf(name, value, controlsIn(input.target))]);
+  const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, '') || undefined; } catch { return undefined; } };
+
+  /** A step that is not done yet, as { title, why, rows }: what will be done, why Waymark asks, and what one needs to judge it. */
+  function will({ tool, action, about = {}, input = {} }) {
+    // What a press is aimed at may be told by its text; of a field that is what goes into it.
+    const aim = tool === 'act' ? [input.name, input.target, input.find, ['click', 'hover'].includes(input.kind) && input.text, input.selector].find(one => typeof one === 'string' && one) : input.name;
+    const known = { name: aim, site: hostOf(input.url), profile: input.profile, key: input.key, ...about }, name = nameOf({ tool, action, input }), [kind, why] = BY_KIND[STEPS[name]?.[1]] ?? [['用 {0}', '用 {0}', 'tool']];
+    const [bare, named, of = 'name'] = WILL[name] ?? kind, thing = of === 'tool' ? tool : known[of];
+    // What the title says is not said again, and the number of an element or a schedule says nothing beside its name.
+    const told = new Set([...tool === 'batch' ? ['target'] : [], ...!(named && thing) ? [] : of === 'name' ? ['id', 'ref', 'target', 'name', 'find', 'selector', ...aim === input.text ? ['text'] : []] : [of]]);
+    return { title: named && thing ? t(named, [thing]) : t(bare), why: why ? t(why) : '', rows: rowsOf(input, told) };
+  }
+
   /** Of a refusal: where in this console a person finds what an AI may not set (src/core/agentSettings.ts). */
   const PERSONS = /#\/[\w-]{1,40}(?:\?[\w.%=&-]{1,200})?/;
 
@@ -82,7 +149,7 @@
     if (page) return { href: page, label: page.startsWith('#/settings') ? t('去设置里改') : t('去看看') };
     if (about.schedule) return { href: `#/schedules?open=${at(about.schedule)}`, label: t('看这个定时任务') };
     if (about.run) return { act: 'run', id: about.run, label: t('看结果') };
-    if (about.recipe) return { href: '#/automations', label: t('看自动化') };
+    if (about.recipe) return { href: `#/automations?open=${at(about.recipe)}`, label: t('看自动化') };
     if (about.page) return { act: 'page', id: about.page, label: t('看画面') };
     if (about.profile) return { href: `#/network?open=${at(about.profile)}`, label: t('看这个账号') };
     return undefined;
@@ -121,5 +188,5 @@
   const PLACE_ICON = { account: 'globe', tab: 'tabs', task: 'steps', schedule: 'calendar', automation: 'play', run: 'history' };
   const place = ({ kind, title } = {}) => title && Object.hasOwn(PLACES, kind) ? { icon: PLACE_ICON[kind], text: t(PLACES[kind], [title]) } : undefined;
 
-  window.WaymarkAssistantWords = { STEPS, KINDS, step, leads, trouble, refused, pause, help, note, place };
+  window.WaymarkAssistantWords = { STEPS, KINDS, FIELDS, step, will, wordOf, leads, trouble, refused, pause, help, note, place };
 })();

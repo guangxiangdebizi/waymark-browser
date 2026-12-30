@@ -14,6 +14,9 @@ export class NetLog {
   /** The number and the task of the tab that shows a DevTools target. */
   tabOf: (target: string) => { tab: number; task?: string } | undefined = () => undefined;
 
+  /** Those who record hear that a tab has its first owner. A page is often there before anybody can say whose tab it is in. */
+  readonly ownerKnown = new Set<(target: string) => void>();
+
   /** A visit is over and some of its answers were kept or had to be left out. */
   onKept?: (visit: { profile: string; tab?: number; visit?: string; answers: number; bytes: number; notKept: number }) => void;
 

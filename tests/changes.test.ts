@@ -8,7 +8,7 @@ import { removeDir } from './fixtures/removeDir.js';
 
 // What one screen, an agent or a program changes, every other open page hears of (src/http/changes.ts).
 test('every act that changes what a page shows is told to all pages, through whichever door it came', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'wm-changes-')), h = await waymarkHarness({ '/': '<title>x</title>' }, config => { config.taskDirectory = root; });
+  const root = mkdtempSync(join(tmpdir(), 'wm-changes-')), h = await waymarkHarness({ '/': '<title>x</title>' }, config => { config.taskDirectory = join(root, 'tasks'); });
   t.after(async () => { await h.close(); removeDir(root); });
   const stream = await fetch(h.waymark + '/api/events'), reader = stream.body!.getReader(), told: string[] = [];
   t.after(() => reader.cancel().catch(() => undefined));
@@ -27,6 +27,9 @@ test('every act that changes what a page shows is told to all pages, through whi
   await tells('automations', 'a script', async () => ok('/api/recipes/add', { draft: { ...await ok('/api/recipes/inspect', { file: 'hello.mjs', content: 'console.log("hello")' }), when: undefined } }));
   const agent = await h.agent('claude-code');
   await tells('schedules', 'a schedule of an agent', () => agent.call('schedules', { action: 'create', plan: { name: 'Stock', enabled: true, url: `${h.base}/`, time: '09:00', timezone: 'UTC', days: [1] } }));
+
+  await tells('skills', 'a skill of an agent', () => agent.call('save_skill', { name: 'waymark-prices', description: 'Reads the prices', steps: ['Open the shop'] }));
+  await tells('skills', 'the use of one', () => agent.call('mark_skill_run', { name: 'waymark-prices' }));
 
   // To read is no change: a page that reads again because of its own reading would never come to rest.
   await new Promise(done => setTimeout(done, 400));

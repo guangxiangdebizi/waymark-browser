@@ -8,7 +8,8 @@ import type { CdpDoor } from '../../core/cdpGovernance.js';
 import type { DevicePersona } from '../persona/PersonaCatalog.js';
 import { applyPersonaCdpOverrides, buildEngineInitScript } from '../persona/PersonaInjector.js';
 import { leavingPageScript } from '../persona/leavingPage.js';
-import { PHONE_HEIGHT_METHOD, PHONE_NETWORK, phoneKeeps } from '../persona/phonePersona.js';
+import { LOCALE_METHOD, LocaleHolder, localeOf } from '../persona/localeHolder.js';
+import { PHONE_HEIGHT_METHOD, phoneKeeps } from '../persona/phonePersona.js';
 import {
   clearSessionTimers,
   createSessionState,
@@ -32,7 +33,7 @@ import { isTapped, leavesDocument, type NetworkTap, type TapConnection } from '.
 import { behindDoor, GovernedClient } from './governedClient.js';
 import { dropHeldFrame, holdFrame, isRestore, restorePage, watchHistory } from './pageRestore.js';
 import { DownloadOrder } from './downloadOrder.js';
-import { captureByOwner, phoneHeight, restoreIdentity, TargetOwners, type AppCapture } from './targetOwners.js';
+import { captureByOwner, openedBy, pagesBeside, phoneHeight, PLACE_HOLDERS, restoreIdentity, tabsBeside, TargetOwners, workersStay, type AppCapture, type WorkerIdentity, type WorkerPorts } from './targetOwners.js';
 
 const require = createRequire(import.meta.url);
 const pwDir = dirname(require.resolve('playwright-core/package.json'));
@@ -60,6 +61,8 @@ export interface StealthProxyOptions {
   onApplied?: () => void;
   /** The desktop app holds its tabs' identity in a DevTools client of its own; that one takes the pictures (#178). */
   capture?: AppCapture;
+  /** The desktop app says what the workers show that belong to none of its tabs (#416). */
+  workers?: WorkerPorts;
   /** Listens to what the tabs send and receive (#196). */
   tap?: NetworkTap;
   /** Every command goes on as it came, Runtime.enable too; the persona is still applied (#199). */
@@ -100,11 +103,13 @@ interface BridgeContext {
   keepsSharedWorkers: boolean;
   persona?: DevicePersona;
   owners: TargetOwners;
+  locale: LocaleHolder<string>;
   /** Frames inside pages, by id, from the request for a document to its arrival. */
   underWay: Map<string, SessionState>;
   /** Workers that wait for the end of a standstill. */
   toStart?: Set<string>;
   appCapture?: AppCapture;
+  workers?: WorkerPorts;
   tap?: TapConnection;
   shell: boolean;
   files: DownloadOrder;
@@ -215,8 +220,25 @@ async function presentAgain(options: StealthProxyOptions, sessions: Map<string, 
   if (persona) await Promise.all([...sessions].map(async ([sid, sess]) => {
     // The client asks for a frame of another origin in its own time; the frame must not run before that.
     if (!sess.stealthInjected) return sid ? injectStealth(options, sid, sess, upCall) : undefined;
+    // Chrome passes over a screen that this session has set before, also when a client that left took it away since (#178).
+    // For the moment without one nothing may run, so this is for a standstill alone.
+    if (options.standstill && sess.type === 'page') void upCall('Emulation.clearDeviceMetricsOverride', {}, sid || undefined).catch(() => undefined);
     await applyPersonaCdpOverrides((method, params) => upCall(method, params, sid || undefined), persona, overrideTarget(sess.type));
   }));
+}
+
+/** What a session shows. In the desktop app a worker that belongs to no tab gets what the tabs of its profile have. */
+function applyIdentity(options: StealthProxyOptions, sessions: ReadonlyMap<string, SessionState>, sid: string | undefined, sess: SessionState, upCall: UpCall): Promise<void> {
+  const { workers } = options, ownerless = workers && !sess.stealth && sess.type !== 'worker' && WORKER_TYPES.has(sess.type);
+  const own = ownerless ? tabsBeside(sess, sessions).map(tab => workers.identity(tab)).find(Boolean) : undefined;
+  return own ? injectWorker(own, sid, sess, upCall) : injectStealth(options, sid, sess, upCall);
+}
+
+function injectWorker({ persona, userAgent }: WorkerIdentity, sid: string | undefined, sess: SessionState, upCall: UpCall): Promise<void> {
+  sess.stealthInjected = true;
+  sess.persona = persona;
+  const said = persona ? injectPersona(persona, sess.type, sid, upCall) : upCall('Network.setUserAgentOverride', { ...userAgent }, sid);
+  return sess.stealth = said.then(() => undefined, () => undefined);
 }
 
 function injectStealth(options: StealthProxyOptions, sid: string | undefined, sess: SessionState, upCall: UpCall): Promise<void> {
@@ -225,6 +247,7 @@ function injectStealth(options: StealthProxyOptions, sid: string | undefined, se
   const frame = sess.type === 'page' || sess.type === 'iframe';
   if ((!options.stealthShell && !options.persona) || sess.stealthInjected || (!frame && !(options.persona && WORKER_TYPES.has(sess.type)))) return Promise.resolve();
   sess.stealthInjected = true;
+  sess.persona = options.persona;
   const personaPromise = options.persona ? injectPersona(options.persona, sess.type, sid, upCall) : Promise.resolve(false);
   const extra: Array<Promise<unknown>> = [];
   if (frame && options.stealthShell) extra.push(upCall('Page.addScriptToEvaluateOnNewDocument', { source: SHELL_STEALTH_SCRIPT }, sid).catch(() => undefined));
@@ -281,7 +304,7 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
     const id = ++nextId;
     const timer = setTimeout(() => { if (pending.delete(id)) rej(new Error(`CDP timeout: ${method}`)); }, timeoutMs);
     timer.unref?.();
-    pending.set(id, { res, rej, sessionId, timer });
+    pending.set(id, { res: method !== LOCALE_METHOD ? res : result => { ctx.locale.took(sessionId ?? '', params.locale); res(result); }, rej, sessionId, timer });
     sendUp(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
@@ -300,15 +323,16 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
     sendUp,
     sendRawClient,
     sendClient,
-    keepsSharedWorkers: Boolean(options.persona),
+    keepsSharedWorkers: Boolean(options.persona || options.workers),
     persona: options.persona,
     owners: new TargetOwners(),
+    locale: new LocaleHolder((sid, locale) => upCall(LOCALE_METHOD, locale ? { locale } : {}, sid)),
     underWay: new Map(), toStart: options.standstill ? new Set() : undefined,
-    appCapture: options.capture,
+    appCapture: options.capture, workers: options.workers,
     tap: options.tap?.connect(upCall),
     shell: options.stealthShell === true, files: new DownloadOrder(sendRawClient),
     transparent: options.transparent === true,
-    applyShellStealth: (sid, sess) => injectStealth(options, sid, sess, upCall),
+    applyShellStealth: (sid, sess) => applyIdentity(options, sessions, sid, sess, upCall),
     disableWorkerRuntime: (sid, sess) => {
       if (!sess.pendingWorkerDisable || !isSessionAlive(sid, sess)) return;
       sess.pendingWorkerDisable = false;
@@ -354,6 +378,9 @@ function handleClientMessage(raw: string, ctx: BridgeContext): void {
   const sid: string | undefined = msg.sessionId;
   const sess = ctx.getSess(sid);
 
+  // Playwright calls every function of its own as if a person had just pressed something, and a page can see that (#509). What
+  // is pressed goes as Input, and a script of an AI that presses says so itself (perception/scriptClass.ts).
+  if (msg.method === 'Runtime.callFunctionOn' && msg.params?.userGesture && !ctx.transparent) { delete msg.params.userGesture; raw = JSON.stringify(msg); }
   if (msg.method === 'Page.addScriptToEvaluateOnNewDocument' && msg.params?.worldName) {
     const nextWorld = String(msg.params.worldName);
     const changed = nextWorld !== sess.utilityWorld;
@@ -379,6 +406,8 @@ function handleClientMessage(raw: string, ctx: BridgeContext): void {
   const seenOut = ctx.tap && leavesDocument(msg.method) ? ctx.tap.before(sid, msg.method, msg.params) : undefined;
   if (seenOut) { void seenOut.finally(() => ctx.sendUp(raw)); return; }
   if (msg.method === 'Page.enable') void ctx.applyShellStealth(sid, sess);
+  if (msg.method === 'Page.navigate') ctx.workers?.inUse(sess.targetId ?? '');
+  if (msg.method === 'Page.navigate' || PRESS.has(msg.params?.type) && String(msg.method).startsWith('Input.')) inUse(sess.guestOf ?? sid, ctx);
   if (msg.method === 'Runtime.runIfWaitingForDebugger') {
     handleRunIfWaiting(raw, sid, sess, ctx);
     return;
@@ -391,6 +420,14 @@ function handleClientMessage(raw: string, ctx: BridgeContext): void {
     enqueueSession(sess, () => retryMissingWorlds(ctx.deps, sid, sess, { all: true }));
   }
   ctx.sendUp(raw);
+}
+
+/** What a press begins with. It may send the page to another site. */
+const PRESS: ReadonlySet<unknown> = new Set(['mousePressed', 'touchStart', 'keyDown', 'rawKeyDown']);
+/** The page that is in use holds the locale of its process. */
+function inUse(sid: string | undefined, ctx: BridgeContext): void {
+  const sess = sid && ctx.sessions.get(sid);
+  if (sess && sess.type === 'page') ctx.locale.give(sid, localeOf(ctx.persona), pagesBeside(sid, sess, ctx.owners, ctx.sessions));
 }
 
 /**
@@ -429,7 +466,9 @@ function handleRunIfWaiting(raw: string, sid: string | undefined, sess: SessionS
   // To a worker that already runs this means nothing, unless another client has stopped it: then it would go on (#142).
   const late = waited && sid && ctx.toStart;
   if (late && WORKER_TYPES.has(sess.type)) late.add(sid);
-  if (!WORKER_TYPES.has(sess.type) || waited && !late) ctx.sendUp(raw);
+  // A tab that a page opened takes the locale over first, and not before it answers: until then the other page would be without.
+  if (waited && sess.group && ctx.persona) void stealthDone.then(() => { inUse(sid, ctx); ctx.sendUp(raw); });
+  else if (!WORKER_TYPES.has(sess.type) || waited && !late) ctx.sendUp(raw);
   else ctx.sendClient({ id: JSON.parse(raw).id, result: {}, ...(sid ? { sessionId: sid } : {}) });
   if (WORKER_TYPES.has(sess.type)) {
     if (sess.pendingWorkerDisable) armWorkerDisable(ctx, sid, sess, stealthDone);
@@ -461,14 +500,19 @@ function handleRuntimeEnable(raw: string, msgId: number, sid: string | undefined
   });
 }
 
-/** A session is leaving: what Chrome drops with it for others is set again. */
-function restoreAfter(left: SessionState, ctx: BridgeContext): void {
-  restoreIdentity(ctx.owners, ctx.persona, left, sid => ctx.sessions.get(sid)?.type ?? '', (method, params, sid) => { void ctx.deps.upCall(method, params, sid).catch(() => undefined); });
+/** A session is leaving, or its document went to another site: what Chrome drops with it for others is set again. */
+function restoreAfter(left: SessionState, ctx: BridgeContext, moved = false): void {
+  const send = (method: string, params: Record<string, unknown>, sid: string) => { void ctx.deps.upCall(method, params, sid).catch(() => undefined); };
+  restoreIdentity(ctx.owners, ctx.persona, left, sid => ctx.sessions.get(sid)?.type ?? '', send, moved);
+  if (left.guestOf || !PLACE_HOLDERS.has(left.type)) return;
+  workersStay(left, ctx.sessions, send);
+  if (ctx.workers) for (const tab of tabsBeside(left, ctx.sessions)) ctx.workers.placeAgain(tab);
 }
 
 function detachSession(detachedSid: string, ctx: BridgeContext): void {
   const old = ctx.sessions.get(detachedSid);
   ctx.owners.detached(detachedSid, old);
+  ctx.locale.gone(detachedSid);
   if (old && !old.guestOf) ctx.tap?.detached(detachedSid);
   if (old) { clearSessionTimers(old); forgetUnderWay(old, ctx.underWay); ctx.sessions.delete(detachedSid); restoreAfter(old, ctx); }
   for (const [id, entry] of [...ctx.pending]) {
@@ -507,15 +551,16 @@ function handleUpstreamMessage(raw: string, ctx: BridgeContext): void {
     const child = ctx.getSess(String(msg.params.sessionId));
     child.type = msg.params.targetInfo?.type ?? 'page';
     child.waitingForDebugger = Boolean(msg.params.waitingForDebugger);
+    child.parentSid = msg.sessionId;
+    child.context = msg.params.targetInfo?.browserContextId;
     if (typeof msg.params.targetInfo?.targetId === 'string' && msg.params.targetInfo.targetId) {
       child.rootFrameId = String(msg.params.targetInfo.targetId);
       child.host = hostOf(msg.params.targetInfo.url);
       ctx.underWay.delete(child.rootFrameId);
     }
+    if (child.type === 'page' && msg.params.targetInfo?.canAccessOpener) openedBy(msg.params.targetInfo.openerId, child, ctx.sessions);
     ctx.owners.attached(String(msg.params.targetInfo?.targetId ?? ''), String(msg.params.sessionId), child);
     if (!child.guestOf) ctx.tap?.attached(String(msg.params.sessionId), { type: child.type, targetId: child.targetId ?? '', url: String(msg.params.targetInfo?.url ?? ''), parent: msg.sessionId });
-    // Chrome sets up each session's network again in the next document, one after the other, and a guest that says nothing takes the phone's connection away (measured on 156 and 159).
-    else if (ctx.persona?.phone) void ctx.deps.upCall(...PHONE_NETWORK, String(msg.params.sessionId)).catch(() => undefined);
     // One that does not wait to be let go runs already: it gets the persona at once, not when the client asks.
     if (child.type === 'iframe' && !child.waitingForDebugger) void ctx.applyShellStealth(String(msg.params.sessionId), child);
     if (child.type !== 'iframe' || !holdFrame(ctx.getSess(msg.sessionId), msg.params, raw)) forwardTargetEvent(raw, msg.sessionId, child.type, ctx);
@@ -543,15 +588,29 @@ function handleUpstreamMessage(raw: string, ctx: BridgeContext): void {
     }
     return;
   }
+  if (msg.method === 'Inspector.targetCrashed' && sess.type === 'iframe' && !sess.guestOf) { frameDied(sid!, sess, ctx); return; }
   if (typeof msg.method === 'string' && msg.method.startsWith('Page.')) {
+    const { host } = sess;
     noteUnderWay(msg, sess, ctx.underWay);
-    if (msg.method === 'Page.frameNavigated' && !sess.guestOf && sess.targetId && msg.params?.frame?.id === sess.rootFrameId) ctx.owners.navigated(sess.targetId);
+    if (msg.method === 'Page.frameNavigated' && !sess.guestOf && sess.targetId && msg.params?.frame?.id === sess.rootFrameId) {
+      ctx.owners.navigated(sess.targetId);
+      if (host && host !== sess.host) restoreAfter(sess, ctx, true);
+    }
     if (!isRestore(msg)) watchHistory(msg, sess, frame => forwardTargetEvent(frame, sid, 'iframe', ctx));
     enqueueSession(sess, () => handlePageEvent(raw, msg, sid, sess, ctx));
     if (msg.method === 'Page.downloadWillBegin') enqueueSession(sess, () => ctx.files.pageTold(msg.params.guid));
     return;
   }
   if (!String(msg.method).startsWith('Browser.download') || !ctx.files.holds(raw, msg.method, msg.params, frame => [...ctx.sessions.values()].some(known => known.rootFrameId === frame))) ctx.sendRawClient(raw);
+}
+
+/**
+ * The renderer of a frame of another site has died (#474). Playwright gives up the whole page for that, and the tab was
+ * closed with what was typed in it. A session that lets go of the dead frame makes Chrome tell the client that the frame
+ * is gone, and when the frame loads again Chrome attaches it as it does a new one, with the persona before its first script.
+ */
+function frameDied(sid: string, sess: SessionState, ctx: BridgeContext): void {
+  void ctx.deps.upCall('Target.detachFromTarget', { sessionId: sid }, sess.parentSid).catch(() => undefined);
 }
 
 const hostOf = (url: unknown): string | undefined => { try { return new URL(String(url)).host || undefined; } catch { return undefined; } };

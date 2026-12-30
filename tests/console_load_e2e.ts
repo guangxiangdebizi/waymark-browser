@@ -160,8 +160,8 @@ for (const form of ['desktop', 'phone'] as const) {
   jobs[`places ${form}: every address of today still leads somewhere, and each place is named`] = async browser => {
     const { page, context, where } = await open(browser, form, 4, 'home', 'de');
     const LANDS: Record<string, [place: string, title: string]> = {
-      '': ['Startseite', ''], tabs: ['Aufgaben', 'Tabs'], downloads: ['Aufgaben', 'Downloads'], files: ['Aufgaben', 'Downloads'], history: ['Aufgaben', 'Aufgaben'], 'history?client=codex': ['Aufgaben', 'Aufgaben'], 'history?filter=needs': ['Aufgaben', 'Aufgaben'], 'history/working0': ['Aufgaben', ''], schedules: ['Zeitpläne', 'Zeitpläne'], network: ['Konten', 'Konten'], 'settings?section=profiles': ['Konten', 'Konten'],
-      proxies: ['Konten', 'Proxys'], 'sign-ins': ['Konten', 'Anmeldungen'], accounts: ['Konten', 'Konten'], tasks: ['Aufgaben', 'Aufgaben'], automations: ['Automationen', 'Automationen'], skills: ['Automationen', 'Skills'], insights: ['Statistiken', ''], agents: ['Verbundene Agenten', 'Verbundene Agenten'],
+      '': ['Startseite', ''], tabs: ['Läufe', 'Tabs'], downloads: ['Läufe', 'Downloads'], files: ['Läufe', 'Downloads'], history: ['Läufe', 'Läufe'], 'history?client=codex': ['Läufe', 'Läufe'], 'history?filter=needs': ['Läufe', 'Läufe'], 'history/working0': ['Läufe', ''], schedules: ['Zeitpläne', 'Zeitpläne'], network: ['Konten', 'Konten'], 'settings?section=profiles': ['Konten', 'Konten'],
+      proxies: ['Konten', 'Proxys'], 'sign-ins': ['Konten', 'Anmeldungen'], accounts: ['Konten', 'Konten'], tasks: ['Läufe', 'Läufe'], automations: ['Automationen', 'Automationen'], skills: ['Automationen', 'Skills'], insights: ['Statistiken', ''], agents: ['Verbundene Agenten', 'Verbundene Agenten'],
       settings: ['Einstellungen', 'Einstellungen'], 'settings?section=signins': ['Einstellungen', form === 'phone' ? 'Gespeicherte Anmeldungen' : 'Einstellungen'], 'settings?section=storage': ['Einstellungen', form === 'phone' ? 'Speicher und Abgleich' : 'Einstellungen'], capabilities: ['Einstellungen', 'Einstellungen'], 'no-such-page': ['Startseite', '']
     };
     for (const [hash, [place, title]] of Object.entries(LANDS)) {
@@ -371,7 +371,7 @@ for (const form of ['desktop', 'phone'] as const) for (const language of ['en', 
     for (const row of ['acct-05', 'acct-06']) if (form === 'phone') await page.locator(`[data-row="${row}"]`).tap(); else await page.locator(`[data-pick="${row}"]`).click();
     await bar(page).locator('[data-bulk="act:group"]').click();
     await page.locator('#nw-ask input').fill('Night shop');
-    await page.locator('#nw-ask .btn').click();
+    await page.locator('[form=nw-ask]').click();
     await page.waitForFunction(() => document.querySelector('.wl-result b')?.textContent?.match(/2/));
     assert.deepEqual(options(), { group: 'Night shop' });
     if (form === 'phone') await page.locator('.wl-choose').tap();
@@ -478,7 +478,7 @@ for (const form of ['desktop', 'phone'] as const) jobs[`proxies ${form}: a list 
   await fits(it, 'public nodes', form, 1);
   await page.locator('.wl-top [data-do=add]').click();
   await page.locator('[data-kind=public]').click();
-  const box = page.locator('#nw-add textarea'), add = page.locator('#nw-add .btn.primary');
+  const box = page.locator('#nw-add textarea'), add = page.locator('[form=nw-add]');
   await box.fill('vless://u@x.example:443?security=tls#A');
   await add.click();
   await page.locator('#nw-err:not([hidden])').waitFor();
@@ -520,7 +520,7 @@ for (const [form, language] of [['desktop', 'en'], ['phone', 'zh-CN'], ['phone',
   const box = page.locator('#nw-add textarea'), anyway = page.locator('#nw-add [data-sure]');
   await box.fill('trojan://pw@good.example:443?ech=x#Good\nanytls://pw@loose.example:443?insecure=1#Loose');
   assert.equal(await anyway.isVisible(), false);
-  await page.locator('#nw-add .btn.primary').click();
+  await page.locator('[form=nw-add]').click();
   await anyway.waitFor();
   const said = await page.locator('#nw-err').innerText();
   for (const word of ['Loose', 'Good', 'ech']) assert.ok(said.includes(word), said);

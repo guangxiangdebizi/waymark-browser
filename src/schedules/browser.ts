@@ -10,7 +10,7 @@ import { checkProfile } from '../profiles.js';
 import { WaymarkError } from '../errors.js';
 import type { TaskStore } from '../tasks/TaskStore.js';
 import { pageFailure, thrownFailure } from './failure.js';
-import { ScheduleError, SitePushback, type Capture } from './plan.js';
+import { RunEnded, ScheduleError, SitePushback, type Capture } from './plan.js';
 
 type Plan = { id: string; name: string; url: string; script?: string; profile?: string; listing?: boolean };
 const site = z.string().max(4096).refine(value => {
@@ -41,7 +41,7 @@ export async function scriptNames(runtime: BrowserRuntime): Promise<string[]> {
 export function openedIn(profile: string): { browser?: string } { const browser = identityLedger.browserOf(profile); return browser ? { browser } : {}; }
 
 function checkSite(value: string, origin: string) {
-  if (!site.safeParse(value).success || new URL(value).origin !== origin) throw new ScheduleError('Schedule stopped: navigation outside the configured origin.');
+  if (!site.safeParse(value).success || new URL(value).origin !== origin) throw new RunEnded('Schedule stopped: navigation outside the configured origin.', { code: 'OTHER_SITE' });
 }
 
 /** Answers that mean stop for everyone behind this exit, not only for this page. */
@@ -59,9 +59,9 @@ function checkPushback(answer: { httpStatus?: unknown; outcome?: string; challen
 async function loadSteps(runtime: BrowserRuntime, name: string | undefined, origin: string) {
   if (!name) return [];
   const { script } = await runtime.manageScripts({ action: 'get', name }) as { script: Saved };
-  if (needsInputs(script)) throw new ScheduleError('Schedule stopped: the script needs inputs, and a schedule has none to give.');
+  if (needsInputs(script)) throw new RunEnded('Schedule stopped: the script needs inputs, and a schedule has none to give.', { code: 'NEEDS_INPUTS' });
   const parsed = recipe.safeParse(script.steps);
-  if (!parsed.success) throw new ScheduleError('Schedule requires a read-only script: navigate, read, snapshot, wait and scroll.');
+  if (!parsed.success) throw new RunEnded('Schedule requires a read-only script: navigate, read, snapshot, wait and scroll.', { code: 'NOT_READ_ONLY' });
   for (const step of parsed.data) if (step.kind === 'navigate') checkSite(step.url, origin);
   return parsed.data;
 }
@@ -76,15 +76,15 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
   // A profile removed since the plan was saved stops the run: falling back would use another account's sign-in and exit.
   let profile: string;
   try { profile = checkProfile(runtime.getConfig(), plan.profile); }
-  catch { throw new ScheduleError(`Profile "${plan.profile}" no longer exists. Choose another one for this schedule.`); }
+  catch { throw new RunEnded(`Profile "${plan.profile}" no longer exists. Choose another one for this schedule.`, { code: 'PROFILE_GONE', values: { profile: plan.profile ?? '' } }); }
   const { id } = await runtime.tabs('new', undefined, undefined, { profile }) as { id: number };
-  if (!Number.isSafeInteger(id) || id <= 0) throw new ScheduleError('Schedule could not create a tab.');
+  if (!Number.isSafeInteger(id) || id <= 0) throw new RunEnded('Schedule could not create a tab.', { code: 'NO_TAB' });
   Object.assign(made, openedIn(profile));
   const guard = () => {
     signal.throwIfAborted();
     runtime.assertTaskTabWrite(id);
     const owner = runtime.tabOwnership.get(id);
-    if (owner?.touched || (owner && owner.taskId !== actor.taskId)) throw new ScheduleError('Schedule tab has been taken over.');
+    if (owner?.touched || (owner && owner.taskId !== actor.taskId)) throw new RunEnded('Schedule tab has been taken over.', { code: 'NO_TAB' });
   };
   const read = async (metadata = false) => {
     guard();
@@ -94,7 +94,7 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
     checkSite(result.final, origin);
     checkPushback({ httpStatus: result.evidence?.httpStatus, outcome: result.outcome });
     // An error page has words too, and they are not what the schedule is for.
-    if (result.outcome !== 'content' || Number(result.evidence?.httpStatus) >= 500) throw pageFailure({ ...result.evidence?.navFailure as object, httpStatus: result.evidence?.httpStatus }) ?? new ScheduleError('Schedule stopped: ' + result.outcome);
+    if (result.outcome !== 'content' || Number(result.evidence?.httpStatus) >= 500) throw pageFailure({ ...result.evidence?.navFailure as object, httpStatus: result.evidence?.httpStatus }) ?? new RunEnded('Schedule stopped: ' + result.outcome, { code: 'NOTHING_READ' });
     return { title: result.title, url: result.final, text: result.text, metadata: result.metadata ?? {}, ...(result.furniture?.length ? { furniture: result.furniture } : {}), ...(result.listing ? { listing: result.listing } : {}) };
   };
   const runSteps = async () => {
@@ -107,8 +107,8 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
         }) as { url: string; httpStatus?: number; challenge?: unknown; outcome?: string };
         checkSite(nav.url, origin);
         checkPushback(nav);
-        if (nav.outcome === 'download') throw new ScheduleError('Schedule stopped: the address is a file, not a page.');
-        if (nav.outcome === 'partial') throw new ScheduleError('Schedule stopped: the page did not finish loading.');
+        if (nav.outcome === 'download') throw new RunEnded('Schedule stopped: the address is a file, not a page.', { code: 'IS_A_FILE' });
+        if (nav.outcome === 'partial') throw new RunEnded('Schedule stopped: the page did not finish loading.', { code: 'NOT_LOADED' });
       } else if (step.kind === 'read') {
         await read();
       } else {
@@ -116,7 +116,7 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
         guard();
         const result = await runtime.batch({ page: id, steps: [step] });
         checkPushback({ challenge: result.steps.map(({ challenge }) => challenge).find(stillStands) });
-        if (!result.ok || result.page !== id) throw new ScheduleError('Schedule stopped: ' + step.kind);
+        if (!result.ok || result.page !== id) throw new RunEnded('Schedule stopped: ' + step.kind, { code: 'STEP_FAILED', values: { step: step.kind } });
       }
     }
   };
@@ -133,23 +133,23 @@ async function collect(runtime: BrowserRuntime, plan: Plan, signal: AbortSignal,
 
 /** Runs a schedule's work as a task of its own, so that it is on the Tasks page and in the ledger, and its tabs close with it. */
 export async function asScheduledTask<T>(runtime: BrowserRuntime, tasks: TaskStore | undefined, plan: { id: string; name: string; url?: string }, signal: AbortSignal,
-  kind: { transport: Actor['transport']; step: string }, work: (actor: Actor) => Promise<T>): Promise<T> {
+  kind: { transport: Actor['transport']; step: string; /** Whether it stopped before its work was done, which is no failure. */ short?: (result: T) => boolean }, work: (actor: Actor) => Promise<T>): Promise<T> {
   signal.throwIfAborted();
   const session = 'schedule:' + randomUUID();
   const task = tasks?.connect(session, { kind: 'unknown', label: 'Waymark Scheduler' });
   const actor: Actor = { agent: 'waymark-scheduler', source: 'declared', transport: kind.transport, session,
     call: randomUUID(), tool: 'schedule', taskId: task?.id };
   const endCall = task && tasks?.beginCall(task.id);
-  let status: 'failed' | 'done' = 'failed';
+  let status: 'failed' | 'stopped' | 'done' = 'failed';
   try {
     if (task) tasks?.rename(task.id, plan.name);
     // What it returned after its time was over counts too (scheduler.ts): whoever ended by itself has done its work.
     const result = await runAs(actor, () => withCallSignal(signal, () => work(actor)));
-    status = 'done';
+    status = kind.short?.(result) ? 'stopped' : 'done';
     return result;
   } finally {
     endCall?.();
-    runtime.audit.record({ actor, action: kind.step, status: status === 'done' ? 'success' : 'failure', detail: { scheduleId: plan.id } });
+    runtime.audit.record({ actor, action: kind.step, status: status === 'failed' ? 'failure' : 'success', detail: { scheduleId: plan.id } });
     if (task && tasks) {
       tasks.record(task.id, kind.step, { page: actor.pageUsed, url: plan.url, chars: 0, failed: status === 'failed' });
       tasks.finish(task.id, status, true);

@@ -161,6 +161,8 @@ const table = `<title>Table</title><body><x-table></x-table><script>
   box.addEventListener('scroll', () => requestAnimationFrame(draw)); draw();</script></body>`;
 export const tableLines = () => ['No\tText\tSum', ...Array.from({ length: 900 }, (_, n) => `${n}\t${n % 3}\t${n % 4 ? '' : 'x'}`)];
 
+const unlaid = `<body>${Array.from({ length: 200 }, (_, n) => `<section style="content-visibility:auto;contain-intrinsic-size:auto 300px"><h2>Part ${n}</h2><p>${words(n, 20)}</p></section>`).join('')}</body>`;
+
 const PAGES: Record<string, string> = {
   '/board': board, '/chat': chat, '/table': table, '/leaves': list(400, false).replace('</body>', `<script>document.getElementById('list').addEventListener('scroll', event => { if (event.target.scrollTop > 2000) location.href = '/still'; });</script></body>`),
   '/list': list(ROWS, false), '/list-measured': list(1200, true), '/list-short': list(400, false),
@@ -168,13 +170,15 @@ const PAGES: Record<string, string> = {
   '/document-body': documentBody, '/grid': grid(true), '/grid-bare': grid(false),
   '/feed': feed(''), '/feed-slow': feed('&slow=1'), '/feed-endless': feed('&endless=1'),
   '/article': `<title>Article</title><body><h1>Plain</h1>${Array.from({ length: 300 }, (_, n) => `<p>${n}. ${words(n, 40)}</p>`).join('')}</body>`,
-  '/unlaid': `<title>Unlaid</title><body>${Array.from({ length: 200 }, (_, n) => `<section style="content-visibility:auto;contain-intrinsic-size:auto 300px"><h2>Part ${n}</h2><p>${words(n, 20)}</p></section>`).join('')}</body>`,
+  // The late one is not drawn before its style is there, and until then it has no text.
+  '/unlaid': `<title>Unlaid</title>${unlaid}`, '/unlaid-late': `<title>Unlaid</title><link rel="stylesheet" href="/late.css">${unlaid}`,
   '/two': `<title>Two</title><body><div id="big" style="height:400px;overflow:auto"><div style="height:9000px"><p>Top of the big one</p></div></div><div id="side" style="height:120px;width:200px;overflow:auto"><div style="height:900px"><p>Top of the side</p></div></div><div id="small" style="height:80px;width:200px;overflow:auto">${Array.from({ length: 30 }, (_, n) => `<p>line ${n}</p>`).join('')}</div></body>`,
   '/still': '<title>Still</title><body><h1>Short</h1><p>Nothing to scroll.</p></body>'
 };
 
 export const scrollingSite: Site = ({ url }) => {
   const at = new URL(url, 'http://local');
+  if (at.pathname === '/late.css') return { html: '', delayMs: 600, headers: { 'content-type': 'text/css' } };
   if (at.pathname === '/api/cards') { const group = Number(at.searchParams.get('group')); return { json: { cards: Array.from({ length: BOARD.each }, (_, n) => boardLine(group, n)) }, delayMs: 250 }; }
   if (at.pathname === '/api/chat') { const before = Number(at.searchParams.get('before')), from = Math.max(0, before - CHAT.atOnce); return { json: { list: Array.from({ length: before - from }, (_, i) => messageText(from + i)), from }, delayMs: 150 }; }
   if (at.pathname !== '/api/feed') return { html: PAGES[at.pathname] ?? '<body></body>' };

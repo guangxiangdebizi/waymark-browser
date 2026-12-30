@@ -96,6 +96,10 @@ with WaymarkClient(agent="reader", session="example") as wm:
 
 Use `wm.tools()` to list tools and `wm.call(name, args)` to call one. Leaving the block closes the connection. Close any tabs you opened explicitly, as above. If the connection breaks during a write, check the page before repeating it. For Playwright, see [temporary access to a signed-in profile](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/external-programs.md).
 
+## New in 0.44.0
+
+Please upgrade: sites in a tab of the desktop window now ask before they get the camera, the microphone or your location, and their icons no longer come around the proxy of the account. A grant to publish covers what you saw. `waymark tidy` shows what takes up space, `waymark requests` what a site received, and an update of the desktop app keeps its browsers open. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.44.0).
+
 ## New in 0.43.0
 
 Automatic updates install the packages a release needs. `waymark update status` says since when an instance has been waiting, and `waymark doctor` names one that was busy for a week. On macOS and Linux, connected apps are given the full path of `waymark`. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.43.0).

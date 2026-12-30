@@ -33,6 +33,9 @@ export class HumanHelp extends EventEmitter implements HumanHelpPort {
     }
   }
 
+  /** Tells of every open request once more: a window that is new has heard of none. */
+  tellAgain(): void { for (const item of this.items.values()) if (openHelp(item)) this.emit('change', item); }
+
   list(): HelpRequest[] { return [...this.items.values()].reverse(); }
   pending(page: number): HelpRequest | undefined { return this.list().find(item => item.page === page && openHelp(item)); }
   byChallenge(id: string): HelpRequest | undefined { return this.list().find(item => item.challengeId === id); }

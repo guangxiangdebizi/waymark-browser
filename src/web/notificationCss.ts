@@ -12,7 +12,7 @@ export const notificationCss = `
 .nw-form .nt-kind{margin:-4px 0 0;min-height:18px;font-size:var(--fs-s);color:var(--text-2)}
 #nt-add>.input{width:100%}#nt-add [hidden]{display:none}#nt-own{display:flex;flex-direction:column;gap:8px}
 .nt-check{display:flex;align-items:center;gap:10px;font-size:var(--fs-s);cursor:pointer}.nt-check input{width:17px;height:17px;accent-color:var(--accent)}
-#mm-form textarea.input{min-height:76px;font-family:inherit;font-size:var(--fs-s)}#mm-form #mm-sop{min-height:110px}.mm-acts{display:flex;gap:10px;flex-wrap:wrap}.mm-acts .primary{flex:1}
+#mm-form textarea.input{min-height:76px;font-family:inherit;font-size:var(--fs-s)}#mm-form #mm-sop{min-height:110px}#mm-forget{align-self:flex-start}
 .nt-skills{display:block;margin:10px 0 0}.nt-skills div{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 12px}.nt-skills b{font-size:var(--fs-m);color:var(--text)}.nt-skills dt{flex:1}.nt-skills dd{margin:0;font-size:var(--fs-s);font-weight:500}.nt-skills .prof-path{flex-basis:100%;overflow-wrap:anywhere}
 ${below('hand', '')}{.manual{flex-wrap:wrap}.manual .txt{flex-basis:calc(100% - 56px)}.manual>.btn{width:100%;justify-content:center}.nt-events{grid-template-columns:1fr}.nt-row,.nt-events{padding-left:16px;padding-right:16px}}
 @media(pointer:coarse){.manual>.btn,.dialog .acts .btn{min-height:44px}#notify-channels .btn{min-height:44px}#notify-channels .icon-btn{width:44px;height:44px}.nt-events label,.nt-check{min-height:44px}#nt-add .btn,#mm-form .btn{min-height:44px}#mm-form .input,#mm-form textarea.input{font-size:var(--fs-l)}#mm-form #mm-url{height:44px}#nt-add .input,#nt-add .prof-field input,#nt-add .prof-field select{height:44px;font-size:var(--fs-l)}}

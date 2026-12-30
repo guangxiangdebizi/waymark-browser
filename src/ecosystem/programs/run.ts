@@ -12,6 +12,7 @@ import { commandFor, textOf, variableOf, type Command } from './command.js';
 import { failureOf, lackedIn, type Failure } from './failure.js';
 import { ProgramLog } from './log.js';
 import { ProgramOutput, type ProgramResult, type Progress } from './output.js';
+import { learnCodePage } from './registry.js';
 import { ownModules } from './project.js';
 
 /**
@@ -111,6 +112,7 @@ export async function runProgram(call: ProgramCall): Promise<ProgramEnd> {
   if (step.cwd && !statSync(step.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new WaymarkError('USAGE', `The folder ${step.cwd}, in which ${basename(file)} starts, is not there. Nothing ran.`, { reason: 'FOLDER_GONE' });
   const secrets = call.secret.map(name => String(inputs[name] ?? '')).filter(value => value.length >= SECRET_LENGTH);
   const log = new ProgramLog(join(call.folder, LOG_FILE), secrets), hide = (text: string) => log.hide(text), { tells, clear } = handOver(call), begun = Date.now();
+  await learnCodePage();
   const output = new ProgramOutput({ progress: ({ now, ...at }) => call.onProgress({ ...at, now: hide(now) }), line: (text, error) => log.line(text, error) });
   try {
     const child = await started(command, environmentOf(inputs, { ...call.tells, ...tells })), letGo = attachParentLifeline(child);
@@ -120,7 +122,7 @@ export async function runProgram(call: ProgramCall): Promise<ProgramEnd> {
     void letGo();
     const said = output.end(), result = said.result && hidden(said.result, hide) as ProgramResult, last = said.last.map(hide);
     const lacks = exit === 0 ? undefined : lackedIn(said.errors), own = lacks && isFullPath(step.run) ? await ownModules(file, [lacks]) : undefined;
-    const failure = exit === 0 ? undefined : failureOf({ own, runner: step.with, program: command.program, file, exit, signal: by, errors: said.errors.map(hide), last });
+    const failure = exit === 0 ? undefined : failureOf({ own, runner: step.with, program: command.program, file, exit, signal: by, errors: said.errors.map(hide), last, told: result?.error });
     return { exit, ms: Date.now() - begun, sha256, ...(result ? { result } : {}), last, ...(failure ? { failure } : {}) };
   } finally {
     await log.end();

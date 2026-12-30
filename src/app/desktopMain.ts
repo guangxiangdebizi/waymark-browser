@@ -1,18 +1,20 @@
-import { app, BrowserWindow, WebContentsView, nativeTheme, safeStorage, webContents, type LoadURLOptions } from 'electron';
+import { app, BrowserWindow, WebContentsView, nativeTheme, safeStorage, webContents, type LoadURLOptions, type WebContents, type WebContentsViewConstructorOptions, type WebPreferences } from 'electron';
 import { randomUUID } from 'node:crypto';
 import v8 from 'node:v8';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromRoot } from '../config.js';
+import { CHOSEN_ZONE } from '../core/readerClock.js';
 import { UiConfigStore, type UiConfig } from '../core/uiConfig.js';
 import { createTranslator } from '../i18n.js';
-import { ExternalNavigation, externalTarget } from './external-protocol.js';
+import { agentPressing, appAddress } from '../core/appAddress.js';
+import { ExternalNavigation } from './external-protocol.js';
 import { isWaymarkLocalUiUrl, keepAutoEngineInWindow } from '../core/engineState.js';
 import { ownHeaders } from './accessHooks.js';
 import { uiSession } from './personaApplier.js';
 import { addressFailure, ProfileTabRouter, type AddressFailure } from './profileRouter.js';
 import { reportShellTabEnd, setShellTargetResolver } from '../browser/TabEvents.js';
-import { occlusionFeatures, titleBar, titleBarOverlay } from './macos.js';
+import { disabledFeatures, titleBar, titleBarOverlay } from './macos.js';
 import { DEFAULT_PROFILE, profileSettings, usesProxy } from '../profiles.js';
 import type { WorkEvent } from '../browser/BrowserRuntime.js';
 import type { ShellBridge } from './boot.js';
@@ -27,6 +29,8 @@ import { TabDownloads } from './tabDownloads.js';
 import { showInFolder } from './savedFiles.js';
 import { popupRequest } from './popupRequest.js';
 import { dismissToastCard } from './toastCard.js';
+import { serveIcons, SiteIcons } from './siteIcons.js';
+import type { ShownIcon } from '../browser/siteIcon.js';
 import { captureOwned, captureTab, printTabPdf } from './tabCapture.js';
 import { shellTargets } from './shellTargets.js';
 import { limitSessionCaches } from './sessionCaches.js';
@@ -56,7 +60,7 @@ let startOk!: () => void, startFailed!: (error: unknown) => void;
 /** Settled when the desktop is usable, or cannot be: electron-main.ts, which loads this module, says so and ends. */
 export const started = new Promise<void>((done, failed) => { startOk = done; startFailed = failed; });
 if (!launchFlags.inProcess) keepAutoEngineInWindow();
-app.userAgentFallback = chromiumUserAgent(app.userAgentFallback, process.versions.chrome);
+app.userAgentFallback = chromiumUserAgent(app.userAgentFallback);
 // The runtime owns the settings once it runs (startRuntime); until then this is what the file says.
 let currentUiConfig: UiConfig = new UiConfigStore(fromRoot(config.settingsFile)).get();
 
@@ -70,7 +74,7 @@ type Owner = 'agent' | 'user';
 type TabMetadata = Parameters<NonNullable<ShellBridge['publishGroup']>>[1];
 interface TabState {
   addressFailure?: AddressFailure;
-  view: WebContentsView; external: ExternalNavigation; owner: Owner; favicon?: string; loading: boolean;
+  view: WebContentsView; external: ExternalNavigation; owner: Owner; icon?: ShownIcon; loading: boolean;
   agent?: string; profile: string; mirrorPageId?: number; isUiSession?: boolean; opener?: number; group?: TabMetadata;
   cachedUrl: string; cachedTitle: string; canGoBack: boolean; canGoForward: boolean; zoom: number;
 }
@@ -83,20 +87,20 @@ let activeId = 0;
 let visibleId = 0;
 let panelOpen = currentUiConfig.autoOpenPanel;
 let panelManualOverride: boolean | undefined;
-const tabs = new Map<number, TabState>();
+const tabs = new Map<number, TabState>(), siteIcons = new SiteIcons();
 
 const tabDownloads = new TabDownloads({ get: id => tabs.get(id)?.isUiSession ? undefined : tabs.get(id) }, id => close(id), ids => safetySurface.files.begins(ids));
 const sessionMgr = new SessionProxyManager({
   config,
   endpointForProfile: profile => networkPool.endpoint(profile),
   selectedPoolRegion: profile => networkPool.region(profile), selectedPoolNode: profile => networkPool.selected(profile),
-  externalOfTab: id => tabs.get(id)?.external, watchDownloads: store => tabDownloads.watch(store),
+  externalOfTab: id => tabs.get(id)?.external, askPermission: (...question) => safetySurface.dialogs.permission(...question), watchDownloads: store => tabDownloads.watch(store),
   audit: event => runtimeHandle?.runtime.audit.record({ ...event, actor: SYSTEM_ACTOR }),
 });
 
 sessionMgr.install();
 limitSessionCaches(config);
-app.commandLine.appendSwitch('disable-features', occlusionFeatures(process.platform));
+app.commandLine.appendSwitch('disable-features', disabledFeatures(process.platform));
 for (const name of ['disable-backgrounding-occluded-windows', 'disable-renderer-backgrounding']) app.commandLine.appendSwitch(name);
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 if (config.browser.memory?.networkServiceInProcess !== false) app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2');
@@ -181,7 +185,7 @@ function summary(id: number, state: TabState) {
   syncTabCache(state);
   const url = state.cachedUrl;
   return {
-    id, url, owner: state.owner, agent: state.agent, favicon: state.favicon, loading: state.loading, active: id === activeId, error: null, ...state.group,
+    id, url, owner: state.owner, agent: state.agent, favicon: state.icon?.address, loading: state.loading, active: id === activeId, error: null, ...state.group,
     ...(state.addressFailure ? { addressFailure: state.addressFailure } : {}),
     title: !url || url.startsWith('about:blank') ? t("新标签页") : state.cachedTitle || (url.startsWith(HOME_URL) ? t("新标签页") : url),
     canGoBack: state.canGoBack, canGoForward: state.canGoForward,
@@ -192,6 +196,21 @@ function summary(id: number, state: TabState) {
 
 const listTabs = () => [...tabs.entries()].filter(([id]) => !pageWindows.has(id)).map(([id, state]) => summary(id, state));
 function replaceTabOrder(entries: [number, TabState][]): void { tabs.clear(); for (const [id, state] of entries) tabs.set(id, state); }
+/** For the window after an update (#496). The page of a mirror is Waymark's own as well, but it stands for a tab of a site. */
+const strip = () => [...tabs].map(([id, state]) => {
+  syncTabCache(state);
+  const own = state.isUiSession && state.mirrorPageId === undefined && state.cachedUrl.startsWith(API + '/');
+  return { shell: id, ...(own ? { path: state.cachedUrl.slice(API.length), profile: state.profile } : {}), ...(id === activeId ? { front: true as const } : {}) };
+});
+const openOwn = (path: string, profile = DEFAULT_PROFILE) => isWaymarkLocalUiUrl(API + path, config.server) ? createTab(randomUUID(), API + path, 'user', Boolean(activeId), profile, true) : undefined;
+/** These tabs first, from left to right, and any others after them. */
+function arrange(order: number[], front?: number): void {
+  replaceTabOrder([...order.filter(id => tabs.has(id)).map((id): [number, TabState] => [id, tabs.get(id)!]), ...[...tabs].filter(([id]) => !order.includes(id))]);
+  // A page that navigates tells its view how far it can go back; these have done so to the window before this one.
+  for (const id of order) { const state = tabs.get(id); if (state?.mirrorPageId !== undefined) void profileRouter.refreshMirrorNavState(state).then(publish); }
+  if (front !== undefined) activate(front);
+  else publish();
+}
 
 let publishTimer: NodeJS.Timeout | undefined;
 function flushPublish(): void {
@@ -293,15 +312,18 @@ const menuCallbacks: MenuCallbacks = {
 function attachTabEvents(id: number, state: TabState, owner: Owner): void {
   const contents = state.view.webContents;
   safetySurface.dialogs.attach(id, contents);
-  contents.on('input-event', (_event, input) => state.external.input(input.type));
+  contents.on('input-event', (_event, input) => state.external.input(input.type, agentPressing(id)));
   contents.on('will-frame-navigate', event => state.external.navigation(event.url, false));
   contents.on('will-redirect', event => state.external.navigation(event.url, false));
   contents.on('page-title-updated', event => { event.preventDefault(); syncTabCache(state); publish(); });
-  // The page of a mirror is Waymark's own. Its icon is not the site's, and the window may not ask the server for it.
-  contents.on('page-favicon-updated', (_event, icons) => { if (state.mirrorPageId === undefined) { state.favicon = icons[0]; publish(); } });
+  // A mirror and the console are pages of Waymark. What a mirror shows, its own browser has the icon of (profileRouter.ts).
+  if (!state.isUiSession) contents.on('page-favicon-updated', (_event, [address]) => {
+    const page = contents.getURL();
+    void siteIcons.of(contents.session, address, page).then(icon => { if (tabs.get(id) === state && !contents.isDestroyed() && contents.getURL() === page) { state.icon = icon; publish(); } });
+  });
   contents.on('did-start-loading', () => { state.loading = true; syncTabCache(state); publish(); });
   contents.on('did-stop-loading', () => { state.loading = false; syncTabCache(state); publish(); });
-  contents.on('did-navigate', () => { state.favicon = undefined; syncTabCache(state); if (id === activeId) syncPanelForTab(); publish(); });
+  contents.on('did-navigate', () => { if (!state.isUiSession) state.icon = undefined; syncTabCache(state); if (id === activeId) syncPanelForTab(); publish(); });
   contents.on('did-navigate-in-page', () => { syncTabCache(state); publish(); });
   contents.on('zoom-changed', (_event, direction) => zoom(id, direction === 'in' ? 1 : -1));
   contents.on('before-input-event', (event, input) => {
@@ -333,50 +355,81 @@ function attachTabEvents(id: number, state: TabState, owner: Owner): void {
     });
   }
   contents.setWindowOpenHandler(details => {
-    const { url: target, disposition } = details;
-    if (externalTarget(target)) return { action: 'deny' };
+    const { url: target, disposition } = details, own = isWaymarkLocalUiUrl(target, config.server);
+    if (appAddress(target)) return { action: 'deny' };
     // A popup of a tab nobody looks at stays in the background; in the tab on screen a link opens where the click asked.
     const hidden = owner === 'agent' && id !== activeId && Boolean(activeId) && currentUiConfig.focusPolicy !== 'follow-agent';
     const bg = hidden || disposition === 'background-tab';
-    if (state.isUiSession && /^https?:/i.test(target) && !isWaymarkLocalUiUrl(target, config.server)) {
+    if (state.isUiSession && /^https?:/i.test(target) && !own) {
       void openUserTab(target, state.profile, bg);
       return { action: 'deny' };
     }
-    tabs.get(createTab(randomUUID(), target, owner, bg, state.profile, false, popupRequest(details)))!.opener = id;
-    return { action: 'deny' };
+    // Waymark's own pages have a session no site gets into. From a site the address counts and nothing it would send along.
+    if (state.isUiSession || own) {
+      tabs.get(createTab(randomUUID(), target, owner, bg, state.profile, false, state.isUiSession ? popupRequest(details) : undefined))!.opener = id;
+      return { action: 'deny' };
+    }
+    return {
+      action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: pagePreferences(owner) },
+      createWindow: options => openedTab(id, (options as WebContentsViewConstructorOptions).webContents!, target, bg)
+    };
   });
 }
 
-function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', background = false, profile = DEFAULT_PROFILE, forceUi = false, request?: LoadURLOptions): number {
-  const useUi = Boolean(forceUi || token.startsWith('waymark-ui-') || isWaymarkLocalUiUrl(url, config.server));
-  const store = useUi ? undefined : sessionMgr.profileSession(profile);
-  const view = new WebContentsView({ webPreferences: { session: useUi ? uiSession() : store!.session, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false, focusOnNavigation: owner !== 'agent' } });
-  const contents = view.webContents;
-  const id = contents.id;
+const pagePreferences = (owner: Owner): WebPreferences => ({ sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false, focusOnNavigation: owner !== 'agent' });
+
+/** Puts a view into the window as a tab, whoever loads it. */
+function addTab(view: WebContentsView, { url, owner, profile, isUiSession = false, background }: { url: string; owner: Owner; profile: string; isUiSession?: boolean; background: boolean }, opener?: number): number {
+  const contents = view.webContents, id = contents.id;
   const state: TabState = {
-    view, external: new ExternalNavigation(), owner, loading: true, profile, isUiSession: useUi,
+    view, external: new ExternalNavigation(), owner, loading: true, profile, isUiSession, opener,
     cachedUrl: url, cachedTitle: '', canGoBack: false, canGoForward: false, zoom: 100,
   };
-  if (!useUi && usesProxy(config, profile)) contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  if (!isUiSession && usesProxy(config, profile)) contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   tabs.set(id, state);
-  shell.contentView.addChildView(view);
-  view.setVisible(false);
-  const { width, height } = pageSize();
-  view.setBounds({ x: 0, y: TOP, width: Math.max(1, width), height: Math.max(1, height) });
-  // A never-shown native view ignores setBounds (0×0 viewport, clicks land nowhere); one show/hide tick sizes it without painting (#21).
-  if (background && activeId) {
-    view.setVisible(true); view.setBounds({ x: 0, y: TOP, width: Math.max(1, width), height: Math.max(1, height) }); view.setVisible(false);
-    shellBounds.markStale(id);
-    if (!windowState().laidOut) unsized.add(id);
-  }
+  const attach = () => {
+    if (tabs.get(id) !== state) return;
+    shell.contentView.addChildView(view);
+    view.setVisible(false);
+    const { width, height } = pageSize();
+    view.setBounds({ x: 0, y: TOP, width: Math.max(1, width), height: Math.max(1, height) });
+    // A never-shown native view ignores setBounds (0×0 viewport, clicks land nowhere); one show/hide tick sizes it without painting (#21).
+    if (background && activeId) {
+      view.setVisible(true); view.setBounds({ x: 0, y: TOP, width: Math.max(1, width), height: Math.max(1, height) }); view.setVisible(false);
+      shellBounds.markStale(id);
+      if (!windowState().laidOut) unsized.add(id);
+    }
+  };
+  // Chromium gives the keyboard to a tab that a page opened as soon as this returns, unless it is in no window yet.
+  if (background && activeId && opener !== undefined) setImmediate(attach);
+  else attach();
   attachTabEvents(id, state, owner);
-  const ready = useUi ? Promise.resolve() : Promise.all([store!.ready, sessionMgr.personaReady(contents)]);
-  void ready
-    .then(() => loadDirect(state, url === 'about:blank' ? `about:blank#${token}` : url, request))
-    .catch(() => undefined);
   if (!background || !activeId) activate(id);
   else publish();
   return id;
+}
+
+function createTab(token: string, url = 'about:blank', owner: Owner = 'agent', background = false, profile = DEFAULT_PROFILE, forceUi = false, request?: LoadURLOptions): number {
+  const isUiSession = Boolean(forceUi || token.startsWith('waymark-ui-') || isWaymarkLocalUiUrl(url, config.server));
+  const store = isUiSession ? undefined : sessionMgr.profileSession(profile);
+  const view = new WebContentsView({ webPreferences: { ...pagePreferences(owner), session: isUiSession ? uiSession() : store!.session } });
+  const id = addTab(view, { url, owner, profile, isUiSession, background }), state = tabs.get(id)!;
+  const ready = isUiSession ? Promise.resolve() : Promise.all([store!.ready, sessionMgr.personaReady(view.webContents)]);
+  void ready
+    .then(() => loadDirect(state, url === 'about:blank' ? `about:blank#${token}` : url, request))
+    .catch(() => undefined);
+  return id;
+}
+
+/**
+ * The tab a page opens is the one Chromium made for it. Its first request says who asks, so a site gets no cookies that are
+ * for its own pages alone, and the two pages know each other (#479).
+ */
+function openedTab(from: number, made: WebContents, url: string, background: boolean): WebContents {
+  const { owner, profile, view: { webContents: opener } } = tabs.get(from)!;
+  addTab(new WebContentsView({ webContents: made, webPreferences: pagePreferences(owner) }), { url, owner, profile, background }, from);
+  sessionMgr.personaFollows(made, opener);
+  return made;
 }
 
 async function createAgentTab(token: string, profile = DEFAULT_PROFILE): Promise<number> {
@@ -390,6 +443,7 @@ const createMirrorTab = (pageId: number, profile = DEFAULT_PROFILE) => profileRo
 async function loadDirect(state: TabState, url: string, request?: LoadURLOptions): Promise<void> {
   state.external.navigation(url, true);
   state.cachedUrl = url; safetySurface.dialogs.opening(state.view.webContents.id, url);
+  sessionMgr.personaInUse(state.view.webContents);
   await state.view.webContents.loadURL(url, request);
   syncTabCache(state);
 }
@@ -397,7 +451,7 @@ async function loadDirect(state: TabState, url: string, request?: LoadURLOptions
 async function openDirectExternal(tab: number | string, url: string): Promise<void> {
   const id = typeof tab === 'number' ? tab : webContents.fromDevToolsTargetId(tab)?.id;
   const state = id && tabs.get(id);
-  if (!state || !externalTarget(url)) throw new Error('Invalid external navigation');
+  if (!state || !appAddress(url)) throw new Error('Invalid external navigation');
   try { await loadDirect(state, url); } catch (error) {
     const code = (error as { code?: string }).code;
     if (code !== 'ERR_ABORTED' && code !== 'ERR_FAILED') throw error;
@@ -447,10 +501,12 @@ function setPanel(open: boolean, manual = false): void {
   if (shell && !shell.isDestroyed()) shell.webContents.send('panel:changed', panelOpen);
 }
 
+/** The shell is a file, so the zone that was chosen in the console is sent along by hand (src/core/readerClock.ts). */
+const clockCookie = async () => (await uiSession().cookies.get({ url: API, name: CHOSEN_ZONE })).map(({ name, value }) => ({ cookie: `${name}=${value}` }))[0];
 async function api(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
   if (!path.startsWith('/api/')) throw new Error('Only local cockpit APIs are reachable from the shell');
   const sendJson = method !== 'GET';
-  const response = await fetch(API + path, { method, headers: ownHeaders(config.server.port, sendJson), body: sendJson ? JSON.stringify(body ?? {}) : undefined, signal: AbortSignal.timeout(8000) });
+  const response = await fetch(API + path, { method, headers: { ...ownHeaders(config.server.port, sendJson), ...await clockCookie() }, body: sendJson ? JSON.stringify(body ?? {}) : undefined, signal: AbortSignal.timeout(8000) });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error((data as { error?: string }).error || `HTTP ${response.status}`);
   if (method !== 'GET' && path.startsWith('/api/profiles')) publishProfiles();
@@ -477,7 +533,7 @@ const profileRouter = new ProfileTabRouter<TabState>({
   createNativeTab: createTab, loadDirect, activate, closeTab: close,
   setOwner: (id, owner) => setOwner(id, owner), publish,
 });
-const { profileOfTarget, deviceIdentity, reapplyIdentity } = shellTargets(tabs, sessionMgr);
+const { profileOfTarget, deviceIdentity, reapplyIdentity, workers } = shellTargets(tabs, sessionMgr);
 
 app.whenReady().then(async () => {
   followShortcuts(ownStart);
@@ -490,6 +546,7 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = config.taskSettings?.theme ?? 'system';
   if (process.platform === 'darwin') app.setAboutPanelOptions({ applicationName: 'Waymark', applicationVersion: app.getVersion() });
   const dark = nativeTheme.shouldUseDarkColors;
+  serveIcons(uiSession(), function* () { for (const { icon } of tabs.values()) yield icon; });
   shell = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600,
     title: 'Waymark', ...(process.platform === 'win32' ? { icon: join(__dirname, 'icon.ico') } : {}), backgroundColor: dark ? '#1b1c22' : '#e9ebf2', show: false,
@@ -627,9 +684,9 @@ const printPdf = (targetId: string, options: PdfOptions) => printTabPdf(targetId
   ownerOf: (id: number) => tabs.get(id)?.owner, openerOf: (id: number) => tabs.get(id)?.opener, openedBy: (id: number) => [...tabs.values()].filter(tab => tab.opener === id).length,
   pool: poolBridge(networkPool),
   appMetrics: () => app.getAppMetrics(),
-  deviceIdentity, reapplyIdentity, dialogs: safetySurface.dialogs, files: tabDownloads, showFile: showInFolder,
+  deviceIdentity, reapplyIdentity, workers, dialogs: safetySurface.dialogs, files: tabDownloads, showFile: showInFolder,
   runtimeReady: (runtime: import('../browser/BrowserRuntime.js').BrowserRuntime) => { runtimeHandle = { runtime }; },
-  activeShellTab: () => activeId || undefined, isWindowed: (id: number) => pageWindows.has(id),
+  activeShellTab: () => activeId || undefined, strip, openOwn, arrange, isWindowed: (id: number) => pageWindows.has(id),
   resetNetworkSessions: (mode: 'resume' | 'network_change') => sessionMgr.resetNetworkSessions(mode),
 };
 let runtimeHandle: { shutdown?(): Promise<void>; runtime: import('../browser/BrowserRuntime.js').BrowserRuntime } | undefined;

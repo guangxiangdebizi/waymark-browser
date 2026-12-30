@@ -2,7 +2,76 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.44.0 - What a site may not see, and updates that keep your browsers
+
+**Security: please upgrade**
+
+- **A site in a tab of the desktop window asks before it gets the camera, the microphone or your location.** Any site had them without a word. You are asked on the tab, once for each site and thing; the account keeps the answer, and takes it back in its pane. The tab of an agent that nobody can see gets a no, and no agent can answer for you. Chrome and Edge accounts always asked. (#477)
+- **The icon in the tab strip no longer gives your address away.** The desktop window asked for the icon of a site by itself, past the proxy of the account and in the language of your computer. The tab asks for it now, the way Chrome does; for Chrome and Edge the window takes the one the browser has. Waymark's own pages load nothing from a site any more. (#508)
+- **A page can no longer send a form to another site with your sign-in there.** In a tab of the desktop window a form that opens a new tab arrived with cookies that a foreign page must not use. (#479)
+- **What you allowed to be published is what is published.** A grant for a schedule now says what it covers: the content you saw, which is the default, or whatever is put in. When an agent changes the text, a file or the account, or starts the run out of turn, it stops at the draft and asks you on Home, on the schedule and on your phone. One press allows it. Receipts and the ledger name the agent. Grants from before go on as they are and can be narrowed. An agent can no longer turn on a schedule that may publish, also not out of the trash ([recipes](docs/recipes.md)). (#476)
+- A network share that only an agent has named is not looked into until you allow the place once. Scripts start only Pythons that are on PATH, in the registry, in your own folders or in Program Files. (#483)
+- The console and the card of a call for help run nothing but their own files. (#477)
+
+**You and your agents in one browser**
+
+- **The tab you have in front of you in Chrome or Edge stays.** Waymark did not see your own mouse there, so memory pressure, tidying up, a close by filter or `reuseTab` could take the tab away. It now asks the system who is at the window (Windows; on macOS by program). (#489)
+- **"I have read the terms" ticks the box.** `click` and `fill` on a tick box, radio button or switch opened a link in its label. They press the control, or a part of the label that belongs to nothing else. (#495)
+- **A saved sign-in can be used again at once when nothing was sent,** for example because a box had to be ticked first. It rested for ten minutes. (#495)
+- **A frame that crashes costs the frame and not the tab** with what was typed in it. A hover or click whose page goes on at that moment says so. (#474)
+- **One frame that hangs no longer hides the text of the others.** Each look names the frames it could not ask, and `noText` does not pass while one is silent. (#478)
+- **A link that needs an app says so.** For `intent:`, `mailto:` or the scheme of a shop's app the reply has `appLink` with the address and what to do instead, where it said "sent" before. An agent's click no longer starts a program on your computer; yours does. A page that jumps to an app while it opens is ready at once instead of after eight seconds. (#497)
+- A reply says when the site waits for a passkey. (#398)
+
+**Checks and codes**
+
+- **A page that asks for a one-time code is no longer taken for a check** because it says "Security check" or mentions a CAPTCHA, and a check is noticed by what it is made of: without telling names, in components, in more languages, and in a frame beside a form. On 100 made pages of each kind 22 code pages were held up and 49 checks missed; now none ([results](benchmarks/challenge/results)). Pages it has not seen still find mistakes. (#437)
+- The local solver for sliders finds a gap that is visible from the start: 297 of 300 made pictures, 0 of 30 before. A `vision` plugin of your own now answers `slide_match` with `box` instead of `target` ([plugins](docs/plugins.md)). (#418)
+
+**Schedules and scripts**
+
+- **Each automation has a page of its own** with its timers, its last result and every run. Click its name. (#481)
+- **A run that stops at its draft has not ended.** What comes after it waits; one press allows this run or gives it up. It counted as done and set off the next schedule. (#504)
+- "Every Friday at midnight" is asked back instead of guessed. (#483)
+- `waymark recipes schedule` says what a schedule runs with, defaults included. Passwords are named and not shown. (#392)
+- A script that says why it failed is quoted, also when it ends with an exit code. The output of old programs is read in the code page of the computer. (#500, #483)
+
+**Console and assistant**
+
+- **Each step of a task shows the requests it set off,** the fields that were sent and the first one that was refused, with the site's answer. What the page sent by itself stands apart, and a report without values can be copied ([network record](docs/network-record.md)). (public #79)
+- Where AIs may only use their own tabs, the person still reads the whole network record, in the console and with `waymark requests`. An agent reads the requests of its own tabs, the first page of a new tab included, and is told how many more there are and why. (#507)
+- **Everybody reads times on their own clock.** Home asks once; **Settings, General, The times you see** changes it. (#481)
+- Why a run ended is said in the language of the reader, in messages and files as well. "AI tasks" is now called "Runs". (#481)
+- The buttons of a dialog stay in sight in a low window and on a small phone. (#424, #481)
+- Assistant: a model that answers the connection test in words keeps its tools; a provider's refusal is shown in its own words; what it asks a yes for is said plainly, with names; long conversations no longer hold up Waymark, and the search is about five times as fast. (#480)
+
+**Storage, speed and updates**
+
+- **See what takes up space, and tidy up.** `waymark tidy` and **Settings, Storage and sync** show old versions, backups of updates, steps, runs and conversations, say what would go and how much that frees, and remove what you choose. Nothing more goes by itself unless you turn it on. Screenshots older than 14 days go once a day and not only at a start. (#482)
+- **The console says when there is a newer version,** and how automatic updates stand. It asks GitHub at most once a day, only when somebody looks, and says nothing about your computer. Turn it off in **Settings, Help** or with `waymark update disable` ([local data](docs/local-data.md#the-question-for-a-newer-version)). (#293, #427)
+- **An update of the desktop app leaves its Chrome, Edge and Chromium windows open.** What is typed, running pages and sign-ins in memory stay, the window has the same tabs in the same order, and agents keep their session and their task. This works from this version on; the update to it still closes them once. Tabs of Waymark's own engine and profiles that are phones restart. (#496)
+- After an update the open pages of an account went on with the screen of the computer until they moved to another address, and ending a Waymark that hangs could leave a browser behind that had come through an update. Both are repaired. (#496)
+- An update started from an administrator's terminal gives the new release only the rights the instance had. `waymark start --foreground` and "open" in the console wait for an update that is under way. (#475)
+- Faster start with many tasks, watched folders at a twentieth of the processor time, faster settings with many accounts. (#484)
+
+**Mac**
+
+- **Waymark is Waymark in the menu bar, in the Dock and in Applications.** macOS knew the running program as "Electron", with a second icon beside the one that had been clicked. `waymark setup` now gives the program its own bundle, and with `--applications` puts it into Applications, where the installer wants it: the icon you click, the one in the Dock and the program that runs are one and the same. **Keep in Dock** and **Open at Login** work, and a start that fails says why in a window. Saved sign-ins stay as they are.
+- **No question about devices on the local network at the first start.** The window looked up names at the router by itself, and macOS asked whether it may find devices there. It leaves that to the system now, as it does on Windows.
+- **Closing a browser that ends at that moment is no error any more.** macOS answers "not permitted" for a browser that has ended and was not collected yet. Waymark stopped there, before it had kept the sign-ins that live only as long as the browser runs.
+- `installer/install-macos.sh --wheel FILE` installs a build that is not published.
+
+**Pages**
+
+- **Workers and the other tabs of a site keep the time zone and language of the account** when a tab moves on to another site. Until they were loaded again they showed the computer's own. In the desktop window shared and service workers had nothing of the account at all; now they have. (#416)
+- **A site in a tab of the desktop window can register its service worker.** The first page of a site waited for it for ever. (#416)
+- **A new account names the version of Windows or macOS that the computer has,** and with Chrome in a window nothing has to be replaced for it, so the scripts of its workers ask with their headers in Chrome's own order. Accounts that exist keep what their sites know ([profiles](docs/profiles.md)). (#316)
+- **Looking at a page is no press in it.** Pages saw one some 300 ms after Waymark had opened them. Only what you or an agent presses counts now, and an `evaluate` script that presses something itself ([page scripts](docs/page-scripts.md)). (#509)
+- **A tab that a page opens has the language of the account from its first script,** also when it goes on to another site. (#509)
+- **A tab of the desktop window sends its requests as Chrome does:** the same headers in the same order, for pages, frames, workers and WebSockets, and the client hints a site has asked for. The values stay those of the account. A page that leaves for another site goes on naming the account until its last report. ([profiles](docs/profiles.md)) (#502)
+- **A phone profile is on Wi-Fi for every script of a page.** Chrome forgets the connection it was told of whenever a DevTools session of the page ends, so on a computer with a cable a page could read `ethernet` while it loaded. Speed and latency are now the computer's own.
+- **A frame of another site that comes during a look is in it.** `snapshot`, `read` and `extract` left it out as one that "did not answer", just when it had arrived.
+- **`read` and `grep` say that a page holds only what is in view** also where its text had to be waited for. They looked for that before the text was there.
 
 ## v0.43.0 - Updates that need nobody
 

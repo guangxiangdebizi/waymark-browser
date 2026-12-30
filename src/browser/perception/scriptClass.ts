@@ -20,6 +20,11 @@ const RULES: ReadonlyArray<{ is: Exclude<ScriptClass, 'reads'>; when: RegExp }> 
   { is: 'unsure', when: /\]\s*\(|\beval\s*\(|\bFunction\s*\(|\b(window|globalThis|self|top|parent)\s*\.\s*(?!get|match|scroll|fetch|open|close|stop|request|cancel|set|clear|parse|encode|decode|atob|btoa|structuredClone|query|is[A-Z]|[A-Z])\w+\s*\(|\.(value|disabled|hidden|selected|src)\s*[-+]?=(?![=>])/ }
 ];
 
+/** What a browser lets a page do only shortly after a press: it presses something itself, or opens a window, a picker or the full screen, plays, or shares. */
+const PRESSES = /\.(click|submit|requestSubmit|dispatchEvent|play|requestFullscreen|requestPointerLock|requestPictureInPicture|share|show\w*Picker)\s*\(|\bshow\w+Picker\s*\(|\bclipboard\s*\.|(?<![.\w$])open\s*\(|\bwindow\s*\.\s*open\s*\(/;
+/** Whether a script given to `evaluate` stands for a press of the AI, and its page is told of one. One that reads is no press (#509). */
+export const pressesInPage = (script: string): boolean => PRESSES.test(withoutText(script));
+
 export function classifyScript(script: string): ScriptClass[] {
   const code = withoutText(script), found = RULES.filter(({ when }) => when.test(code)).map(({ is }) => is);
   return found.length ? found : ['reads'];

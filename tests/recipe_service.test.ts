@@ -1,21 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import express from 'express';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { runAs } from '../src/audit/Actor.js';
-import { AuditLog } from '../src/audit/AuditLog.js';
-import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
-import { createLocalCapabilities } from '../src/capabilities/local.js';
-import { ChallengeBroker } from '../src/challenge/ChallengeBroker.js';
-import { loadConfig } from '../src/config.js';
 import { checkedZone, readerSettings } from '../src/core/readerClock.js';
-import { pluginsOf } from '../src/ecosystem/PluginRuntime.js';
 import { newRecord, type RunRecord } from '../src/ecosystem/recipes/journal.js';
 import { RecipeRunner } from '../src/ecosystem/recipes/runner.js';
 import { runtimeDriver } from '../src/ecosystem/recipes/runtimeDriver.js';
@@ -26,68 +17,12 @@ import { abortableSleep } from '../src/core/abortRegistry.js';
 import { callSignal } from '../src/core/callSignal.js';
 import { BUILTIN_RECIPES } from '../src/core/plaza/builtinPacks.js';
 import { idempotencyKey } from '../src/core/plaza/recipe.js';
-import { recipesOf } from '../src/ecosystem/recipes/service.js';
 import { createMcpServer } from '../src/mcp/server.js';
-import { createModuleRunner } from '../src/schedules/module.js';
-import { Scheduler } from '../src/schedules/scheduler.js';
-import { NO_MODULES, scheduleService } from '../src/schedules/service.js';
-import { ScheduleStore } from '../src/schedules/store.js';
 import { RunVisits } from '../src/schedules/visits.js';
-import { mountRecipes } from '../src/web/recipeRoutes.js';
 import { CreatorSites, TEN } from './fixtures/recipes/creatorSites.js';
-import { StudioBackOffice } from './fixtures/recipes/studioBackOffice.js';
+import { agent, http, INPUTS, lab, person, RECIPE, until } from './fixtures/recipes/recipeLab.js';
 
 // #94 phase 2: recipes over HTTP (console, CLI), MCP (plugins, schedules) and the one scheduler, with grants by a person.
-
-const person = { person: true, label: 'console', via: 'console' as const }, agent = { person: false, label: 'mcp', via: 'agent' as const };
-const RECIPE = 'studio.publish-video';
-const INPUTS = { video: '/uploads/trip.mp4', title: 'Three days on the coast', tags: ['travel'], collection: 'Trips', coverH: '/uploads/h.jpg', coverV: '/uploads/v.jpg', chapters: [{ at: 0, title: 'Arrival' }] };
-const until = async (check: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!check() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 20)); };
-
-function lab(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'wm-recipes-'));
-  const config = { ...loadConfig('server', { quiet: true }) };
-  Object.assign(config.browser, { headless: true, userDataDir: join(dir, 'profile'), restoreWorkspace: false });
-  config.browser.ambientMouse.enabled = false;
-  Object.assign(config.audit, { directory: join(dir, 'audit'), captureScreenshots: false });
-  Object.assign(config.challenge, { ocrPrewarm: 'off', maxOcrAttempts: 0 });
-  const folder = join(dir, 'packages');
-  for (const name of ['studio-publish', 'studio-pack']) {
-    mkdirSync(join(folder, name), { recursive: true });
-    copyFileSync(new URL(`fixtures/recipes/${name}.waymark.json`, import.meta.url), join(folder, name, 'waymark-package.json'));
-  }
-  config.ecosystem = { plazaFolders: [folder] };
-  const capabilities = createLocalCapabilities(config);
-  const runtime = new BrowserRuntime(config, new AuditLog(config.audit.directory), capabilities);
-  const challenges = new ChallengeBroker(runtime, config, capabilities);
-  const recipes = recipesOf(runtime, challenges), office = new StudioBackOffice();
-  recipes.runner = new RecipeRunner(recipes.journal, office.driver(), id => recipes.plaza.sitePack(id));
-  recipes.pause = () => 0;
-  recipes.plaza.registry.install('site.studio.example', { grant: ['origin:https://studio.example'] }, person);
-  let now = Date.parse('2026-12-23T09:00:00Z');
-  const store = new ScheduleStore(join(dir, 'schedules.sqlite'));
-  const scheduler = Object.assign(new Scheduler(store, async () => { throw new Error('no pages'); }, undefined, () => true, () => now, undefined, {}, createModuleRunner(runtime, pluginsOf(runtime, challenges).runtime)), {});
-  const schedules = scheduleService(scheduler, { scripts: async () => [], profiles: () => [{ name: 'default' }], modules: NO_MODULES, now: () => now });
-  recipes.useScheduler(scheduler, schedules);
-  t.after(async () => { await scheduler.stop(); await runtime.close(); await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); });
-  return { dir, runtime, challenges, recipes, office, store, scheduler, schedules, setNow: (at: number) => { now = at; }, getNow: () => now };
-}
-
-async function http(t: TestContext, env: ReturnType<typeof lab>) {
-  const app = express();
-  app.use(express.json());
-  let principal: Record<string, unknown> = { kind: 'local', scopes: [], profiles: '*' };
-  mountRecipes(app, { runtime: env.runtime, challenges: env.challenges, principalOf: () => principal as never, scheduler: Object.assign(env.scheduler, { service: env.schedules }) });
-  const server = app.listen(0, '127.0.0.1');
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => server.close());
-  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const call = async (path: string, body?: unknown) => {
-    const response = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    return { status: response.status, json: await response.json() as Record<string, any> };
-  };
-  return { call, as: (kind: 'local' | 'token') => { principal = { kind, scopes: ['admin'], profiles: '*', name: 'agent' }; } };
-}
 
 test('the automations list filters by site and effect, shows permissions and the form, and only a person installs', async t => {
   const env = lab(t), { call, as } = await http(t, env);
@@ -664,7 +599,7 @@ test('#218: a recipe that waits for a site another run is on can be stopped, and
   const leave = await Promise.all(places.map(place => pacer.take(place, now, new AbortController().signal, {}, false)));
   const { run, done } = await env.recipes.start('creators.works-tracker', { inputs: { creators: TEN } }, person);
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(env.recipes.stop(run.run).stopped, true);
+  assert.equal((await env.recipes.stop(run.run)).stopped, true);
   const receipt = await Promise.race([done, new Promise<undefined>(resolve => { setTimeout(resolve, 3000); })]);
   assert.ok(receipt, 'it ends although the site never came free');
   assert.notEqual(receipt.status, 'succeeded');
@@ -697,6 +632,25 @@ test('#392 a failed schedule keeps its recipe receipt, with the reason but no ra
   assert.equal(prices.recipe!.inputs.tell, undefined, 'asking does not mutate the saved inputs');
   const quiet = await env.recipes.schedule('watch.hot-lists', { inputs: {}, ...later(env) }, person) as { id: string };
   assert.equal((await env.schedules.list()).items.find(item => item.id === quiet.id)?.recipeSaid?.tell, false);
+});
+
+test('#392 a schedule says what it runs with, by the names of its form, also where nobody filled anything in', async t => {
+  const backend = process.env.WAYMARK_KEY_BACKEND;
+  process.env.WAYMARK_KEY_BACKEND = 'file';
+  t.after(() => { if (backend === undefined) delete process.env.WAYMARK_KEY_BACKEND; else process.env.WAYMARK_KEY_BACKEND = backend; });
+  const env = lab(t), folder = join(env.dir, 'packages', 'reading'), fields = {
+    word: { type: 'string', title: 'Word' }, key: { type: 'string', title: 'Key', format: 'secret' }, most: { type: 'integer', title: 'At most', default: 4 },
+    loud: { type: 'boolean', title: 'Loud', default: false }, note: { type: 'string', title: 'Note' }, text: { type: 'string', title: 'Text' } };
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'waymark-package.json'), JSON.stringify({ kind: 'automation', id: 'studio.reading', version: '1.0.0', description: 'Reads.', words: { en: { Word: 'What to look for' } }, automation: { format: 'recipe', effects: 'read', recipe: {
+    origins: ['https://news.example'], inputs: { type: 'object', properties: fields }, phases: [{ name: 'read', effect: 'read', steps: [{ kind: 'navigate', url: 'https://news.example/manage' }] }], receipt: { fields: [], screenshots: 'none' } } } }));
+  env.recipes.install('studio.reading', person);
+  env.runtime.getConfig().uiLanguage = 'en';
+  const { id } = await env.recipes.schedule('studio.reading', { inputs: { word: 'rail', key: 'open sesame', text: 'x'.repeat(9000) }, ...later(env) }, person) as { id: string };
+  const { recipeSaid } = (await env.schedules.list()).items.find(item => item.id === id)!;
+  assert.deepEqual(recipeSaid!.set!.map(({ key, name, value }) => [key, name, value?.length! > 100 ? 'long' : value]), [['word', 'What to look for', 'rail'], ['key', 'Key', undefined], ['most', 'At most', '4'], ['text', 'Text', 'long']]);
+  assert.ok(recipeSaid!.set![3].value!.length < 250, 'all of a long text is in the inputs beside it');
+  assert.doesNotMatch(JSON.stringify(recipeSaid), /sesame/);
 });
 
 test('#392 the number of a schedule\'s run opens its receipt while the run goes on, and says what it is where there is none', async t => {

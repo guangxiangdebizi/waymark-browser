@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
+import { findEngineExecutable } from '../src/browser/engine/ExternalEngines.js';
 import { sleep, until } from './fixtures/electronApp.js';
 
 // #247: the Windows installer as people use it, under a name of its own beside any real installation. Build one first:
@@ -26,11 +27,14 @@ const running = async (what: string, wanted: (info: { version: string; pid: numb
   const info = await health(config().server.port);
   return info?.version && wanted(info) && info;
 }, 180_000);
-/** Main processes of the installed program. */
-const mains = () => powershell(`Get-CimInstance Win32_Process -Filter "Name='electron.exe'" | Where-Object { $_.ExecutablePath -like '${PROGRAM}\\*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.ProcessId }`).split(/\s+/).filter(Boolean).map(Number);
+/** Main processes of the installed program, without those that look after its browsers. */
+const mains = () => powershell(`Get-CimInstance Win32_Process -Filter "Name='electron.exe'" | Where-Object { $_.ExecutablePath -like '${PROGRAM}\\*' -and $_.CommandLine -like '*electron-main.js*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.ProcessId }`).split(/\s+/).filter(Boolean).map(Number);
 /** What an icon starts. */
 const starts = (shortcut: string) => powershell(`$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${shortcut}'); $s.TargetPath; $s.Arguments`).split(/\r?\n/);
 const open = (shortcut: string) => powershell(`Invoke-Item -LiteralPath '${shortcut}'`);
+
+const mcp = async (name: string, args: unknown) => await (await fetch(`http://127.0.0.1:${config().server.port}/mcp?profile=extended`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-waymark-client': 'cli/installer-test', 'x-waymark-session': 'installer' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).text();
+const setEngine = async (engine: string) => await fetch(`http://127.0.0.1:${config().server.port}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ browser: { engine } }) });
 
 function install(setup: string, ...options: string[]) {
   const began = Date.now(), child = spawn(setup, ['/S', `/NAME=${NAME}`, ...options], { stdio: 'ignore' });
@@ -85,11 +89,10 @@ test('its icon again: the same process', async () => {
 test('sites are not told the name of the program', async () => {
   const seen: Record<string, string>[] = [], site = createServer((request, response) => { seen.push(request.headers as Record<string, string>); response.setHeader('content-type', 'text/html'); response.end('<title>x</title>'); });
   await new Promise<void>(done => site.listen(0, '127.0.0.1', done));
-  const { port } = config().server, address = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
+  const address = `http://127.0.0.1:${(site.address() as { port: number }).port}/`;
   const settings = join(DATA, 'data', 'settings.json');
   assert.equal(existsSync(settings) && /"engine"/.test(readFileSync(settings, 'utf8')), false);
-  const mcp = async (name: string, args: unknown) => await (await fetch(`http://127.0.0.1:${port}/mcp?profile=extended`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).text();
-  await fetch(`http://127.0.0.1:${port}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ browser: { engine: 'electron' } }) });
+  await setEngine('electron');
   const answer = await mcp('tabs', { action: 'new', url: address, profile: 'default' });
   await until('the page to be asked for', () => seen.length > 0, 30_000).catch(() => { throw new Error(answer.slice(0, 600)); });
   site.close();
@@ -101,6 +104,20 @@ test('over the running version: settings byte for byte the same, the data and th
   await fetch(`http://127.0.0.1:${port}/api/schedules`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'kept', enabled: false, time: '03:00', timezone: 'UTC', days: [1], url: 'http://127.0.0.1:9/' }) });
   writeFileSync(join(DATA, 'data', 'kept.txt'), 'kept');
   const schedules = await (await fetch(`http://127.0.0.1:${port}/api/schedules`)).text();
+  // #496: a browser of its own goes on, and with it what somebody has begun to write there.
+  const site = createServer((_request, response) => { response.setHeader('content-type', 'text/html'); response.end('<title>Letter</title><input id="letter">'); });
+  await new Promise<void>(done => site.listen(0, '127.0.0.1', done));
+  t.after(() => { site.closeAllConnections(); site.close(); });
+  const letter = async (expression: string) => await mcp('evaluate', { page, expression });
+  let page = 0;
+  // A version before 0.44 closes its browsers for an update, and waits as long as something is typed there.
+  const [major, minor] = versionOf(SETUP).split('.').map(Number);
+  if ((major || minor >= 44) && findEngineExecutable('chrome')) {
+    await setEngine('chrome');
+    page = Number(/\\?"id\\?":\s*(\d+)/.exec(await mcp('tabs', { action: 'new', url: `http://127.0.0.1:${(site.address() as { port: number }).port}/` }))![1]);
+    assert.match(await letter('document.querySelector("#letter").value = "half a letter"; performance.timeOrigin'), /result/);
+  }
+  const opened = page && /result\W+([\d.]+)/.exec(await letter('performance.timeOrigin'))![1];
   const { code, seconds } = await install(NEXT).done;
   t.diagnostic(`installed over it in ${seconds} s`);
   assert.equal(code, 0);
@@ -108,6 +125,7 @@ test('over the running version: settings byte for byte the same, the data and th
   assert.equal(info.version, versionOf(NEXT));
   assert.deepEqual(readFileSync(join(DATA, 'config.json')), before);
   assert.equal(readFileSync(join(DATA, 'data', 'kept.txt'), 'utf8'), 'kept');
+  if (page) assert.match(await letter('document.querySelector("#letter").value + " since " + performance.timeOrigin'), new RegExp(`half a letter since ${opened}`));
   const names = (text: string) => (JSON.parse(text) as { items: Array<{ id: string }> }).items.map(item => item.id).sort();
   assert.deepEqual(names(await (await fetch(`http://127.0.0.1:${port}/api/schedules`)).text()), names(schedules));
   assert.equal(names(schedules).length, 1);

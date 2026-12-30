@@ -54,6 +54,21 @@ answer `code` is not masked, because it says what went wrong. Names of cookies s
 Everything else a page sends is in the record as it was, including text you type into a site. It is as private as the browser
 profile itself; it is never uploaded. To turn it off, set `netlog.enabled` to `false`.
 
+## In the console
+
+The page of a task (**Runs**, then a task) shows at each step how many requests it set off, and how many of them were refused.
+Press that, on a phone as well, and each stands there with its method, status and address, and with the fields that were sent:
+their names, what kind of thing is in them, whether they are empty, and the value as it is in the record, masked where it is a
+secret. The first request that was refused is marked and shows what the site answered.
+
+What the page did of itself at the same moment stands apart, with the reason: it had begun before the step, reports in the
+background, comes from a worker, is asked for again and again in even steps, or was sent by a script of another site to that site.
+For everything else nothing speaks against the step. That a request came after it is all the record can tell, so it says
+nowhere that a field was the cause of a refusal. Pictures, scripts and styles are only counted.
+
+**Copy a report without values** takes addresses, field names, kinds and results. Parts of an address or a name that look like the
+number or name of one thing are left out. Nothing more is recorded for any of this.
+
 ## Look something up
 
 ```bash
@@ -67,8 +82,13 @@ waymark requests export --visit <id>               # a HAR 1.2 file
 ```
 
 Agents use the tool `audit` with the actions `requests`, `request`, `site`, `keep` and `har`; `discover` finds it. A
-connection with `?profile=full` has the older form of that tool and uses the command line. A token sees the profiles it may
-see, and where tasks are kept apart an agent sees the requests of its own tabs.
+connection with `?profile=full` has the older form of that tool and uses the command line. A token sees the profiles it may see.
+
+Where **AIs may only use their own tabs** is on (`forbidCrossTask`), an agent reads the requests of its own tabs. Beside them,
+`hidden` says how many more there are and why it does not get them. This goes by the task it works in, so an agent that also uses
+the command line gives both the same job name: `?job=NAME` in the MCP address and `waymark --job NAME`. The person at this
+computer reads everything, in the console and with `waymark requests`; a program that does not say it is an agent counts as
+theirs. An access token gets nothing over HTTP then, over MCP the requests of its own task, and no word of the rest.
 
 ## Keep what a page loads
 

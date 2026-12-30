@@ -17,10 +17,16 @@ before(async () => {
 after(async () => { await h.close(); });
 
 type Told = Error & { code?: string; data?: { elsewhere?: Array<{ frame: number; found: number; ref?: string }> } };
+/** A page counts as opened when its own document is there; the forms in its frames come after it. */
+const opened = async (path: string) => {
+  const tab = await h.open(path);
+  for (const at of tab.page.frames().slice(1)) await at.getByRole('button', { includeHidden: true }).waitFor({ state: 'attached' });
+  return tab;
+};
 const refused = (id: number, input: Record<string, unknown>): Promise<Told> => h.runtime.act({ page: id, kind: 'click', ...input } as never).then(value => { throw new Error(`Done: ${JSON.stringify(value)}`); }, error => error);
 
 test('#436 what is in a frame is said to be there, with the ref the snapshot gave', { timeout: 60_000 }, async () => {
-  const { id, page } = await h.open('/shop'), ref = refOf((await h.runtime.snapshot(id)).text, /"Place order"/);
+  const { id, page } = await opened('/shop'), ref = refOf((await h.runtime.snapshot(id)).text, /"Place order"/);
   for (const query of [{ find: { role: 'button', name: 'Place order' } }, { text: 'Place order' }, { selector: 'button[onclick]' }]) {
     const error = await refused(id, query);
     assert.equal(error.code, 'TARGET_NOT_FOUND');
@@ -37,8 +43,21 @@ test('#436 what is in a frame is said to be there, with the ref the snapshot gav
 });
 
 test('#436 several frames are named, and one that nobody sees is not', { timeout: 60_000 }, async () => {
-  const two = await h.open('/two'), several = await refused(two.id, { text: 'Place order' });
+  const two = await opened('/two'), several = await refused(two.id, { text: 'Place order' });
   assert.match(several.message, /It is in frame 1 and in frame 2: say which one with "frame"/);
-  const hidden = await h.open('/hidden');
+  const hidden = await opened('/hidden');
   assert.doesNotMatch((await refused(hidden.id, { text: 'Place order' })).message, /frame/);
+});
+
+test('a frame that comes while a look asks for it is in that look', { timeout: 60_000 }, async t => {
+  let otherSite = '';
+  const site = await perceptionHarness(({ url }) => url === '/form' ? { html: FORM, delayMs: 300 } : { html: `<body><button>Help</button>${frame(url === '/far' ? otherSite : '', '/form')}</body>` });
+  ({ otherSite } = site);
+  t.after(() => site.close());
+  // A frame of another site changes its process on the way.
+  for (const path of ['/near', '/far']) {
+    const { id } = await site.open(path), asked = Date.now(), { text, note } = await site.runtime.snapshot(id), took = Date.now() - asked;
+    // A computer may be too slow for it. Then the frame has had its second, and the reply names it.
+    if (took < 1000 || !/Frame 1 did not answer/.test(note ?? '')) assert.match(text, /"Place order"/, `${path} after ${took} ms: ${note}`);
+  }
 });

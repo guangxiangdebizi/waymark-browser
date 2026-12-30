@@ -9,6 +9,8 @@
   const EFFECTS = ['read', 'draft', 'publish', 'delete', 'pay'];
   const needsGrant = effect => EFFECTS.indexOf(effect) > 1;
   const grantText = effect => ({ publish: t('发布'), delete: t('删除'), pay: t('付款') }[effect] ?? effect);
+  /** What a person says to a run that stands at its draft: go on, or not this time. */
+  const draftActs = (run, effects) => run.status !== 'gated' || !effects ? '' : `<button class="btn sm primary" data-rc="grant" data-run="${esc(run.run)}" data-effect="${esc(effects)}">${th('允许{0}并继续', [grantText(effects)])}</button><button class="btn sm" data-rc="stop" data-run="${esc(run.run)}">${th('这次不做了')}</button>`;
   const statusName = status => ({ running: t('正在运行'), succeeded: t('完成'), gated: t('停在草稿，等你允许'), check_failed: t('读回不一致'), failed: t('失败'), stopped: t('已停止'), interrupted: t('中断，可继续'), needs_look: t('请先看一眼') }[status] ?? status);
 
   /** A recipe in the person's language: its package brings the words, and what it has none for stays as written. */
@@ -54,8 +56,11 @@
     const names = [...order, ...Object.keys(properties).filter(name => !order.includes(name))];
     // A strategy reads with visitors of its own, so there is no account to choose.
     const profile = profiles.length > 1 && !recipe.strategy ? `<label class="rc-field"><span>${th('用哪个账号（需要已登录 {0}）', [recipe.signIn || recipe.sites[0] || ''])}</span><select class="select" data-profile>${profiles.map(item => `<option value="${esc(item.name)}"${item.name === values.__profile ? ' selected' : ''}>${esc(account(item.name, profiles))}</option>`).join('')}</select></label>` : '';
-    return `<form class="rc-form" onsubmit="return false">${names.map(name => fieldHtml(name, properties[name], values[name], required.includes(name))).join('')}${profile}${extra}</form>`;
+    return `<form class="rc-form">${names.map(name => fieldHtml(name, properties[name], values[name], required.includes(name))).join('')}${profile}${extra}</form>`;
   }
+
+  // These forms are read by the buttons beside them. The page allows no handler inside its HTML.
+  document.addEventListener('submit', event => { if (event.target.matches('.rc-form')) event.preventDefault(); });
 
   function readForm(box, recipe) {
     const values = {};
@@ -120,6 +125,11 @@
     }, true);
   }
 
+  /** What a yes to a schedule is for (#476): what stands in the form now, or whatever is put in later. */
+  const coversHtml = covers => `<fieldset class="rc-covers"><legend>${th('以后 AI 换了内容或账号，要先给你看吗？')}</legend>
+    <label class="rc-check"><input type="radio" name="rc-covers" value="content"${covers === 'any' ? '' : ' checked'}> <span>${th('要。先停在草稿，等我看过再继续')}</span></label>
+    <label class="rc-check"><input type="radio" name="rc-covers" value="any"${covers === 'any' ? ' checked' : ''}> <span>${th('不用，填什么就做什么。适合每天换内容的任务，或者内容来自别的任务、新文件的任务')}</span></label></fieldset>`;
+
   /** To be told needs a place to be told at. */
   async function sayWhere(ctx, box) {
     const tell = box?.querySelector('[data-field="tell"]');
@@ -137,11 +147,11 @@
     // One that begins with the answers of an earlier run is about that run, and nothing half filled in belongs to it.
     const draft = mode === 'edit' ? `edit:${plan.id}:${plan.revision}` : Object.keys(given).length ? '' : `${mode}:${recipe.id}`;
     // All that stands in the form. After a mistake it is drawn again with it, so that nothing has to be typed twice.
-    const begin = { values: given, profile: plan?.profile, often: { mode: often, ...(plan ? { text: When.sentence(plan) } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant) };
+    const begin = { values: given, profile: plan?.profile, often: { mode: often, ...(plan ? { text: When.sentence(plan) } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant), covers: plan?.recipe?.grant ? plan.recipe.grant.covers ?? 'any' : 'content' };
     let typed = draft && Drafts.of(draft) || begin, error = '';
     for (;;) {
       const grant = needsGrant(recipe.effects) ? `<label class="rc-check rc-grant"><input type="checkbox" data-grant${typed.allowed ? ' checked' : ''}> ${clocked ? th('允许这个定时任务{0}（错过的不会补跑）', [grantText(recipe.effects)]) : th('这次允许它{0}', [grantText(recipe.effects)])}</label>
-        <p class="muted">${clocked ? th('不勾也能保存，但这个任务会是关着的，到点不会运行。') : th('不勾就停在草稿，读回检查做完后等你看。')}</p>` : '';
+        <p class="muted">${clocked ? th('不勾也能保存，但这个任务会是关着的，到点不会运行。') : th('不勾就停在草稿，读回检查做完后等你看。')}</p>${clocked ? coversHtml(typed.covers) : ''}` : '';
       const named = mode === 'edit' ? `<label class="rc-field"><span>${th('任务名称')}</span><input class="input" data-name maxlength="80" value="${esc(typed.name)}"></label>` : '';
       const extra = (clocked ? When.html({ ...typed.often, once: mode === 'setup' ? t('只看这一次') : undefined, ...(recipe.strategy ? { legend: t('多久看一次') } : {}) }) : '') + named + grant;
       wireForm();
@@ -155,9 +165,9 @@
       // On a phone the first field would bring up the keyboard over a form nobody has read yet.
       if (!matchMedia('(pointer:coarse)').matches) place.querySelector('.rc-form :is(textarea,input:not([type=checkbox],[type=radio]))')?.focus();
       place.querySelector('h3').scrollIntoView({ block: 'nearest' });
-      const now = (box = place) => ({ ...readForm(box, recipe), often: clocked ? When.typed(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked) });
+      const now = (box = place) => ({ ...readForm(box, recipe), often: clocked ? When.typed(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked), covers: box.querySelector('[name=rc-covers]:checked')?.value });
       // A password is typed anew, and so is a yes to what cannot be taken back.
-      const lasting = () => { const all = now(); return { ...all, allowed: begin.allowed, values: Object.fromEntries(Object.entries(all.values).filter(([name]) => recipe.inputs.properties[name].format !== 'secret')) }; };
+      const lasting = () => { const all = now(); return { ...all, allowed: begin.allowed, covers: begin.covers, values: Object.fromEntries(Object.entries(all.values).filter(([name]) => recipe.inputs.properties[name].format !== 'secret')) }; };
       const closed = draft ? Drafts.follow(place, draft, () => { const value = lasting(); return { value, lasting: value }; }) : () => undefined;
       if (before) place.querySelector('[data-afresh]').onclick = () => ctx.closeLayer('afresh');
       const { value, box } = await shown;
@@ -169,7 +179,7 @@
         const gap = gapIn(box, recipe, typed.values);
         if (gap) throw new Error(gap);
         const when = clocked ? await When.read(box) : undefined, name = typed.name?.trim() || plan?.name;
-        const { said, run } = await send(api, recipe, { mode, plan, name, when, inputs: typed.values, profile: typed.profile, allowed: typed.allowed });
+        const { said, run } = await send(api, recipe, { mode, plan, name, when, inputs: typed.values, profile: typed.profile, allowed: typed.allowed, covers: typed.covers });
         toast(said);
         if (draft) Drafts.drop(draft);
         return run ?? true;
@@ -178,15 +188,15 @@
   }
 
   /** What the filled-in form is for. Answers with what to tell the person, and the run it started. */
-  async function send(api, recipe, { mode, plan, name, when, inputs, profile, allowed }) {
-    const at = `/api/recipes/${encodeURIComponent(recipe.id)}`, body = { inputs, ...(profile ? { profile } : {}), ...(allowed ? { grant: recipe.effects } : {}) };
+  async function send(api, recipe, { mode, plan, name, when, inputs, profile, allowed, covers }) {
+    const at = `/api/recipes/${encodeURIComponent(recipe.id)}`, body = { inputs, ...(profile ? { profile } : {}), ...(allowed ? { grant: recipe.effects, ...(covers ? { covers } : {}) } : {}) };
     // Without what it needs to go through with it, a schedule is kept, and turned off.
     const may = allowed || !needsGrant(recipe.effects), off = t('已保存，但任务是关着的，到点不会运行。');
     if (mode === 'edit') {
       const { id, revision, limitMinutes } = plan, enabled = may && plan.enabled;
       // It is for the version that is installed now, which the person has before them; so is what they allow it.
       await api.post(`/api/schedules/${encodeURIComponent(id)}`, { name, enabled, ...when, ...(limitMinutes ? { limitMinutes } : {}), ...(profile ?? plan.profile ? { profile: profile ?? plan.profile } : {}), revision,
-        recipe: { id: recipe.id, version: recipe.installed.version, effects: recipe.effects, inputs, ...(allowed ? { grant: { effect: recipe.effects, by: 'console', at: new Date().toISOString() } } : {}) } });
+        recipe: { id: recipe.id, version: recipe.installed.version, effects: recipe.effects, inputs, ...(allowed ? { grant: { effect: recipe.effects, by: 'console', at: new Date().toISOString(), covers } } : {}) } });
       return { said: enabled ? t('已保存') : off };
     }
     if (!when) { const run = await api.post(`${at}/run`, { ...body, ...(mode === 'setup' ? { again: true } : {}) }); return { said: recipe.strategy ? t('正在看…') : t('开始运行：{0}', [statusName(run.status)]), run: run.run }; }
@@ -197,7 +207,7 @@
   }
 
   window.WaymarkRecipeForm = {
-    inWords, ask, statusName, grantText, needsGrant, EFFECTS,
+    inWords, ask, statusName, grantText, draftActs, needsGrant, EFFECTS,
     /** Parts of the form, for the one of a script (console-mounted.js). */
     fieldHtml, readForm, gapIn, wireForm,
     /** Opens the form of a schedule that runs an automation, with what it has. True: something was saved. */

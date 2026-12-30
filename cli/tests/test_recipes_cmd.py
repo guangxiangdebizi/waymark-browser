@@ -1,8 +1,11 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from waymark_browser.cli import build_parser
 from waymark_browser.commands.recipes_cmd import receipt_text, recipes, script_line
@@ -15,7 +18,7 @@ def here(text):
 
 class FakeClient:
     def __init__(self, answers):
-        self.answers, self.calls = answers, []
+        self.answers, self.calls, self.headers = answers, [], {}
 
     def api(self, path, body=None, method=None):
         self.calls.append((f"{method} {path}" if method else path, body))
@@ -116,6 +119,41 @@ class RecipesCommandTest(unittest.TestCase):
         self.assertEqual(answer["body"]["days"], [1, 3, 5])
         with self.assertRaises(SystemExit):
             recipes(client, self.parse("schedule", "x", "--every", "soon"), True)
+
+    def test_a_grant_is_for_what_stands_there_unless_somebody_says_otherwise(self):
+        plan = {"id": "s1", "name": "Daily video", "enabled": True, "said": "every day 09:00", "timezone": "UTC", "recipe": {"id": "studio.publish-video", "inputs": {}, "grant": {"effect": "publish", "covers": "content"}}}
+        client = FakeClient([("recipes/studio.publish-video/schedule", {"id": "s1"}), ("schedules", {"items": [plan]})])
+        said = recipes(client, self.parse("schedule", "studio.publish-video", "--grant", "publish"), False)
+        self.assertNotIn("covers", client.calls[0][1])
+        self.assertIn("It may publish at its times, with the inputs and the account you saw. What an agent changes later waits for you.", said)
+        recipes(client, self.parse("schedule", "studio.publish-video", "--grant", "publish", "--covers", "any"), False)
+        self.assertEqual(client.calls[2][1]["covers"], "any")
+
+    def test_what_waits_is_shown_and_only_that_is_allowed(self):
+        plan = {"id": "s1", "name": "Daily video", "revision": "r" * 64, "recipe": {"id": "x", "grant": {"effect": "publish", "covers": "content"}},
+                "look": {"said": "Codex changed this after you allowed it: Title.", "run": "run1", "changed": [{"key": "title", "name": "Title", "was": "Three days", "is": "Buy my coins"}]}}
+        client = FakeClient([("schedules", {"items": [plan]}), ("recipes/schedules/s1/grant", {"id": "s1", "goesOn": True})])
+        shown = io.StringIO()
+        with self.assertRaises(SystemExit), redirect_stderr(shown), mock.patch("sys.stdin", io.StringIO("")):
+            recipes(client, self.parse("allow", "s1"), False)
+        self.assertIn("was: Three days\n    now: Buy my coins", shown.getvalue())
+        self.assertEqual([path for path, _ in client.calls], ["schedules"])
+        self.assertIn("goes on", recipes(client, self.parse("allow", "s1", "--yes"), False))
+        self.assertEqual(client.calls[-1][1], {"effect": "publish", "covers": "content", "revision": "r" * 64, "go": "run1", "via": "cli"})
+        self.assertEqual(client.headers["X-Waymark-Local-Settings"], "cli")
+        with self.assertRaises(SystemExit):
+            recipes(client, self.parse("allow", "s2", "--yes"), False)
+
+    def test_a_run_by_hand_that_waits_is_allowed_by_itself(self):
+        plan = {"id": "s1", "name": "Trip video", "revision": "r" * 64, "recipe": {"id": "x", "effects": "publish"}, "look": {"said": "Stopped at the draft, waiting for you", "run": "run1", "recipeRun": "r1"}}
+        client = FakeClient([("schedules", {"items": [plan]}), ("recipes/schedules/s1/grant", {"id": "s1", "goesOn": True})])
+        self.assertIn("goes on", recipes(client, self.parse("allow", "s1", "--yes"), False))
+        self.assertEqual(client.calls[-1][1], {"effect": "publish", "covers": "run", "revision": "r" * 64, "go": "run1", "via": "cli"})
+        with self.assertRaises(SystemExit):
+            recipes(client, self.parse("allow", "s1", "--yes", "--covers", "any"), False)
+        plan["look"] = None
+        with self.assertRaises(SystemExit):
+            recipes(client, self.parse("allow", "s1", "--yes"), False)
 
     def test_list_names_what_each_recipe_opens_and_how_far_it_goes(self):
         client = FakeClient([("recipes", {"recipes": [{"id": "studio.publish-video", "version": "1.0.0", "effects": "publish", "sites": ["studio.example"], "installed": {"version": "1.0.0"}}]})])

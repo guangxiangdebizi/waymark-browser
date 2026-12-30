@@ -20,6 +20,7 @@
     DONE: () => ['done', t('任务已全部完成'), t('模块报告工作已全部完成，定时运行已关闭。')],
     TIME_BOX: () => ['waiting_human', t('到时停止，还有剩余'), ''],
     STOPPED: () => ['stopped', t('已手动停止'), ''],
+    GATED: run => ['waiting_human', t('停在草稿，等你允许'), run.said || ''],
     MISSED: () => ['stopped', t('已错过'), t('发现时已经太晚，所以没有补做。')],
     DIED: () => ['waiting_human', t('Waymark 中途退出'), ''],
     SITE_PACED: () => ['stopped', t('网站休息中'), ''],
@@ -35,9 +36,9 @@
     TLS_FAILED: run => ['failed', t('加密连接失败'), t('和网站的加密连接没有建立，可能是网站的证书有问题（{0}）。', [run.netError || run.code])],
     UNREACHABLE: run => ['failed', t('网站连不上'), t('连不上这个网站（{0}）。', [run.netError || run.code])],
     NOT_OPENED: run => ['failed', t('网页没有打开'), t('网页没有打开（{0}）。', [run.netError || run.code])],
-    // The reason of the first one stands in the message already in the reader's language (ecosystem/recipes/runner.ts); all of them are one press away (`missedHtml`).
-    NOTHING_READ: ({ message, run }) => {
-      const [, first] = / First reason: (.+)\. The receipt says why/.exec(message ?? '') ?? [];
+    // The reason of the first one is in the reader's language already (ecosystem/recipes/runner.ts); all of them are one press away (`missedHtml`). Up to 0.43.0 only the message had it.
+    NOTHING_READ: ({ message, run, why }) => {
+      const first = why?.values?.first ?? / First reason: (.+)\. The receipt says why/.exec(message ?? '')?.[1];
       return ['failed', t('一个都没读到'), first ? t('这次一个都没读到。第一个的原因：{0}。', [first]) : run ? t('这次一个都没读到。') : t('这次一个都没读到。每一个为什么没读到，在运行记录里。')];
     }
   };
@@ -98,6 +99,18 @@
 
   /** The receipt of an automation is found by the run of its schedule too. */
   const missedHtml = ({ code, run }, ic) => code === 'NOTHING_READ' && run ? `<button type="button" class="btn sm" data-do="missed" data-receipt="${esc(run)}">${ic('info')}${th('看每一个为什么没读到')}</button>` : '';
+
+  /** What a person allowed a schedule and has not seen since (#476): what it was, what it is, and one press for it. A run by hand that nobody has allowed waits here too (#504). */
+  function lookHtml({ look, recipe, enabled }) {
+    const { grantText } = window.WaymarkRecipeForm, value = (label, text, cls = '') => `<small class="sub">${label}</small><div class="${cls}">${text ? esc(text) : `<span class="sub">${th('（空）')}</span>`}</div>`;
+    const hidden = `<span class="sub">${th('密码不显示')}</span>`, both = ({ was, is, ...one }) => 'was' in one || was !== undefined || is !== undefined ? value(th('原来'), was, 'was') + value(th('现在'), is) : `<div>${hidden}</div>`;
+    const rows = [...(look.changed ?? []).map(one => [one.name, both(one)]), ...(look.open ?? []).map(one => [one.name, value(th('现在'), one.is)])];
+    const button = (id, label, cls = '') => `<button type="button" class="btn ${cls}" data-do="${id}" data-f="${id}">${label}</button>`;
+    return `<section class="sc-look" role="status"><h3>${th('等你看一眼')}</h3><p>${esc(look.said)}</p>${rows.length ? `<dl translate="no">${rows.map(([name, html]) => `<div><dt>${esc(name)}</dt><dd>${html}</dd></div>`).join('')}</dl>` : ''}
+      <div class="wl-acts">${button('allow', look.share ? th('允许并开启') : look.run ? th('允许{0}并继续', [grantText(recipe.grant?.effect ?? recipe.effects)]) : th('允许'), 'primary')}${look.run ? button('decline', th('这次不做了')) : ''}${look.seen ? '' : button('later', th('先放着'))}</div></section>`;
+  }
+  /** How far it may go by itself, and with what. */
+  const grantHtml = ({ recipe: { grant } }) => `${esc(window.WaymarkRecipeForm.grantText(grant.effect))} · ${grant.covers === 'content' ? th('只限你看过的内容') : `${th('填什么就做什么')} <button type="button" class="btn sm" data-do="narrow" data-f="narrow">${th('改成先给我看')}</button>`}`;
 
   /** What a run returned: a round as the list of its visits, anything else by its kind (console-results.js). */
   function returnedHtml(run, plan, ic, card) {
@@ -190,7 +203,7 @@
   /** Which automation, and what this schedule of it is about. */
   function recipeHtml({ recipe, recipeSaid: said, limitMinutes }) {
     const about = said?.about ?? [];
-    return `${esc(said?.name || recipe.id)}${about.length ? `<br><span translate="no">${esc(about.slice(0, 12).join(t('、')))}${about.length > 12 ? ` ${esc(t('等 {0} 个', [about.length]))}` : ''}</span>` : ''}${limitMinutes ? `<br>${th('最长 {0} 分钟', [limitMinutes])}` : ''}`;
+    return `<a href="${window.WaymarkAutomation.linkTo(recipe.id)}">${esc(said?.name || recipe.id)}</a>${about.length ? `<br><span translate="no">${esc(about.slice(0, 12).join(t('、')))}${about.length > 12 ? ` ${esc(t('等 {0} 个', [about.length]))}` : ''}</span>` : ''}${limitMinutes ? `<br>${th('最长 {0} 分钟', [limitMinutes])}` : ''}`;
   }
 
   /** MODULE_MINUTES and PAGE_MINUTES in src/schedules/plan.ts. */
@@ -228,6 +241,7 @@
     if (item.trash) return `<span class="sub">${th('运行记录都还在，可以还原。')}</span>`;
     const waiting = waitText(item), run = item.last;
     if (waiting || item.asked) return `<span class="soft">${esc(waiting || t('排着队，有空位就运行'))}</span>`;
+    if (item.look) return `<span class="why" title="${esc(item.look.said)}">${esc(item.look.said)}</span>`;
     if (strandedText(item)) return `<span class="why">${esc(strandedText(item))}</span>`;
     if (item.tidy) return `<span title="${esc(item.health.why)}">${esc(TIDY[item.tidy.reason])}</span>`;
     if (item.health && ['thin', 'slow', 'stale', 'failing'].includes(item.health.state)) return `<span class="why" title="${esc(item.health.why)}">${esc(item.health.why)}</span>`;
@@ -243,7 +257,7 @@
     const [tone, label] = verdict(last);
     return `<span class="wl-st ${tone}"><span class="ellipsis">${esc(label)}</span></span> <span class="sub">${esc(ago(last.latestAt || last.at))}</span>`;
   };
-  const wentWrong = ({ last, health }) => health ? ['thin', 'failing', 'stale'].includes(health.state) : Boolean(last) && ['failed', 'waiting_human'].includes(verdict(last)[0]);
+  const wentWrong = ({ last, health, look }) => look ? true : health ? ['thin', 'failing', 'stale'].includes(health.state) : Boolean(last) && ['failed', 'waiting_human'].includes(verdict(last)[0]);
   /** What is about to run. One that watches a folder may wait for days. */
   const active = item => item.last?.status === 'running' || overdue(item) || Boolean(item.asked || waitText(item) && !item.arrives);
 
@@ -279,7 +293,7 @@
       bulk: { kind: 'schedules', acts: severalActs, others: [RESTORE], reload: run?.reload },
       detail: item => item.trash ? trashDetail(item, data()) : detail(item, data(), ic),
       stamp: item => [item.last?.run, item.last?.status, item.last?.latestAt || item.last?.at].join(),
-      opened: (item, body) => { if (item.trash) return undefined; if (wentWrong(item) && !item.seen) { item.seen = true; ctx.saw(item.id); ctx.api.post(path(item) + '/seen', {}).catch(() => undefined); } return recent(ctx, item, body); },
+      opened: (item, body) => { if (item.trash) return undefined; if (wentWrong(item) && !item.look && !item.seen) { item.seen = true; ctx.saw(item.id); ctx.api.post(path(item) + '/seen', {}).catch(() => undefined); } return recent(ctx, item, body); },
       run
     };
   }
@@ -308,6 +322,9 @@
     const waiting = waitingHtml(item);
     return [
       { key: 'acts', html: `<div class="wl-acts">${busy ? button('stop', t('停止运行'), 'btn primary') : button('run', t('立即运行'), 'btn primary')}${button('edit', t('编辑'), '', busy)}${button('toggle', item.enabled ? t('暂停') : t('恢复'), '', busy)}${button('more', t('更多操作'), 'icon-btn', false, ic('more'))}</div>` },
+      item.look && { key: 'look', html: lookHtml(item) },
+      // The page of the automation has its other timers, and the runs that somebody began by hand.
+      item.recipe && { key: 'of', html: `<dl class="wl-dl">${fact(t('自动化'), recipeHtml(item))}</dl>` },
       waiting && { key: 'wait', html: waiting },
       // Of one that has never run there is nothing to judge, and the next part says so.
       item.health && (item.last || item.health.state !== 'new') && { key: 'health', html: `<section class="sc-health"><h3>${esc(HEALTH[item.health.state])}</h3>${esc(item.health.why)}${item.health.whatChanged ? `<p>${esc(item.health.whatChanged)}</p>` : ''}${item.tidy ? `<p class="sub">${esc(TIDY[item.tidy.reason])} ${item.tidy.twin ? link(data.items.find(p => p.id === item.tidy.twin) || { id: item.tidy.twin, name: item.tidy.twin }) : ''}</p>` : ''}</section>` },
@@ -318,7 +335,8 @@
         ${fact(t('下次运行'), !item.enabled ? esc(offText(item)) : overdue(item) ? esc(nextText(item)) : item.nextAt ? `<time class="sc-next" datetime="${esc(item.nextAt)}">${esc(stamp(item.nextAt, item.timezone))}</time>` : '')}
         ${fact(t('接着运行'), item.followedBy?.map(link).join('<br>'))}
         ${item.recipe && !item.profile ? '' : fact(t('账号'), esc(accountOf(item, data)))}
-        ${item.items ? fact(t('页面列表'), listHtml(item) + `<br>${th('每轮 {0} 页', [item.visits])}`) : item.recipe ? fact(t('自动化'), recipeHtml(item)) : item.module ? fact(t('工作流模块'), `<span translate="no">${esc(item.module)}</span><br>${th('最长 {0} 分钟', [item.limitMinutes ?? moduleMinutes])}`) : fact(t('网址'), `<span translate="no">${esc(item.url)}</span>${item.limitMinutes ? `<br>${th('最长 {0} 分钟', [item.limitMinutes])}` : ''}`)}
+        ${item.items ? fact(t('页面列表'), listHtml(item) + `<br>${th('每轮 {0} 页', [item.visits])}`) : item.recipe ? '' : item.module ? fact(t('工作流模块'), `<span translate="no">${esc(item.module)}</span><br>${th('最长 {0} 分钟', [item.limitMinutes ?? moduleMinutes])}`) : fact(t('网址'), `<span translate="no">${esc(item.url)}</span>${item.limitMinutes ? `<br>${th('最长 {0} 分钟', [item.limitMinutes])}` : ''}`)}
+        ${item.recipe?.grant ? fact(t('允许到'), grantHtml(item)) : ''}
         ${item.module || item.recipe ? '' : fact(t('站内脚本'), item.script ? `<span translate="no">${esc(item.script)}</span>` : th('仅读取页面'))}
         ${fact(t('跟踪分组'), item.cohort && `<span class="sc-cohort" translate="no">${esc(item.cohort)}</span>`)}
         ${fact(t('AI 分析指令'), item.instruction && esc(item.instruction))}</dl></section>` }
@@ -633,6 +651,11 @@
         actions: [{ label: t('取消') }, { label: t('彻底删除'), danger: true, value: true }] });
       if (value && active()) await api.post(path(item) + '/purge', {});
     } else if (action === 'remove' || action === 'restore') await api.post(path(item) + '/' + action, {});
+    else if (action === 'later') await api.post(path(item) + '/seen', {});
+    // The revision says what the person had before them: what was changed after that is not allowed with it.
+    else if (action === 'allow' && item.look?.share) await api.post(path(item) + '/enabled', { enabled: true });
+    else if (action === 'allow' || action === 'narrow') await api.post(`/api/recipes/schedules/${encodeURIComponent(item.id)}/grant`, { effect: item.recipe.grant?.effect ?? item.recipe.effects, covers: item.recipe.grant ? 'content' : 'run', revision: item.revision, ...(action === 'allow' && item.look?.run ? { go: item.look.run } : {}) });
+    else if (action === 'decline') await api.post(`/api/recipes/runs/${encodeURIComponent(item.look.recipeRun)}/stop`, {});
     else if (action === 'toggle') await api.post(path(item) + '/enabled', { enabled: !item.enabled });
     else if (action === 'run' || action === 'stop') await api.post(path(item) + '/' + action, {});
   }
@@ -686,6 +709,9 @@
       if (button) button.disabled = true;
       try {
         await act(ctx, action, item);
+        if (action === 'allow') toast(item.look?.run ? t('已允许，正在接着做') : t('已允许'));
+        if (action === 'narrow') toast(t('已保存'));
+        if (action === 'decline') toast(t('这次不做了。以后想做，再运行一次就行。'));
         if (action === 'toggle') toast(item.enabled ? t('已暂停') : t('已恢复'));
         if (action === 'remove') toast(t('已把 {0} 移到回收站', [item.name]), { label: t('撤销'), run: () => run('restore', item) });
         if (action === 'restore') toast(t('已还原 {0}', [item.name]));

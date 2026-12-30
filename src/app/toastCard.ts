@@ -1,9 +1,12 @@
 import { BrowserWindow, ipcMain, screen } from 'electron';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { uiSession } from './personaApplier.js';
 import { clearActivePill, getActiveToastState, renderHandoffPillHtml, setActivePill, triggerToastAction, type HandoffPillOptions } from './handoffPill.js';
 
 export { getActiveToastState, triggerToastAction, type HandoffPillOptions };
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 let activeCard: BrowserWindow | undefined;
 let activeTimer: ReturnType<typeof setTimeout> | undefined;
 let ipcBound = false;
@@ -58,9 +61,11 @@ export function showToastCard(
     frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     alwaysOnTop: true, skipTaskbar: true, focusable: true, show: false,
     backgroundColor: '#161922',
-    webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false, session: uiSession() }
+    webPreferences: { preload: join(__dirname, 'toast-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, session: uiSession() }
   });
   activeCard = win;
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
   void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(renderHandoffPillHtml(opts)) + '#waymark-window=1');
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) win.showInactive();

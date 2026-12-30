@@ -35,7 +35,7 @@ test('#293: installer checks ownership, handover blockers and the race at quit',
   assert.deepEqual(await installerRestart(data, { ask, returns: false }), { code: 11, count: 2 });
   assert.equal(calls.length, 0);
   assert.deepEqual(await installerRestart(data, { ask }), { code: 11, count: 2 });
-  assert.deepEqual(calls[0], { returns: true, handover: true, force: false });
+  assert.deepEqual(calls[0], { returns: true, handover: true, seconds: 300, force: false });
   plan.handover.blockers = busy;
   assert.deepEqual(await installerRestart(data, { ask }), { code: 11, count: 2 });
   assert.equal(calls.length, 1);
@@ -50,5 +50,5 @@ test('#293: installer checks ownership, handover blockers and the race at quit',
   const again = acquireUserDataLock(userDataDir, { port, role: 'control' });
   t.after(() => again.release());
   assert.equal((await installerRestart(data, { ask, force: true })).code, 0);
-  assert.deepEqual(calls.at(-1), { returns: true, handover: true, force: true });
+  assert.deepEqual(calls.at(-1), { returns: true, handover: true, seconds: 300, force: true });
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { atomicWriteFile, atomicWriteFileSync } from '../core/atomicWrite.js';
 import { stillRuns } from '../core/callers.js';
@@ -78,15 +78,23 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   /** Whether an idle task keeps its tabs and resumes for its session (tidyOnIdle off); set by the server. */
   keepIdle = () => false;
 
+  /** For a start: the files are read some at a time, and meanwhile this thread is free. */
+  static async open(directory: string, now?: () => number, browsingLabel?: () => string, resumed?: TaskMemory): Promise<TaskStore> {
+    const texts = new Map<string, string>();
+    const files = (await readdir(directory).catch(() => [])).filter(file => taskFile.test(file));
+    await eachInTurn(files, async file => { const text = await readFile(join(directory, file), 'utf8').catch(() => undefined); if (text !== undefined) texts.set(file, text); });
+    return new TaskStore(directory, now, browsingLabel, resumed, texts);
+  }
+
   private readonly sleeps: Array<{ from: number; to: number }> = [];
-  constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing', resumed?: TaskMemory) {
+  constructor(private readonly directory: string, private readonly now = () => Date.now(), private readonly browsingLabel = () => 'Browsing', resumed?: TaskMemory, texts?: ReadonlyMap<string, string>) {
     super();
     mkdirSync(directory, { recursive: true });
     if (!exitHook) { exitHook = true; process.once('exit', flushPendingOnExit); }
     for (const file of this.files()) {
       const stray = strayTemporary.exec(file);
       if (stray && Number(stray[1]) !== process.pid) rmSync(join(directory, file), { force: true });
-      const stored = this.read(file);
+      const stored = this.read(file, texts?.get(file));
       if (stored && activeTask(stored.task)) {
         const { task, named } = stored;
         this.tasks.set(task.id, task);
@@ -142,11 +150,24 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     return sessions.some(returnsByName) ? 'name' : 'connection';
   }
 
+  private over(task: Task, cutoff: string, withTabs: ReadonlySet<string>): boolean {
+    return !activeTask(task) && Boolean(task.endedAt) && task.endedAt! < cutoff && !withTabs.has(task.id) && ![...this.bindings.values()].includes(task.id);
+  }
+  /** How many tasks `prune` would forget, and how much their files take. */
+  async old(cutoff: string, withTabs: ReadonlySet<string>): Promise<{ count: number; bytes: number }> {
+    const found = { count: 0, bytes: 0 };
+    await eachInTurn(this.ordered().filter(task => this.over(task, cutoff, withTabs)), async ({ id }) => {
+      found.count++;
+      found.bytes += await stat(join(this.directory, `${id}.json`)).then(({ size }) => size, () => 0);
+    });
+    return found;
+  }
+
   /** Forgets tasks that ended before `cutoff`, some at a time, so that thousands of files hold up nobody. */
   async prune(cutoff: string, withTabs: ReadonlySet<string>): Promise<number> {
     let removed = 0;
     await eachInTurn([...this.history()], async task => {
-      if (activeTask(task) || !task.endedAt || task.endedAt >= cutoff || withTabs.has(task.id) || [...this.bindings.values()].includes(task.id)) return;
+      if (!this.over(task, cutoff, withTabs)) return;
       const gone = this.removeFile(task.id);
       this.tasks.delete(task.id);
       this.archived.delete(task.id);
@@ -378,12 +399,12 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     return task;
   }
 
-  private read(file: string): Stored | undefined {
+  private read(file: string, text?: string): Stored | undefined {
     if (!taskFile.test(file) || this.removing.has(this.pathOf(file))) return;
     const pending = pendingPayloads.get(this.pathOf(file));
     if (pending) return structuredClone(pending);
     try {
-      const stored = JSON.parse(readFileSync(join(this.directory, file), 'utf8')) as Stored;
+      const stored = JSON.parse(text ?? readFileSync(join(this.directory, file), 'utf8')) as Stored;
       if (stored.task.id + '.json' === file) return stored;
     } catch { /* keep unreadable files intact */ }
   }

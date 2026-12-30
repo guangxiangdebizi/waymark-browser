@@ -26,7 +26,9 @@ const settings = z.object({
   headers: z.record(z.string(), z.string()).optional(), id: nonempty.optional(),
   ticket: z.string().optional(), pick: z.number().int().nonnegative().optional(), untested: z.boolean().optional(), listOnly: z.boolean().optional()
 });
-type Stored = Connection & { id: string; model: string; models: ModelInfo[]; works: boolean; testedAt?: string; removed?: string; tools?: boolean };
+type Stored = Connection & { id: string; model: string; models: ModelInfo[]; works: boolean; testedAt?: string; removed?: string; tools?: boolean; refused?: true };
+/** `refused`: the provider said so. Up to 0.43.0 `tools: false` also stood for a model that had only answered in words. */
+const toolsOf = ({ tools }: Pick<Tested & { ok: true }, 'tools'>): Pick<Stored, 'tools' | 'refused'> => ({ tools, refused: tools === false || undefined });
 type Current = { connection: string; model: string };
 type RecordFile = { version: 1; connections: Stored[]; current: Current | null };
 type Ticket = { found: Found[]; until: number; timer: NodeJS.Timeout };
@@ -117,7 +119,16 @@ export class Connections {
     if (!connection) return;
     const name = model || (current?.connection === connection.id ? current.model : connection.model);
     const { context, most, tools } = connection.models.find(m => m.id === name) ?? {};
-    return { id: connection.id, model: name, connection, context, most, tools: tools ?? (connection.model === name ? connection.tools : undefined) };
+    // A call that was seen counts for more than what a list says.
+    const seen = connection.model === name ? connection : undefined;
+    return { id: connection.id, model: name, connection, context, most, tools: seen?.tools || (tools ?? (seen?.refused ? false : undefined)) };
+  }
+  /** The provider has refused tools for this model. True when the person knew that it only talks: then it goes on as before. */
+  refuses(which: string, model: string): boolean {
+    const one = this.read().connections.find(({ id, removed }) => id === which && !removed);
+    if (one?.model !== model || one.tools !== false) return false;
+    this.save({ ...one, refused: true }, this.read().current);
+    return true;
   }
   /** A program on this computer loads another model, or the same one with more room, and tells nobody. So it is asked before a turn. */
   async renew(which: string | null): Promise<void> {
@@ -206,7 +217,7 @@ export class Connections {
     const test = save && input.untested ? undefined : await testConnection({ ...connection, sure }, model, this.send, this.shutdown.signal);
     if (!save) {
       if (old && old === this.get(old.id) && !input.baseUrl && !input.key && !input.headers && !input.model && test) {
-        this.save({ ...old, works: test.ok, testedAt: new Date().toISOString(), ...test.ok && { tools: test.tools, models: test.models } }, this.read().current);
+        this.save({ ...old, works: test.ok, testedAt: new Date().toISOString(), ...test.ok && { ...toolsOf(test), models: test.models } }, this.read().current);
       }
       return test;
     }
@@ -216,7 +227,7 @@ export class Connections {
     if (old) this.requireIdle(old.id);
     if (!model && !test) throw new AssistantError(400, 'Name a model or test the connection.', 'MODEL_MISSING');
     const entry: Stored = { ...connection, id: old?.id ?? id('k'), model: test?.model ?? model!, works: !!test, models: test?.models ?? [],
-      ...test && { testedAt: new Date().toISOString(), tools: test.tools, api: test.api, baseUrl: test.baseUrl } };
+      ...test && { testedAt: new Date().toISOString(), ...toolsOf(test), api: test.api, baseUrl: test.baseUrl } };
     const { current } = this.read();
     this.save(entry, old && current?.connection !== old.id ? current : { connection: entry.id, model: entry.model });
     if (input.ticket) { clearTimeout(this.tickets.get(input.ticket)?.timer); this.tickets.delete(input.ticket); }

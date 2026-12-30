@@ -25,7 +25,7 @@ export const SQLITE_STORES = {
   'src/ecosystem/collect/store.ts': 'what strategies read of sites, and when (#330)',
   'src/core/state/registry.ts': 'counts rows, read only, for the inventory',
   'src/browser/backup/exporter.ts': 'takes consistent copies with VACUUM INTO for a backup (#116)',
-  'src/browser/cookies/browserDatabases.ts': 'files of a browser, not of Waymark: copies of its History and site storage while an import runs (#87)'
+  'src/browser/cookies/browserDatabases.ts': 'files of a browser, not of Waymark: copies of its History and site storage while an import runs (#87), and the icon it has for a page, read only (#508)'
 };
 const SQLITE = new Set(['node:sqlite', 'better-sqlite3', 'sqlite3']);
 

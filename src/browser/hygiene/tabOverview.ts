@@ -6,6 +6,7 @@ import { DEFAULT_PROFILE } from '../../profiles.js';
 import type { CloseCause } from '../PageRef.js';
 import type { ParkedTab, RuntimeState } from '../session/RuntimeState.js';
 import { hasUnsavedInput, tabLease, type Lease } from './leases.js';
+import { personAt } from './PersonWindow.js';
 import { mayReturn, RESUMES_MS } from './tabOwners.js';
 import { isWaymarkInternalUrl, lastActivityOfTab, parkSingleTab } from './TabEvictor.js';
 import { outlived } from './temporaryTabs.js';
@@ -124,6 +125,7 @@ export async function tidyTabs(s: RuntimeState, ids: number[], actor: Actor = LO
     if (!first) { result.kept.push({ id, reason: 'gone' }); continue; }
     if ('keep' in first) { result.kept.push({ id, reason: first.keep }); continue; }
     if (page && await hasUnsavedInput(s, [id], ASK_MS)) { result.kept.push({ id, reason: 'unsaved_input' }); continue; }
+    if (await personAt(s, id)) { result.kept.push({ id, reason: 'human_tab' }); continue; }
     const still = () => { const now = verdict(s, id); return s.pages.get(id) === page && 'tidy' in now && now.tidy === first.tidy; };
     try {
       const done = first.tidy === 'suspend' ? Boolean(await parkSingleTab(s, id, undefined, still)) : Boolean((await runAs(actor, () => s.ops.closeTab(id, still, cause))).closed);

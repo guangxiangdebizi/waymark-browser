@@ -94,10 +94,10 @@ try {
       await field.waitFor();
       if (shots && user !== mine) await page.screenshot({ path: join(shots, `signins-${name}-rename.png`) });
       await field.fill('   ');
-      await press(form.locator('button'));
+      await press(page.locator('#layer [form=si-name]'));
       await form.locator('[role=alert]').getByText('whole name').waitFor();
       await field.fill(user);
-      await press(form.locator('button'));
+      await press(page.locator('#layer [form=si-name]'));
       await form.waitFor({ state: 'detached' });
       await pane.getByText(shown).first().waitFor();
     }

@@ -8,7 +8,7 @@ import type { HostOsFamily } from '../../core/personaSpec.js';
 import { checkProfile, identitySettings, profileDataDir, profileSettings, type EngineKind, type PersonaSetting } from '../../profiles.js';
 import type { AppConfig } from '../../types.js';
 import { chromeBrandLists, isChromeFullVersion, withChromeVersion } from './engineUa.js';
-import { loadOrCreatePersona, peekPersona, type DevicePersona } from './PersonaCatalog.js';
+import { loadOrCreatePersona, peekPersona, personaFile, type DevicePersona } from './PersonaCatalog.js';
 
 /**
  * Issue #15: the one place that decides what identity a profile presents to sites. Engines (Electron, the chrome/edge
@@ -19,10 +19,14 @@ export const PERSONA_MODE_FILE = 'persona-mode.json';
 export type IdentityMode = 'persona' | 'host';
 export type HostReason = 'config-off' | 'legacy-identity';
 export type PersonaReason = 'config-on' | 'fresh-profile' | 'legacy-persona' | 'retired';
-export interface PersonaModeRecord { mode: IdentityMode; decidedAt: string; reason: HostReason | PersonaReason; version: 1 }
+export interface PersonaModeRecord {
+  mode: IdentityMode; decidedAt: string; reason: HostReason | PersonaReason; version: 1;
+  /** A `host` whose sites know no other version of Windows or macOS than the one this computer has (#502). The desktop window used to say one version on every computer, and an account without this mark goes on with it. */
+  ownSystem?: true;
+}
 export type EffectiveIdentity =
   | { mode: 'persona'; persona: DevicePersona; reason: PersonaReason }
-  | { mode: 'host'; reason: HostReason };
+  | { mode: 'host'; reason: HostReason; ownSystem?: true };
 
 /**
  * Storage an Electron session keeps only after it has browsed: the cookie database (created by the first cookie a site
@@ -66,11 +70,18 @@ export function readPersonaMode(dir: string): PersonaModeRecord | undefined {
   return undefined;
 }
 
-function writePersonaMode(dir: string, mode: IdentityMode, reason: PersonaModeRecord['reason'], now: Date): PersonaModeRecord {
-  const record: PersonaModeRecord = { mode, decidedAt: now.toISOString(), reason, version: 1 };
+function writePersonaMode(dir: string, mode: IdentityMode, reason: PersonaModeRecord['reason'], now: Date, ownSystem = false): PersonaModeRecord {
+  const record: PersonaModeRecord = { mode, decidedAt: now.toISOString(), reason, version: 1, ...(ownSystem ? { ownSystem } : {}) };
   mkdirSync(dir, { recursive: true });
   atomicWriteFileSync(join(dir, PERSONA_MODE_FILE), JSON.stringify(record, null, 2));
   return record;
+}
+
+/** Whether a profile that is about to show the host has shown its sites nothing yet, or this computer's own version all along. */
+function knowsOwnSystem(dir: string, stored: PersonaModeRecord | undefined): boolean {
+  if (!stored) { const seen = presentedBefore(dir); return !seen.host && !seen.persona; }
+  if (stored.mode === 'host') return stored.ownSystem === true;
+  try { return (JSON.parse(readFileSync(personaFile(dir), 'utf8')) as Partial<DevicePersona>).ownSystem === true; } catch { return false; }
 }
 
 /**
@@ -87,7 +98,7 @@ export function decidePersonaMode(setting: PersonaSetting, dir: string, options:
   const explicit = setting === 'on' ? { mode: 'persona' as const, reason: 'config-on' as const } : setting === 'off' ? { mode: 'host' as const, reason: 'config-off' as const } : undefined;
   if (explicit) {
     if (stored?.mode === explicit.mode && stored.reason === explicit.reason) return stored;
-    return options.persist ? writePersonaMode(dir, explicit.mode, explicit.reason, now) : { ...explicit, decidedAt: now.toISOString(), version: 1 };
+    return options.persist ? writePersonaMode(dir, explicit.mode, explicit.reason, now, explicit.mode === 'host' && knowsOwnSystem(dir, stored)) : { ...explicit, decidedAt: now.toISOString(), version: 1 };
   }
   if (stored) return stored;
   const seen = presentedBefore(dir);
@@ -106,15 +117,19 @@ export function resetPersonaMode(dir: string, now = new Date()): PersonaModeReco
 /**
  * The persona as the engine that renders it must present it: User-Agent, UA-CH brands, full version list and the Chrome
  * version fields follow the engine's real Chromium version. Nothing is written to disk.
+ *
+ * `itself`: a window on the system the persona was made for. Chrome then says word for word what the persona would, and
+ * nothing is overridden: a User-Agent that is stands in another place in the request for a worker's script (#316).
  */
-export function bindPersonaToEngine(persona: DevicePersona, chromeFullVersion: string | undefined, engine?: ConcreteEngine): DevicePersona {
+export function bindPersonaToEngine(persona: DevicePersona, chromeFullVersion: string | undefined, engine?: ConcreteEngine, itself = false): DevicePersona {
   if (!isChromeFullVersion(chromeFullVersion)) return persona;
   const major = chromeFullVersion.split('.')[0];
   // Edge says it is Edge in shared and service workers and in the requests they make, whatever a page is told (#144).
-  if (engine === 'edge' && persona.gpu && !persona.allowCrossOs && !persona.phone) {
+  const edge = engine === 'edge' && Boolean(persona.gpu);
+  if ((edge || engine === 'chrome' && itself) && !persona.allowCrossOs && !persona.phone) {
     return {
       ...persona, engineOwnsUa: true, chromeMajor: major, chromeFullVersion,
-      userAgent: `${withChromeVersion(persona.userAgent, chromeFullVersion)} Edg/${major}.0.0.0`, ...chromeBrandLists(chromeFullVersion, 'Microsoft Edge')
+      userAgent: `${withChromeVersion(persona.userAgent, chromeFullVersion)}${edge ? ` Edg/${major}.0.0.0` : ''}`, ...chromeBrandLists(chromeFullVersion, edge ? 'Microsoft Edge' : 'Google Chrome')
     };
   }
   return {
@@ -167,7 +182,7 @@ export function resolveIdentity(config: AppConfig, profile: string, request: Res
   const persist = request.persist !== false;
   const settings = identitySettings(config, name);
   const record = prepareIdentityMode(config, name, persist);
-  if (record.mode === 'host') return { mode: 'host', reason: record.reason === 'config-off' ? 'config-off' : 'legacy-identity' };
+  if (record.mode === 'host') return { mode: 'host', reason: record.reason === 'config-off' ? 'config-off' : 'legacy-identity', ...(record.ownSystem ? { ownSystem: true } : {}) };
   // A new persona is born in the country its profile names (geo: "<CC>"); the other settings align it at launch.
   const region = /^[A-Z]{2}$/.test(settings.geo) ? settings.geo : undefined;
   const profilesRoot = config.browser.profilesRoot ? fromRoot(config.browser.profilesRoot) : join(fromRoot(config.browser.userDataDir), 'profiles');

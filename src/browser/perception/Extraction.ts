@@ -3,6 +3,7 @@ import { currentActor } from '../../audit/Actor.js';
 import type { ChallengeSummary, RefInfo } from '../../core/options.js';
 import type { WholeStops } from '../../core/readTypes.js';
 import { usage, WaymarkError } from '../../errors.js';
+import type { PasskeyNotice } from '../input/passkeys.js';
 import type { PageRef } from '../PageRef.js';
 import { bounded, domRead } from '../runtimeHelpers.js';
 import type { ActInput } from '../session/actTypes.js';
@@ -13,7 +14,7 @@ import { DEEP_DOM_SOURCE } from './deepDom.js';
 import { extractScript, type ExtractPart, type ExtractPass } from './extractScript.js';
 import { ItemList, layoutChanges, layoutOf, parseExtract, type ExtractItem, type ExtractRequest, type ExtractSpec, type SeenItem } from './extractSpec.js';
 import { evalInRefWorld, REGISTRY_SOURCE } from './refWorld.js';
-import { childFrames } from './shownFrames.js';
+import { childFrames, framesNote } from './shownFrames.js';
 import type { WalkEnd, WalkLimits } from './walkThrough.js';
 import { WholeItems, type Pass } from './wholeItems.js';
 
@@ -39,7 +40,7 @@ const scrollerOf = (ref = '') => `(() => {${DEEP_DOM_SOURCE}${REGISTRY_SOURCE}
   })()`;
 
 export type Extracted = Awaited<ReturnType<Extraction['run']>>;
-type Seen = Pass & { challenge?: ChallengeSummary };
+type Seen = Pass & PasskeyNotice & { challenge?: ChallengeSummary };
 /** What a request found. `whole`: whether that is everything. */
 interface Gathered { items: ExtractItem[]; pass: Seen; layout: string; stopped?: WalkEnd; scrolls: number; duplicates: number; whole?: boolean; several?: Record<string, number>; elsewhere?: number; note?: string }
 
@@ -70,7 +71,7 @@ export class Extraction {
       ...(Object.keys(missing).length ? { missing } : {}), ...(Object.keys(several).length ? { firstOfSeveral: several } : {}),
       ...(pass.skipped ? { skipped: pass.skipped } : {}), ...(duplicates ? { duplicates } : {}), ...(elsewhere ? { elsewhere } : {}),
       ...(whole === undefined ? {} : { whole }), ...(note ? { note } : {}), ...(stopped ? { stopped } : {}), ...(moves ? { scrolls } : {}), ...(stopped === 'maxItems' && !spec.whole && pass.matched > items.length ? { onPage: pass.matched } : {}),
-      ...this.s.idleNotice(pageId), ...(pass.challenge ? { challenge: pass.challenge } : {})
+      ...this.s.idleNotice(pageId), ...(pass.passkey ? { passkey: pass.passkey } : {}), ...(pass.challenge ? { challenge: pass.challenge } : {})
     };
   }
 
@@ -119,11 +120,12 @@ export class Extraction {
     return looking<Pass>(this.s, pageId, async () => {
       const own = { ...await domRead(this.read(pageId, page, spec, this.s.timeout() + 500), this.s.timeout()), url: page.url() };
       if (own.items.length || !spec.each) return this.known(pageId, own, page);
-      for (const { frame, at } of (await childFrames(page, false)).list) {
-        const inside = await bounded(this.read(pageId, at, spec, 3500), 3000).catch(() => undefined);
+      const { list, silent, left } = await childFrames(page, false);
+      for (const { frame, at } of list) {
+        const inside = await bounded(this.read(pageId, at, spec, 3500), 3000).catch(() => { silent.push(frame); return undefined; });
         if (inside?.items.length) return this.known(pageId, { ...inside, frame, url: at.url() }, at);
       }
-      return own;
+      return { ...own, unasked: framesNote(silent, left) };
     });
   }
 
@@ -162,7 +164,7 @@ export class Extraction {
     };
     const seen = { matched: pass.matched, hidden: pass.hidden };
     if (!items.length && pass.matched) throw changed('no_items', `None of the ${pass.matched} items on page ${pageId} has any of the fields.`, 'The page is made differently, or the selectors are wrong.', seen);
-    if (!items.length) throw changed('no_items', `Nothing on page ${pageId} matches each${pass.hidden ? ` that is shown (${pass.hidden} hidden)` : ''}.`, 'The page is made differently, has not finished loading, or has no items to list. Take a snapshot to see which.', seen);
+    if (!items.length) throw changed('no_items', `Nothing on page ${pageId} matches each${pass.hidden ? ` that is shown (${pass.hidden} hidden)` : ''}.`, `${pass.unasked ? `${pass.unasked} Otherwise the` : 'The'} page is made differently, has not finished loading, or has no items to list. Take a snapshot to see which.`, seen);
     const gone = Object.entries(spec.fields).filter(([name, { optional }]) => !optional && items.every(item => item.values[name] === null)).map(([name]) => name);
     if (gone.length) throw changed('no_field', `${gone.join(', ')}: in none of the ${items.length} items.`, `The page is made differently, or the selector is wrong; optional: true accepts a field that may be missing everywhere.`, { items: items.length, fields: Object.fromEntries(gone.map(name => [name, items[0].missing?.[name]])) });
     const moved = spec.layout ? layoutChanges(spec, spec.layout, layout) : [];

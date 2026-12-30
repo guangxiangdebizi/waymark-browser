@@ -118,6 +118,20 @@ class UpdateCycle(unittest.TestCase):
         self.latest.assert_not_called()
         self.download.assert_not_called()
 
+    def test_only_an_update_that_succeeded_tidies_up(self):
+        """#482: what a person turned on is done while the lock is held, and never while a release is on hold."""
+        after = self.fleet.old_copies.after_update
+        self.invoke("run")
+        after.assert_called_once_with(self.home)
+        after.reset_mock()
+        self.backend.targets.side_effect = lambda *_: [{"port": 1, "state": "current"}, {"port": 2, "state": "waiting"}]
+        self.invoke("run")
+        self.backend.targets.side_effect = lambda *_: [self.ready(1), self.ready(2)]
+        self.backend.activate.side_effect = lambda home, port, app, **kw: {"state": "updated" if port == 1 else "failed", "port": port}
+        self.assertEqual(self.invoke("run")[0]["state"], "held")
+        self.invoke("run")
+        after.assert_not_called()
+
     def test_status_says_when_no_check_can_run(self):
         self.assertRegex(self.invoke("status")[0]["note"], "no task.*update enable")
         self.entry.return_value = "stale"

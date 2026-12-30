@@ -1,17 +1,17 @@
-import { existsSync, readFileSync } from 'node:fs';
 import type { Frame, Page } from 'playwright-core';
 import { redactUrl } from '../audit/AuditLog.js';
 import { readDeclaredControls } from '../browser/declaredControls.js';
 import type { ChallengeJob } from '../types.js';
-import { bounded, type PageFacts } from './settle.js';
-import { besideField, checkPicture, frameVisibility, relatedField, visibleSurface } from './surface.js';
+import { pageScript } from './pageScripts.js';
+import { answerOf, bounded, type PageFacts } from './settle.js';
+import { frameVisibility } from './surface.js';
 import {
-  challengeFrameUrl, challengePage, FACTS, INTERSTITIAL_SELECTOR, INTERSTITIAL_TITLE, KNOWN_FRAME,
-  SIGNAL, STRONG_SIGNAL, tencentDragTemplate, titleNamesChallenge, titleNamesStrongChallenge, WIDGET, worthChecking
+  challengeFrame, challengeFrameUrl, challengePage, checkStands, FACTS, INTERSTITIAL_SELECTOR, INTERSTITIAL_TITLE, KNOWN_FRAME, ordinaryForm,
+  SIGNAL, STRONG_SIGNAL, tencentDragTemplate, titleNamesChallenge, titleNamesStrongChallenge, waitingPage, WIDGET, worthChecking
 } from './classifier.js';
 export {
-  challengeFrameUrl, challengePage, FACTS, INTERSTITIAL_SELECTOR, INTERSTITIAL_TITLE, KNOWN_FRAME,
-  SIGNAL, STRONG_SIGNAL, tencentDragTemplate, titleNamesChallenge, titleNamesStrongChallenge, WIDGET, worthChecking
+  challengeFrame, challengeFrameUrl, challengePage, checkStands, FACTS, INTERSTITIAL_SELECTOR, INTERSTITIAL_TITLE, KNOWN_FRAME, ordinaryForm,
+  SIGNAL, STRONG_SIGNAL, tencentDragTemplate, titleNamesChallenge, titleNamesStrongChallenge, waitingPage, WIDGET, worthChecking
 };
 
 export interface Detection {
@@ -29,19 +29,8 @@ export interface Detection {
 
 export const MARKS = ['image', 'input', 'submit', 'handle', 'bg', 'piece', 'prompt', 'canvas', 'confirm'];
 
-/** Vanilla browser script loaded directly from .js so regexes stay in JS AST without template escaping or tsx __name helpers (#30). */
-const DOM_DETECT_SOURCE = (() => {
-  const local = new URL('./widgetDetectDom.js', import.meta.url);
-  const url = existsSync(local) ? local : new URL('../../src/challenge/widgetDetectDom.js', import.meta.url);
-  return readFileSync(url, 'utf8').trim().replace(/;+$/, '');
-})();
-
-export const buildWidgetDetectJs = (inside: boolean): string =>
-  `(besideField => (${DOM_DETECT_SOURCE})(${JSON.stringify({
-    inside,
-    marks: MARKS.map(m => 'data-agent-challenge-' + m),
-    signal: SIGNAL
-  })}, ${visibleSurface.toString()}, ${relatedField.toString()}, ${checkPicture.toString()}))(${besideField.toString()})`;
+const DETECT = [false, true].map(inside => pageScript('widgetDetectDom.js', { inside, marks: MARKS.map(name => 'data-agent-challenge-' + name) }));
+export const buildWidgetDetectJs = (inside: boolean): string => DETECT[Number(inside)]!;
 
 export async function detectWidgetOnTarget(target: Page | Frame, inside = false): Promise<Detection | null> {
   return (await target.evaluate(buildWidgetDetectJs(inside))) as Detection | null;
@@ -52,16 +41,34 @@ const isDescendantOf = (frame: Frame, ancestor: Frame): boolean => {
   return false;
 };
 
-export async function detectInFrames(page: Page, factsOf: (frame: Frame) => Promise<PageFacts>, pageIsChallenge: boolean): Promise<Detection | null | undefined> {
-  const frames = page.frames().filter(f => f !== page.mainFrame() && !f.isDetached()).slice(0, 12);
-  const visible = frameVisibility(page.mainFrame());
-  const rendered = await Promise.all(frames.map(frame => bounded(visible(frame), 1500).catch(() => undefined)));
-  const seen = await Promise.all(frames.filter((_, i) => rendered[i]).map(async frame => ({
-    frame, facts: await bounded(factsOf(frame), 1500).catch(() => undefined)
-  })));
+/** Frames that a look asks. Those out of sight are none of them, and the frames of known makers come first. */
+const FRAMES_ASKED = 12;
+interface InSight { frames: Frame[]; /** One did not say whether it is in sight. */ unsure: boolean }
+const lastSight = new WeakMap<Page, InSight & { sight: string; all: Frame[] }>();
+/**
+ * Which frames a person sees now. To ask each one takes several messages to the browser, and most looks find the page as
+ * it was: with `sight`, the page's own word on it, the last answer holds until that changes or a frame comes or goes.
+ */
+export async function framesInSight(page: Page, sight?: string): Promise<InSight> {
+  const visible = frameVisibility(page.mainFrame()), all = page.frames().filter(frame => frame !== page.mainFrame() && !frame.isDetached()), last = lastSight.get(page);
+  if (last && !last.unsure && sight !== undefined && last.sight === sight && last.all.length === all.length && last.all.every((frame, i) => frame === all[i])) return last;
+  const seen = await Promise.all(all.map(frame => bounded(visible(frame), 1500).catch(() => undefined)));
+  const frames = all.filter((_, i) => seen[i]).sort((a, b) => Number(challengeFrameUrl(b.url())) - Number(challengeFrameUrl(a.url()))).slice(0, FRAMES_ASKED), found = { frames, unsure: seen.includes(undefined) };
+  if (sight !== undefined) lastSight.set(page, { ...found, sight, all });
+  return found;
+}
+
+/** `around`: what the page around the frames says of itself, when that is known. */
+export async function detectInFrames(page: Page, factsOf: (frame: Frame) => Promise<PageFacts>, pageIsChallenge: boolean, around?: PageFacts): Promise<Detection | null | undefined> {
+  // What a frame shows of the frames in it is not in the word of the page.
+  const nested = page.frames().some(frame => frame !== page.mainFrame() && frame.parentFrame() !== page.mainFrame());
+  const { frames, unsure } = await framesInSight(page, nested ? undefined : around?.sight);
+  const seen = await Promise.all(frames.map(async frame => ({ frame, facts: await answerOf(frame, factsOf(frame)).catch(() => undefined) })));
   // An unreadable frame cannot establish that an existing handoff is over.
-  const absent = rendered.includes(undefined) || seen.some(hit => !hit.facts) ? undefined : null;
-  const directHits = seen.filter(({ frame, facts }) => challengeFrameUrl(frame.url()) || (facts && challengePage(facts)));
+  const absent = unsure || seen.some(hit => !hit.facts) ? undefined : null;
+  // A document that only says it, and what it speaks of is a form in one of its own frames.
+  const answered = (frame: Frame, facts: PageFacts) => !checkStands(facts) && seen.some(other => other.facts && ordinaryForm(other.facts) && isDescendantOf(other.frame, frame));
+  const directHits = seen.filter(({ frame, facts }) => challengeFrameUrl(frame.url()) || (facts && challengeFrame(facts, around) && !answered(frame, facts)));
   if (!directHits.length && !pageIsChallenge) return absent;
   const candidates = new Set<Frame>();
   for (const hit of directHits) {

@@ -61,7 +61,7 @@ When a run finds nothing new, it says which reading it was compared with and giv
 
 **Price notifications**: `when=any` (default), `cheaper` (drops only), or `restock` (back in stock). With `below=80`, a first price under 80 or a fall below 80 sends a message. It takes a price above 80 to rearm. This replaces percentage and direction alerts, not stock alerts. Leave `below` empty or at 0 to turn it off. Every observation stays in the table.
 
-Set `uiTimezone` to an IANA name such as `Asia/Shanghai` for manual reports, messages, `recipes data`, file times and new schedules. An empty value uses the Waymark computer. Existing schedules keep their own clock. JSON keeps UTC; the site still sees the account’s device time.
+Set `uiTimezone` to an IANA name such as `Asia/Shanghai` for manual reports, messages, `recipes data`, file times and new schedules. An empty value uses the Waymark computer. Each person can choose another clock under **Settings → General → The times you see**: it is kept in that browser and covers its pages, the files exported there and the schedules made there. Existing schedules keep their own clock. JSON keeps UTC; the site still sees the account’s device time.
 
 For Douyin music links, **Accounts and posts** shows the works on the page, track use count and its change. Single works also show matching comments if the page provides them. `pages` (default 1) asks cursor-enabled lists to load more by scrolling. No request is replayed. A stalled or repeated cursor gives a partial result; an absent count stays unknown.
 

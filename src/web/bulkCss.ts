@@ -1,11 +1,12 @@
 import { below, windowBelow, windowFrom } from './tokensCss.js';
 
 /**
- * Several rows at once (#238, console-bulk.js): the boxes, the bar of what is chosen and what came of it. The bar stands
- * below the search beside a list, and above the bottom bar on a phone, where notices and questions keep clear of it.
+ * Several rows at once (#238, console-bulk.js): the boxes, the bar of what is chosen and what came of it. The bar takes the
+ * place of the names of the columns, so no row moves under a pointer that is about to press the next one (#481). On a phone
+ * it stands above the bottom bar, where notices and questions keep clear of it.
  */
 export const bulkCss = `
-:root{--pick-h:0px}
+:root{--pick-h:0px;--pick-row:40px}
 .wl-pick{display:grid;place-items:center;overflow:visible;margin-inline:-6px}
 .wl-pick label{display:grid;place-items:center;align-self:stretch;width:100%;min-height:32px;cursor:pointer}
 .wl-pick input{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
@@ -15,8 +16,10 @@ export const bulkCss = `
 .wl-picked-n small{color:var(--text-3);font-size:inherit}
 .wl-picked [data-bulk=none]{margin-left:auto}
 ${windowFrom('side')}{
-  .wl[data-picked] .wl-h{top:calc(var(--tool) + 2*var(--tool-pad) + 44px)}
-  .wl[data-tight] .wl-picked{top:calc(2*var(--tool) + 10px + 2*var(--tool-pad))}.wl[data-tight][data-picked] .wl-h{top:calc(2*var(--tool) + 10px + 2*var(--tool-pad) + 44px)}
+  .wl[data-picking] .wl-h{min-height:var(--pick-row)}
+  .wl:not([data-narrow]) .wl-picked{height:calc(var(--pick-row) - 1px);min-height:0;margin:1px 1px calc(-1*var(--pick-row)) calc(var(--cell) + 31px);padding:0 6px 0 var(--gap);border-radius:0 var(--r-l) 0 0;background:var(--surface-2)}
+  .wl[data-picked]:not([data-narrow]) .wl-h>:not(.wl-pick){visibility:hidden}
+  .wl[data-tight] .wl-picked{top:calc(2*var(--tool) + 10px + 2*var(--tool-pad))}
   .wl-bar[hidden]+.wl-picked{top:0}
 }
 .wl-result{margin:0 0 12px;padding:8px 8px 8px 14px;border:1px solid var(--line-2);border-radius:var(--r-l);background:var(--surface);font-size:var(--fs-s)}
@@ -53,5 +56,5 @@ ${below('pair')}{
   .wl-result-top b{flex-basis:calc(100% - 60px)}.wl-result-top .btn{order:1}.wl-result dl{margin-top:10px}
 }
 ${windowBelow('sheet')}{html:has(.wl[data-picked]) .confirm-panel{bottom:calc(var(--bar) + 8px + var(--pick-h));max-height:calc(86vh - var(--bar) - var(--pick-h))}}
-@media(pointer:coarse){.wl-pick input{width:20px;height:20px}.wl .wl-picked .icon-btn{min-width:44px}}
+@media(pointer:coarse){:root{--pick-row:52px}.wl-pick input{width:20px;height:20px}.wl .wl-picked .icon-btn{min-width:44px}}
 `;

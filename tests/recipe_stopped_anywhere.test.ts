@@ -53,7 +53,7 @@ test('a scheduled run that is stopped with its automation is stopped for its sch
     scheduler.run(id);
     let run: string | undefined;
     for (const end = Date.now() + 10_000; !run && Date.now() < end; await new Promise(done => setTimeout(done, 10))) run = await running(env);
-    assert.deepEqual(runAs(LOCAL_UI_ACTOR, () => recipes.stop(run!)), { run, stopped: true });
+    assert.deepEqual(await runAs(LOCAL_UI_ACTOR, () => recipes.stop(run!)), { run, stopped: true });
     await until(() => !scheduler.running(), 'the run is over');
     const { status, code, message, stoppedBy } = store.history(id)[0];
     assert.deepEqual([status, code, message, stoppedBy?.by], ['interrupted', 'STOPPED', 'Stopped by hand.', 'person'], `time ${time}`);
@@ -63,9 +63,9 @@ test('a scheduled run that is stopped with its automation is stopped for its sch
 
 test('a run that belongs to no schedule is stopped as ever', async t => {
   const { recipes } = lab(t), { run, done } = await recipes.start('studio.reading', {}, person);
-  assert.deepEqual(recipes.stop(run.run), { run: run.run, stopped: true });
+  assert.deepEqual(await recipes.stop(run.run), { run: run.run, stopped: true });
   assert.equal((await done).status, 'stopped');
-  assert.deepEqual(recipes.stop(run.run), { run: run.run, stopped: false });
+  assert.deepEqual(await recipes.stop(run.run), { run: run.run, stopped: false });
 });
 
 test('nobody is told that a schedule failed when somebody stopped it, or when its time box was over', async () => {

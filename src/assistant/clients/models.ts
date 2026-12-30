@@ -77,7 +77,8 @@ export function usualModels(models: readonly ModelInfo[]): ModelInfo[] {
   return models.map((one, i) => ({ one, i })).sort((a, b) => worth(b.one) - worth(a.one) || (b.one.created ?? 0) - (a.one.created ?? 0) || a.i - b.i).map(({ one }) => one);
 }
 
-export type Tested = { ok: true; ms: number; model: string; tools: boolean; models: ModelInfo[]; api: ModelApi; baseUrl: string }
+/** `tools`: missing when it answered in words. Only a refusal of the provider says that it cannot. */
+export type Tested = { ok: true; ms: number; model: string; tools?: boolean; models: ModelInfo[]; api: ModelApi; baseUrl: string }
   | { ok: false; reason: Reason; message: string; helps: Help[]; models: ModelInfo[] };
 
 const PING = { name: 'waymark_ping', description: 'Answers "pong". It is called once to see whether tools can be called.', inputSchema: { type: 'object', properties: { word: { type: 'string', description: 'Always "ping".' } }, required: ['word'] } };
@@ -85,19 +86,22 @@ const PING = { name: 'waymark_ping', description: 'Answers "pong". It is called 
 const CANDIDATES = 4;
 const NO_NAME = 'default';
 
-async function question(connection: Connection, model: string, fetch: Fetch, signal: AbortSignal, patience: Patience, withTool: boolean): Promise<{ ms: number; tools: boolean }> {
+async function question(connection: Connection, model: string, fetch: Fetch, signal: AbortSignal, patience: Patience, withTool: boolean): Promise<{ ms: number; called: boolean }> {
   const began = performance.now();
   const ask: Ask = { connection, model, signal, tools: withTool ? [PING] : [], longest: 2048, system: 'You check a connection. Answer in as few words as possible.', messages: [{ role: 'person', text: withTool ? 'Call the tool waymark_ping once, with the word "ping".' : 'Say "ok".' }] };
-  let tools = false;
-  for await (const event of askModel(ask, fetch, patience)) if (event.type === 'end') tools = event.answer.calls.some(call => call.name === PING.name);
-  return { ms: Math.round(performance.now() - began), tools };
+  let called = false;
+  for await (const event of askModel(ask, fetch, patience)) if (event.type === 'end') called = event.answer.calls.some(call => call.name === PING.name);
+  return { ms: Math.round(performance.now() - began), called };
 }
 
-async function tryModel(connection: Connection, model: string, fetch: Fetch, signal: AbortSignal, patience: Patience) {
-  try { return await question(connection, model, fetch, signal, patience, true); }
-  catch (error) {
+/** A model that can call tools answers such a small question in words now and then, so it is asked twice. */
+async function tryModel(connection: Connection, model: string, fetch: Fetch, signal: AbortSignal, patience: Patience): Promise<{ ms: number; tools?: boolean }> {
+  try {
+    const { ms, called } = await question(connection, model, fetch, signal, patience, true);
+    return called || (await question(connection, model, fetch, signal, patience, true)).called ? { ms, tools: true } : { ms };
+  } catch (error) {
     if (!(error instanceof ModelError) || error.reason !== 'NO_TOOLS') throw error;
-    return await question(connection, model, fetch, signal, patience, false);
+    return { ms: (await question(connection, model, fetch, signal, patience, false)).ms, tools: false };
   }
 }
 
@@ -119,7 +123,7 @@ export async function testConnection(first: Connection & { sure?: boolean }, mod
       for (const candidate of candidates.length ? candidates : [NO_NAME]) {
         try {
           const { ms, tools } = await tryModel(connection, candidate, fetch, signal, patience);
-          return { ok: true, ms, model: candidate, tools, models, ...way };
+          return { ok: true, ms, model: candidate, ...tools !== undefined && { tools }, models, ...way };
         } catch (error) {
           if (!(error instanceof ModelError) || !(error.reason === 'MODEL_GONE' || candidate === NO_NAME && error.reason === 'NOT_TAKEN')) throw error;
           worst = candidate === NO_NAME ? new ModelError('MODEL_GONE', `${connection.name}: it gives no list of its models, so one has to be named`, { provider: connection.provider }) : error;

@@ -9,9 +9,11 @@ import { NEEDS_SOMEBODY, type HealthReport } from './health.js';
 import { HealthBook } from './healthBook.js';
 import { runEpochs } from './context.js';
 import { tidyOf } from './tidy.js';
-import { isItems, isRecipe, planSchema, ScheduleError, type Plan } from './plan.js';
-import { PlanInput } from './planInput.js';
-import { recipePlans, recipeSaid } from './recipePlans.js';
+import { isItems, isRecipe, planSchema, ScheduleError, ScheduleRefused, type Grant, type Plan } from './plan.js';
+import { PlanInput, strangeText } from './planInput.js';
+import { draftText, heldText, type Held } from './held.js';
+import { recipePlans, recipeSaid, waitingRun, type RecipeDescription } from './recipePlans.js';
+import { callerIsPerson, personLooks } from './starter.js';
 import { assertRounds, delaysOf } from './rounds.js';
 import { saidOf, type Ending, type Reader } from './said.js';
 import type { Scheduler } from './scheduler.js';
@@ -67,8 +69,10 @@ function exportedRuns(store: Scheduler['store'], language: ScheduleChoices['lang
   const wanted = z.object({ format: z.enum(TABLE_FORMATS) }).parse({ format }).format, plan = store.get(id);
   const { runs, omitted } = run === undefined ? store.exportRuns(id) : { runs: [store.runOf(id, z.uuid().parse(run))], omitted: 0 };
   // Programs read JSON, and they should find the same names whatever language the person has.
-  const { t } = createTranslator(wanted === 'json' ? 'en' : language?.());
-  const file = exportTable(wanted, runsTable(plan, runs as RunReport[], t, { omitted, single: run !== undefined, epochs: store.epochs(id) }));
+  const { t, locale } = createTranslator(wanted === 'json' ? 'en' : language?.());
+  // A table is read by the person: why a run ended stands in it as on the page. A program finds the code and its values.
+  const told = wanted === 'json' ? runs as RunReport[] : (runs as RunReport[]).map(run => ({ ...run, message: saidOf(run, { t, locale, zone: plan.timezone }) ?? run.message }));
+  const file = exportTable(wanted, runsTable(plan, told, t, { omitted, single: run !== undefined, epochs: store.epochs(id) }));
   return { file, ...(plan.module === undefined ? { profile: plan.profile ?? DEFAULT_PROFILE } : {}) };
 }
 
@@ -82,18 +86,25 @@ const trashActs = (store: Scheduler['store'], note: Note, now: () => number) => 
     return removed.map(({ id }) => id);
   },
   remove(id: string) { note('schedule.trash', id, store.trash(id, now())); return { id, trashed: true }; },
-  restore(id: string) { note('schedule.restore', id, store.restore(id, now())); return { id, restored: true }; },
+  /** Only a person turns on what may do more than a draft, and out of the trash is one way of turning it on. */
+  restore(id: string) {
+    const mayBeOn = (plan: Plan) => !plan.recipe?.grant || callerIsPerson(), was = store.trashed().find(plan => plan.id === id), plan = store.restore(id, now(), mayBeOn);
+    note('schedule.restore', id, plan);
+    return { id, restored: true, ...(was?.enabled && !mayBeOn(plan) ? { enabled: false, next: `It may ${plan.recipe!.grant!.effect}, so it is back turned off. A person turns it on, in Waymark under Schedules.` } : {}) };
+  },
   purge(id: string) { note('schedule.purge', id, store.purge(id)); return { id, purged: true }; }
 });
 
 /** When a plan runs may be said in a sentence (`when`). The answer says how that was understood, and the next times. */
 const planActs = (store: Scheduler['store'], input: PlanInput, validate: (plan: Plan, before?: Plan) => Promise<void>, note: Note, now: () => number) => ({
   async save(body: unknown, id?: string) {
-    const old = id ? store.get(id) : undefined, { plan, revision: expected } = input.read(body, id);
+    const old = id ? store.get(id) : undefined, { plan: asked, revision: expected } = input.read(body, id), strange = input.strange(asked), plan = strange ? { ...asked, enabled: false } : asked;
     await validate(plan, old);
-    const stock = await input.stock(plan, old), kept = isRecipe(plan) ? recipePlans().seal(plan, () => store.recipeInputs()) : plan, saved = store.save(kept, now(), id || undefined, expected, stock);
-    note('schedule.save', saved, plan, id ? undefined : { created: true });
-    return { id: saved, revision: revision(kept), ...input.told(plan) };
+    const stock = await input.stock(plan, old), noted = isRecipe(plan) ? await recipePlans().noted(plan, old) : undefined, kept = noted ? recipePlans().seal(noted, () => store.recipeInputs()) : plan, saved = store.save(kept, now(), id || undefined, expected, stock);
+    if (!strange) store.shares.confirm(plan, now());
+    const waits = strange !== undefined || Boolean(recipeSaid(kept)?.changed);
+    note('schedule.save', saved, plan, { ...(id ? {} : { created: true }), ...(waits ? { waitsForLook: true } : {}) });
+    return { id: saved, revision: revision(kept), ...input.told(plan), ...(strange ? { enabled: false, waits: strangeText(strange) } : waits ? { waits: `A person allowed this schedule to ${kept.recipe!.grant!.effect} the content they saw. What was changed waits for their look: until they allow it, in Waymark under Schedules, its runs stop at the draft.` } : {}) };
   },
   /** The same for a sentence alone, before anything is saved. */
   when: (body: unknown) => input.preview(body)
@@ -104,6 +115,33 @@ const trackActs = (store: Scheduler['store'], now: () => number) => ({
   track: (body: unknown) => store.tracking.create(trackSchema.parse(body), now()),
   trackResult: (id: string, round: unknown) => store.tracking.result(id, z.coerce.number().int().min(1).parse(round ?? 1), now())
 });
+
+/** What the person saw when they allowed it is as long as the inputs, and the same but for what `look` names. */
+function withoutSeen<T extends Plan>(plan: T): T {
+  const { grant } = plan.recipe ?? {};
+  if (!grant?.seen) return plan;
+  const { seen: _seen, ...rest } = grant;
+  return { ...plan, recipe: { ...plan.recipe!, grant: rest } };
+}
+/** What waits for a person's look before the schedule does more than a draft (#476). `run`: the one that stopped there and goes on once they allow it, and `recipeRun` what the recipe calls it, for whoever gives it up. A run by hand of a schedule without a grant is allowed by itself (#504). `share`: a place on another computer that an agent has named (shares.ts); the schedule is off until they allow it. */
+export interface Look extends Partial<Held> { said: string; run?: string; recipeRun?: string; seen: boolean; share?: string }
+function lookAt(store: Scheduler['store'], plan: ReturnType<Scheduler['store']['list']>[number], changed: Held | undefined, reader: Reader): Look | undefined {
+  const { id, enabled, recipe, last } = plan, grant: Grant | undefined = recipe?.grant, recipeRun = waitingRun(plan, last), run = recipeRun === undefined ? undefined : last, which = run && { run: run.run, recipeRun };
+  if (!(changed && enabled) && !run) return undefined;
+  if (!grant) return { said: draftText(undefined, reader), ...which, seen: (store.seenAt(id) ?? 0) >= Date.parse(run!.at) };
+  // What was changed is compared with the schedule as it is now; the rest only its run could know.
+  const { changed: _then, account: _account, by: _by, ...rest } = run?.held ?? { grantAt: grant.at }, held: Held = { ...rest, ...changed };
+  const since = Math.max(Date.parse(recipe?.filled?.at ?? '') || 0, run ? Date.parse(run.at) : 0);
+  return { ...held, said: heldText(held, reader, !run), ...which, seen: (store.seenAt(id) ?? 0) >= since };
+}
+function shareLook(store: Scheduler['store'], plan: Plan & { id: string }, { t }: Reader): { look?: Look } {
+  const share = store.shares.strange(plan);
+  return share ? { look: { share, said: t('它要看的文件夹在另一台电脑上：{0}。系统会用你的账户去连接那台电脑。你允许一次，以后不再问。', [share]), seen: (store.seenAt(plan.id) ?? 0) >= (store.editedAt(plan.id) ?? 0) } } : {};
+}
+function recipePart(store: Scheduler['store'], plan: ReturnType<Scheduler['store']['list']>[number], reader: Reader): { recipeSaid?: RecipeDescription; look?: Look } {
+  const { changed, ...recipe } = recipeSaid(plan)!, look = lookAt(store, plan, changed, reader);
+  return { recipeSaid: recipe, ...(look ? { look } : {}) };
+}
 
 /** The plans, each with its time in words and what comes after it, with why one waits or that a run of it was asked for, and what is in the trash. */
 async function listOf({ store, waiting, arrivals, isAsked }: Scheduler, preview: boolean, book: HealthBook, reader: ReturnType<typeof readerOf>, now: number) {
@@ -122,8 +160,8 @@ async function listOf({ store, waiting, arrivals, isAsked }: Scheduler, preview:
       ...(compare || ['paused', 'finished', 'failing'].includes(health.state) ? { health: inShort(health) } : {}), tidy: tidy.get(plan.id) };
   };
   return {
-    items: plans.map(plan => ({ ...plan, ...said(plan), said: sayWhen(plan, nameOf), ...(followers.has(plan.id) ? { followedBy: followers.get(plan.id) } : {}), ...(plan.recipe ? { recipeSaid: recipeSaid(plan) } : {}), ...(isItems(plan) ? { delays: delaysOf(store, plan) } : {}), ...(waitOf(plan) ? { waiting: waitOf(plan) } : {}), ...(isAsked(plan.id) ? { asked: true } : {}) })),
-    ...(trash.length ? { trash } : {})
+    items: plans.map(plan => ({ ...withoutSeen(plan), ...said(plan), said: sayWhen(plan, nameOf), ...shareLook(store, plan, reader(plan)), ...(followers.has(plan.id) ? { followedBy: followers.get(plan.id) } : {}), ...(plan.recipe ? recipePart(store, plan, reader(plan)) : {}), ...(isItems(plan) ? { delays: delaysOf(store, plan) } : {}), ...(waitOf(plan) ? { waiting: waitOf(plan) } : {}), ...(isAsked(plan.id) ? { asked: true } : {}) })),
+    ...(trash.length ? { trash: trash.map(withoutSeen) } : {})
   };
 }
 
@@ -164,15 +202,19 @@ export function scheduleService(scheduler: Scheduler, { scripts, profiles, modul
     ...planActs(store, input, validate, note, now),
     async enable(id: string, enabled: boolean) {
       const plan = store.get(id);
-      if (enabled) await validate(plan, plan);
+      const strange = enabled ? input.strange(plan) : undefined;
+      if (strange) throw new ScheduleRefused(strangeText(strange), 'SHARE_UNCONFIRMED', { share: strange });
+      if (enabled) await validate({ ...plan, enabled }, plan);
       if (JSON.stringify(plan) !== JSON.stringify(store.get(id))) throw new ScheduleError('Schedule changed; refresh.');
-      if (plan.enabled !== enabled) { store.save({ ...plan, enabled }, now(), id, revision(plan)); note(enabled ? 'schedule.resume' : 'schedule.pause', id, plan); }
+      if (plan.enabled !== enabled) { store.save({ ...plan, enabled }, now(), id, revision(plan)); if (enabled) store.shares.confirm(plan, now()); note(enabled ? 'schedule.resume' : 'schedule.pause', id, plan); }
       return { id, enabled };
     },
     /** `due`: as the schedule itself would, so nothing happens when it is not its time or something keeps it off. */
     run(id: string, body: unknown = {}) {
       const { due, minutes } = runSchema.parse(body), boxMs = minutes === undefined ? undefined : minutes * 60_000;
-      return due ? scheduler.runDue(id, boxMs).then(started => ({ run: started ?? null })) : { run: scheduler.run(id, true, boxMs) };
+      if (due) return scheduler.runDue(id, boxMs).then(started => ({ run: started ?? null }));
+      const grant = personLooks() ? undefined : store.get(id).recipe?.grant;
+      return { run: scheduler.run(id, true, boxMs), ...(grant?.covers === 'content' ? { stopsAt: 'draft', next: `A person allowed this schedule to ${grant.effect} at its times. A run that they did not start stops at the draft, and they are asked.` } : {}) };
     },
     stop: (id: string) => ({ id, stopped: scheduler.stopRun(id) }),
     see(id: string) { store.see(id, now()); return { id, seen: true }; },
@@ -180,8 +222,9 @@ export function scheduleService(scheduler: Scheduler, { scripts, profiles, modul
     async once(body: unknown) {
       const plan = { ...jobSchema.parse(body), enabled: false }, name = plan.name;
       await validate(plan);
+      const kept = isRecipe(plan) ? recipePlans().seal(await recipePlans().noted(plan), () => store.recipeInputs()) : plan;
       const before = store.list().find(item => item.name === name && !item.enabled && item.module === plan.module && item.url === plan.url && timesOf(store.get(item.id)) === timesOf(plan));
-      return before ? { id: store.save(plan, now(), before.id, before.revision) } : { id: store.save(plan, now()) };
+      return before ? { id: store.save(kept, now(), before.id, before.revision) } : { id: store.save(kept, now()) };
     },
     ...trashActs(store, note, now),
     /** Which of these sites the profile may visit next, and when; of none named, those it was on in the last day. */

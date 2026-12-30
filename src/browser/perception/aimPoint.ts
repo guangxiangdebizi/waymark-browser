@@ -65,13 +65,34 @@ export const COVER_SOURCE = `hit => {
   }`;
 
 /**
+ * `placesOf(el)`: the boxes to look for a point in, best first, for a label or a tick box that holds more than one thing:
+ * the field itself, what is drawn for it, the whole, and each text that belongs to nothing else. `null` for all others.
+ * `maybeOther(el, hit)`: whether `hit` could be a link that only a script makes one. A piece of the text that is an element
+ * of its own can always be, and nothing says so: that is why what is drawn comes first.
+ */
+const PLACES_SOURCE = `
+    const words = n => n.textContent.trim();
+    const placesOf = el => {
+      const field = fieldFor(el), parts = field ? deepAll(el) : [], all = words(el);
+      if (!parts.some(n => n !== field && (keepsPress(n) || words(n) && words(n) !== all && !/^(style|script)$/.test(n.localName)))) return null;
+      const roomy = r => r.width > 5 && r.height > 5, bySize = (a, b) => size(clip(b, view)) - size(clip(a, view)), at = Math.max(0, parts.indexOf(field));
+      const drawn = parts.map((n, i) => ({ n, far: Math.abs(i - at) })).filter(({ n }) => n !== field && !words(n) && !otherIn(el, n)).sort((a, b) => a.far - b.far);
+      const texts = [el, ...parts].filter(n => !otherIn(el, n)).flatMap(n => Array.from(n.childNodes)).filter(n => n.nodeType === 3).flatMap(boxesOfText);
+      return [...(field === el ? [] : boxesOf(field).filter(roomy)), ...drawn.flatMap(({ n }) => boxesOf(n)).filter(roomy), ...boxesOf(el).sort(bySize), ...texts.sort(bySize)];
+    };
+    const maybeOther = (el, hit) => {
+      const refs = globalThis[Symbol.for('waymark.refs')], hand = n => getComputedStyle(n).cursor === 'pointer', ours = hand(el);
+      return within(el, hit) && nearest(hit, n => n === el || Boolean(words(n)) && (n.localName === 'a' || n.hasAttribute('onclick') || n.hasAttribute('tabindex') || !ours && hand(n) || Boolean(refs && refs.of.has(n)))) !== el;
+    };`;
+
+/**
  * Picks where in `el` the pointer goes. The middle of a box is not always the element (a wrapped link, a corner
  * covered by a badge), so the jittered point is hit tested and, when something else is there, the nearest points of a
  * grid are tried. When none of them is the element, something covers it: the centre is returned with onTarget false.
  */
 export const AIM_SOURCE = `(el, spec) => {
-    ${SPOTS_SOURCE}${TAKES_SOURCE}
-    const coverOf = ${COVER_SOURCE}, owns = hit => takes(el, hit, spec.came);
+    ${SPOTS_SOURCE}${TAKES_SOURCE}${PLACES_SOURCE}
+    const coverOf = ${COVER_SOURCE}, owns = hit => takes(el, hit, spec.came, spec.offset);
     if (spec.at && !spec.offset && holds(spec.at.x, spec.at.y, view) && owns(hitAt(spec.at.x, spec.at.y))) return reply(spec.at.x, spec.at.y, true);
     const answer = (x, y) => { const hit = hitAt(x, y), on = owns(hit); return on ? reply(x, y, true) : { ...reply(x, y, false), cover: coverOf(hit) }; };
     if (spec.offset) {
@@ -83,6 +104,12 @@ export const AIM_SOURCE = `(el, spec) => {
       const p = at();
       return { ...answer(p.x, p.y), ...spec.offset };
     }
+    let unsure;
+    for (const box of (placesOf(el) || []).map(place => clip(place, view)).filter(size)) for (const [x, y] of spots(box)) {
+      const hit = hitAt(x, y);
+      if (owns(hit)) { if (!maybeOther(el, hit)) return answer(x, y); unsure = unsure || [x, y]; }
+    }
+    if (unsure) return answer(...unsure);
     const whole = boundsOf(el), boxes = boxesOf(el).sort((a, b) => size(clip(b, view)) - size(clip(a, view)));
     const seen = clip(boxes[0] || whole, view), tries = spots(size(seen) ? seen : whole);
     return answer(...tries.find(([x, y]) => owns(hitAt(x, y))) || tries[0]);

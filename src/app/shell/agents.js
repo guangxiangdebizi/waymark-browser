@@ -4,7 +4,7 @@
   const { t, at } = window.WaymarkI18n;
   const D = {
     title: t('管理中心'),
-    subtitle: t('哪个 agent、哪个窗口、在哪些标签页里做了什么，每一步都可追溯'),
+    subtitle: t('哪个 AI、哪个窗口、在哪些标签页里做了什么，每一步都可追溯'),
     search: t('搜索网址、标题、错误、会话或窗口'),
     openInsights: t('数据面板 →'),
     agents: 'Agent',
@@ -13,7 +13,7 @@
     loading: t('读取中…'),
     none: t('这段时间没有记录。'),
     pick: t('选择左侧的会话，查看它的每一步。'),
-    allAgents: t('全部 agent'),
+    allAgents: t('全部 AI'),
     sessionsN: t('{0} 个会话'),
     steps: t('{0} 步'),
     fails: t('失败 {0}'),
@@ -79,7 +79,7 @@
       'tabs.close': t('关闭标签页'),
       'tabs.active': t('切换标签页'),
       'session.named': t('命名会话'),
-      'agent.connected': t('Agent 连接'),
+      'agent.connected': t('AI 连接'),
       'usage.reported': t('上报用量'),
       'challenge.detected': t('发现验证'),
       'challenge.ocr_running': t('ddddocr 识别中'),
@@ -132,7 +132,7 @@
     let tree;
     try { tree = await fetch('/api/agents?' + query).then(r => r.json()); } catch { return; }
     if (mine !== asked) return; // an answer to what was searched for before
-    state.tree = tree;
+    state.tree = { ...tree, agents: WaymarkCharts.named(tree.agents) };
     state.tree.agents.map(a => a.agent).sort().forEach(colorOf);
     if (state.session && !state.agent) state.agent = state.tree.agents.find(a => a.sessions.some(s => s.key === state.session))?.agent || '';
     renderAgents();
@@ -155,7 +155,7 @@
     const sessions = state.tree.agents.filter(a => !state.agent || a.agent === state.agent).flatMap(a => a.sessions).sort((a, b) => b.end.localeCompare(a.end));
     $('#sessions').innerHTML = sessions.map(s => `<div class="item${state.session === s.key ? ' sel' : ''}" data-key="${esc(s.key)}"><div class="av" style="background:${colorOf(s.agent)};width:10px;height:34px;border-radius:5px"></div><div class="body">
       <div class="name">${esc(s.label)}</div>
-      <div class="meta">${esc(s.agentLabel)}${s.window ? ' · ' + esc(s.window) : ''} · ${esc(ago(s.end))} · ${esc(durText(s.durationMs))}</div>
+      <div class="meta">${esc(WaymarkCharts.called(s.agent, s.agentLabel))}${s.window ? ' · ' + esc(s.window) : ''} · ${esc(ago(s.end))} · ${esc(durText(s.durationMs))}</div>
       <div class="meta">${esc(f(D.steps, s.actions))} · ${esc(f(D.tabsN, s.tabs.length))}${s.failures ? ` · <span class="bad-n">${esc(f(D.fails, s.failures))}</span>` : ''}${s.inferred ? ` · <span class="tag">${esc(D.inferred)}</span>` : ''}</div>
       <div class="hosts">${esc(s.hosts.join(' · '))}</div></div></div>`).join('') || `<div class="empty">${esc(D.none)}</div>`;
     $('#sessions').querySelectorAll('.item').forEach(item => item.addEventListener('click', () => { state.session = item.dataset.key; state.tab = ''; state.open.clear(); renderSessions(); loadDetail(state.session, true); }));
@@ -192,7 +192,7 @@
     const steps = timeline.filter(e => (!state.tab || `${e.run}:${e.pageId}` === state.tab) && (!state.failOnly || e.status === 'failure'))
       .filter((e, i, all) => !(e.status === 'started' && all.some(o => o.actor?.call && o.actor?.call === e.actor?.call && o.action === e.action && (o.status === 'success' || o.status === 'failure'))));
     $('#detail').innerHTML = `<div class="dh"><div class="item" style="padding:0;border:0;cursor:default"><div class="av" style="background:${colorOf(s.agent)};width:44px;height:44px;border-radius:14px;font-size:15px">${esc(initials(s.agentLabel))}</div></div>
-      <div style="flex:1;min-width:0"><h2>${esc(s.label)}</h2><div class="muted" style="font-size:13px">${esc(s.agentLabel)} · <span class="tag ${esc(s.identity)}">${esc(D.identity)}: ${esc(D.ids[s.identity] || s.identity)}</span>${s.client ? ` <span class="tag">${esc(D.client)}: ${esc(s.client)}</span>` : ''}${s.window ? ` <span class="tag">${esc(D.window)}: ${esc(s.window)}</span>` : ''}${s.inferred ? ` <span class="tag">${esc(D.inferred)}</span>` : ''}</div>
+      <div style="flex:1;min-width:0"><h2>${esc(s.label)}</h2><div class="muted" style="font-size:13px">${esc(WaymarkCharts.called(s.agent, s.agentLabel))} · <span class="tag ${esc(s.identity)}">${esc(D.identity)}: ${esc(D.ids[s.identity] || s.identity)}</span>${s.client ? ` <span class="tag">${esc(D.client)}: ${esc(s.client)}</span>` : ''}${s.window ? ` <span class="tag">${esc(D.window)}: ${esc(s.window)}</span>` : ''}${s.inferred ? ` <span class="tag">${esc(D.inferred)}</span>` : ''}</div>
       <div class="muted" style="font-size:12px;margin-top:4px">${esc(at(s.start))} → ${esc(at(s.end))}</div></div></div>
       <div class="facts"><div class="fact"><span>${D.duration}</span><b>${esc(durText(s.durationMs))}</b></div><div class="fact"><span>${D.actions}</span><b>${s.actions}</b></div><div class="fact"><span>${D.failures}</span><b>${s.failures}</b></div><div class="fact"><span>${s.tokensReported ? D.reported : D.tokens}</span><b>${(s.tokensReported ?? s.tokensEstimated).toLocaleString()}</b></div></div>
       <div class="tabs"><div class="tabc${state.tab ? '' : ' on'}" data-tab=""><b>${esc(D.allTabs)}</b><span>${esc(f(D.steps, timeline.length))}</span></div>${tabs.map(t => `<div class="tabc${state.tab === t.tab ? ' on' : ''}" data-tab="${esc(t.tab)}" title="${esc(t.lastUrl || '')}"><b>#${t.pageId} ${esc(t.lastTitle || host(t.lastUrl) || '')}</b><span>${esc(t.openedHere ? D.openedHere : t.openedBy ? f(D.openedBy, t.openedBy) : D.usedOnly)} · ${esc(f(D.steps, t.steps))}</span></div>`).join('')}</div>
@@ -238,7 +238,7 @@
   async function live() {
     try {
       const status = await fetch('/api/status').then(r => r.json());
-      $('#live').innerHTML = (status.activeAgents || []).map(a => `<span class="pill" title="${esc(D.active)}"><span class="dot ok"></span>${esc(a.label)} · ${esc(ago(a.lastCallAt))}</span>`).join('');
+      $('#live').innerHTML = (status.activeAgents || []).map(a => `<span class="pill" title="${esc(D.active)}"><span class="dot ok"></span>${esc(WaymarkCharts.called(a.agent, a.label))} · ${esc(ago(a.lastCallAt))}</span>`).join('');
     } catch { /* offline */ }
   }
 

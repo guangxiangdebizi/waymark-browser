@@ -34,8 +34,8 @@ export interface HealthReport { state: HealthState; since?: string; why: string;
 /** Ended for a reason that lies in this computer or in the patience of a site. It mostly passes by itself. */
 const PASSES = new Set(['ENGINE_BUSY', 'HOST_STARVED', 'OFFLINE', 'SITE_PACED', 'SITE_DEADLOCK', 'DIED', 'MISSED']);
 const passes = ({ status, code }: Ending): boolean => code ? PASSES.has(code) : status === 'interrupted';
-/** Ended by hand or by the time somebody gave it. That says nothing about the schedule. */
-const ASKED = new Set(['STOPPED', 'TIME_BOX']);
+/** Ended by hand, by the time somebody gave it, or to be looked at. That says nothing about the schedule. */
+const ASKED = new Set(['STOPPED', 'TIME_BOX', 'GATED']);
 /** What passes by itself has not passed after this many. */
 const PASSED = 3;
 /** A run is slow only from so much more on: twice of nothing is nothing. */
@@ -99,7 +99,7 @@ function withoutNews(good: readonly RunFacts[]): { last: number; longestMs: numb
  * is measured in tests/schedule_health.test.ts.
  */
 export function healthOf(plan: Plan, runs: readonly RunFacts[], now: number, reader: Reader = inEnglish(plan.timezone)): HealthReport {
-  const { t } = reader, ended = inOrder(runs).filter(({ status, code = '' }) => ['succeeded', 'failed', 'interrupted'].includes(status) && !ASKED.has(code));
+  const { t } = reader, over = inOrder(runs).filter(({ status }) => ['succeeded', 'failed', 'interrupted'].includes(status)), ended = over.filter(({ code = '' }) => !ASKED.has(code)), ran = over.at(-1);
   const epochs = sameQuestion(ended), comparable = epochs.flatMap(({ runs }) => runs).filter(({ status }) => status === 'succeeded');
   const evidence: Evidence = { runs: comparable.length, epoch: epochs.at(-1)?.number ?? 1 }, last = ended.at(-1);
   const day = (at: string) => dayText(at, now, reader), said = (value: number, unit: Unit | 'ms') => amountText(value, unit, reader);
@@ -109,7 +109,7 @@ export function healthOf(plan: Plan, runs: readonly RunFacts[], now: number, rea
 
   if (!plan.enabled && !(once && bad.length)) {
     if (last && (once || last.done || last.code === 'DONE')) return { state: 'finished', since: last.at, evidence, why: t('要做的已经做完了（{0}）。', [day(last.at)]) };
-    return { state: 'paused', ...(last ? { since: last.at } : {}), evidence, why: last ? t('已暂停，上次运行是 {0}。', [day(last.at)]) : t('已暂停，还没有运行过。') };
+    return { state: 'paused', ...(ran ? { since: ran.at } : {}), evidence, why: ran ? t('已暂停，上次运行是 {0}。', [day(ran.at)]) : t('已暂停，还没有运行过。') };
   }
   const its = bad.findLast(run => !passes(run));
   if (its || bad.length >= PASSED || once && bad.length) {
@@ -137,7 +137,7 @@ export function healthOf(plan: Plan, runs: readonly RunFacts[], now: number, rea
       why: t('{0} 起明显变慢：约 {1}，平时约 {2}。', [day(first.at), said(off.amount, 'ms'), said(off.usual, 'ms')]) };
   }
   if (comparable.length < LEAST_RUNS) return { state: 'new', ...(epochs.length && last ? { since: epochs[0].since } : {}), evidence,
-    why: !last ? t('还没有运行过。') : epochs[0].number > 1 ? t('要做的事在 {0} 改过，之后的运行还太少，先不下结论。', [day(epochs[0].since)]) : t('运行次数还太少（不到 {0} 次），先不下结论。', [LEAST_RUNS]) };
+    why: !ran ? t('还没有运行过。') : (epochs[0]?.number ?? 1) > 1 ? t('要做的事在 {0} 改过，之后的运行还太少，先不下结论。', [day(epochs[0].since)]) : t('运行次数还太少（不到 {0} 次），先不下结论。', [LEAST_RUNS]) };
   const since = ended[ended.findLastIndex(({ status }) => status !== 'succeeded') + 1]?.at ?? comparable[0].at;
   const amounts = comparable.flatMap(run => of(run) ?? []).slice(-30);
   return { state: 'steady', since, ...(unit && amounts.length ? { evidence: { ...evidence, unit, amount: amounts.at(-1), usual: median(amounts), among: amounts.length }, why: t('和平时一样，约 {0}。', [said(median(amounts), unit)]) } : { evidence, why: t('{0} 起一切如常。', [day(since)]) }) };

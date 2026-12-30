@@ -39,9 +39,14 @@ function automations(language: string) {
       run(3, 'own.stock', 'failed', { programs: [{}], error: { reason: 'PACKAGE_MISSING', message: 'exit 1', about: { package: 'requests', python: 'C:\\Python312\\python.exe', said: "ModuleNotFoundError: No module named 'requests'" } } }),
       run(4, 'creators.works-tracker', 'needs_look', { phase: 'run', sites: { bilibili: { read: 8, due: 10, failed: 1, refused: 1, works: 64, missed: [] } } }),
       run(5, 'watch.pages', 'succeeded', { report: { summary: 'Nothing changed on 4 pages' }, about: ['Terms'] })
-    ]
+    ],
+    /** What came before, by a timer: only the page of that automation asks for it. */
+    earlier: times(11, i => run(12 + i * 15, 'own.stock', i % 4 === 2 ? 'failed' : 'succeeded', { run: `old${i}`, schedule: 'stock-daily', programs: [{}], ...(i % 4 === 2 ? { error: { reason: 'PROGRAM_FAILED', message: 'exit 1', about: { exit: 1, said: 'The shop did not answer' } } } : { rows: { count: 3 }, report: { summary: `${2 + i % 3} things run low` } }) }))
   };
 }
+/** The tables of a run, which only the whole receipt has. */
+const TABLE = [{ type: 'table', title: 'What runs low', columns: [{ key: 'item', label: 'Item', link: 'url' }, { key: 'left', label: 'Left' }, { key: 'shop', label: 'Shop' }],
+  rows: [['Shoes, size 42, the brown ones that everybody wants', 2, 'Harbour street'], ['Hats', 4, 'Old town'], ['The blue bag', 0, 'Harbour street']].map(([item, left, shop], i) => ({ item, left, shop, url: `https://shop.example/${i}` })) }];
 
 const SKILLS = [['invoice-download', 'Collects the invoices of last month from the shop and names them by date', 'https://shop.example'], ['hn-digest', "Today's stories about browsers, as a short digest", 'https://news.ycombinator.com'], ['issue-triage', 'Sorts new issues by label and marks those that need a way to reproduce them', 'https://github.com'],
   ['weekly-report', 'Fills the numbers of the week into the report', 'https://docs.google.com'], ['price-check', 'Compares the price of a product in three shops', 'https://store.steampowered.com']] as const;
@@ -59,7 +64,7 @@ function apps() {
 function numbers() {
   const values: Record<string, number> = { calls: 18_420, actions: 14_210, failures: 312, successRate: 97.8, agents: 4, sessions: 96, tabs: 214, tokensBrowserIo: 6_420_000, tokensReported: 0, tokensSavedCaptcha: 180_000, tokensSavedDiffs: 4_260_000, tokensSavedVsScreenshots: 5_400_000, tokensSavedBatch: 960_000, tokensSavedTruncation: 42_000, tokensWastedRedundantSnapshots: 8_000,
     ocrRuns: 71, ocrSolved: 63, ocrSuccessRate: 88.7, pointerPaths: 1420, pointerClicks: 880, humanKeystrokes: 19_200, idleMoves: 460, idleScrolls: 140, idleVisits: 40, idleBehaviours: 180, pacingSeconds: 6400, challengesDetected: 80, humanHandoffs: 14, blockedByChallenge: 9, isolatedPastes: 52, screenshots: 360, snapshots: 2400, reads: 1800, thinkSeconds: 42_000, browserSeconds: 19_000, waitSeconds: 4500 };
-  const agents = [['claude-code', 'Claude Code'], ['codex', 'Codex'], ['cli', 'Waymark CLI'], ['scheduler', 'Waymark Scheduler']];
+  const agents = [['claude-code', 'Claude Code'], ['codex', 'Codex'], ['cli', 'Waymark CLI'], ['waymark-scheduler', 'waymark-scheduler']];
   return {
     range: { from: ago(30 * 1440), to: ago(0) }, metrics: Object.entries(values).map(([id, value]) => ({ id, value, ...(/^tokens/.test(id) ? { estimate: true } : {}) })),
     agents: agents.map(([agent, label], i) => ({ agent, label, sessions: 40 - i * 9, actions: 6400 - i * 1500, successRate: 99 - i, tokensPerSession: 7200 - i * 900 })),
@@ -92,9 +97,10 @@ export async function serveEveryPage(page: Page, language = 'en', scale: 1 | 4 =
   Object.assign(load.network, ROADS);
   for (const profile of load.network.profiles as { route: string; path?: object }[]) if (profile.route.startsWith('pool:')) profile.path = { underlay: 'system', adapter: 'Meta', virtual: true };
   load.schedules.push({ ...load.schedules[0], id: 'watching', name: 'Printer and paper', recipe: { id: 'watch.prices' }, last: { status: 'succeeded', at: ago(200), summary: '1 of 2 changed: Printer' } } as never);
-  const served = await serveConsole(page, load, language), whole = automations(language), report = numbers();
-  const answers: Record<string, (body: unknown) => unknown> = {
-    'GET recipes': () => whole, 'GET recipes/runs/run0/log': () => ({ text: '' }), 'GET skills': () => SKILLS.map(([name, description, site], i) => ({ name: `waymark-${name}`, description, sites: [site], runs: i * 3, createdAt: ago(9000), ...(i ? { lastRunAt: ago(i * 700) } : {}) })), 'GET clients': apps, 'GET insights': () => report,
+  load.schedules.push({ ...load.schedules[0], id: 'stock-daily', name: 'Stock every morning', url: undefined, recipe: { id: 'own.stock', version: '1.0.0', inputs: {}, effects: 'draft' }, last: { status: 'succeeded', at: ago(1144), summary: '1 thing runs low' } } as never);
+  const served = await serveConsole(page, load, language), { earlier, ...whole } = automations(language), report = numbers(), runs = [...whole.runs, ...earlier];
+  const answers: Record<string, (body: unknown, query: URLSearchParams) => unknown> = {
+    'GET recipes': () => whole, 'GET recipes/runs': (_body, query) => ({ runs: runs.filter(({ recipe, schedule }) => query.get('recipe') ? recipe.id === query.get('recipe') : !schedule) }), ...Object.fromEntries(runs.map(run => [`GET recipes/runs/${run.run}`, () => run.rows ? { ...run, report: { ...run.report, blocks: TABLE } } : run])), 'GET recipes/runs/run0/log': () => ({ text: '' }), 'GET skills': () => SKILLS.map(([name, description, site], i) => ({ name: `waymark-${name}`, description, sites: [site], runs: i * 3, createdAt: ago(9000), ...(i ? { lastRunAt: ago(i * 700) } : {}) })), 'GET clients': apps, 'GET insights': () => report,
     'GET claims': () => ({ claims: [{ id: 'c1', object: 'basket', site: 'https://shop.example', kind: 'form', task: { name: load.running[0].name } }] }),
     'POST network': body => {
       const { action, op } = body as { action?: string; op?: string };

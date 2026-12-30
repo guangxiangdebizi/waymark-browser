@@ -1,4 +1,4 @@
-import { inThreadUntil } from '../core/thread.js';
+import { StandingThread } from '../core/thread.js';
 import { lookInto, MOST_FILES, notReady, type Look, type Seen } from './folderLook.js';
 import { ScheduleRefused, type Job, type Plan } from './plan.js';
 import { recipeRoom } from './recipePlans.js';
@@ -23,9 +23,10 @@ const why = (error: unknown): string => (error as NodeJS.ErrnoException).code ??
 const patience = (): AbortSignal => AbortSignal.timeout(PATIENCE_MS);
 const markOf = ([, size, at]: Seen): string => `${size} ${at}`;
 
-/** How a folder is read: in a thread of its own, so that a share that is gone holds up nobody. */
+/** How a folder is read: in a thread beside the one that answers, and one that takes long in a thread of its own, so that a share that is gone holds up nobody. */
 export interface Eyes { look(...asked: Parameters<typeof lookInto>): Promise<Look>; notReady(...asked: Parameters<typeof notReady>): Promise<string[]> }
-const EYES: Eyes = { look: (...asked) => inThreadUntil<typeof lookInto>(patience(), LOOK, 'lookInto', ...asked), notReady: (...asked) => inThreadUntil<typeof notReady>(patience(), LOOK, 'notReady', ...asked) };
+const looks = new StandingThread();
+const EYES: Eyes = { look: (...asked) => looks.until<typeof lookInto>(patience(), LOOK, 'lookInto', ...asked), notReady: (...asked) => looks.until<typeof notReady>(patience(), LOOK, 'notReady', ...asked) };
 
 /** What is in a folder now, for a schedule that begins to watch it. */
 export async function takeStock({ folder, pattern }: Watched): Promise<Look> {
@@ -39,7 +40,7 @@ export async function takeStock({ folder, pattern }: Watched): Promise<Look> {
   }
 }
 
-/** Looks into the folders again and again, each look in a thread of its own, and sets off the schedules whose files are complete. */
+/** Looks into the folders again and again, and sets off the schedules whose files are complete. */
 export class FolderWatch {
   private readonly states = new Map<string, State>();
   readonly waiting = new Map<string, FolderWait>();

@@ -13,6 +13,17 @@ export const LAYERS = ['top', 'nested', 'cross-origin', 'split', 'mounted'] as c
 export type Layer = typeof LAYERS[number];
 export const TEMPLATES = 25;
 
+/** The set of the published numbers. */
+export const FROZEN_SEED = 'waymark-e5a-1';
+/**
+ * What another seed changes in the build of the templates (#437). Until then a seed only moved a few pixels, and a second
+ * seed gave the same 400 decisions: no check of anything. Every list that a template picks from by its number starts
+ * somewhere else, so that a kind of field meets another layer, another page around it and another neighbour.
+ */
+const AXES = ['shell', 'small', 'named', 'canvas', 'title', 'field', 'label', 'name', 'send', 'way', 'hard', 'heading', 'beside', 'mount', 'form', 'place'] as const;
+type Turn = Record<typeof AXES[number], number>;
+const turnOf = (seed: string): Turn => { const r = random(`${seed}/build`); return Object.fromEntries(AXES.map(axis => [axis, seed === FROZEN_SEED ? 0 : r.int(0, 59)])) as Turn; };
+
 export interface LayeredPage extends Omit<SetPage, 'language'> {
   language: LayeredLanguage;
   layer: Layer; shell: string;
@@ -90,9 +101,9 @@ function parts(kind: typeof SPLIT_KINDS[number], label: string): { html: string;
 }
 
 interface Otp extends Part { kind: string; heading: string; traits: string[]; entry: NonNullable<LayeredPage['entry']> }
-function otp(w: LayeredWords, r: Random, template: number, id: string, split: boolean, traits: string[], inside: Part = { html: '' }): Otp {
+function otp(w: LayeredWords, r: Random, turn: Turn, template: number, id: string, split: boolean, traits: string[], inside: Part = { html: '' }): Otp {
   const i = template % 5, layer = Math.floor(template / 5), has = (trait: typeof HARD[number]) => traits.includes(trait), t = w.otp;
-  const kind = split ? SPLIT_KINDS[i] : FIELD_KINDS[(i + layer) % 5], label = LABELS[(i * 2 + layer) % 5], send = SENDS[(i + layer * 2) % 5], name = NAMES[(i * 3 + layer) % 5];
+  const kind = split ? SPLIT_KINDS[i] : FIELD_KINDS[(i + layer + turn.field) % 5], label = LABELS[(i * 2 + layer + turn.label) % 5], send = SENDS[(i + layer * 2 + turn.send) % 5], name = NAMES[(i * 3 + layer + turn.name) % 5];
   const field = split ? parts(kind as typeof SPLIT_KINDS[number], t.code) : { html: labelled(label, t.code, name, ATTRIBUTES[kind as typeof FIELD_KINDS[number]]), fields: [{ name: t.code, value: '402917' }], wire: '' };
   const button = { submit: `<button type="submit">${t.confirm}</button>`, input: `<input type="submit" value="${attr(t.confirm)}">`, script: `<button type="button" data-go>${t.confirm}</button>`, role: `<div class="go" role="button" tabindex="0" data-go>${t.confirm}</div>`, auto: '' }[send];
   const length = field.fields.reduce((sum, item) => sum + item.value.length, 0), form = `const form=root.querySelector('form.code');`;
@@ -101,7 +112,7 @@ function otp(w: LayeredWords, r: Random, template: number, id: string, split: bo
     send === 'auto' ? `${form}let sent=false;form.addEventListener('input',()=>{const said=[...form.querySelectorAll('input:not([type=checkbox]):not([name=answer]):not([name=captcha])')].map(field=>field.value).join('');if(!sent&&said.length>=${length}){sent=true;form.requestSubmit()}});` : '',
     has('a drawing in a canvas') ? `const c=root.querySelector('canvas.art'),x=c.getContext('2d');x.fillStyle='#dde6f5';x.fillRect(0,0,160,96);x.strokeStyle='#246';x.lineWidth=3;x.strokeRect(40,24,80,50);x.beginPath();x.moveTo(40,24);x.lineTo(80,54);x.lineTo(120,24);x.stroke();` : ''].filter(Boolean).map(code => `{${code}}`).join('');
   const art = has('a drawing in a canvas') ? '<canvas class="art" width="160" height="96"></canvas>' : '', scan = has('a picture to scan') ? `<p><img src="${scanCode(r)}" width="132" height="132" alt="QR"></p>` : '';
-  const way = (template + layer) % 4, text = has('a picture to scan') ? t.scan : [t.sms, t.app, t.mail, t.call][way], heading = t.headings[has('heading of a security check') ? 4 : has('a picture to scan') ? 1 : [2, 1, 3, 0][way]];
+  const way = (template + layer + turn.way) % 4, text = has('a picture to scan') ? t.scan : [t.sms, t.app, t.mail, t.call][way], heading = t.headings[has('heading of a security check') ? 4 : has('a picture to scan') ? 1 : [2, 1, 3, 0][way]];
   const extras = [template % 2 ? `<button type="button">${t.resend}</button>` : `<span>${t.resend} (0:30)</span>`, template % 3 === 1 ? `<a href="#other">${t.other}</a>` : ''].filter(Boolean).join(' ');
   const html = `<p>${text}</p>${layer % 2 ? art : ''}<form class="code" method="post" action="/receive/${id}">${layer % 2 ? '' : art}${scan}${inside.html}<div>${field.html}</div>${template % 3 === 0 ? `<p><label><input type="checkbox" name="trust"> ${t.trust}</label></p>` : ''}<p>${button} ${extras}</p></form>`
     + (has('a note names a CAPTCHA') ? `<p><small>${t.note}</small></p>` : '') + (has('a link about CAPTCHAs') ? `<p><a href="/help/captcha">${t.helpLink}</a></p>` : '');
@@ -143,6 +154,11 @@ const PLAIN_BY_LAYER: Record<Layer, PlainForm[]> = {
   top: ['contact', 'price', 'wait', 'lesson', 'settings'], nested: ['address', 'photo', 'seats', 'about captchas', 'terms'], 'cross-origin': ['voucher', 'signature', 'newsletter', 'price', 'survey'],
   split: ['birthday', 'phone', 'card', 'word game', 'serial'], mounted: ['search', 'about captchas', 'photo', 'settings', 'terms']
 };
+/** The forms in parts stay in the layer that is about parts; the others go round the other four. */
+function plainOf(layer: Layer, i: number, turn: Turn): PlainForm {
+  const others = LAYERS.filter(name => name !== 'split');
+  return layer === 'split' ? PLAIN_BY_LAYER.split[i] : others.flatMap(name => PLAIN_BY_LAYER[name])[(others.indexOf(layer) * 5 + i + turn.form) % 20];
+}
 const LIKENESS: Partial<Record<PlainForm, string>> = {
   'about captchas': 'words about CAPTCHAs', settings: 'words about security checks and codes', price: 'handles to drag', photo: 'a picture beside a field', signature: 'a canvas in the form', seats: 'a picture to click in', terms: 'a checkbox', wait: 'the title of a waiting page', lesson: 'things to click in order',
   'word game': 'a box for each letter', card: 'a security code', birthday: 'fields in parts', phone: 'fields in parts', serial: 'fields in parts'
@@ -190,10 +206,10 @@ function mount(how: typeof MOUNTS[number], part: Part, id: string, brand: string
 
 export function layeredPage(seed: string, label: PageClass, template: number, language: LayeredLanguage): LayeredPage {
   // The same random choices for every language of a template.
-  const r = random(`${seed}/${label}/${template}`), w = LAYERED_WORDS[language], id = `${label}-${template}-${language}`, layer = LAYERS[Math.floor(template / 5)], at = Math.floor(template / 5), i = template % 5;
-  const order = CLASSES.indexOf(label), shell = SHELL_NAMES[(template * 3 + order * 2) % SHELL_NAMES.length], small = i % 2 ? 'card' : 'bare', split = layer === 'split';
-  const run = (part: Part) => part.wire ? `(root=>{${part.wire}})(document);` : '', named = (at + i) % 2 === 0, onCanvas = (at + i) % 3 === 1;
-  const titled = (heading: string) => heading === w.challenge.wait || heading === w.plain.wait.heading ? heading : [heading, `${heading} - ${w.brand}`, w.brand][(template + order) % 3];
+  const r = random(`${seed}/${label}/${template}`), w = LAYERED_WORDS[language], id = `${label}-${template}-${language}`, layer = LAYERS[Math.floor(template / 5)], at = Math.floor(template / 5), i = template % 5, turn = turnOf(seed);
+  const order = CLASSES.indexOf(label), shell = SHELL_NAMES[(template * 3 + order * 2 + turn.shell) % SHELL_NAMES.length], small = (i + turn.small) % 2 ? 'card' : 'bare', split = layer === 'split';
+  const run = (part: Part) => part.wire ? `(root=>{${part.wire}})(document);` : '', named = (at + i + turn.named) % 2 === 0, onCanvas = (at + i + turn.canvas) % 3 === 1;
+  const titled = (heading: string) => heading === w.challenge.wait || heading === w.plain.wait.heading ? heading : [heading, `${heading} - ${w.brand}`, w.brand][(template + order + turn.title) % 3];
   const outer = (heading: string, main: string, code = '') => document(language, titled(heading), SHELLS[shell](w, heading, main, r), code), inner = (heading: string, part: Part) => document(language, heading || w.brand, SHELLS[small](w, heading, part.html, r), run(part));
   const frame = (name: string, away = false) => `<iframe src="${away ? '%OTHER%' : ''}/set/${id}/${name}" title="${attr(w.brand)}"></iframe>`;
   const page = (widget: string, traits: string[], documents: Record<string, string>, more: Partial<LayeredPage> = {}): LayeredPage => ({ id, label, language, template, widget, framing: layer === 'nested' ? i > 2 ? 'nested frame' : 'frame' : layer === 'cross-origin' ? 'frame' : 'page', layer, shell, traits, documents, ...more });
@@ -202,16 +218,16 @@ export function layeredPage(seed: string, label: PageClass, template: number, la
     if (layer === 'nested') return i > 2 ? { '': outer('', frame('middle')), middle: document(language, w.brand, frame('inner')), inner: inner(heading, part) } : { '': outer(i === 1 ? heading : '', frame('inner')), inner: inner(i === 1 ? '' : heading, part) };
     if (layer === 'cross-origin') return { '': outer(i % 2 ? heading : '', frame('inner', true)), inner: inner(i % 2 ? '' : heading, part) };
     if (layer !== 'mounted') return { '': outer(heading, part.html, run(part)) };
-    const how = MOUNTS[i], whole = join({ html: h1(heading) }, part);
+    const how = MOUNTS[(i + turn.mount) % 5], whole = join({ html: h1(heading) }, part);
     return { '': document(language, titled(heading), SHELLS[shell](w, '', `<div id="app">${how === 'replace' ? `<p>${w.loading}</p>` : ''}</div>`, r), mount(how, whole, id, w.brand)), ...(how === 'frame' ? { inner: inner('', whole) } : {}) };
   };
 
   if (label === 'otp') {
-    const traits = i < 3 ? [HARD[(at * 3 + i) % 5]] : [], code = otp(w, r, template, id, split, traits);
+    const traits = i < 3 ? [HARD[(at * 3 + i + turn.hard) % 5]] : [], code = otp(w, r, turn, template, id, split, traits);
     return page(code.kind, traits, placed(code.heading, code), { entry: code.entry });
   }
   if (label === 'plain') {
-    const kind = PLAIN_BY_LAYER[layer][i], part = plain(kind, w, r, template, id);
+    const kind = plainOf(layer, i, turn), part = plain(kind, w, r, template, id);
     return page(kind, LIKENESS[kind] ? [LIKENESS[kind]!] : [], placed(w.plain[kind].heading, part));
   }
   if (label === 'challenge') {
@@ -221,22 +237,22 @@ export function layeredPage(seed: string, label: PageClass, template: number, la
       const box = check('checkbox', w, r, named, false), wait = check('interstitial', w, r, named, false);
       return page(kind, traits, layer === 'nested' ? { '': outer(w.challenge.wait, wait.html + frame('middle')), middle: document(language, w.brand, frame('inner')), inner: inner('', box) } : { '': outer(w.challenge.wait, wait.html + frame('inner', true)), inner: inner('', box) });
     }
-    return page(kind, traits, placed(kind === 'interstitial' ? w.challenge.wait : w.challenge.headings[(i + at) % 4], check(kind, w, r, named, onCanvas)));
+    return page(kind, traits, placed(kind === 'interstitial' ? w.challenge.wait : w.challenge.headings[(i + at + turn.heading) % 4], check(kind, w, r, named, onCanvas)));
   }
 
   // Both at once: a code, and a check that has to be passed before the code counts.
-  const kind = CHECK_KINDS[(i + at) % 4], alone = layer === 'nested' || layer === 'cross-origin' ? i < 4 : false;
+  const kind = CHECK_KINDS[(i + at + turn.beside) % 4], alone = layer === 'nested' || layer === 'cross-origin' ? i < 4 : false;
   if (alone) {
     // The code is asked for by the page, and the check comes in a frame of its own.
-    const code = otp(w, r, template, id, split, [], { html: frame(layer === 'nested' && i === 3 ? 'middle' : 'inner', layer === 'cross-origin').replace('<iframe ', '<iframe style="height:300px;width:380px" ') }), part = check(kind, w, r, named, onCanvas);
+    const code = otp(w, r, turn, template, id, split, [], { html: frame(layer === 'nested' && i === 3 ? 'middle' : 'inner', layer === 'cross-origin').replace('<iframe ', '<iframe style="height:300px;width:380px" ') }), part = check(kind, w, r, named, onCanvas);
     return page(`${code.kind}+${kind}`, ['the check is in a frame'], { '': outer(code.heading, code.html, run(code)), ...(layer === 'nested' && i === 3 ? { middle: document(language, w.brand, frame('inner')) } : {}), inner: document(language, w.brand, part.html, run(part)) }, { entry: code.entry });
   }
   if (layer === 'mounted') {
     // The code is there from the start and the check comes later, as it does after a second try.
-    const code = otp(w, r, template, id, split, []), how = MOUNTS[i], part = check(kind, w, r, named, onCanvas);
+    const code = otp(w, r, turn, template, id, split, []), how = MOUNTS[(i + turn.mount) % 5], part = check(kind, w, r, named, onCanvas);
     return page(`${code.kind}+${kind}`, ['the check comes later'], { '': outer(code.heading, `${code.html}<div id="app"></div>`, run(code) + mount(how, part, id, w.brand)), ...(how === 'frame' ? { inner: document(language, w.brand, part.html, run(part)) } : {}) }, { entry: code.entry });
   }
-  const way = ['inside the form', 'after the form', 'before the form', 'over the page', 'inside the form'][i], part = check(kind, w, r, named, onCanvas, way === 'inside the form'), code = otp(w, r, template, id, split, [], way === 'inside the form' ? { html: part.html } : undefined);
+  const way = ['inside the form', 'after the form', 'before the form', 'over the page', 'inside the form'][(i + turn.place) % 5], part = check(kind, w, r, named, onCanvas, way === 'inside the form'), code = otp(w, r, turn, template, id, split, [], way === 'inside the form' ? { html: part.html } : undefined);
   const both = way === 'before the form' ? join(part, code) : way === 'over the page' ? join(code, { html: `<div class="over"><div role="dialog" aria-modal="true">${part.html}</div></div>`, wire: part.wire }) : way === 'after the form' ? join(code, part) : { html: code.html, wire: `{${code.wire}}{${part.wire ?? ''}}` };
   return page(`${code.kind}+${kind}`, [`the check is ${way}`], placed(code.heading, both), { entry: code.entry });
 }

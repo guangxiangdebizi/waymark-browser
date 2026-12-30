@@ -184,7 +184,7 @@
       <fieldset><legend>${th('每天最多用多少')}</legend><div class="nr-fields"><label><span>${th('流量')}</span><span class="nr-size"><input class="input" type="number" min="0" step="any" inputmode="decimal" name="most" value="${limit ? esc(Math.round(limit.bytesPerDay / UNITS.find(([name]) => name === unit)[1] * 100) / 100) : ''}" placeholder="${th('不限')}"><select class="select" name="unit" aria-label="${th('单位')}">${UNITS.map(([name]) => option(name, name, unit)).join('')}</select></span></label>
         <label><span>${th('用完以后')}</span><select class="select" name="then">${option('stop', t('停到第二天'), limit?.then)}${option('next', t('换下一条路'), limit?.then)}</select></label></div></fieldset>
       <label class="nr-name"><span>${th('名字（可以不填）')}</span><input class="input" name="name" maxlength="80" value="${esc(rule?.name ?? '')}"></label>
-      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary">${th('保存')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('保存'), submit: 'nr-form', primary: true }] });
     const form = inDialog('#nr-form'), roads = form.querySelector('#nr-roads'), all = () => [...roads.querySelectorAll('[data-road]')];
     /** One empty place after the last road, and none after a road that has no other behind it. */
     function arrange() {
@@ -208,6 +208,8 @@
     });
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      // The button is outside the form and stays alive while the form waits.
+      if (form.classList.contains('nw-busy')) return;
       const line = form.querySelector('#nw-err'), fields = form.elements;
       line.hidden = true;
       try {
@@ -226,7 +228,7 @@
   async function askHop(ctx, state, save) {
     const own = state.nodes.some(node => !node.publicList), done = ctx.dialog({ title: PRESETS.through.name(), body: `<form class="nr-form" id="nr-hop"><p class="nr-how">${th('比如你的 VPN 软件在这台电脑上开的端口。Clash 一般是 7890。')}</p>
       <div class="nr-road"><label><span>${th('先经过')}</span><select class="select" data-road>${option('new-port', t('这台电脑上的一个代理端口'))}${own ? option('new-node', t('我的一个节点')) : ''}</select></label>${portHtml()}</div>
-      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary">${th('保存')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('保存'), submit: 'nr-hop', primary: true }] });
     const form = inDialog('#nr-hop'), select = form.querySelector('[data-road]'), line = form.querySelector('#nw-err');
     select.addEventListener('change', () => { form.querySelector('.nr-new').outerHTML = select.value === 'new-port' ? portHtml() : nodeHtml(state.nodes); });
     form.querySelector('[data-port]').focus();

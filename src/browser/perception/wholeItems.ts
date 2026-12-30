@@ -8,7 +8,8 @@ import { Weave, type Unit } from './weave.js';
 import { nearOf } from './wholeText.js';
 
 /** One look at the items: in which document it found them. */
-export interface Pass extends ExtractPass { frame?: number; url: string }
+/** `unasked`: nothing was found, and what is said of the frames that did not answer. */
+export interface Pass extends ExtractPass { frame?: number; url: string; unasked?: string }
 export interface ItemReader {
   /** One pass over the items of a document, or of a part of it. */
   read(where: Page | Frame, frame: number | undefined, part: ExtractPart): Promise<Pass>;

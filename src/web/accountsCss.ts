@@ -12,7 +12,7 @@ button.ac-exit:hover{border-color:var(--accent)!important}
 .ac-list a{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
 .ac-list span{color:var(--text-3)}.ac-list li>span:last-child{margin-left:auto;text-align:right}
 .ac-list .bad,.si-state .bad{color:var(--bad)}.ac-list .warn,.si-state .warn{color:var(--warn)}
-.ac-list li>span:not(:last-child){flex:none}
+.ac-list li>span:not(:last-child){flex:none}.ac-said{flex:1 1 auto;min-width:0}.ac-said b,.ac-said>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ac-list li>.btn{flex:none;align-self:center}
 .wl-dl .sub{display:block;color:var(--text-3)}.wl-dl .ac-exit+.sub{margin-top:2px}
 .wl-dl a,.ac-list a,.wl-note a{color:var(--accent-text)}
 .wl-c em.wl-tag{font-style:normal}

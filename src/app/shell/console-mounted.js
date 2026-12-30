@@ -8,7 +8,7 @@
   const { esc } = window.AgentLabels;
   const { ago } = window.WaymarkList;
   const When = window.WaymarkWhen, Drafts = window.WaymarkDrafts;
-  const { fieldHtml, readForm, gapIn, wireForm, statusName, needsGrant } = window.WaymarkRecipeForm;
+  const { fieldHtml, readForm, gapIn, wireForm, statusName, draftActs, needsGrant } = window.WaymarkRecipeForm;
   const nameOf = path => String(path).split(/[\\/]/).at(-1);
   /** What a new script is called while nobody has saved it (console-drafts.js). */
   const NEW = 'script';
@@ -62,12 +62,19 @@
   // ------------------------------------------------------------------------------------------------ cards
   const DOES = { publish: () => t('会发布'), delete: () => t('会删除'), pay: () => t('会付款') };
   const effectWarn = effect => needsGrant(effect) ? `<span class="pz-badge warn">${esc(DOES[effect]?.() ?? effect)}</span>` : '';
+  /** Where it lies, and whether its file counts or a copy of it. */
+  function placeHtml({ effects, mounted: { file } }) {
+    const kept = !/[\\/]/.test(file);
+    return `<p class="rc-places">${effectWarn(effects)} <span translate="no" title="${esc(file)}">${esc(kept ? file : nameOf(file))}</span> · ${kept ? th('内容存在 Waymark 里') : th('跟着原文件走，改了就生效')}</p>`;
+  }
+  const saidOf = ({ description, mounted: { file } }) => description === nameOf(file) ? '' : description;
+  const actsHtml = (recipe, ic) => `<button class="btn sm primary" data-rc="start" data-id="${esc(recipe.id)}">${th('运行')}</button><button class="btn sm ghost" data-rc="more" data-id="${esc(recipe.id)}" aria-haspopup="menu" aria-label="${th('更多操作：{0}', [recipe.name])}">${ic('more')}</button>`;
   /** A script that is hung up: what it is, where it lies, when it runs, and what it said last. */
   function card(recipe, plans, runs, { setupHtml, ic }) {
-    const mine = plans.filter(plan => plan.recipe?.id === recipe.id), last = runs.find(run => run.recipe.id === recipe.id && run.status !== 'running'), { file } = recipe.mounted, kept = !/[\\/]/.test(file);
-    return `<article class="card rc-card rc-mine" data-id="${esc(recipe.id)}"><div class="rc-head"><h3 translate="no">${esc(recipe.name)}</h3><span class="rc-mine-acts"><button class="btn sm primary" data-rc="start" data-id="${esc(recipe.id)}">${th('运行')}</button><button class="btn sm ghost" data-rc="more" data-id="${esc(recipe.id)}" aria-haspopup="menu" aria-label="${th('更多操作：{0}', [recipe.name])}">${ic('more')}</button></span></div>
-      ${recipe.description === nameOf(file) ? '' : `<p translate="no">${esc(recipe.description)}</p>`}
-      <p class="rc-places">${effectWarn(recipe.effects)} <span translate="no" title="${esc(file)}">${esc(kept ? file : nameOf(file))}</span> · ${kept ? th('内容存在 Waymark 里') : th('跟着原文件走，改了就生效')}</p>
+    const mine = plans.filter(plan => plan.recipe?.id === recipe.id), last = runs.find(run => run.recipe.id === recipe.id && run.status !== 'running'), said = saidOf(recipe);
+    return `<article class="card rc-card rc-mine" data-id="${esc(recipe.id)}"><div class="rc-head"><h3 translate="no"><a href="${window.WaymarkAutomation.linkTo(recipe.id)}">${esc(recipe.name)}</a></h3><span class="rc-mine-acts">${actsHtml(recipe, ic)}</span></div>
+      ${said ? `<p translate="no">${esc(said)}</p>` : ''}
+      ${placeHtml(recipe)}
       ${mine.length ? `<div class="rc-setups">${mine.map(setupHtml).join('')}</div>` : last ? `<p class="rc-last"><span class="pz-badge ${last.status === 'succeeded' ? 'ok' : 'bad'}">${esc(statusName(last.status))}</span> <small class="muted">${esc(ago(last.startedAt))}</small> ${last.error ? `<span>${esc(whyText(last))}</span>` : `<span translate="no">${esc(last.report?.summary ?? '')}</span>`}</p>` : ''}
       ${mine.length ? '' : `<div class="pz-acts"><button class="btn sm" data-rc="schedule" data-id="${esc(recipe.id)}">${th('让它自己定时跑…')}</button></div>`}</article>`;
   }
@@ -83,9 +90,9 @@
       <small class="muted">${esc([when(run.startedAt), duration(run.durationMs)].filter(Boolean).join(' · '))}</small>
       ${running ? `<p class="rc-now" role="status">${total ? esc(t('做了 {0}/{1}', [done, total])) : th('正在运行…')}${now ? ` · <span translate="no">${esc(now)}</span>` : ''}</p>${total ? `<progress max="${total}" value="${done}" aria-label="${th('进度')}"></progress>` : ''}${lines ? `<pre class="rc-log" translate="no">${esc(lines)}</pre>` : ''}`
         : run.report?.summary ? `<p class="rc-said" translate="no">${esc(run.report.summary)}</p>` : run.status === 'succeeded' ? `<p class="muted">${th('跑完了，脚本没有留下话。')}</p>` : ''}
-      ${running ? '' : whyHtml(run)}${files.length ? `<p class="muted">${esc(t('留下 {0} 个文件', [files.length]))}: <span translate="no">${esc(files.slice(0, 3).map(file => file.name).join(t('、')))}</span></p>` : ''}</div>
+      ${running ? '' : whyHtml(run)}${files.length && !run.whole ? `<p class="muted">${esc(t('留下 {0} 个文件', [files.length]))}: <span translate="no">${esc(files.slice(0, 3).map(file => file.name).join(t('、')))}</span></p>` : ''}</div>
       <div class="pz-acts">${running ? `<button class="btn sm danger" data-rc="stop" data-run="${esc(run.run)}">${th('停止')}</button>`
-        : `${run.rows || files.length || run.report?.summary ? `<button class="btn sm" data-rc="found" data-run="${esc(run.run)}">${th('看结果')}</button>` : ''}${run.programs ? `<button class="btn sm ghost" data-rc="log" data-run="${esc(run.run)}">${th('看过程')}</button>` : ''}${recipe.gone ? '' : `<button class="btn sm ghost" data-rc="restart" data-run="${esc(run.run)}">${th('再来一次')}</button>`}`}</div></div>`;
+        : `${draftActs(run, recipe.effects)}${(run.rows || files.length || run.report?.summary) && !run.whole ? `<button class="btn sm" data-rc="found" data-run="${esc(run.run)}">${th('看结果')}</button>` : ''}${run.programs ? `<button class="btn sm ghost" data-rc="log" data-run="${esc(run.run)}">${th('看过程')}</button>` : ''}${recipe.gone ? '' : `<button class="btn sm ghost" data-rc="restart" data-run="${esc(run.run)}">${th('再来一次')}</button>`}`}</div></div>`;
   }
 
   /** What an AI wants to hang up. A person sees what would run before they say yes: the program that starts it, its words and its text. */
@@ -170,7 +177,7 @@
 
   function draftHtml(draft, { often, editing, error, before }) {
     const { source, notes = [] } = draft, kept = 'content' in source;
-    return `${before ? Drafts.notice() : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}<form class="rc-form" onsubmit="return false">
+    return `${before ? Drafts.notice() : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}<form class="rc-form">
       <label class="rc-field"><span>${th('名字')}</span><input class="input" data-draft="name" maxlength="80" value="${esc(draft.name)}"></label>
       <label class="rc-field"><span>${th('它做什么')}</span><textarea class="input rc-about" rows="2" maxlength="600" data-draft="description">${esc(draft.description === nameOf(source.path ?? source.file) ? '' : draft.description)}</textarea></label>
       <p class="rc-from muted">${kept ? th('存一份副本在 Waymark 里：{0}。原文件以后改了，这里不会跟着变；想跟着变，就填它的完整路径。', [source.file]) : th('跟着原文件走，改了就生效：{0}', [source.path])}</p>
@@ -284,5 +291,5 @@
     root.addEventListener('drop', event => { root.classList.remove('rc-dropping'); if (!files(event)) return; event.preventDefault(); take(event.dataTransfer.files[0]); });
   }
 
-  window.WaymarkMounted = { card, emptyCard, proposalHtml, runHtml, whyHtml, whyText, add, addText, edit, remove, showLog, wireDrop, copyCommand };
+  window.WaymarkMounted = { card, actsHtml, placeHtml, saidOf, emptyCard, proposalHtml, runHtml, whyHtml, whyText, add, addText, edit, remove, showLog, wireDrop, copyCommand };
 })();

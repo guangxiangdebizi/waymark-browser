@@ -8,6 +8,8 @@ export interface DialogRequest {
   origin: string;
   /** The page keeps asking: offer the person a way to silence it. */
   repeated: boolean;
+  /** Not a dialog of the page: its site wants to use this of the computer, in the person's words (app/sitePermissions.ts). */
+  wants?: string[];
 }
 
 export interface DialogAnswer {

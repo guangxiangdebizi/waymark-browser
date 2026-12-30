@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CDPSession, Page } from 'playwright-core';
+import type { CDPSession, Page, Request, WebSocket } from 'playwright-core';
 import type { LoginSecret } from '../../core/login/Vault.js';
 import type { JarCookie } from '../AuthProbe.js';
 import { evalInRefWorld } from '../perception/refWorld.js';
@@ -9,7 +9,7 @@ import { watchScript, type WatchMessage } from './watchScript.js';
 /** What the site looked like before a sign-in: what it kept in the browser, and in which document. */
 interface Before { cookies: Map<string, string>; storage: Record<string, string>; document?: string }
 export interface Attempt extends LoginSecret { origin: string; before: Before; at: number }
-export type SignInOutcome = 'signed_in' | 'refused' | 'needs_code' | 'unknown';
+export type SignInOutcome = 'signed_in' | 'refused' | 'needs_code' | 'not_sent' | 'unknown';
 
 export interface WatchHost {
   /** Whether sign-ins of this page are kept: never in a profile that forgets everything. */
@@ -32,6 +32,13 @@ const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve,
 const cookieKey = (cookie: JarCookie) => `${cookie.name}\0${cookie.domain}\0${cookie.path}`;
 const ofSession = (cookies: JarCookie[]) => new Map(cookies.filter(cookie => cookie.httpOnly || SESSION_NAME.test(cookie.name)).map(cookie => [cookieKey(cookie), cookie.value]));
 
+/** What a page asks for to draw itself or to count its visitors. No sign-in goes that way, and neither does it with a script that has a plain address. */
+const BESIDES = new Set(['image', 'stylesheet', 'font', 'media', 'texttrack', 'manifest', 'ping', 'cspviolationreport']);
+const couldCarry = (request: Request) => !BESIDES.has(request.resourceType()) && (request.resourceType() !== 'script' || request.url().includes('?'));
+
+/** Whether a page has sent anything since then that a sign-in could have been in. */
+export interface Sending { readonly any: boolean; stop(): void }
+
 export const readSignInState = (page: Page): Promise<SignInState | undefined> => evalInRefWorld<SignInState>(page, SIGN_IN_STATE_SOURCE, 2500).catch(() => undefined);
 
 /**
@@ -40,13 +47,15 @@ export const readSignInState = (page: Page): Promise<SignInState | undefined> =>
  * tab's identity notice nothing.
  */
 export class SignInWatch {
-  private readonly tabs = new WeakMap<Page, { session?: Promise<CDPSession | undefined>; name: string; account?: { origin: string; user: string; at: number }; before?: Promise<Before> & { origin?: string }; attempt?: Attempt; judging?: boolean; turn: number }>();
+  private readonly tabs = new WeakMap<Page, { session?: Promise<CDPSession | undefined>; name: string; account?: { origin: string; user: string; at: number }; before?: Promise<Before> & { origin?: string }; attempt?: Attempt; judging?: boolean; turn: number; sockets: Set<WebSocket> }>();
 
   constructor(private readonly host: WatchHost) {}
 
   attach(page: Page): void {
     if (this.tabs.has(page)) return;
-    this.tabs.set(page, { name: `wm${randomUUID().replaceAll('-', '').slice(0, 12)}`, turn: 0 });
+    const sockets = new Set<WebSocket>();
+    this.tabs.set(page, { name: `wm${randomUUID().replaceAll('-', '').slice(0, 12)}`, turn: 0, sockets });
+    page.on('websocket', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) void this.install(page); });
     void this.install(page);
   }
@@ -101,6 +110,16 @@ export class SignInWatch {
       tab.attempt = undefined;
       if (outcome === 'signed_in') await this.host.worked(page, attempt);
     }
+  }
+
+  /** Listens from now on. A socket that is open already can carry a sign-in as well. */
+  sending(page: Page): Sending {
+    let any = false;
+    const sockets = [...this.tabs.get(page)?.sockets ?? []], sent = () => { any = true; }, asked = (request: Request) => { any ||= couldCarry(request); };
+    page.on('request', asked);
+    page.on('websocket', sent);
+    for (const socket of sockets) socket.on('framesent', sent);
+    return { get any() { return any; }, stop() { page.off('request', asked); page.off('websocket', sent); for (const socket of sockets) socket.off('framesent', sent); } };
   }
 
   async look(page: Page, origin: string, seen?: { storage: Record<string, string>; document: string }): Promise<Before> {

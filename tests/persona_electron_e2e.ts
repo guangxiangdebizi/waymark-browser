@@ -12,7 +12,7 @@ import { chromium, type Page } from 'playwright-core';
 /**
  * Issue #15 on the real desktop app (scripts/test-electron-isolated.mjs tests/persona_electron_e2e.ts). Profile `fresh`
  * (new, geo JP) must show its Persona everywhere: the top page, a cross-site iframe (another port, another site), a
- * dedicated worker, a window.open popup, and the requests the sites receive; its Chrome version is Electron's own.
+ * dedicated, a shared and a service worker, a window.open popup, and the requests the sites receive; its Chrome version is Electron's own.
  * Profile `legacy` (seeded with browsing data before Waymark started) must keep the host's identity, without
  * Electron in its user agent.
  */
@@ -48,10 +48,15 @@ const siteA = createServer((req, res) => {
   note('a', req);
   const path = new URL(req.url ?? '/', 'http://x').pathname;
   if (path === '/worker.js') { html(res, `${COLLECT}\nonmessage = async () => postMessage(await collect());`, 'text/javascript'); return; }
+  // Both kinds of worker that belong to no tab (#416).
+  if (path === '/shared.js') { html(res, `${COLLECT}\nonconnect = ({ ports: [port] }) => { port.onmessage = async () => port.postMessage(await collect()); };`, 'text/javascript'); return; }
+  if (path === '/service.js') { html(res, `${COLLECT}\noninstall = () => skipWaiting(); onactivate = event => event.waitUntil(clients.claim());\nonmessage = event => event.waitUntil(collect().then(value => event.source.postMessage(value)));`, 'text/javascript'); return; }
   if (path === '/popup') { html(res, `<script>${COLLECT}</script>popup`); return; }
   html(res, `<script>${COLLECT}
 const worker = new Worker('/worker.js');
 window.fromWorker = () => new Promise(r => { worker.onmessage = e => r(e.data); worker.postMessage(1); });
+window.fromShared = () => new Promise(r => { const { port } = new SharedWorker('/shared.js'); port.onmessage = e => r(e.data); port.postMessage(1); });
+window.fromService = async () => { await navigator.serviceWorker.register('/service.js'); const { active } = await navigator.serviceWorker.ready; return await new Promise(r => { navigator.serviceWorker.onmessage = e => r(e.data); active.postMessage(1); }); };
 window.fromFrame = () => new Promise(r => { addEventListener('message', e => { if (e.data && e.data.frame) r(e.data.frame); }); document.querySelector('iframe').contentWindow.postMessage('collect', '*'); });
 </script><iframe src="${frameOrigin}/frame${new URL(req.url ?? '/', 'http://x').search}"></iframe>`);
 });
@@ -82,7 +87,7 @@ async function pageAt(url: string): Promise<Page> {
     await sleep(100);
   }
 }
-async function everywhere(profile: string): Promise<Record<'top' | 'iframe' | 'worker', Values>> {
+async function everywhere(profile: string): Promise<Record<'top' | 'iframe' | 'worker' | 'shared worker' | 'service worker', Values>> {
   const url = `${origin}/top?p=${profile}`;
   await call('tabs', { action: 'new', url, profile });
   const page = await pageAt(url);
@@ -94,7 +99,8 @@ async function everywhere(profile: string): Promise<Record<'top' | 'iframe' | 'w
     }
     throw new Error('the cross-site iframe did not answer');
   })();
-  return { top: await page.evaluate('collect()') as Values, iframe, worker: await page.evaluate('fromWorker()') as Values };
+  return { top: await page.evaluate('collect()') as Values, iframe, worker: await page.evaluate('fromWorker()') as Values,
+    'shared worker': await page.evaluate('fromShared()') as Values, 'service worker': await page.evaluate('fromService()') as Values };
 }
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 
@@ -119,7 +125,7 @@ try {
     assert.equal(value.tz, persona.geo.timezone, `${where} time zone`);
     assert.equal(value.uaPlatform, persona.os, `${where} UA-CH platform`);
     assert.equal(value.fullVersionList?.find(item => item.brand === 'Google Chrome')?.version, engineChrome, `${where} UA-CH full version`);
-    if (where !== 'worker') {
+    if (!where.endsWith('worker')) {
       assert.equal(value.dpr, persona.screen.dpr, `${where} devicePixelRatio`);
       assert.equal(value.screenWidth, persona.screen.width, `${where} screen.width`);
       assert.equal(value.dprQuery, true, `${where} resolution media query`);
@@ -144,6 +150,10 @@ try {
   await popup.waitForLoadState('load');
   const opened = await popup.evaluate('collect()') as Values;
   assert.deepEqual([opened.platform, opened.tz, opened.dpr, opened.ua], [persona.platform, persona.geo.timezone, persona.screen.dpr, ua], 'window.open popup');
+  // The two share a process, and the first of them held the place for it (#416).
+  await top.goto(`${frameOrigin}/away`);
+  await sleep(300);
+  assert.equal((await popup.evaluate('collect()') as Values).tz, persona.geo.timezone, 'the popup after its opener went to another site');
 
   // Listing it changes nothing on disk and tells what the tabs really got.
   const bytes = readFileSync(join(freshDir, 'persona.json'));
@@ -174,7 +184,7 @@ try {
     assert.equal(value.tz, host.tz, `${where} time zone`);
     assert.equal(value.uaPlatform, hostPlatform, `${where} UA-CH platform`);
     assert(value.brands.includes('Google Chrome') && !value.brands.some(brand => /electron/i.test(brand)), `${where} brands ${value.brands}`);
-    if (where !== 'worker') {
+    if (!where.endsWith('worker')) {
       assert.equal(value.dpr, host.dpr, `${where} devicePixelRatio`);
       assert.equal(value.screenWidth, host.screenWidth, `${where} screen.width`);
     }
@@ -188,7 +198,7 @@ try {
   }
   const after = await profileInfo('legacy');
   assert.deepEqual([after.identity.mode, after.identity.reason, after.identity.applied, after.persona], ['host', 'legacy-identity', true, undefined]);
-  console.log(`PERSONA ELECTRON E2E PASS: fresh=${persona.os}/${persona.geo.timezone}/dpr ${persona.screen.dpr}/Chrome ${engineChrome} in top, cross-site iframe, worker, popup and headers; legacy=host ${host.platform}/${host.tz}/dpr ${host.dpr}`);
+  console.log(`PERSONA ELECTRON E2E PASS: fresh=${persona.os}/${persona.geo.timezone}/dpr ${persona.screen.dpr}/Chrome ${engineChrome} in top, cross-site iframe, all three kinds of worker, popup and headers; legacy=host ${host.platform}/${host.tz}/dpr ${host.dpr}`);
 } finally {
   await client.close().catch(() => undefined);
   await browser.close().catch(() => undefined);

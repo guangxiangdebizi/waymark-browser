@@ -18,8 +18,11 @@ const columns = (t: Translate, names: Readonly<Record<string, string>>): TableCo
 /** Only the columns that are named: the rest of the report is for programs, which take JSON. */
 const pick = (rows: ReadonlyArray<object>, names: Readonly<Record<string, string>>) => rows.map(row => Object.fromEntries(Object.keys(names).map(key => [key, (row as Record<string, unknown>)[key]])));
 
-const TABLES: ReadonlyArray<{ name: string; names: Readonly<Record<string, string>>; rows: (report: InsightReport) => ReadonlyArray<object> }> = [
-  { name: 'AI 对比', names: { label: 'AI', sessions: '会话数', calls: '工具调用次数', actions: '动作次数', failures: '失败次数', successRate: '动作成功率', tokensEstimated: 'Token（估算）', lastSeen: '最近活动' }, rows: report => report.agents },
+/** Those that are no AI, as the pages call them (src/app/shell/charts.js). */
+const OWN: Readonly<Record<string, string>> = { 'waymark-scheduler': '定时任务', human: '人工', unknown: '未知' };
+
+const TABLES: ReadonlyArray<{ name: string; names: Readonly<Record<string, string>>; rows: (report: InsightReport, t: Translate) => ReadonlyArray<object> }> = [
+  { name: 'AI 对比', names: { label: 'AI', sessions: '会话数', calls: '工具调用次数', actions: '动作次数', failures: '失败次数', successRate: '动作成功率', tokensEstimated: 'Token（估算）', lastSeen: '最近活动' }, rows: (report, t) => report.agents.map(one => Object.hasOwn(OWN, one.agent) ? { ...one, label: t(OWN[one.agent]) } : one) },
   { name: '每日', names: { day: '日期', calls: '工具调用次数', actions: '动作次数', failures: '失败次数', challenges: '遇到的人机验证', tokens: 'Token（估算）' }, rows: report => report.daily },
   { name: '网站', names: { host: '网站', navigations: '打开页面次数', actions: '动作次数', failures: '失败次数', challenges: '遇到的人机验证', p50NavigateMs: '加载 p50（毫秒）', p90NavigateMs: '加载 p90（毫秒）' }, rows: report => report.sites },
   { name: '工具', names: { tool: '工具', calls: '工具调用次数', failures: '失败次数', avgMs: '平均耗时（毫秒）', tokens: 'Token（估算）' }, rows: report => report.tools },
@@ -28,7 +31,7 @@ const TABLES: ReadonlyArray<{ name: string; names: Readonly<Record<string, strin
 
 /** The report as a table of its metrics, with the breakdowns behind it (#121). Estimates stay marked as such. */
 export function insightsTable(report: InsightReport, t: Translate): TableInput {
-  const more: TableSheet[] = TABLES.map(({ name, names, rows }) => ({ name: t(name), rows: pick(rows(report), names), columns: columns(t, names) })).filter(sheet => sheet.rows.length);
+  const more: TableSheet[] = TABLES.map(({ name, names, rows }) => ({ name: t(name), rows: pick(rows(report, t), names), columns: columns(t, names) })).filter(sheet => sheet.rows.length);
   return {
     title: t('数据面板（最近 {0} 天）', [report.range.days]),
     rows: report.metrics.map(({ id, value, unit, estimate }) => ({ name: Object.hasOwn(METRIC_NAMES, id) ? t(METRIC_NAMES[id]) : id, value, unit: Object.hasOwn(UNITS, unit) ? t(UNITS[unit]) : undefined, estimate, id })),

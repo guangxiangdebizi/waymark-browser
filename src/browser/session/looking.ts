@@ -1,6 +1,8 @@
 import type { Page } from 'playwright-core';
 import type { ChallengeSummary } from '../../core/options.js';
 import { WaymarkError } from '../../errors.js';
+import { passkeyNotice, type PasskeyNotice } from '../input/passkeys.js';
+import { lateAppLinks } from './appLinks.js';
 import { isNoAnswer, usualPatience, whileAnswering } from './answering.js';
 import { endedUnder } from './browserGone.js';
 import { awaitedDocument, waitingFor, waitsFor } from './nextDocument.js';
@@ -9,7 +11,7 @@ import type { RuntimeState } from './RuntimeState.js';
 /**
  * Every call that looks at a page says whether a challenge stands there (#222). A widget is often drawn after the
  * navigation has settled, and a client may only ever use one kind of look, so noticing belongs to looking itself and not
- * to some of the tools. tests/issue_222_regression.test.ts lists the calls that enter a page without it, with the reason.
+ * to some of the tools. The same goes for a page that waits for a passkey (#398). tests/issue_222_regression.test.ts lists the calls that enter a page without it, with the reason.
  */
 export interface Look {
   /** What stood on the page when the call began. */
@@ -19,7 +21,7 @@ export interface Look {
 }
 /** `patient`: it has a limit of its own, and the next document may be what it waits for. */
 interface LookOptions { patient?: boolean }
-type Looked<T> = T & { challenge?: ChallengeSummary };
+type Looked<T> = T & PasskeyNotice & { challenge?: ChallengeSummary };
 
 /** A call that took this long looks again before it answers: a wait, or a script that waits, is where a widget turns up. */
 const AGAIN_AFTER_MS = 1000;
@@ -38,10 +40,10 @@ export async function noticing<T extends object>(s: RuntimeState, pageId: number
   const page = s.pages.get(pageId);
   try {
     return await whileAnswering(page, patient ? {} : usualPatience(s.timeout()), async () => {
-      look.challenge = await s.recheckHook?.(pageId);
+      [look.challenge] = await Promise.all([s.recheckHook?.(pageId), lateAppLinks(page)]);
       const started = Date.now(), reply = await work(look);
       const challenge = Date.now() - started < AGAIN_AFTER_MS || awaitedDocument(page) ? look.challenge : await again(s, pageId) ?? look.challenge;
-      return challenge ? { ...reply, challenge } : reply;
+      return { ...reply, ...await passkeyNotice(s, pageId), ...(challenge ? { challenge } : {}) };
     });
   } catch (error) { throw tell(endedUnder(s, error, pageId) ?? whileWaiting(page, error, pageId), look.challenge); }
 }

@@ -573,7 +573,7 @@ export interface AppConfig {
   };
   /** trustedModules: SHA-256 hashes of workflow code this user allowed to run (docs/plugins.md). */
   ecosystem?: { pluginsDir?: string; autoDiscoverPlugins?: boolean; trustedModules?: string[]; /** Workflow modules of schedules that run side by side; 3 when left out (#218). */ modulesAtOnce?: number; /** Local folders the plaza offers packages from (#125). */ plazaFolders?: string[] };
-  audit: AuditOptions; netlog?: import('./netlogOptions.js').NetlogOptions; schedules?: import('./scheduleOptions.js').ScheduleOptions; collecting?: import('./collectOptions.js').CollectOptions;
+  audit: AuditOptions; netlog?: import('./netlogOptions.js').NetlogOptions; schedules?: import('./scheduleOptions.js').ScheduleOptions; collecting?: import('./collectOptions.js').CollectOptions; assistant?: import('./keepOptions.js').AssistantOptions; updates?: import('./updateOptions.js').UpdateOptions;
   insights?: Partial<EstimateAssumptions>;
   home?: { quickLinks?: Array<{ name: string; url: string; color?: string; icon?: string }> };
   profiles?: Record<string, ProfileOptions>;

@@ -101,9 +101,17 @@
       { key: 'facts', html: `<dl class="wl-dl">${facts.map(([name, value]) => `<dt>${esc(name)}</dt><dd>${value}</dd>`).join('')}</dl>` },
       { key: 'now', html: row.tasks.length ? `<div><h3>${th('正在进行')}</h3><ul class="ac-list">${row.tasks.map(taskLine).join('')}</ul></div>` : '<div hidden></div>' },
       { key: 'signins', html: signIns ? `<div><h3>${th('已存登录')}</h3><ul class="ac-list">${signIns}</ul></div>` : '<div hidden></div>' },
+      { key: 'answers', html: row.siteAnswers?.length ? `<div><h3>${th('网站权限')}</h3><ul class="ac-list">${row.siteAnswers.map(answerLine).join('')}</ul></div>` : '<div hidden></div>' },
       { key: 'recent', html: '<div class="ac-recent"></div>' }
     ];
   }
+  /** What a site may use of this computer, as the person told it on its tab. The words are those of the question (windowText.ts). */
+  const permissionName = id => ({ camera: t('摄像头'), microphone: t('麦克风'), location: t('你的位置'), notifications: t('桌面通知'), clipboard: t('剪贴板里的内容'), midi: t('MIDI 设备'),
+    screens: t('所有显示器和窗口位置'), presence: t('你是否在电脑前'), network: t('本地网络里的设备'), files: t('修改你为它打开的文件') }[id] || id);
+  const answerLine = ({ site, permission, allowed }) => {
+    const host = window.WaymarkSignIns.hostOf(site), name = permissionName(permission);
+    return `<li><div class="ac-said"><b translate="no" title="${esc(host)}">${esc(host)}</b><span>${esc(name)} · ${allowed ? th('已允许') : `<span class="warn">${th('未允许')}</span>`}</span></div><button class="btn sm" data-f="ask:${esc(site)}:${esc(permission)}" data-do="ask" data-site="${esc(site)}" data-permission="${esc(permission)}" aria-label="${esc(t('{0} 的“{1}”下次重新询问', [host, name]))}">${th('下次重新询问')}</button></li>`;
+  };
   const taskLine = task => `<li><a href="#/history/${encodeURIComponent(task.id)}">${esc(taskName(task.name))}</a><span>${esc(ago(task.startedAt))}</span></li>`;
   async function recent({ api }, row, place) {
     const { tasks = [] } = await api.get(`/api/tasks?profile=${encodeURIComponent(row.name)}&status=done,idle,stopped,failed&limit=5`), box = place.querySelector('.ac-recent');
@@ -143,7 +151,7 @@
         <div class="prof-field"><label class="nw-check"><input type="checkbox" id="prof-new-anon" aria-describedby="prof-anon-note"> ${th('不保留登录')}</label>
           <small id="prof-anon-note">${th('关掉就清空，网站每次都当它是新访客。适合采集，也能用公开列表里的节点。建好以后不能改。')}</small></div>
         <div class="prof-field"><label for="prof-new-color">${th('标识颜色')}</label><div class="prof-color-row">${ctx.swatches('prof-new-color', color)}<input id="prof-new-color" class="prof-color-input" value="${color}"></div></div></div></details>
-      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary" id="prof-new-submit">${th('创建')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('创建'), submit: 'profile-create-form', primary: true, id: 'prof-new-submit' }] });
     const form = inDialog('#profile-create-form'), field = id => form.querySelector('#' + id), id = field('prof-new-name');
     const label = field('prof-new-label');
     const device = field('prof-new-form');
@@ -185,7 +193,7 @@
     const ask = async (title, label, value, list = []) => {
       const done = dialog({ title, body: `<form class="nw-form" id="nw-ask" autocomplete="off"><div class="prof-field"><label for="nw-ask-v">${esc(label)}</label>
         <input id="nw-ask-v" class="input" value="${esc(value)}"${list.length ? ' list="nw-ask-l"' : ''}>${list.length ? `<datalist id="nw-ask-l">${list.map(item => `<option value="${esc(item)}">`).join('')}</datalist>` : ''}</div>
-        <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary">${th('确定')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+        <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('确定'), submit: 'nw-ask', primary: true }] });
       const form = inDialog('#nw-ask'), input = form.querySelector('input');
       input.focus(); input.select();
       return new Promise(resolve => {
@@ -327,6 +335,7 @@
         if (done) await load();
       },
       async sync(row) { if (await window.WaymarkSync.open(ctx, row)) await load(); },
+      async ask(row, { dataset: { site, permission } }) { await api.del(`/api/profiles/${encodeURIComponent(row.name)}/site-permissions`, { site, permission }); await load(); },
       restore: row => life.restore(row.name), purge: row => life.purge(row.name),
       async new() { const name = await newAccount(ctx, state); if (!name) return; const from = location.hash; await load(); if (ctx.active()) list.arrive(name, from); },
       files(_row, button) { ctx.openMenu(button, [{ label: t('导入'), icon: 'download', run: () => life.import() }, { label: t('导出'), icon: 'external', run: () => life.export().catch(complain) }]); },

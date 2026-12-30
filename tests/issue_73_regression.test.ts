@@ -10,6 +10,7 @@ import { createCapabilities } from '../src/capabilities/local.js';
 import type { ClipboardCapability } from '../src/capabilities/ClipboardProvider.js';
 import { loadConfig } from '../src/config.js';
 import { removeDir } from './fixtures/removeDir.js';
+import { tellOfPress } from '../src/browser/perception/evaluateResult.js';
 
 // Editors as sites build them. Each keeps its text in blocks with a trailing <br> and a zero-width character, so the
 // DOM text never equals or ends with what was pasted. They differ in how they take a paste:
@@ -85,6 +86,8 @@ for (const provider of ['virtual', 'system'] as const) {
       // reads, so the user's clipboard is neither read nor written.
       const system = capabilities.get('action.clipboard.system') as unknown as ClipboardCapability;
       system.write = async text => {
+        // A page copies only shortly after a press.
+        await tellOfPress(helper);
         assert.ok(await helper.evaluate(value => {
           document.addEventListener('copy', event => { event.clipboardData!.setData('text/plain', value); event.preventDefault(); }, { once: true });
           return document.execCommand('copy');

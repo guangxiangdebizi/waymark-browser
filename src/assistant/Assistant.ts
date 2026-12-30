@@ -201,6 +201,7 @@ export class Assistant {
       let heard: { answer: Answer; stop: Stop };
       try { heard = await this.hear(one, ready, system, tools, signal); }
       catch (error) {
+        if (error instanceof ModelError && error.reason === 'NO_TOOLS' && tools.length && this.ports.refuses?.(ready.id, ready.model)) continue;
         // The provider counts otherwise than expected: once more with less, and only then it is the person's turn.
         if (!(error instanceof ModelError) || error.reason !== 'TOO_LONG' || full++) throw error;
         one.weight = Math.min(4, one.weight * 1.6);

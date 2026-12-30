@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { compileSetup, runtimePackages, textTables } from '../scripts/build_installer.mjs';
+import { compileSetup, known, listed, runtimePackages, textTables } from '../scripts/build_installer.mjs';
 import { makeDataFolder } from '../src/app/newData.js';
 import { chromiumUserAgent } from '../src/app/userAgent.js';
 import { parseWaymarkLaunchFlags, startArguments, windowsAppUserModelId } from '../src/app/windowsTaskbar.js';
@@ -33,6 +33,21 @@ test('#247: it carries what the app loads and not what only development needs', 
   for (const name of ['typescript', 'tsx', 'electron-builder', 'dependency-cruiser']) assert.equal(packages.includes(`node_modules/${name}`), false, name);
 });
 
+test('#454: from a checkout only files that git knows go along, and a list says what is in it', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'wm-known-')), git = (...words: string[]) => assert.equal(spawnSync('git', ['-C', root, ...words]).status, 0, words.join(' '));
+  t.after(() => { removeDir(root); });
+  for (const folder of ['config', 'examples/a']) mkdirSync(join(root, folder), { recursive: true });
+  for (const [file, text] of [['config/default.json', '{}'], ['examples/a/one.mjs', '1'], ['config/customer.json', '{"secret":1}'], ['examples/a/列表.json', '[]']]) writeFileSync(join(root, file), text);
+  const names = ['config/default.json', 'config/customer.json', 'examples/a/one.mjs', 'examples/a/列表.json'], goes = async () => { const ours = await known(root, ['config', 'examples']); return names.filter(name => ours(join(root, name))); };
+  assert.deepEqual(await goes(), names, 'the folder of a release is taken as it is');
+  git('init', '-q');
+  git('add', 'config/default.json', 'examples');
+  assert.deepEqual(await goes(), ['config/default.json', 'examples/a/one.mjs', 'examples/a/列表.json']);
+  removeDir(join(root, '.git'));
+  assert.deepEqual((await listed(root)).trim().split('\n').map(line => line.slice(66)), [...names].sort());
+  assert.match(await listed(root), /^[0-9a-f]{64} {2}config\/customer\.json$/m);
+});
+
 test('#247: a new installation gets its settings once, inside its own folder, on a port nobody uses', async t => {
   const root = mkdtempSync(join(tmpdir(), 'wm-new-')), folder = join(root, '张三', 'Waymark'), other = createServer();
   t.after(() => { other.close(); removeDir(root); });
@@ -56,9 +71,9 @@ test('#247: the folder of an installation names its settings, and a start again 
 });
 
 test('#247: sites do not learn the name an executable was given', () => {
-  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.1.2 Safari/537.36';
-  assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.1.2', 'Waymark/0.36.0.0 Chrome/147.0.1.2 Electron/45.3.0')), chrome);
-  assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.1.2', 'WaymarkBrowser/1.0 Two/2 Chrome/147.0.1.2'), '147.0.3.4'), chrome.replace('147.0.1.2', '147.0.3.4'));
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36';
+  assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.0.0', 'Waymark/0.36.0.0 Chrome/147.0.1.2 Electron/45.3.0')), chrome);
+  assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.0.0', 'WaymarkBrowser/1.0 Two/2 Chrome/147.0.1.2')), chrome);
 });
 
 // The real script with a payload of four files: Node.js as the program, and an answer in place of the running Waymark.

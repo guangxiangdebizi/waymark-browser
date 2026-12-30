@@ -12,6 +12,8 @@ import { newRecord, note, OWNER, RESUMABLE, standsAt, type RecipeJournal, type R
 import { readList } from './lists.js';
 import { beforeOf, keepProgram, TOLD, type RunProgram } from './program.js';
 import { hasNetwork, offlineBy } from '../../schedules/failure.js';
+import { inEnglish } from '../../schedules/health.js';
+import { heldText } from '../../schedules/held.js';
 import { hashOf, type RunContext } from '../../schedules/context.js';
 import { cut } from '../../schedules/results.js';
 import { keepIn } from '../../schedules/runFiles.js';
@@ -43,6 +45,10 @@ export interface RunRequest {
   trigger: RunRecord['trigger'];
   by: string;
   schedule?: string;
+  /** Of that schedule: who set this run off, who had changed what it does, and why it may not go beyond the draft although it was granted more (schedules/held.ts). */
+  startedBy?: RunRecord['startedBy'];
+  filled?: RunRecord['filled'];
+  held?: RunRecord['held'];
   /** Of that schedule. A run by hand has that of the computer. */
   zone?: string;
   /** Do the work once more although it was done. */
@@ -159,6 +165,18 @@ export class RecipeRunner {
     return Boolean(controller);
   }
 
+  /** Nobody wants what waits at its draft. Its tab is closed. Like any other run that was stopped, it can be gone on with later. */
+  async decline(id: string): Promise<RunRecord | undefined> {
+    return await this.inTurn(async () => {
+      const record = this.active.has(id) ? undefined : this.journal.asItIs(id);
+      if (record?.status !== 'gated') return undefined;
+      await this.driver.close?.(id, false).catch(() => undefined);
+      waitNoLonger(record, 'given up at its draft');
+      this.audit?.record({ action: 'recipe.stop', status: 'success', detail: { id, recipe: record.recipe.id, phase: record.phase, ...(record.schedule ? { schedule: record.schedule } : {}) } });
+      return this.journal.save(record);
+    });
+  }
+
   async run(request: RunRequest): Promise<RunOutcome> {
     const recipe = recipeOf(request.manifest), secrets = secretInputs(recipe.inputs);
     const controller = new AbortController();
@@ -184,7 +202,8 @@ export class RecipeRunner {
       record.endedAt = new Date().toISOString();
       this.save(record, request);
       await this.journal.prune().catch((error: unknown) => { console.warn(`[waymark] old recipe runs could not be removed: ${error instanceof Error ? error.message : String(error)}`); });
-      this.audit?.record({ action: 'recipe.run', status: record.status === 'succeeded' || record.status === 'gated' ? 'success' : 'failure', detail: { id: record.id, recipe: record.recipe.id, version: record.recipe.version, status: record.status, phase: record.phase } });
+      this.audit?.record({ action: 'recipe.run', status: record.status === 'succeeded' || record.status === 'gated' ? 'success' : 'failure', detail: { id: record.id, recipe: record.recipe.id, version: record.recipe.version, status: record.status, phase: record.phase,
+        ...(record.schedule ? { schedule: record.schedule } : {}), ...(record.grantedBy ? { grantedBy: record.grantedBy } : {}), ...(record.startedBy ? { startedBy: record.startedBy } : {}), ...(record.filled ? { filledBy: record.filled } : {}), ...(record.held && record.status === 'gated' ? { held: true } : {}) } });
     }
     return record;
   }
@@ -230,6 +249,8 @@ export class RecipeRunner {
     // As it is now: it may have ended while all the others were read, and what is done must not be gone on with.
     if (found) previous = this.journal.asItIs(found.id);
     if (previous && this.active.has(previous.id)) throw new WaymarkError('CONFLICT', `This work is running already (run ${previous.id}). Stop it first, or wait for it.`, { reason: 'RUN_ACTIVE', run: previous.id });
+    // A program that waited at its draft had not begun. This is its run now, and nobody may let it do the same a second time from there.
+    if (anew && previous?.status === 'gated') { waitNoLonger(previous, `started anew by ${request.by}`); this.journal.save(previous); }
     const irreversible = recipe.phases.some(phase => phase.irreversible);
     if (previous?.status === 'succeeded' && irreversible && !request.again && !request.resume) {
       return { done: { ...previous, alreadyDone: true, next: `This work was done on ${previous.endedAt ?? previous.startedAt} (run ${previous.id}); nothing was repeated. Ask for it again on purpose to do it once more.` } };
@@ -238,9 +259,10 @@ export class RecipeRunner {
     const continues = previous && !anew && (RESUMABLE.has(previous.status) || previous.status === 'running');
     if (request.resume && !continues && !anew) throw new WaymarkError('USAGE', `Run ${request.resume} is ${previous?.status}, so there is nothing to continue.`, { reason: 'RUN_NOT_RESUMABLE' });
     const grant = request.grant ?? (continues ? previous!.grant : UNGRANTED);
-    const record = continues ? Object.assign(previous!, { status: 'running' as const, owner: OWNER, grant, endedAt: undefined, error: undefined, next: undefined, stands: undefined, trigger: request.trigger, by: request.by })
+    const whose = { grantedBy: continues && request.grant === undefined ? previous!.grantedBy : undefined, startedBy: request.startedBy, filled: request.filled, held: request.held };
+    const record = continues ? Object.assign(previous!, { ...whose, status: 'running' as const, owner: OWNER, grant, endedAt: undefined, error: undefined, next: undefined, stands: undefined, trigger: request.trigger, by: request.by })
       : newRecord({ key, recipe: { id: manifest.id, version: manifest.version, hash: request.hash, effects: highestEffect(recipe), ...(manifest.name ? { name: manifest.name } : {}) }, profile: request.profile,
-        inputs: keepableInputs(recipe.inputs, inputs), grant, trigger: request.trigger, by: request.by, ...(request.schedule ? { schedule: request.schedule } : {}), before: turnsAfter(last) });
+        inputs: keepableInputs(recipe.inputs, inputs), grant, trigger: request.trigger, by: request.by, ...(request.schedule ? { schedule: request.schedule } : {}), ...whose, before: turnsAfter(last) });
     // The same object for both: whatever is learned while it runs is known of a run that ends early too.
     record.context = Object.assign(request.made ?? {}, madeOf(request, recipe, inputs));
     if (request.grant && needsGrant(request.grant)) { record.grantedBy = request.grantedBy ?? request.by; note(record, `${record.grantedBy} allowed "${request.grant}" for this run`); }
@@ -323,7 +345,7 @@ export class RecipeRunner {
     // Only the translated reason from the missed-pages table. Its detail, URL and title stay in the receipt.
     const why = report.blocks.find(table => table.columns?.some(column => column.key === 'why'))?.rows[0]?.why;
     const first = typeof why === 'string' && why ? ` First reason: ${cut(why, 200)}.` : '';
-    throw new WaymarkError('NAVIGATION_FAILED', `None of the pages could be read.${first} The receipt says why, page by page.`, { reason: hasNetwork() ? 'NOTHING_READ' : 'OFFLINE' });
+    throw new WaymarkError('NAVIGATION_FAILED', `None of the pages could be read.${first} The receipt says why, page by page.`, { reason: hasNetwork() ? 'NOTHING_READ' : 'OFFLINE', ...(first ? { about: { first: cut(why as string, 200) } } : {}) });
   }
 
   /** The step that runs a program. It ends with the phase's budget at the latest, and what it left by then is kept. */
@@ -413,7 +435,7 @@ export class RecipeRunner {
   private gate(record: RunRecord, phase: RecipePhase, request: RunRequest): void {
     record.status = 'gated';
     record.phases[phase.name] = { status: 'gated', note: `needs a grant of "${phase.effect}"` };
-    record.next = `Stopped before "${phase.title ?? phase.name}": it would ${phase.effect}, and this run was allowed to go as far as "${record.grant}". A person can allow "${phase.effect}" for this run and continue it; nothing before is repeated.`;
+    record.next = `${record.held ? `${heldText(record.held, inEnglish())} ` : ''}Stopped before "${phase.title ?? phase.name}": it would ${phase.effect}, and this run was allowed to go as far as "${record.grant}". A person can allow "${phase.effect}" for this run and continue it; nothing before is repeated.`;
     note(record, `stopped at the gate before ${phase.name}`);
     this.save(record, request);
   }
@@ -453,6 +475,13 @@ export class RecipeRunner {
       try { const page = await this.driver.open(record.profile, record.id); const png = await page.screenshot(); if (png) record.screenshots.push(this.journal.screenshot(record.id, `failed-${record.phase ?? 'start'}`, png)); } catch { /* no page */ }
     }
   }
+}
+
+/** A run that stood at its draft stands there no more. Whoever goes on with it later comes back to the same place, as with any run that was stopped. */
+function waitNoLonger(record: RunRecord, why: string): void {
+  Object.assign(record, { status: 'stopped', stands: undefined, next: `It was ${why}. Continue it to come back to the same place.` });
+  if (record.phase) record.phases[record.phase] = { status: 'stopped' };
+  note(record, why);
 }
 
 /** Not an error of the run: it stopped on purpose until a person has looked. */

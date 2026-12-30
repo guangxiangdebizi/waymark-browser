@@ -93,6 +93,8 @@
     function draw() {
       const root = list.root(), bar = root?.querySelector('.wl-picked');
       if (!bar) return;
+      // Where the names of the columns have no row of their own, the bar has one, and stays until it is sent away.
+      if (chosen.size && list.narrow()) choosing = true;
       const shown = usable() && (choosing || chosen.size > 0);
       bar.hidden = !shown;
       root.toggleAttribute('data-picking', column());

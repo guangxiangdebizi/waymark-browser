@@ -19,4 +19,4 @@ def _cli_module(name: str):
 _module = _cli_module("windows_process")
 environment = _cli_module("windows_environment").environment
 QUERY, describe, desktop_process, foreign_owner = _module.QUERY, _module.describe, _module.desktop_process, _module.foreign_owner
-running = _module.running
+running, elevated, starters = _module.running, _module.elevated, _module.starters

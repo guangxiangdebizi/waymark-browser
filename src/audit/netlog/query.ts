@@ -16,6 +16,8 @@ export interface RequestFilter {
   since?: number;
   until?: number;
   visible?: (row: NetRow) => boolean;
+  /** Which of those are shown; how many the others are is told. Without it all are shown. */
+  own?: (row: NetRow) => boolean;
 }
 
 /** A row is often written before its tab has a number; the others of the same tab know it. */
@@ -34,6 +36,12 @@ export async function rowsFor(log: NetLog, filter: RequestFilter): Promise<NetRo
   return page === undefined ? rows : rows.filter(row => target ? row.target === target : row.tab === page);
 }
 
+/** The rows a question is about that are shown, and how many requests it is about beside them. */
+export async function shownRows(log: NetLog, filter: RequestFilter, about: (rows: NetRow[]) => NetRow[] = rows => rows): Promise<{ rows: NetRow[]; hidden: number }> {
+  const rows = await rowsFor(log, filter), { own } = filter;
+  return own ? { rows: about(rows.filter(own)), hidden: about(rows.filter(row => !own(row))).filter(({ k }) => k === 'x').length } : { rows: about(rows), hidden: 0 };
+}
+
 const sizeOf = (body: Body | undefined): number | undefined => body?.size;
 const isoTime = (at: number) => new Date(at).toISOString();
 
@@ -48,11 +56,11 @@ export function shortRow(row: ExchangeRow) {
 }
 
 export async function listRequests(log: NetLog, filter: RequestFilter, limit = 50) {
-  const rows = await rowsFor(log, filter), needle = filter.url?.toLowerCase();
-  const found = rows.filter((row): row is ExchangeRow => row.k === 'x' && (!needle || row.url.toLowerCase().includes(needle)) && (!filter.refused || isRefused(row)));
+  const needle = filter.url?.toLowerCase(), asked = (row: NetRow): boolean => row.k !== 'x' || (!needle || row.url.toLowerCase().includes(needle)) && (!filter.refused || isRefused(row));
+  const { rows, hidden } = await shownRows(log, filter, all => all.filter(asked)), found = rows.filter(row => row.k === 'x');
   const visits = new Set(found.map(row => row.visit)), dropped = found.filter(row => row.answer && !hasBody(row.answer)).length;
   return {
-    total: found.length, refused: found.filter(isRefused).length, ...(dropped ? { answersNotKept: dropped } : {}),
+    total: found.length, refused: found.filter(isRefused).length, ...(dropped ? { answersNotKept: dropped } : {}), hidden,
     visits: rows.filter((row): row is VisitRow => row.k === 'v' && visits.has(row.id)).slice(0, 20).map(row => ({ visit: row.id, at: isoTime(row.at), url: row.url.slice(0, 200), profile: row.profile, ...(row.tab !== undefined ? { page: row.tab } : {}) })),
     requests: found.slice(0, limit).map(shortRow)
   };
@@ -96,8 +104,9 @@ export async function showRequest(log: NetLog, id: string, options: { path?: str
   };
 }
 
-const AFTER_LAST_MS = 10_000;
-const startOf = (event: AuditEvent) => Date.parse(event.timestamp) - (event.durationMs ?? 0);
+/** After the last action on a tab this much more counts to it. */
+export const AFTER_LAST_MS = 10_000;
+export const startOf = (event: AuditEvent) => Date.parse(event.timestamp) - (event.durationMs ?? 0);
 /**
  * What an action set off: from its start to the next one on that tab. The next is one that began after this one had ended;
  * the call it was part of is noted later as well, but began before it (#285).

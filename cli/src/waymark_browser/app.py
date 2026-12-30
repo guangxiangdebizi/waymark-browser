@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import __version__, endpoints, instances, registrations, stopping
+from . import __version__, endpoints, instances, mac_app, registrations, stopping
 from .app_log import open_log
 from .app_source import SOURCE_MARKER, app_version, check_ref, download, read_archive, release_source, safe_extract
 from .client import Client, WaymarkError
@@ -237,8 +237,16 @@ def refuse_running(target: Path) -> None:
 
 
 def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None,
-          allow_unverified: bool = False, allow_downgrade: bool = False) -> Path:
+          allow_unverified: bool = False, allow_downgrade: bool = False, applications: str | None = None, port: int | None = None) -> Path:
     target = (Path(app_dir).expanduser() if app_dir else home() / "app").resolve()
+    if (applications or port) and not mac_app.on_mac():
+        raise SystemExit("setup: --applications and --port are for macOS")
+    before = mac_app.read_record(home()) if mac_app.on_mac() else {}
+    if before.get("app_dir") == str(target):  # the icon that an earlier setup of this installation put there moves along with it
+        applications, port = applications or before.get("applications"), port or before.get("port")
+    folder = Path(applications).expanduser().resolve() if applications else None
+    if folder:
+        mac_app.check_place(folder)
     if archive_path and ref:
         raise SystemExit("setup: use either --ref (download from GitHub) or --archive (a local source .tar.gz), not both")
     check_ref(ref, allow_unverified)
@@ -277,7 +285,9 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
     if skip_install:
         remember_app_dir(target)
         return target
-    build(target)
+    build(target, port)
+    if folder:
+        mac_app.place(target, folder, home(), port)
     remember_app_dir(target)
     ensure_ddddocr()
     ensure_waymark_command()
@@ -294,7 +304,7 @@ def stop_install(process: subprocess.Popen) -> None:
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS: all of the group has ended and only waits to be collected
             pass
     process.wait()
 
@@ -363,7 +373,7 @@ def npm_progress(line: str) -> bool:
         re.match(r"npm http fetch (?:GET|HEAD) [23]\d\d ", line))
 
 
-def install_packages(app_dir: Path) -> dict:
+def install_packages(app_dir: Path, port: int | None = None) -> dict:
     """What the lock file of the release in `app_dir` names, checked against its hashes, and Electron. Returns the environment to build it in."""
     version = node_version()
     if not version:
@@ -387,11 +397,13 @@ def install_packages(app_dir: Path) -> dict:
                      "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000"], app_dir, npm_env,
                     progress_line=npm_progress)
     ensure_electron(app_dir, env)
+    if mac_app.on_mac():
+        mac_app.name_electron(app_dir, app_version(app_dir) or __version__, port)
     return env
 
 
-def build(app_dir: Path) -> None:
-    env = install_packages(app_dir)
+def build(app_dir: Path, port: int | None = None) -> None:
+    env = install_packages(app_dir, port)
     run([tool("npm"), "run", "build"], app_dir, env)
 
 
@@ -442,7 +454,10 @@ def electron_binary(directory: Path) -> Path | None:
     if not name or relative.anchor or ".." in relative.parts:
         return None
     binary = package / "dist" / relative
-    return binary if binary.is_file() and os.access(binary, os.X_OK) else None
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return None
+    # macOS takes the name of a program from the path it was started with, also when that leads through a link (mac_app.py).
+    return binary.resolve() if mac_app.on_mac() else binary
 
 
 def launch_command(directory: Path, node: str, env: dict) -> list:
@@ -461,6 +476,8 @@ def prepare(directory: Path, port: int | None) -> tuple[list, dict]:
     """The command that starts the app, and the environment it needs."""
     if not (directory / "dist" / "app" / "launcher.js").exists():
         build(directory)
+    if gone := mac_app.missing(directory):
+        raise SystemExit(gone)
     node = tool("node")
     if not node:
         raise SystemExit("Node.js 22.13+ is required: https://nodejs.org/")
@@ -515,7 +532,7 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
         shown = terminal and show_window(client)
         print("\n".join([f"Waymark is already running at {client.url}" + (". Its window is in front now." if shown else ""), *endpoints.notice(client.url)]))
         return 0
-    if not script and instances.await_update(home(), urlsplit(client.url).port or instances.DEFAULT_PORT, timeout):
+    if (foreground or not script) and instances.await_update(home(), urlsplit(client.url).port or instances.DEFAULT_PORT, timeout):
         print(f"Waymark is running. MCP endpoint: {client.url}/mcp")
         return 0
     if script:
@@ -531,18 +548,14 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
         env["WAYMARK_ROLLOUT_BACKGROUND"] = "1"
     if foreground:
         return subprocess.call(command, cwd=directory, env=env)
-    log, appends = open_log(log_file())
-    env.pop("WAYMARK_LOG_FILE", None)
-    if appends:
-        env["WAYMARK_LOG_FILE"] = str(log_file().resolve())
+    log = log_of(env)
     kwargs: dict = {"cwd": directory, "env": env, "stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
     if IS_WINDOWS:
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED_PROCESS
     else:
         kwargs["start_new_session"] = True
     process = subprocess.Popen(command, **kwargs)
-    state_file().parent.mkdir(parents=True, exist_ok=True)
-    state_file().write_text(json.dumps({"pid": process.pid, "app_dir": str(directory), "url": client.url, "started": time.time()}), encoding="utf-8")
+    note_process(process.pid, directory, client.url)
     deadline = time.time() + timeout
     while time.time() < deadline:
         if process.poll() is not None:
@@ -552,6 +565,41 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
             return 0
         time.sleep(1)
     raise SystemExit(f"Waymark did not become ready within {timeout:.0f}s. Log: {log_file()}")
+
+
+def log_of(env: dict):
+    """The log the app writes to, opened, and named in `env` when the app may empty it itself."""
+    log, appends = open_log(log_file())
+    env.pop("WAYMARK_LOG_FILE", None)
+    if appends:
+        env["WAYMARK_LOG_FILE"] = str(log_file().resolve())
+    return log
+
+
+def note_process(pid: int, directory: Path, url: str) -> None:
+    state_file().parent.mkdir(parents=True, exist_ok=True)
+    state_file().write_text(json.dumps({"pid": pid, "app_dir": str(directory), "url": url, "started": time.time()}), encoding="utf-8")
+
+
+def plan_for(pid: int, program: Path, port: int | None, timeout: float) -> dict:
+    """What the process `pid`, which runs `program`, has to be started with to be Waymark. {} when it is not needed (mac_app.become)."""
+    from . import service
+    client = Client(f"http://127.0.0.1:{port}" if port else None, timeout=10)
+    at = urlsplit(client.url).port or instances.DEFAULT_PORT
+    if client.health() or instances.await_update(home(), at, timeout):
+        show_window(client)
+        return {}
+    directory = find_app_dir()
+    if directory and not service.launch_script(at).is_file():
+        command, env = prepare(directory, port)
+        if stopping.same_folder(command[0], str(program)):
+            log_of(env).close()
+            note_process(pid, directory, client.url)
+            return {"args": command[1:], "cwd": str(directory), "log": str(log_file()), "env": {**env, "WAYMARK_START_WINDOW": "front", "WAYMARK_OPENED_BY_HAND": "1"}}
+    # An instance with a start script of its own, or a bundle from before the last setup: that one starts, and this process ends.
+    start(None, port, False, timeout, None)
+    show_window(client)
+    return {}
 
 
 def stop() -> int:
@@ -626,6 +674,8 @@ def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None
     from . import auto_update
     if late := auto_update.left_behind(home()):
         rows.append(("Automatic updates", late, False))
+    from . import tidy
+    rows.append(tidy.doctor_row(home(), client, bool(info)))
     if sys.platform.startswith("linux"):
         display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         rows.append(("Display", display or "none - use xvfb-run on servers", bool(display)))

@@ -148,6 +148,16 @@ Separated: cookies, local storage, IndexedDB, cache, service workers, permission
 
 Separated as well: the device a site sees, when the profile presents its Persona (below).
 
+## What sites may use of this computer
+
+A site in a tab of the desktop window that wants the camera, the microphone, your location, notifications, what is on the clipboard, MIDI devices, all displays, whether you are at the computer, devices on the local network, or to change a file you opened for it asks you first, with a question on its tab. You are asked once for each site and each of these, in the name of the page in the tab, and the answer stays in the profile. The console has the answers in the account's pane under **Site permissions**; **Ask next time** takes one back.
+
+- Your own tab keeps the question until you look at it. The tab of an agent is asked about only while somebody can see it, and no longer than a confirmation waits (`safety.confirmTimeoutMs`, 90 s). After that, and in a tab behind another one or without a window, the site gets a no. That no is not kept, and the ledger has it (`site.permission`).
+- No tool, command or request gives the answer; it is only pressed on the tab.
+- What Chrome gives without a question needs none here either: copying after a press, fullscreen, keeping the screen awake, protected video.
+- The engine can tell a site only yes or no where Chrome says "ask", so `navigator.permissions.query` says `granted` until you have answered. The names of cameras and microphones stay hidden until then. The list of the computer's fonts (`queryLocalFonts`) is never given.
+- A profile that runs in Chrome, Edge or another browser of its own has that browser's questions and settings.
+
 ## Identity: Persona or host
 
 Each profile presents one of two identities, on every engine it runs on (the desktop app's own tabs, `chrome`/`edge`, `camoufox`/`firefox`):
@@ -163,6 +173,7 @@ How the Persona is applied:
 - **An account keeps the card it was given.** Until 0.37 a new Persona got another card of this machine's architecture (WebGPU tells the architecture and cannot be changed: a machine with an RTX 5060 gave RTX 5050 to 5090). Those accounts go on with it. Only where the engine cannot show it, because the folder was moved to another machine or the session has no graphics driver, does the machine's own stand in, for as long as that is so. `gpuBasis` in the profile summary says `host` (the computer's own), `family` (another one, given to the account), `set` (named in `device.gpu`), `unsettled` (not started yet) or `kept` (an existing device).
 - **Left as it is on this machine:** memory (`navigator.deviceMemory`), fonts, canvas and audio output, HDR and colour gamut, touch points. Firefox and Camoufox get the Persona by script.
 - A profile made before this keeps the card its sites know (`kept`), also where WebGPU contradicts it. `profiles --retire NAME` gives it a new device and signs it out.
+- **The version of the system is this computer's own**, for accounts made since 0.44, as Chrome names it (`Sec-CH-UA-Platform-Version`: 19.0.0 for Windows 11 24H2). It moves on when you update the system, as in every browser. In a window of Chrome nothing is then left to override, so the browser says its user agent and client hints itself, and the requests for the scripts of workers have their headers in Chrome's own order. Without a window, in Chromium and in the desktop app's own tabs the Persona still says them, because the browser there names itself or no `Google Chrome`. Without a window and in Chromium `User-Agent` then comes earlier in the request for the script of a dedicated or shared worker; the desktop app puts its headers in order itself (below). The new accounts of one computer name the same version. **An account made before keeps the version its sites know** (15.0.0 for Windows 11), also after an update or a restored backup.
 - On Edge a new Persona presents Edge, because shared workers and their requests say so in any case.
 - **Pictures do not disturb it.** One DevTools session holds a tab's identity and takes every picture of it, so the ledger keeps its evidence and the page keeps its screen. Only a `fullPage` picture of a long page is noticeable, as a `resize`; while something the last action opened (a menu, a dialog) is on show, it takes the part in view instead and says so.
 - The profile's window really has the Persona's `devicePixelRatio` (`--force-device-scale-factor`), so it may look larger or smaller than your other windows. Emulated, the value would come out as 1.4999999330593994 on some displays, and wheel events would be shorter than the distance scrolled. The desktop app's own tabs still emulate it.
@@ -170,6 +181,31 @@ How the Persona is applied:
 `waymark doctor fingerprint --profile NAME` samples a local test page in the profile's real browser. It checks `natives`, `gpu_agreement`, `request_parity`, `window_fits_screen` and the parity of frames and of dedicated, shared and service workers.
 
 A pass describes the samples, not the whole navigation. Under **Explicitly Not Verified**, `navigation_continuity` is the moment a page leaves for another site: Chrome takes the overrides away some 15 ms before the page is gone. `pagehide`, `visibilitychange` and `unload`, where sites send their last report, still get the persona (from a script that acts only then); a timer that fires in between may see the machine. A page that Back brings out of the cache has the persona. `popup_first_request` is the first request of a pop-up: open-source Chromium sends it without the Google Chrome brand, Chrome and Edge send their own. In JSON, see `notVerifiedReasons`; these gaps do not count as tests run.
+
+### Requests of the desktop app's own tabs
+
+The engine of the desktop app sends its headers in another order than Chrome and leaves client hints to the program around it. Since 0.44 Waymark arranges them (`src/app/requestHeaders.ts`): documents, frames, pictures, scripts, `fetch`, forms, event streams, WebSockets and all kinds of worker have the names and the order of Chrome on the same computer, workers and WebSockets send no client hints, and a site that asks for hints about the browser with `Accept-CH` gets them from its next request on, until Waymark ends. This holds for every account. The values are the ones the account had before; pages could read them all along. `tests/worker_headers_e2e.ts` compares a tab with the Chrome of the computer.
+
+What still differs there:
+
+- `Critical-CH`. Chrome asks for the page a second time when a hint was missing that the site calls critical. Here the hints come with the next request.
+- Hints that are not about the browser (memory, width of the window, speed of the network, dark mode) do not go to a site that asks for them, and neither do those that a site passes on to other sites (`Permissions-Policy`, `Delegate-CH`).
+- The request for a link with `download`, which the engine makes past Waymark: its headers stay in the engine's order.
+- A header of a script's own (`x-csrf` and the like), and those of a prefetch and a `ping`, can stand one or two places from where Chrome has them, but only in requests to a site that has asked for further hints.
+
+As a page leaves for another site, its last report has the account's time zone, languages, cores and browser name, in its text and its headers. In Chrome and Edge the text has them as well. Of an account made before 0.44 the headers of that one report can name this computer's version of Windows, if the site has asked for it: no DevTools session is left by then that could say another.
+
+### Tabs that a page opens
+
+A tab that a page opens and can still reach (`window.open`, `target=_blank` with `rel=opener`) begins in the process of that page, and Chrome lets one page of a process say the locale. Until 0.43 the first page kept it: when the new tab went on to another site, its first scripts and its workers saw the computer's locale in `Intl` and in dates, in all of 25 tries in a bare Chrome and a bare Edge. The page in use holds it now (`src/browser/persona/localeHolder.ts`): the new tab before its first address, and later the one that is pressed in or sent to an address. `tests/popup_language_electron_e2e.ts` compares the first script, the first worker and the page that opened the tab, in the window, Chrome and Edge.
+
+What the browser does not let us reach:
+
+- **The page that opened the tab is without the locale for a moment** when the new tab leaves its process for another site: 3 to 4 ms in the middle case, 38 ms at the longest, in 72 of 75 such tabs. A script of that page that reads the locale just then sees the computer's. Time zone, `navigator.languages` and requests are not affected, nor is a new tab of the same site.
+- **A page that nobody used last** and that goes to another site by itself, while the tab it opened stays, gets the locale back as its new document arrives. That was before its first script in all of 30 tries, and nothing guarantees it. The same holds in a window of Chrome or Edge for what you press there with your own hands, which Waymark does not see.
+- **In Edge, a new tab of the same site** has `navigator.languages` of `en-US` for its first 2 to 5 ms. An ordinary Edge with Japanese set in its settings does the same, so Waymark leaves it.
+
+**Looking is no press.** `navigator.userActivation` and `Sec-Fetch-User` say whether somebody has pressed something in a page. Until 0.43 every look of Waymark at a page counted as a press, some 300 ms after it had loaded. Now only a press counts, whether yours or an AI's, and a script given to `evaluate` that presses something itself ([page-scripts.md](page-scripts.md#presses)). So a page that nobody has pressed in cannot open windows, play sound or ask before it is left, as in any Chrome.
 
 ### Choosing the device, and when it changes
 
@@ -218,7 +254,7 @@ The script arm applies today's values the old way; to measure an old release its
 
 ### Persona or host
 
-`persona: "auto"` decides once, the first time the profile starts, and keeps the decision in `persona-mode.json` in the profile's folder (`{"mode", "decidedAt", "reason", "version"}`):
+`persona: "auto"` decides once, the first time the profile starts, and keeps the decision in `persona-mode.json` in the profile's folder (`{"mode", "decidedAt", "reason", "version"}`, and `ownSystem` below):
 
 | Profile folder at the first start | Identity | `reason` |
 |---|---|---|
@@ -227,6 +263,8 @@ The script arm applies today's values the old way; to measure an old release its
 | Already used to browse on `chrome`, `edge`, `chromium`, `camoufox` or `firefox` (browsing data in its `engine-<name>` folder) | Persona | `legacy-persona` |
 
 Before 0.17 the desktop app's own tabs showed this machine and every other engine showed the Persona. A profile keeps what its accounts signed in under, so they do not see their device change. A profile used on both keeps the identity of the engine it is set to (`engine`, else `browser.engine`): the Persona for `chrome`, `edge`, `chromium`, `camoufox` and `firefox`, the host otherwise. `persona: "on"` and `"off"` replace the decision (`config-on`, `config-off`) and it stays when the setting goes back to `auto`. `waymark profiles --retire NAME` (MCP `profiles {"action": "retire"}`) gives the profile a new Persona and new cookies, and sets it to Persona (`retired`) from its next start.
+
+In the desktop app a host names a version of Windows or macOS in its client hints as well. Up to 0.43 that was 15.0.0 (macOS: 14.0.0) on every computer. An account whose sites have not seen that yet has `ownSystem` in `persona-mode.json` and names the version this computer has. All others go on with the one their sites know.
 
 ### Time zone and languages (`geo`)
 

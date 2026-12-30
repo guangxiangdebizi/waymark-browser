@@ -1,10 +1,12 @@
 import type { Words } from './context.js';
 import { failureText, PAGE_REFUSED } from './failure.js';
+import { draftText, type Held } from './held.js';
+import type { Why } from './why.js';
 
 /** Who reads: the language, and the clock on their wall. */
 export interface Reader extends Words { zone: string }
 /** What a record keeps of how a run ended. */
-export interface Ending { status: string; at: string; latestAt?: string; message?: string; code?: string; netError?: string; retryAfterMs?: number }
+export interface Ending { status: string; at: string; latestAt?: string; message?: string; code?: string; why?: Why; netError?: string; retryAfterMs?: number; held?: Held }
 
 /** Making one takes a hundred times as long as using it. */
 const FORMATS = new Map<string, Intl.DateTimeFormat>();
@@ -38,16 +40,36 @@ function refusal(reason: string, { t }: Reader): string {
 }
 const REASON = String.raw`(login_wall|challenge|HTTP \d{3})`;
 
+const TIME_OVER = '到了时限还没有运行完。可以在“编辑”里延长最长运行时间。', RESTS_TOO = '去 {0} 的其他任务也等到 {1} 以后。';
+type Values = Record<string, string>;
+const plain = (key: string) => (_: Values, { t }: Reader): string => t(key);
+/** One sentence for each code of why.ts, made here because here the language and the clock of the reader are known. */
+const WHYS: Readonly<Record<Why['code'], (values: Values, reader: Reader) => string>> = {
+  SITE_REFUSED: ({ reason, pages, until }, reader) => until ? both(reader, refusal(reason, reader), reader.t(RESTS_TOO, [hostOf(pages), momentText(until, reader)])) : refusal(reason, reader),
+  SITE_RESTS: ({ pages, until }, reader) => reader.t('{0} 上次拒绝了访问，所以等到 {1} 以后再去。', [hostOf(pages), momentText(until, reader)]),
+  SITE_JUST_VISITED: ({ site, until }, reader) => reader.t('{0} 刚去过，等到 {1} 以后再去。', [hostOf(site), momentText(until, reader)]),
+  SITE_FULL: ({ site, until }, reader) => reader.t('{0} 的访问次数到了上限，等到 {1} 以后再去。', [hostOf(site), momentText(until, reader)]),
+  OTHER_SITE: plain('网页跳到了另一个网站，所以没有读。'), IS_A_FILE: plain('这个网址是一个文件，不是网页。'), NOT_LOADED: plain('网页没有加载完。'),
+  NOTHING_READ: ({ first }, { t }) => first ? t('这次一个都没读到。第一个的原因：{0}。', [first]) : t('网页打开了，但是没读到内容。'), STEP_FAILED: ({ step }, { t }) => t('脚本里的一步没有做成（{0}），所以停在了那里。', [step]),
+  NEEDS_INPUTS: plain('这个脚本要先填写内容，而定时运行时没有人填。'), NOT_READ_ONLY: plain('这个脚本不只是读取网页，定时任务不会运行它。'),
+  PROFILE_GONE: ({ profile }, reader) => reader.t('账号 {0} 已经不在了，请给这个任务换一个。', [reader.profile?.(profile) ?? profile]), NO_TAB: plain('它用的标签页没能打开，或者被别人接管了。'),
+  NO_MODEL: plain('还没有设置本机 AI 模型。'), MODEL_FAILED: plain('本机 AI 没有给出分析，读到的内容已经保存。'), NOT_COLLECTED: plain('打开或读取网页时出了错，细节在溯源记录里。'), NOT_SAVED: plain('读到了内容，但是没能保存。看看磁盘还有没有空间。'),
+  OTHER_VERSION: ({ recipe, wanted, there }, { t }) => t('这个任务用的是 {0} {1}，而装着的是 {2}。编辑任务，换成新版本。', [recipe, wanted, there]),
+  TIME_OVER: plain(TIME_OVER), WORK_LEFT: plain('时间到了，还有剩余。'), WAYMARK_ENDED: plain('Waymark 中途退出'),
+  PROGRAM_GONE: ({ path }, { t }) => t('脚本已经不在原来的位置：{0}。放回去，或者从新位置再添加一次。', [path]),
+  // What a script said itself stays as it is.
+  PROGRAM_FAILED: ({ exit, words }, { t }) => [t('脚本没有正常结束（退出码 {0}）。', [exit]), words].filter(Boolean).join(' ')
+};
+
 /**
- * Sentences for the messages that Waymark itself writes into the record of a run. They are written in English, for logs
- * and programs, with times as programs read them. A person gets the first sentence here that fits, so the records that
- * exist read well too. tests/schedule_said.test.ts goes through every message of the scheduler.
+ * For records of 0.43.0 and before, which had the message alone: the sentence is found by what it looks like. Nothing is
+ * added here. What a run ends with today says so by its code, and by its values (why.ts).
  */
 const SENTENCES: ReadonlyArray<[RegExp, Say]> = [
   [new RegExp(String.raw`^Schedule stopped: ${REASON}\.(?: Other schedules for (\S+) rest until (${ISO})\.)?`), ([, reason, pages, until], reader) =>
-    until ? both(reader, refusal(reason, reader), reader.t('去 {0} 的其他任务也等到 {1} 以后。', [hostOf(pages), momentText(until, reader)])) : refusal(reason, reader)],
+    until ? both(reader, refusal(reason, reader), reader.t(RESTS_TOO, [hostOf(pages), momentText(until, reader)])) : refusal(reason, reader)],
   [new RegExp(String.raw` answered "([^"]+)"\. This and other schedules stay away from (\S+) until (${ISO})`), ([, reason, pages, until], reader) =>
-    both(reader, refusal(reason, reader), reader.t('去 {0} 的其他任务也等到 {1} 以后。', [hostOf(pages), momentText(until, reader)]))],
+    both(reader, refusal(reason, reader), reader.t(RESTS_TOO, [hostOf(pages), momentText(until, reader)]))],
   [new RegExp(String.raw`site_cooldown\. (\S+) answered "[^"]+"; visits resume after (${ISO})`), ([, pages, until], reader) => reader.t('{0} 上次拒绝了访问，所以等到 {1} 以后再去。', [hostOf(pages), momentText(until, reader)])],
   [new RegExp(String.raw`site_paced\. (\S+) (?:was visited|has had a long session).*; visits resume after (${ISO})`), ([, site, until], reader) => reader.t('{0} 刚去过，等到 {1} 以后再去。', [hostOf(site), momentText(until, reader)])],
   [new RegExp(String.raw`site_paced\. (\S+) .*; visits resume after (${ISO})`), ([, site, until], reader) => reader.t('{0} 的访问次数到了上限，等到 {1} 以后再去。', [hostOf(site), momentText(until, reader)])],
@@ -63,10 +85,11 @@ const SENTENCES: ReadonlyArray<[RegExp, Say]> = [
   [/^Browser collection failed/, says('打开或读取网页时出了错，细节在溯源记录里。')],
   [/^The schedule is for (\S+) (\S+), and (\S+) is installed/, ([, id, wanted, there], { t }) => t('这个任务用的是 {0} {1}，而装着的是 {2}。编辑任务，换成新版本。', [id, wanted, there])],
   // Of a script that ran as an automation (ecosystem/programs). What it said itself stays as it is.
-  [/^Its time was over, so the program was ended/, says('到了时限还没有运行完。可以在“编辑”里延长最长运行时间。')],
+  [/^Its time was over, so the program was ended/, says(TIME_OVER)],
+  [/^The (?:time was over before everything was read|run's time was over)/, says('时间到了，还有剩余。')],
   [/^(\S.*) is not there\. It was moved, renamed or deleted\./, ([, path], { t }) => t('脚本已经不在原来的位置：{0}。放回去，或者从新位置再添加一次。', [path])],
   [/ ended with exit code (\d+)(?:: ([^]+)| and said nothing\.)$/, ([, exit, words], reader) => [reader.t('脚本没有正常结束（退出码 {0}）。', [exit]), words].filter(Boolean).join(' ')],
-  [/^Execution deadline exceeded/, says('到了时限还没有运行完。可以在“编辑”里延长最长运行时间。')],
+  [/^Execution deadline exceeded/, says(TIME_OVER)],
   [/^(?:Worker stopped|Waymark ended before)/, says('Waymark 中途退出')],
   [/^Miss(?:ed window|ed its time)/, says('发现时已经太晚，所以没有补做。')]
 ];
@@ -74,8 +97,9 @@ const SENTENCES: ReadonlyArray<[RegExp, Say]> = [
 const NOT_FOUND = says('网页上没找到要操作的地方，网站可能改版了。'), NOT_IN_TIME = says('等了很久，网页没有变成该有的样子，所以停在了那一步。');
 const BY_CODE: Readonly<Record<string, (run: Ending, reader: Reader) => string>> = {
   FAILING: (run, reader) => reader.t('下次尝试不早于 {0}。修好后手动运行一次或重新保存，即恢复原来的频率。', [momentText(Date.parse(run.latestAt ?? run.at) + (run.retryAfterMs ?? 0), reader)]),
+  DEADLINE: says(TIME_OVER), MISSED: says('发现时已经太晚，所以没有补做。'),
   NOTHING_NEW: says('不可能有新内容，所以没有运行。'), DONE: says('模块报告工作已全部完成，定时运行已关闭。'),
-  STOPPED: says('已手动停止'), RUN_STOPPED: says('已手动停止'), TIME_BOX: says('时间到了，还有剩余。'), DIED: says('Waymark 中途退出'),
+  GATED: ({ held }, reader) => draftText(held, reader), STOPPED: says('已手动停止'), RUN_STOPPED: says('已手动停止'), TIME_BOX: says('时间到了，还有剩余。'), DIED: says('Waymark 中途退出'),
   SITE_DEADLOCK: says('另一个任务在它要去的网站上，又在等它占着的网站，所以这次让出，让另一个任务继续。'),
   // A recipe's own steps (ecosystem/recipes/steps.ts) and the programs it starts (ecosystem/programs).
   CHALLENGE: (_, reader) => refusal('challenge', reader), PHASE_BUDGET: NOT_IN_TIME, WAIT_UNTIL: NOT_IN_TIME, REPEAT_UNTIL: NOT_IN_TIME,
@@ -90,8 +114,9 @@ const BY_CODE: Readonly<Record<string, (run: Ending, reader: Reader) => string>>
  * own and stay as they are, except for the times in them.
  */
 export function saidOf(run: Ending, reader: Reader): string | undefined {
-  const { status, code = '', message = '' } = run;
+  const { status, code = '', message = '', why } = run;
   if (status === 'running' || status === 'succeeded' && code !== 'DONE') return undefined;
+  if (why && Object.hasOwn(WHYS, why.code)) return WHYS[why.code](Object.fromEntries(Object.entries(why.values ?? {}).map(([name, value]) => [name, String(value)])), reader);
   if (Object.hasOwn(BY_CODE, code)) return BY_CODE[code](run, reader);
   const known = failureText(reader.t, run);
   if (known) return known;

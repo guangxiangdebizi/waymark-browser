@@ -81,6 +81,14 @@ test('a plain read or grep says that the page holds only what is in view, and on
   assert.deepEqual(notes.map(note => /(e\d+) \((\d+) screens\) seems to hold only the text that is in view/.test(note ?? '')), [true, true, true, true, false, false]);
 });
 
+test('what is said about a text that was waited for is said of the page that has it', async () => {
+  for (const look of [(id: number) => h.runtime.read(id), (id: number) => h.runtime.grepSource(id, 'content')]) {
+    const { text, note } = await look((await h.open('/unlaid-late')).id);
+    assert.match(text, /Part 0/);
+    assert.match(note ?? '', /only the text that is in view/);
+  }
+});
+
 test('a page that is all there is read at once, and one that does not scroll is whole as it is', async () => {
   const article = await h.open('/article'), all = await whole(article.id);
   assert.deepEqual([all.whole, all.stopped, all.scrolls, lines(all.text).length], [true, 'end', 1, 301]);
@@ -139,13 +147,12 @@ test('the page stands where it stood, with the same line at the top', { timeout:
     const { id, page } = await h.open(path), at = path === '/document' ? page.frames()[1] : page;
     await page.waitForTimeout(300);
     await at.evaluate(`document.querySelector('${box}').scrollTo(${x}, 5333)`);
-    await page.waitForTimeout(500);
-    const top = `(() => { const box = document.querySelector('${box}').getBoundingClientRect(), el = document.elementFromPoint(box.left + 30, box.top + 40); return [el.textContent.slice(0, 40), Math.round(el.getBoundingClientRect().top - box.top), document.querySelector('${box}').scrollLeft]; })()`;
-    const before = await at.evaluate(top);
+    // Until the rows for this place are drawn, the point lies on the element that holds them all.
+    const top = `(() => { const box = document.querySelector('${box}').getBoundingClientRect(), el = document.elementFromPoint(box.left + 30, box.top + 40); return el.getBoundingClientRect().height < box.height && [el.textContent.slice(0, 40), Math.round(el.getBoundingClientRect().top - box.top), document.querySelector('${box}').scrollLeft]; })()`;
+    const drawn = async () => await (await at.waitForFunction(top)).jsonValue(), before = await drawn();
     // Far enough to pass the place, and not to the end.
     assert.equal((await whole(id, { scrolls: 40 })).stopped, 'scrolls');
-    await page.waitForTimeout(200);
-    assert.deepEqual(await at.evaluate(top), before, path);
+    assert.deepEqual(await drawn(), before, path);
   }
 });
 

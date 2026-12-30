@@ -28,7 +28,7 @@ function classifier(report: ClassifierReport): string[] {
 function solvers(report: SolverReport): string[] {
   const seconds = (ms: number | undefined) => ms === undefined ? 'n/a' : `${(ms / 1000).toFixed(1)} s`;
   return [
-    '## Local solvers, first try', '', `${report.perKind} samples of each kind, drawn from seed \`${report.seed}\` for this measurement. The server judges the first answer. They are no copies of a provider's challenges, and say nothing about how a solver does there.`, '',
+    '## Local solvers, first try', '', `${report.perKind} samples of each kind, drawn from seed \`${report.seed}\` for this measurement, read with ${report.library}. The server judges the first answer. They are no copies of a provider's challenges, and say nothing about how a solver does there.`, '',
     '| Kind | Right at first try | Handed to the AI or a person | Not noticed | Median time | P90 |', '|---|---:|---:|---:|---:|---:|',
     ...Object.entries(report.kinds).map(([kind, item]) => `| ${kind} | ${of(item.firstTry)} | ${of(item.handedOff)} | ${item.notRecognised} | ${seconds(item.ms.p50)} | ${seconds(item.ms.p90)} |`), '',
     ...Object.entries(report.kinds).map(([kind, item]) => `- ${kind}: ${Object.entries(item.byLevel).map(([level, value]) => `${level} ${value.hits}/${value.n}`).join(', ')}.`), ''

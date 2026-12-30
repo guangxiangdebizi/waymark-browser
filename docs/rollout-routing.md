@@ -90,6 +90,8 @@ waymark update status
 waymark update disable
 ```
 
+- **Settings → Help** in the console and `instance` with `action: "updates"` for an AI show the same policy and
+  last result. Turning updates on or off stays with a person at a terminal: neither a page nor an AI can do it.
 - `check` reads public release metadata and compares it to the CLI, without installing.
   `status` reads local policy, scheduler registration and the last per-port results. A `note` says
   when no check can run, such as after the Python that the task starts was removed.
@@ -130,6 +132,25 @@ the backup, `waymark doctor` and the startup record before `waymark update run -
 Do not use retry to suppress a failed state comparison. A retry lifts the hold until something
 fails again, so an instance that is busy at that moment is updated by a later check. A newer stable release is considered
 automatically. Keep old releases and backups until the installation is verified.
+
+### What updates leave behind
+
+Each update puts a release of some 600 MB beside the ones before and copies the data of the instance, without caches.
+Nothing of that is removed by itself. `waymark doctor` says how much it is, and one command tidies up:
+
+```powershell
+waymark tidy                    # what would go, what stays and why, and how much it frees; removes nothing
+waymark tidy --yes              # removes it
+waymark tidy --yes --always     # and does the same after every update that succeeded; --never ends that
+```
+
+It keeps the newest two releases and, for each instance, the newest three backups that updates made. `--keep-releases` and
+`--keep-backups` change the numbers, and `--always` remembers them in `~/.waymark/tidy.json`. However old it is, a release
+stays while something needs it ([Removing old releases](#removing-old-releases) says what counts), and so does the one that an
+instance ran before its last update. A backup or a folder with another name than updates give is somebody's own and stays. So do
+all backups of an instance whose last update failed, until `waymark update run --retry` went through. With `--days N` the
+running Waymark also removes its own history older than that ([local data](local-data.md#files)).
+The console has the same under **Settings → Storage and sync**.
 
 ## One update for the whole machine
 
@@ -210,14 +231,16 @@ python scripts/rollout_windows.py prune --keep 2
 This removes all but the newest two folders in `~/.waymark/releases` and `~/.waymark/rollbacks`. It takes the deploy lock and
 needs no release identity. However old it is, a release stays when it is installed or the one the installed release can be
 rolled back to; when a Waymark on any port it was ever given answers from it; when any process runs from it; when an
-instance under `~/.waymark/instances` starts from it, also a stopped one; or when the installed command line is in it. If
-Windows does not list its processes, or a file that says what is in use cannot be read, nothing is removed.
+instance under `~/.waymark/instances` starts from it, also a stopped one, or ran it before its last update; when a scheduled
+task, a shortcut, a sign-in entry or a script that one of them runs names it; or when the installed command line is in it. A
+folder with another name than releases get is left alone. If Windows does not list its processes and scheduled tasks, or a file
+that says what is in use cannot be read, nothing is removed.
 
 A release that ran keeps its data in its own folder (`data/`, `config/local.json`, `rollout.json`, `startup.log`): sign-ins and
 evidence. `prune` removes the program and leaves these where they are. Delete them yourself once you no longer need them.
 
-Something outside `~/.waymark` that starts a release, such as a scheduled task of your own, is seen only while it runs. Look
-at the dry run first if you have one.
+Something else outside `~/.waymark` that starts a release, such as a program that calls a script of yours, is seen only while it
+runs. Look at the dry run first if you have one.
 
 ## Upgrading one instance in place (Windows)
 
@@ -263,17 +286,21 @@ process; the plan shows the result as `mode`. A release without a schedules API 
 
 ### Browsers that stay open
 
-In server mode a browser that Waymark drives as Chrome, Edge or Chromium does not close for the update. The new release takes it
+A browser that Waymark drives as Chrome, Edge or Chromium does not close for the update, in server mode and in the desktop app. The new release takes it
 over: open pages, typed text, running scripts and sign-ins that live in memory are as they were, the tabs keep their ids and
 owners, and clients go on in their MCP session. The plan and the result list each browser under `browsers`, as `handed_over` or as
 `restarted` with the `reason`. A browser restarts when
 
-- it belongs to the desktop app (its window mirrors the tabs), or runs on Electron, Firefox or Camoufox;
-- its proxy runs inside Waymark: the managed pool, or a proxy that asks for a password;
+- it runs on Electron, Firefox or Camoufox. The tabs of the app's own engine end with its window;
+- its profile is a phone: its pages would see the screen of this computer for a moment;
+- its proxy runs inside Waymark (the managed pool, or a proxy that asks for a password) and its port is taken, its node is
+  gone or its rules have changed;
 - the settings of the profile, the browser's version or its program changed;
 - a download is running (the plan lists it as work in progress, so waiting helps), or a frame of a page does not finish loading;
-- the data moves out of a release folder in the same upgrade, or one of the two releases does not know the handover yet.
+- the data moves out of a release folder in the same upgrade, or one of the two releases does not know the handover yet:
+  server mode has it since 0.33, the desktop app since 0.44.
 
+The window of the app has the same tabs in the same order afterwards. One that had a window of its own is among them.
 Text typed into a tab that stays open is no work in progress. A profile with a Persona stands still from the moment the old
 release leaves until the new one presents the Persona again, so no site sees this computer's own values in between. The browser
 waits at most five minutes for the new release and then closes the ordinary way; its tabs come back from the saved workspace. If
@@ -285,8 +312,8 @@ ends with `CONNECTION_LOST` and says whether it may have taken effect; Waymark r
 
 What a restart does not keep otherwise: MCP sessions (clients reconnect), running tasks, and tabs of finished agent tasks on the
 desktop. Saved tabs come back unloaded and load when someone opens them. Backups are not deleted automatically.
-Run the script from the Windows session and with the rights the instance normally has. An administrator can also upgrade
-the instance of another signed-in user, for example over SSH: set `USERPROFILE` to that user's profile folder, so that
+Started from an administrator's terminal, the script and `waymark update run` give the new release only the rights that the
+instance has: Task Scheduler starts it for the signed-in user. An administrator can also upgrade the instance of another signed-in user, for example over SSH: set `USERPROFILE` to that user's profile folder, so that
 `~/.waymark` is theirs. The plan names the owner of the running process as `user`, and the new release starts as that user
 through Task Scheduler. The user has to stay signed in to the Windows desktop; locked is fine. The rehearsal uses
 `~/.waymark/rehearsal-<port>-<id>/` and removes it at the end.

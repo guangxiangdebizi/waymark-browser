@@ -19,8 +19,11 @@ export interface VisionOps {
   classify_frames: { in: { frames: string[] }; out: { text: string; keyframes: number } };
   /** What changed between the frame before a press and the frames while it is held (the gap, often the piece). */
   reveal: { in: { before: string; frames: string[]; threshold?: number }; out: { width: number; height: number; regions: Array<Region & { area: number }> } };
-  /** Classic slider with a separate piece image: where the piece fits in the background. */
-  slide_match: { in: { piece: string; background: string; simple?: boolean }; out: { target?: number[]; confidence?: number } };
+  /**
+   * Slider with a picture of the piece: the box it would cover in the background, in pixels of the background. `rest` is
+   * where the piece lies on it now; that place is no answer.
+   */
+  slide_match: { in: { piece: string; background: string; rest?: Region }; out: { box: Region | null; confidence?: number } };
   /** Ordered click points for "click these in order" challenges; the prompt may be DOM text, a still or a sequence. */
   click_plan: {
     in: { frames: string[]; times?: number[]; prompt?: Region; canvas: Region; exclude?: Region; tokens?: string[] };
@@ -32,7 +35,7 @@ export interface ChallengeVision { vision<K extends keyof VisionOps>(op: K, payl
 export const hasVision = (provider: unknown): provider is ChallengeVision => typeof (provider as ChallengeVision)?.vision === 'function';
 
 export class DdddOcrWorker {
-  readonly manifest: CapabilityManifest = { id: 'challenge.ocr.ddddocr', version: '0.3.0', kind: 'challenge', runtime: 'python', dataEgress: 'local-only', description: 'Persistent local ddddocr worker for text, multi-frame, slider and ordered-click challenges; answers never enter the model context.' };
+  readonly manifest: CapabilityManifest = { id: 'challenge.ocr.ddddocr', version: '0.4.0', kind: 'challenge', runtime: 'python', dataEgress: 'local-only', description: 'Persistent local ddddocr worker for text, multi-frame, slider and ordered-click challenges; answers never enter the model context.' };
   private child?: ChildProcessWithoutNullStreams;
   private pending = new Map<string, Pending>();
   private stdout = '';

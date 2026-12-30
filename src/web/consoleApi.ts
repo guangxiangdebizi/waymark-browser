@@ -83,7 +83,9 @@ export interface ClientInfo { kind: ClientKind; label: string; installed: boolea
 export interface Clients { mcp: string; clients: ClientInfo[]; imports?: ClientInfo[]; manual?: string }
 
 /** GET /api/storage: the last count at once, true at `countedAt`; none yet right after a start. While `counting`, a newer one is on its way. */
-export interface Storage { counting: boolean; countedAt?: string; totalBytes?: number; screenshotsBytes?: number; recordingsBytes?: number; auditBytes?: number; /** Files that runs of schedules left. */ resultsBytes?: number; /** Answers of sites as the strategies got them (collecting.keepRawDays). */ answersBytes?: number; historyDays?: number }
+export interface Storage { counting: boolean; countedAt?: string; totalBytes?: number; screenshotsBytes?: number; recordingsBytes?: number; auditBytes?: number; /** Files that runs of schedules left. */ resultsBytes?: number; /** Answers of sites as the strategies got them (collecting.keepRawDays). */ answersBytes?: number; /** The records of runs, with what each returned (schedules.runDays). */ runsBytes?: number; /** Of the assistant (assistant.keepDays). */ conversationsBytes?: number; historyDays?: number }
+/** POST /api/storage/cleanup: what went, or with `dryRun` would go. */
+export interface Cleanup { ok: true; dryRun: boolean; freedBytes: number; parts: Array<{ kind: 'steps' | 'screenshots' | 'recordings' | 'tasks' | 'runs' | 'conversations'; count: number; bytes: number }> }
 
 /** GET /api/skills (frontend assumption; DESIGN 1.6 stage two) */
 export interface Skill { name: string; description: string; sites: string[]; runs: number; lastRunAt?: string; createdAt: string; fromTask?: string; markdown?: string }
@@ -93,6 +95,8 @@ export interface Settings09 {
   uiLanguage: string;
   uiTimezone: string;
   systemTimezone: string;
+  /** Chosen for this browser alone, and kept in it (src/core/readerClock.ts); '' where nobody has. */
+  readerTimezone: string;
   notifyWhenStuck: boolean;
   tidyOnFinish: boolean;
   /** Frontend assumption: the "show when AI works on a page" switch; lockInputWhileWorking only applies when it is on. */

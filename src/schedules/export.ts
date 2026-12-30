@@ -3,12 +3,14 @@ import { metricKeys } from './metadata.js';
 import { runEpochs, type RunContext } from './context.js';
 import type { Plan } from './plan.js';
 import { tablesOf, type ResultTable } from './results.js';
+import type { Held } from './held.js';
 import type { Starter } from './starter.js';
+import type { Why } from './why.js';
 
 /** What the store keeps of one run, as far as a table shows it. */
 export interface RunReport {
   context?: RunContext;
-  run?: string; at: string; status: string; message?: string; trigger?: string; startedBy?: Starter; arrived?: string[]; durationMs?: number; code?: string; netError?: string; analysis?: string; review?: string; rows?: number; result?: unknown; summary?: string;
+  run?: string; at: string; status: string; message?: string; trigger?: string; startedBy?: Starter; arrived?: string[]; durationMs?: number; code?: string; why?: Why; latestAt?: string; netError?: string; held?: Held; recipeRun?: string; analysis?: string; review?: string; rows?: number; result?: unknown; summary?: string;
   features?: { characters: number; lines: number; numbers: number; metadata?: Record<string, unknown> };
   change?: { delta?: Record<string, number> };
   /** Times before it that came and went without a run, the first and the last of them. */

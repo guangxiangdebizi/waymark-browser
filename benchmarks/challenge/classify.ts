@@ -3,6 +3,7 @@ import type { PageFacts } from '../../src/challenge/settle.js';
 import { FACTS } from '../../src/challenge/classifier.js';
 import { CLASSES, classifierSet, type PageClass, type SetPage } from './classifierSet.js';
 import { confusion, scores, share, type Matrix, type Score, type Share } from './metrics.js';
+import { mine, WHOLE, type Part } from './part.js';
 import { AGENT, startSite, startStand } from './stand.js';
 import { WORDS } from './words.js';
 
@@ -32,8 +33,8 @@ export function reportOn(rows: ClassifiedPage[], seed: string): ClassifierReport
   };
 }
 
-export async function runClassifierSet(opts: { seed: string; templates: number; headless: boolean; log(line: string): void }): Promise<ClassifierReport> {
-  const pages = classifierSet(opts.seed, opts.templates), byId = new Map(pages.map(page => [page.id, page]));
+export async function runClassifierSet(opts: { seed: string; templates: number; part?: Part; headless: boolean; log(line: string): void }): Promise<ClassifierReport> {
+  const pages = classifierSet(opts.seed, opts.templates).filter(page => mine(opts.part ?? WHOLE, page.template)), byId = new Map(pages.map(page => [page.id, page]));
   const site = await startSite(path => { const [, set, id, part = ''] = path.split('/'); return set === 'set' ? byId.get(id)?.documents[part] : undefined; }, () => '<!doctype html><title>Done</title><h1>Done</h1>');
   // Whether a challenge is solved is another question: here nothing is tried.
   const stand = await startStand(opts.headless, config => { config.challenge.maxOcrAttempts = 0; config.challenge.ocrPrewarm = 'off'; });

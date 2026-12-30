@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { BrowserContext, CDPSession, Frame, Page } from 'playwright-core';
 import { currentActor, LOCAL_UI_ACTOR, openedByCaller, SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
 import { AuditLog, redactUrl, sessionKey, type AuditEvent } from '../../audit/AuditLog.js';
+import { netLogOf } from '../../audit/netlog/netlog.js';
 import { CapabilityRegistry } from '../../capabilities/CapabilityRegistry.js';
 import { FastKeyboard, HumanKeyboard } from '../../capabilities/providers/HumanKeyboard.js';
 import { AdaptivePlanner } from '../../capabilities/providers/IdlePlanners.js';
@@ -18,6 +19,7 @@ import { callSignal } from '../../core/callSignal.js';
 import { limitMs } from '../../core/deadline.js';
 import { fromRoot } from '../../core/paths.js';
 import type { DryRunPreview, PrivilegedRequest } from '../../core/safetyTypes.js';
+import type { StripTab } from '../../core/state/handoverRecord.js';
 import type { UiConfigStore } from '../../core/uiConfig.js';
 import { taskColor, type CloseFilter, type HumanHelpPort, type TabOwnership, type TaskStorePort } from '../../core/taskPorts.js';
 import { WaymarkError } from '../../errors.js';
@@ -42,6 +44,7 @@ import { TargetCache } from './TargetCache.js';
 import { captureAuditBytes } from '../media/screenshots.js';
 import { wantsThumbnail } from '../media/thumbnailPolicy.js';
 import { Uploads } from '../media/Uploads.js';
+import { tellOwner } from '../netlog/tabs.js';
 import { ProfileReport } from '../network/ProfileReport.js';
 import { EgressNavigation } from '../network/egressNavigation.js';
 import type { TypedNavFailure } from '../network/navError.js';
@@ -60,6 +63,7 @@ import type { UserDataLockHandle } from '../../core/userDataLock.js';
 import { ActivityClock } from '../hygiene/ActivityClock.js';
 import { BackgroundPainting } from './BackgroundPainting.js';
 import { NavigationGate } from '../hygiene/NavigationGate.js';
+import { PersonWindow } from '../hygiene/PersonWindow.js';
 import type { ProcessMetric, SelfHealthMonitor } from '../hygiene/SelfHealthMonitor.js';
 import type { CommitNavOptions, NavOutcome, NavResult } from './ReadinessWaiter.js';
 import { forgetCookies } from '../hygiene/parkedCookies.js';
@@ -67,6 +71,7 @@ import { meters } from './inputMeter.js';
 import { samplePause, type PauseContext } from './pauses.js';
 import { glidePointer, pressPointer } from './pressPointer.js';
 import { fileWindowNotice, type WindowTabs } from '../input/openedWindows.js';
+import { appLinkNotice } from './appLinks.js';
 import { touchTask } from './tabDirtyProbe.js';
 import { guardWrite, TabTakeovers } from './writeGuard.js';
 
@@ -97,6 +102,8 @@ export interface RuntimeDriver extends Partial<PoolBridge> {
   reconfigureProfile?(name: string): Promise<void>;
   isWindowed?(shellId: number): boolean;
   activeShellTab?(): number | undefined;
+  /** The tabs of the window from left to right, with the path of those that show a page of Waymark itself. Left out where the window cannot put them back after a restart (#496). */
+  strip?(): Array<Omit<StripTab, 'page'> & { shell: number }>;
   /** Flush stale socket pools and re-apply profile proxies after OS resume or network change (#16). */
   resetNetworkSessions?(mode: 'resume' | 'network_change'): Promise<void>;
 }
@@ -159,6 +166,7 @@ export class RuntimeState {
   readonly dialogs = new DialogBroker(this);
   readonly pageDownloads = new PageDownloads(this);
   readonly painting = new BackgroundPainting(this);
+  readonly person = new PersonWindow(this);
   readonly signIns: SavedSignIns;
   /** What sites ask of whoever comes to them: one page at a time, for example. */
   readonly visits = new SiteVisits(this);
@@ -430,6 +438,7 @@ export class RuntimeState {
     const task = actor?.taskId ? this.tasks?.get(actor.taskId) : undefined;
     if (!task) return;
     this.tabOwnership.set(id, { taskId: task.id, groupId: task.groupId, lastUsed: Date.now() });
+    tellOwner(netLogOf(this.config), this, id);
     this.onTaskTabChange?.(id, 'updated');
   }
 
@@ -496,10 +505,10 @@ export class RuntimeState {
     return this.busyPages.delete(pageId);
   }
 
-  idleNotice(pageId: number): { idle?: IdleNotice; dialogs?: DialogNotice[]; downloads?: DownloadNotice[] } & ReturnType<typeof fileWindowNotice> & ReturnType<Uploads['notice']> {
+  idleNotice(pageId: number): { idle?: IdleNotice; dialogs?: DialogNotice[]; downloads?: DownloadNotice[] } & ReturnType<typeof fileWindowNotice> & ReturnType<typeof appLinkNotice> & ReturnType<Uploads['notice']> {
     const notice = this.idleNotices.get(pageId), page = this.pages.get(pageId);
     this.idleNotices.delete(pageId);
-    return { ...(notice ? { idle: notice } : {}), ...this.dialogs.notice(pageId), ...this.pageDownloads.notice(pageId), ...fileWindowNotice(page), ...(page ? this.uploads.notice(page, this.uploadOwner()) : {}) };
+    return { ...(notice ? { idle: notice } : {}), ...this.dialogs.notice(pageId), ...this.pageDownloads.notice(pageId), ...fileWindowNotice(page), ...appLinkNotice(page), ...(page ? this.uploads.notice(page, this.uploadOwner()) : {}) };
   }
 
   targetIdOf(page: Page) { return this.targets.get(page); }

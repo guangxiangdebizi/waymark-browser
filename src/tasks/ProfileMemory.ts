@@ -6,7 +6,7 @@ import { redactUrl, type AuditLog } from '../audit/AuditLog.js';
 import { atomicWriteFileSync } from '../core/atomicWrite.js';
 import { assertProfileAccess } from '../core/auth/access.js';
 import { secretIn } from '../ecosystem/secretText.js';
-import { usage, WaymarkError } from '../errors.js';
+import { refusal, usage, WaymarkError } from '../errors.js';
 import { checkProfile, profileDataDir } from '../profiles.js';
 import type { AppConfig } from '../types.js';
 
@@ -163,6 +163,6 @@ function refuseSecrets({ notes, sopPlaybook, facts = {} }: MemoryChange): void {
   for (const [field, text] of texts) {
     const kind = text ? secretIn(text) : undefined;
     if (!kind) continue;
-    throw usage(`memory.${field} seems to hold ${kind}, and a memory is kept in plain text. Nothing was saved. Leave it out: sign-ins stay in the profile, and a person enters codes (request_human_help).${kind === 'a six-digit code' ? ' If it is no code, write what it is into it, such as SH600519 or 100,000.' : ''}`);
+    throw refusal('memory-secret', `memory.${field} seems to hold ${kind}, and a memory is kept in plain text. Nothing was saved. Leave it out: sign-ins stay in the profile, and a person enters codes (request_human_help).${kind === 'a six-digit code' ? ' If it is no code, write what it is into it, such as SH600519 or 100,000.' : ''}`);
   }
 }

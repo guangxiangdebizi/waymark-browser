@@ -39,7 +39,7 @@ export const PHONE_FEATURES = {
     'RegionCapture', 'DocumentPictureInPictureAPI', 'NavigatorContentUtils', 'NotificationConstructor', 'FileHandling', 'FileSystemObserver',
     'ComputePressure', 'AudioOutputDevices', 'AIPromptAPI', 'AISummarizationAPI', 'TranslationAPI'
   ],
-  // window.orientation, and navigator.connection.type.
+  // window.orientation, and navigator.connection.type (PersonaInjector.ts CONNECTION_JS).
   on: ['OrientationEvent', 'NetInfoDownlinkMax']
 } as const;
 
@@ -59,27 +59,18 @@ const LYING_STILL = { x: 0, y: 0, z: 9.80665 };
 const NO_MOTION = { x: 0, y: 0, z: 0 };
 
 /**
- * A phone on Wi-Fi, which a computer's own network is most like. Chrome drops the override without a latency or a rate,
- * so those are given too: 50 ms and 10 Mbit/s, the highest `downlink` Chrome reports, are choices.
- */
-export const PHONE_NETWORK: Command = ['Network.overrideNetworkState', { offline: false, latency: 50, downloadThroughput: 1_250_000, uploadThroughput: 1_250_000, connectionType: 'wifi' }];
-
-/**
  * What a phone needs besides the overrides every persona gets, for a page or a frame of another site. The touch screen
  * brings `pointer: coarse` and `hover: none`.
  */
 export function phoneCommands(layout: PhoneLayout, target: 'page' | 'iframe'): Command[] {
-  const both: Command[] = [
-    ...(layout.input === 'touch' ? [['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }] as Command] : []),
-    PHONE_NETWORK
-  ];
-  if (target === 'iframe') return both;
+  const touch: Command[] = layout.input === 'touch' ? [['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }]] : [];
+  if (target === 'iframe') return touch;
   const sensor = (type: string, xyz: object): Command[] => [
     ['Emulation.setSensorOverrideEnabled', { enabled: true, type, metadata: { available: true } }],
     ['Emulation.setSensorOverrideReadings', { type, reading: { xyz } }]
   ];
   return [
-    ['Emulation.setDeviceMetricsOverride', phoneMetrics(layout)], ...both,
+    ['Emulation.setDeviceMetricsOverride', phoneMetrics(layout)], ...touch,
     ...sensor('accelerometer', LYING_STILL), ...sensor('gravity', LYING_STILL), ...sensor('linear-acceleration', NO_MOTION), ...sensor('gyroscope', NO_MOTION),
     ['DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 0, gamma: 0 }]
   ];

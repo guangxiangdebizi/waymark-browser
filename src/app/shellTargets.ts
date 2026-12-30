@@ -1,4 +1,5 @@
 import { webContents, type WebContentsView } from 'electron';
+import type { WorkerPorts } from '../browser/engine/targetOwners.js';
 import type { SessionProxyManager } from './sessionProxy.js';
 
 interface NativeTab { view: WebContentsView; profile: string }
@@ -17,6 +18,11 @@ export function shellTargets(tabs: ReadonlyMap<number, NativeTab>, sessions: Ses
       const contents = lookup(target);
       return contents && sessions.deviceMetrics(contents);
     },
+    workers: {
+      identity(tab) { const contents = lookup(tab); return contents && sessions.workerIdentity(contents); },
+      placeAgain(tab) { const contents = lookup(tab); if (contents) sessions.restorePlace(contents); },
+      inUse(tab) { const contents = lookup(tab); if (contents) sessions.personaInUse(contents); }
+    } satisfies WorkerPorts,
     async reapplyIdentity(target: string) {
       const contents = lookup(target);
       if (contents) await sessions.reapplyMetrics(contents);

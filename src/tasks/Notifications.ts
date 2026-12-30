@@ -6,9 +6,11 @@ import { downtimeText, type DowntimeReport } from '../core/downtime.js';
 import { DEFAULT_NOTIFY_EVENTS, FOUND, type Delivery, type Found, type Notice, type NoticeFacts, type NotificationChannel, type NotificationOptions, type NotifyEvent } from '../core/notifications.js';
 import type { HelpKind, HelpRequest } from '../core/taskPorts.js';
 import { redactTraceText } from '../ecosystem/TraceExporter.js';
-import { failureText } from '../schedules/failure.js';
+import { atDraft, draftText, type Held } from '../schedules/held.js';
 import type { Plan } from '../schedules/plan.js';
 import type { RunReport } from '../schedules/export.js';
+import { saidOf, type Reader } from '../schedules/said.js';
+import type { Why } from '../schedules/why.js';
 
 type Translate = (message: string, values?: unknown[]) => string;
 
@@ -31,6 +33,8 @@ export interface NotificationServices {
   /** http://127.0.0.1:9510, for the link to where the help is needed. */
   base: string;
   t: () => Translate;
+  /** The language and the clock of whoever is told; without it, those of a program. */
+  reader?: () => Reader;
   taskOf: (taskId: string) => { name: string; profile: string } | undefined;
   siteOf: (page: number) => string | undefined;
   now?: () => number;
@@ -39,6 +43,13 @@ export interface NotificationServices {
 }
 
 const wait = (ms: number, signal: AbortSignal) => sleep(ms, undefined, { signal, ref: false });
+
+/** A script writes what it likes at its end, and a path has the name of a person in it: neither goes to a group. */
+function safeWhy(why: Why | undefined): Why | undefined {
+  if (!why || why.code === 'PROGRAM_GONE') return undefined;
+  const { words: _own, ...values } = why.values ?? {};
+  return { code: why.code, values };
+}
 
 /** A name an agent or a person gave: one line, short, without what looks like a secret, and without the signs that mention people in a chat. */
 const label = (text: string | undefined, limit = 80): string | undefined => {
@@ -97,6 +108,8 @@ export class Notifications {
 
   /** A run by the clock that ended. One somebody started by hand has that somebody in front of it. */
   onRun(plan: Plan & { id: string }, run: RunReport): void {
+    const { held, startedBy } = run;
+    if (atDraft(run)) { if (startedBy?.by !== 'person') this.onDraft(plan, held, run.recipeRun ?? run.at); return; }
     if (run.trigger !== 'scheduled') return;
     const key = `schedule ${plan.id}`, t = this.services.t(), base = { task: label(plan.name), profile: plan.profile ?? (plan.module ? undefined : 'default'), link: `${this.services.base}/home#/schedules` };
     if (run.status === 'succeeded') {
@@ -110,7 +123,14 @@ export class Notifications {
     if (run.code === 'STOPPED' || run.code === 'TIME_BOX') return;
     // What a module or a recipe stopped with may hold text of a page; its code, when it is one, does not.
     const code = /^[A-Z][A-Z0-9_]{2,40}$/.test(run.code ?? '') ? run.code : undefined;
-    this.report(key, { event: 'schedule_failed', ...base, reason: failureText(t, { code, netError: run.netError }) ?? (plan.module ? code ?? t('模块报告了错误') : plan.recipe ? code ?? t('自动化没有做完') : label(run.message, 200)), ...(plan.url ? { site: hostOf(plan.url) } : {}) });
+    this.report(key, { event: 'schedule_failed', ...base, reason: label(saidOf({ ...run, code, message: plan.url ? run.message : '', why: safeWhy(run.why) }, this.services.reader?.() ?? { t, locale: 'en', zone: 'UTC' }), 300) ?? code ?? (plan.module ? t('模块报告了错误') : t('自动化没有做完')), ...(plan.url ? { site: hostOf(plan.url) } : {}) });
+  }
+
+  /** A run waits at its draft for a person (#476, #504). Which fields were changed and by whom is said; what stands in them is for the page behind the link. */
+  private onDraft({ id, name, profile = 'default' }: Plan & { id: string }, held: Held | undefined, run: string): void {
+    const { t, locale } = this.services.reader?.() ?? { t: this.services.t(), locale: 'en' };
+    // What came from elsewhere is something else each time. The same change is told once, until the person has allowed it.
+    this.report(`held ${id} ${held && !held.open ? held.grantAt : run}`, { event: 'human_help', task: label(name), profile, reason: label(draftText(held, { t, locale }), 300), link: `${this.services.base}/home#/schedules?open=${encodeURIComponent(id)}` });
   }
 
   /** Circuit breakers of network exits and of workflows are both in the ledger, also those of other engine processes. */

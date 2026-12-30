@@ -1,4 +1,5 @@
 import { layer } from '../../core/experiment.js';
+import type { BrandVersion } from './engineUa.js';
 import type { DevicePersona } from './PersonaCatalog.js';
 import { ownsGeo } from './PersonaInjector.js';
 
@@ -9,15 +10,20 @@ import { ownsGeo } from './PersonaInjector.js';
  * 159: 20 of 20). Nothing below JavaScript can be set for a document without a session, so this script answers for those
  * few milliseconds. Until then it has only a listener, and the page finds every function as Chrome made it; a page that
  * comes back out of the cache has them again. It does not ask first whether the values still hold: they can go a moment later.
+ * `identity`: the languages and the name of the browser go as well where only the session has said them. That is so in the
+ * desktop window, which is started for all accounts at once (#502).
  */
-export function leavingPageScript(persona: DevicePersona): string {
+export function leavingPageScript(persona: DevicePersona, { identity = false } = {}): string {
   const geo = ownsGeo(persona), P = {
     ...(geo && layer('persona.timezone') ? { zone: persona.geo.timezone } : {}),
     ...(geo && layer('persona.locale') ? { locale: persona.geo.locale } : {}),
-    ...(layer('persona.cores') ? { cores: persona.hardwareConcurrency } : {})
+    ...(layer('persona.cores') ? { cores: persona.hardwareConcurrency } : {}),
+    ...(identity ? { brands: persona.brands, ...(geo && layer('persona.locale') ? { languages: persona.geo.languages } : {}) } : {})
   };
-  return Object.keys(P).length ? `(${HOLD})(${JSON.stringify(P)});` : '';
+  return keepWhileLeaving(P);
 }
+
+export const keepWhileLeaving = (values: { zone?: string; locale?: string; cores?: number; languages?: readonly string[]; brands?: readonly BrandVersion[] }): string => Object.keys(values).length ? `(${HOLD})(${JSON.stringify(values)});` : '';
 
 const HOLD = `P => {
   if (typeof window === 'undefined') return;
@@ -56,8 +62,16 @@ const HOLD = `P => {
   };
   addEventListener('pagehide', () => {
     if (P.zone || P.locale) put(Intl, 'DateTimeFormat', (native, self, args) => call(native, self, own(args[0], args[1])), (native, args, target) => make(native, own(args[0], args[1]), target));
+    if (P.locale) {
+      const named = args => [args[0] ?? P.locale, ...args.slice(1)];
+      for (const key of Object.getOwnPropertyNames(Intl)) if (typeof Intl[key] === 'function' && key !== 'DateTimeFormat' && key !== 'Locale') put(Intl, key, (native, self, args) => call(native, self, named(args)), (native, args, target) => make(native, named(args), target));
+      put(Number.prototype, 'toLocaleString', (native, self, args) => call(native, self, named(args)));
+    }
     if (P.zone) dates();
-    if (P.cores) put(N, 'hardwareConcurrency', (native, self, args) => { call(native, self, args); return P.cores; });
+    const say = (on, key, value) => put(on, key, (native, self, args) => { call(native, self, args); return value; });
+    if (P.cores) say(N, 'hardwareConcurrency', P.cores);
+    if (P.languages) { say(N, 'languages', Object.freeze(P.languages)); say(N, 'language', P.languages[0]); }
+    if (P.brands && globalThis.NavigatorUAData) say(NavigatorUAData.prototype, 'brands', Object.freeze(P.brands.map(Object.freeze)));
   }, true);
   addEventListener('pageshow', () => { for (const [on, key, native] of changed.splice(0)) Object.defineProperty(on, key, native); }, true);
 }`;

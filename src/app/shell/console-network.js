@@ -202,8 +202,8 @@
   async function addToPool(ctx) {
     const done = ctx.dialog({ title: t('添加订阅或节点'), body: `<form class="nw-form" id="nw-add"><div class="seg" role="radiogroup" aria-label="${th('这是谁的')}">${Object.entries(KINDS).map(([kind, { name }]) => `<button type="button" role="radio" data-kind="${kind}">${esc(name())}</button>`).join('')}</div>
       <p id="nw-about"></p><textarea class="input" spellcheck="false" autocapitalize="off" aria-describedby="nw-about"></textarea>
-      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary">${th('添加')}</button> <button class="btn" data-sure hidden>${th('仍然添加')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
-    const form = inDialog('#nw-add'), area = form.querySelector('textarea'), line = form.querySelector('#nw-err'), button = form.querySelector('.btn.primary'), anyway = form.querySelector('[data-sure]');
+      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn" data-sure hidden>${th('仍然添加')}</button></form>`, actions: [{ label: t('取消'), value: false }, { label: t('添加'), submit: 'nw-add', primary: true }] });
+    const form = inDialog('#nw-add'), area = form.querySelector('textarea'), line = form.querySelector('#nw-err'), button = inDialog('.acts [form=nw-add]'), anyway = form.querySelector('[data-sure]');
     let kind, changed = false;
     const idle = (text, ask) => { form.classList.remove('nw-busy'); button.textContent = t('添加'); say(text); anyway.hidden = !ask; };
     const say = text => { line.textContent = text; line.hidden = !text; };
@@ -250,7 +250,7 @@
   async function editDirect(ctx, { title, hosts, note, save }) {
     const done = ctx.dialog({ title, body: `<form class="nw-form" id="nw-direct"><p id="nw-direct-note">${esc(note)}</p>
       <textarea class="input" rows="5" spellcheck="false" autocapitalize="off" aria-label="${th('不走代理的网站')}" aria-describedby="nw-direct-note" placeholder="intranet.example.com&#10;*.corp.example.com&#10;10.0.0.0/8">${esc((hosts || []).join('\n'))}</textarea>
-      <p class="nw-err" id="nw-err" role="alert" hidden></p><button class="btn primary">${th('保存')}</button></form>`, actions: [{ label: t('取消'), value: false }] });
+      <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('保存'), submit: 'nw-direct', primary: true }] });
     const form = inDialog('#nw-direct'), area = form.querySelector('textarea');
     area.focus();
     const send = async sure => {

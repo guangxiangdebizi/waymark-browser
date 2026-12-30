@@ -67,7 +67,13 @@ Each profile in Chrome, Edge or Chromium has its own process tree. Waymark measu
 
 A level ends 5 points below the share that started it. Idle time is measured on a monotonic clock, so setting the computer's clock changes nothing.
 
-These are never parked: a profile with a call, navigation or tab opening in progress; a tab of a working task; an open request for a person, challenge or takeover; a tab a person opened or used, or one on screen; a page its address cannot restore; a page with unsaved input, or one that does not answer when asked. The window used last stays open as well, with the tab used last in it: Waymark does not see what a person does with their own mouse in Chrome or Edge. It goes in its turn only where the browsers are over `maxBrowserMemoryMb`, or have no window at all. If a profile cannot be parked, the next one is tried. Every step is a `system/reconcile` entry in the ledger.
+These are never parked: a profile with a call, navigation or tab opening in progress; a tab of a working task; an open request for a person, challenge or takeover; a tab a person opened or used, or one on screen; a page its address cannot restore; a page with unsaved input, or one that does not answer when asked. The window used last stays open as well, with the tab used last in it. It goes in its turn only where the browsers are over `maxBrowserMemoryMb`, or have no window at all. If a profile cannot be parked, the next one is tried. Every step is a `system/reconcile` entry in the ledger.
+
+What a person does with their own mouse in Chrome or Edge reaches no part of Waymark, and nothing is put into the page to learn it, because the site could see that. Instead the system is asked right before a tab is parked, tidied up, closed by a filter or given to another agent: whose window is in front, and when somebody last used the mouse or the keyboard. If it is the window of that tab and somebody was there since the tab was opened, the tab is the person's from then on, as one they opened themselves.
+
+- Windows says it for the window and its tab, macOS for the program: of several tabs there any may be the one, so all of them stay for the moment. Linux has no answer; there the window used last is what is kept.
+- Only what is in front at that moment is known. A tab that a person read and then left for another window counts as the agent's again, unless something was typed into it that the site has not saved.
+- Of the windows of other programs nothing is read, not even the title. If the system gives no answer in time, the tab stays.
 
 `GET /api/health` shows `memory`: the level, the share in use, and `profiles[]` with `memoryMb` and `processes` per browser. Each shard has `memoryMb`. Linux reports proportional set size, macOS resident size, Windows the smaller of working set and private bytes.
 

@@ -22,7 +22,7 @@ export type When = Pick<Plan, 'timezone'> & Partial<Pick<Plan, 'time' | 'days' |
 export type ProblemCode = 'EMPTY' | 'NOT_UNDERSTOOD' | 'NO_TIME' | 'NO_DAY' | 'NO_WEEKDAY' | 'ONCE_OR_WEEKLY' | 'WHICH_WEEK' | 'WHICH_DATE' | 'WHICH_HOUR' | 'WHICH_MIDNIGHT' | 'EVERY_OR_GAP' | 'MANY_TIMES' | 'MANY_DAYS' | 'TWO_WAYS'
   | 'TOO_OFTEN' | 'TOO_FAR' | 'BY_MONTH' | 'STARTS_LATER' | 'ENDS' | 'WINDOW' | 'NOW' | 'PAST' | 'NO_SUCH_DATE' | 'NO_SUCH_TIME' | 'OTHER_WEEKDAY' | 'NO_SCHEDULE' | 'SEVERAL_SCHEDULES' | 'ONLY_FAILED' | 'NO_FOLDER' | 'CRON';
 /** Why a sentence says no time, or one that cannot be. `message` is for programs and logs; the console has words of its own for each `code`, with what `about` names. */
-export interface WhenProblem { code: ProblemCode | RefusalCode; message: string; examples: [string, string]; about?: Record<string, string | number | string[]> }
+export interface WhenProblem { code: ProblemCode | RefusalCode; message: string; examples: [string, string]; about?: Record<string, string | number | string[] | number[]> }
 /** What only shows when a sentence is understood and somebody looks whether it can be done (planInput.ts). */
 export type RefusalCode = 'CIRCLE' | 'IN_TRASH' | 'NO_SUCH_FOLDER' | 'FOLDER_CLOSED';
 class Unclear extends Error { constructor(readonly problem: WhenProblem) { super(problem.message); } }
@@ -32,6 +32,8 @@ const LENGTH: Record<Exclude<Unit, 'months' | 'years'>, number> = { minutes: 1, 
 /** Ten years, as the fields of a plan have it. */
 const FARTHEST = 3650 * 1440;
 const two = (n: number): string => String(n).padStart(2, '0');
+/** The days after these. */
+const nextOf = (days: number[]): number[] => days.map(day => day % 7 + 1).sort((a, b) => a - b);
 const clockOf = (minutes: number): string => `${two(Math.floor(minutes / 60) % 24)}:${two(minutes % 60)}`;
 const EN_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -40,13 +42,14 @@ function inQuotes(name: string, ...first: string[]): string {
   const [open, close] = [...first, '""', '“”', '「」', '『』', '《》'].find(pair => ![...pair].some(sign => name.includes(sign))) ?? '""';
   return open + name + close;
 }
+const listed = (names: string[]): string => names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 /** Sentences to try instead, in the language of the one that was not clear. */
 const EN = {
-  daily: (time: string) => `every day at ${time}`, weekly: (day: number, time: string) => `every ${EN_DAYS[day - 1]} at ${time}`, on: (date: string, time: string) => `${date} at ${time}`, tomorrow: (time: string) => `tomorrow at ${time}`,
+  daily: (time: string) => `every day at ${time}`, weekly: (days: number | number[], time: string) => `every ${listed([days].flat().map(day => EN_DAYS[day - 1]))} at ${time}`, on: (date: string, time: string) => `${date} at ${time}`, tomorrow: (time: string) => `tomorrow at ${time}`,
   every: (n: number, unit: 'minutes' | 'hours' | 'days', from = '') => `every ${n === 1 ? unit.slice(0, -1) : `${n} ${unit}`}${from ? ` from ${from}` : ''}`, soon: 'in 2 hours', after: (name: string, end = false) => `after ${inQuotes(name)}${end ? ' ends' : ''}`, files: (folder: string, pattern = '') => `when a file${pattern ? ` matching ${pattern}` : ''} arrives in ${inQuotes(folder)}`
 };
 const ZH: typeof EN = {
-  daily: time => `每天 ${time}`, weekly: (day, time) => `每周${'一二三四五六日'[day - 1]} ${time}`, on: (date, time) => `${date} ${time}`, tomorrow: time => `明天 ${time}`,
+  daily: time => `每天 ${time}`, weekly: (days, time) => `每${[days].flat().map(day => `周${'一二三四五六日'[day - 1]}`).join('、')} ${time}`, on: (date, time) => `${date} ${time}`, tomorrow: time => `明天 ${time}`,
   every: (n, unit, from = '') => `${from ? `从 ${from} 起` : ''}每 ${n} ${{ minutes: '分钟', hours: '小时', days: '天' }[unit]}`, soon: '2 小时后', after: (name, end = false) => `${inQuotes(name, '“”')}${end ? '结束' : '完成'}后`, files: (folder, pattern = '') => `${inQuotes(folder, '“”')}里有新${pattern ? `的 ${pattern} ` : ''}文件时`
 };
 
@@ -97,6 +100,11 @@ class Sentence {
   /** Something is missing: whether it comes round, or when on that day. */
   private alone(): When {
     const { found: { days, times, once }, say } = this, minutes = this.clock();
+    if (days.length && this.bareMidnight()) {
+      const coming = this.today + (days[0] - this.weekday + 7) % 7 * DAY, [a, b] = coming === this.today ? [coming + DAY, coming + 7 * DAY] : [coming, coming + DAY];
+      this.fail('WHICH_MIDNIGHT', 'Midnight is the first minute of a day or the end of it.', [say.on(this.date(a), '00:00'), say.on(this.date(b), '00:00')], { dates: [this.date(a), this.date(b)] });
+    }
+    if (days.length && minutes === 1440) this.endOf(days, [say.weekly(nextOf(days), '00:00'), say.on(...this.start(minutes, days[0]).split(' ') as [string, string])]);
     if (days.length) this.fail('ONCE_OR_WEEKLY', `It can mean the next ${EN_DAYS[days[0] - 1]} only, or every ${EN_DAYS[days[0] - 1]}.`, [say.weekly(days[0], clockOf(minutes ?? 540)), say.on(...this.start(minutes ?? 540, days[0]).split(' ') as [string, string])], { day: days[0] });
     if (minutes !== undefined) {
       if (once) return this.once(this.at(this.today + (this.today + minutes * MINUTE > this.wall ? 0 : DAY), minutes));
@@ -126,6 +134,13 @@ class Sentence {
 
   /** An example for one day, or for tomorrow where that would be over. */
   private on(day: number, time: string): string { return day + (Number(time.slice(0, 2)) * 60 + Number(time.slice(3))) * MINUTE > this.wall ? this.say.on(this.date(day), time) : this.say.tomorrow(time); }
+  /** The same for minutes of that day, of which the last is the first of the next. */
+  private at24(day: number, minutes = 540): [day: number, time: string] { return [day + Math.floor(minutes / 1440) * DAY, clockOf(minutes)]; }
+  private onAt(day: number, minutes?: number): string { const [on, time] = this.at24(day, minutes); return this.say.on(this.date(on), time); }
+
+  /** "midnight" and no more: "Friday night at midnight" says which end of Friday is meant. */
+  private bareMidnight(): boolean { return Boolean(this.found.times[0]?.midnight) && !this.found.part; }
+  private endOf([day]: number[], examples: [string, string]): never { return this.fail('WHICH_MIDNIGHT', `24:00 on a ${EN_DAYS[day - 1]} is the first minute of the ${EN_DAYS[day % 7]} after it. Say which day you mean.`, examples, { day }); }
 
   /** Minutes since midnight, 1440 for the end of the day; undefined where no time is named. */
   private clock(): number | undefined {
@@ -143,12 +158,14 @@ class Sentence {
     if (!days.length) this.fail('NO_WEEKDAY', 'It does not say on which day of the week.', [say.weekly(1, time), say.weekly(5, time)]);
     if (weeks === 1) return this.calendar(days);
     if (days.length > 1) this.fail('MANY_DAYS', `Every ${weeks} weeks goes with one day of the week. Make a schedule for each day.`, [say.every(weeks * 7, 'days', this.start(minutes ?? 540, days[0])), say.weekly(days[0], time)]);
+    if (this.bareMidnight()) this.fail('WHICH_MIDNIGHT', 'Midnight is the first minute of a day or the end of it.', [say.every(weeks * 7, 'days', this.start(0, days[0])), say.every(weeks * 7, 'days', this.start(1440, days[0]))], { days: [days[0], ...nextOf(days)] });
     return this.interval(weeks * LENGTH.weeks, true);
   }
 
   private calendar(days: number[]): When {
     const { found: { date }, say } = this, minutes = this.needClock(), time = clockOf(minutes), all = days.length === 7;
-    if (minutes >= 1440 && !all) this.fail('WHICH_MIDNIGHT', `24:00 on a ${EN_DAYS[days[0] - 1]} is the first minute of the ${EN_DAYS[days[0] % 7]} after it. Say which day you mean.`, [say.weekly(days[0], '23:59'), say.weekly(days[0] % 7 + 1, '00:00')], { day: days[0] });
+    if (minutes >= 1440 && !all) this.endOf(days, [say.weekly(days, '23:59'), say.weekly(nextOf(days), '00:00')]);
+    if (this.bareMidnight() && !all) this.fail('WHICH_MIDNIGHT', 'Midnight is the first minute of a day or the end of it.', [say.weekly(days, '00:00'), say.weekly(nextOf(days), '00:00')], { days: [days[0], days[0] % 7 + 1] });
     const when = this.result({ time, days });
     if (!date) return when;
     // A beginning says something only where the next time would be before it.
@@ -163,8 +180,9 @@ class Sentence {
     const { say } = this;
     if (!Number.isInteger(length) || length < LEAST_MINUTES) this.fail('TOO_OFTEN', `The shortest interval is ${LEAST_MINUTES} minutes, in whole minutes.`, [say.every(LEAST_MINUTES, 'minutes'), say.every(1, 'hours')], { least: LEAST_MINUTES });
     if (length > FARTHEST) this.fail('TOO_FAR', 'The longest interval is ten years.', [say.every(30, 'days'), say.every(365, 'days')]);
-    const unit = byDay && length % 1440 === 0 ? 'days' : length % 60 === 0 ? 'hours' : 'minutes';
-    return this.result({ interval: { unit, every: length / { minutes: 1, hours: 60, days: 1440 }[unit], anchor: new Date(this.anchor(byDay)).toISOString() } });
+    const unit = byDay && length % 1440 === 0 ? 'days' : length % 60 === 0 ? 'hours' : 'minutes', every = length / { minutes: 1, hours: 60, days: 1440 }[unit], from = this.found.date && this.bareMidnight() ? this.dayOfDate(this.found.date) : undefined;
+    if (from !== undefined && from !== this.today) this.fail('WHICH_MIDNIGHT', 'Midnight is the first minute of a day or the end of it.', [say.every(every, unit, `${this.date(from)} 00:00`), say.every(every, unit, `${this.date(from + DAY)} 00:00`)], { dates: [this.date(from), this.date(from + DAY)] });
+    return this.result({ interval: { unit, every, anchor: new Date(this.anchor(byDay)).toISOString() } });
   }
 
   /** From when an interval counts: from the time it names, or from this minute, so that it runs first after one interval. */
@@ -177,7 +195,8 @@ class Sentence {
     if (minutes === undefined && !date && !days.length) return Math.floor(this.now / MINUTE) * MINUTE;
     const at = minutes ?? this.noTime();
     if (days.length) return this.at(today + ((days[0] - this.weekday + 7) % 7 || (today + at * MINUTE > wall ? 0 : 7)) * DAY, at);
-    if (date) return this.at(this.dayOfDate(date), at);
+    // Midnight today is the end of today.
+    if (date) return this.at(this.dayOfDate(date), this.bareMidnight() ? 1440 : at);
     return this.at(today + (byDay && today + at * MINUTE <= wall ? DAY : 0), at);
   }
 
@@ -218,23 +237,23 @@ class Sentence {
   }
 
   private dayOfWeek(which: NonNullable<Found['which']>, day: number): number {
-    const { today, weekday, say } = this, coming = today + (day - weekday + 7) % 7 * DAY, inNextWeek = today + (day - weekday + 7) * DAY, time = clockOf(this.clock() ?? 540);
+    const { today, weekday } = this, coming = today + (day - weekday + 7) % 7 * DAY, inNextWeek = today + (day - weekday + 7) * DAY, minutes = this.clock();
     if (which === 'this') return today + (day - weekday) * DAY;
     if (which === 'after') return inNextWeek;
-    if (which === 'next' && (coming === today ? inNextWeek : coming) !== inNextWeek) this.fail('WHICH_WEEK', `For some that is ${this.date(coming)}, and for others ${this.date(inNextWeek)}.`, [say.on(this.date(coming), time), say.on(this.date(inNextWeek), time)], { dates: [this.date(coming), this.date(inNextWeek)] });
+    if (which === 'next' && (coming === today ? inNextWeek : coming) !== inNextWeek) this.fail('WHICH_WEEK', `For some that is ${this.date(coming)}, and for others ${this.date(inNextWeek)}.`, [this.onAt(coming, minutes), this.onAt(inNextWeek, minutes)], { dates: [this.date(coming), this.date(inNextWeek)] });
     return which === 'next' ? inNextWeek : coming;
   }
 
   private dayOfDate(date: NonNullable<Found['date']>): number {
-    const { found: { either, days, again }, today, say } = this, time = clockOf(this.clock() ?? 540);
+    const { found: { either, days, again }, today } = this, minutes = this.clock();
     if ('plus' in date) return this.sameWeekday(today + date.plus * DAY, days, again);
     const year = new Date(today).getUTCFullYear(), wallOf = (y: number, m: number, d: number) => { const at = Date.UTC(y, m - 1, d); return new Date(at).getUTCMonth() === m - 1 && new Date(at).getUTCDate() === d ? at : undefined; };
     if (either) {
       const [a, b] = either.map((month, i) => this.nextDate({ ...date, month, day: either[1 - i] }, wallOf, year, 540)!);
-      this.fail('WHICH_DATE', `${either.join('/')} can be ${this.date(a)} or ${this.date(b)}.`, [say.on(this.date(a), time), say.on(this.date(b), time)], { dates: [this.date(a), this.date(b)] });
+      this.fail('WHICH_DATE', `${either.join('/')} can be ${this.date(a)} or ${this.date(b)}.`, [this.onAt(a, minutes), this.onAt(b, minutes)], { dates: [this.date(a), this.date(b)] });
     }
     const found = this.nextDate(date, wallOf, year);
-    if (found === undefined) this.fail('NO_SUCH_DATE', 'There is no such date.', [say.tomorrow(time), say.on(this.date(today + 7 * DAY), time)], { date: [date.year, date.month, date.day].filter(Boolean).join('-') });
+    if (found === undefined) this.fail('NO_SUCH_DATE', 'There is no such date.', [this.onAt(today + DAY, minutes), this.onAt(today + 7 * DAY, minutes)], { date: [date.year, date.month, date.day].filter(Boolean).join('-') });
     return this.sameWeekday(found!, days, again);
   }
 
@@ -248,15 +267,15 @@ class Sentence {
   }
 
   private sameWeekday(day: number, days: number[], again: boolean): number {
-    const is = new Date(day).getUTCDay() || 7, time = clockOf(this.clock() ?? 540);
-    if (days.length && !again && !days.includes(is)) this.fail('OTHER_WEEKDAY', `${this.date(day)} is a ${EN_DAYS[is - 1]}, not a ${EN_DAYS[days[0] - 1]}.`, [this.on(day, time), this.say.weekly(days[0], time)], { date: this.date(day), day: is });
+    const is = new Date(day).getUTCDay() || 7, [on, time] = this.at24(day, this.clock());
+    if (days.length && !again && !days.includes(is)) this.fail('OTHER_WEEKDAY', `${this.date(day)} is a ${EN_DAYS[is - 1]}, not a ${EN_DAYS[days[0] - 1]}.`, [this.on(on, time), this.say.weekly(on > day ? nextOf([days[0]]) : days[0], time)], { date: this.date(day), day: is });
     return day;
   }
 
   /** The date and time an example interval counts from: the next such time, on that day of the week if one is named. */
   private start(minutes: number, day?: number): string {
     const ahead = this.today + minutes * MINUTE > this.wall, days = day === undefined ? ahead ? 0 : 1 : (day - this.weekday + 7) % 7 || (ahead ? 0 : 7);
-    return `${this.date(this.today + days * DAY)} ${clockOf(minutes)}`;
+    return `${this.date(this.at24(this.today + days * DAY, minutes)[0])} ${clockOf(minutes)}`;
   }
 
   /** A line of a crontab. */
@@ -334,7 +353,7 @@ export function sayWhen({ interval, once, after, arrives, timezone, time, days }
     const { every, unit, anchor } = interval, long = unit === 'days' && changes(local, Date.parse(anchor));
     return `every ${every === 1 ? unit === 'days' ? '24 hours' : unit.slice(0, -1) : `${every} ${unit}`}${long ? ' (each of 24 hours)' : ''} from ${shown(anchor)}${zone}`;
   }
-  const named = (days ?? EVERY_DAY).map(day => EN_DAYS[day - 1]), list = String(days) === '1,2,3,4,5' ? 'Monday to Friday' : named.length === 7 ? 'every day' : named.length === 1 ? `every ${named[0]}` : `every ${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
+  const named = (days ?? EVERY_DAY).map(day => EN_DAYS[day - 1]), list = String(days) === '1,2,3,4,5' ? 'Monday to Friday' : named.length === 7 ? 'every day' : `every ${listed(named)}`;
   return `${list} at ${time}${zone}`;
 }
 

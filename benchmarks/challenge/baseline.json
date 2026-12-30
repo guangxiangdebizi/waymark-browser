@@ -2,15 +2,70 @@
   "seed": "waymark-150",
   "templates": 25,
   "measured": {
-    "version": "0.32.0",
-    "commit": "07dc584"
+    "version": "0.43.0",
+    "commit": "048783af"
   },
   "otpMisLock": {
-    "hits": 18,
+    "hits": 0,
     "n": 100
   },
   "otpFlowBlocked": {
     "hits": 0,
     "n": 100
+  },
+  "layers": {
+    "set": "61b37d3c3a9bce92594f7bc9e3e3f5531346297c46fa05b7549087f4e730673d",
+    "measured": {
+      "version": "0.43.0",
+      "commit": "048783af"
+    },
+    "counts": {
+      "codeHeldUp": {
+        "hits": 0,
+        "n": 100
+      },
+      "codeBlocked": {
+        "hits": 0,
+        "n": 100
+      },
+      "plainHeldUp": {
+        "hits": 0,
+        "n": 100
+      },
+      "missed": {
+        "hits": 0,
+        "n": 100
+      },
+      "bothMissed": {
+        "hits": 0,
+        "n": 100
+      }
+    }
+  },
+  "solvers": {
+    "seed": "waymark-150",
+    "measured": {
+      "version": "0.43.0",
+      "commit": "048783af"
+    },
+    "library": "ddddocr 1.6.1; opencv-python 5.1.0.95; onnxruntime 1.32.0",
+    "kinds": {
+      "slider": {
+        "hits": 297,
+        "n": 300
+      },
+      "slider_reveal": {
+        "hits": 100,
+        "n": 100
+      },
+      "text_image": {
+        "hits": 93,
+        "n": 100
+      },
+      "click_sequence": {
+        "hits": 89,
+        "n": 100
+      }
+    }
   }
 }

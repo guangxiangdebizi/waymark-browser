@@ -8,33 +8,39 @@ import { HEALTH_HISTORY_RUNS } from '../core/scheduleOptions.js';
 import { advance, isModule, isPage, nextSlot, periodMs, ScheduleError, ScheduleRefused, waits, type Advance, type Job, type PageJob, type PagePlan, type Plan, type Sample } from './plan.js';
 import type { Insights, Point } from './analysis.js';
 import { Arrivals, MOST_AT_ONCE } from './arrivals.js';
-import { Chain, type Cause } from './chain.js';
+import { Chain, startedByCause, type Cause } from './chain.js';
 import type { RunReport } from './export.js';
 import { bringBack } from './clockBack.js';
 import type { Look, Seen } from './folderLook.js';
 import { oneCountry, planContext, runEpochs, type RunContext } from './context.js';
 import { readFacts } from './facts.js';
+import { atDraft, type Held } from './held.js';
 import { ItemStore } from './itemStore.js';
+import { clearRuns, giveBack } from './oldRuns.js';
 import { CARD, hasForm, previewOf, type Returned } from './results.js';
 import { RunFiles, type RunFile } from './runFiles.js';
 import { VisitLedger, type Place, type Refusal, type Rest } from './ledger.js';
 import { DEFAULT_PACE, type Pace } from './pace.js';
+import { Shares } from './shares.js';
 import { freeOffsets, VISIT_MS } from './pacing.js';
-import { CLOCK, startedByCause, type Starter } from './starter.js';
+import { CLOCK, type Starter } from './starter.js';
 import { readPlan, written } from './stored.js';
 import { jobHash, Tracking, type Pool } from './tracking.js';
-import { madeUpFor, ON_TIME_MS } from './recipePlans.js';
+import { madeUpFor, ON_TIME_MS, waitingRun } from './recipePlans.js';
+import type { Why } from './why.js';
 
 type Row = { id: string; definition: string; due: number | null; active: string | null };
-type Result = Partial<Insights> & Returned & { source?: string; objectKey?: string; observedAt?: string; analysis?: string; durationMs?: number; message: string; status: 'succeeded' | 'failed' | 'interrupted';
+type Result = Partial<Insights> & Returned & { source?: string; objectKey?: string; observedAt?: string; analysis?: string; durationMs?: number; message: string; why?: Why; status: 'succeeded' | 'failed' | 'interrupted';
   /** Of a module: which code ran, and the code of an error. What it returned: results.ts. */
   moduleHash?: string; code?: string; recipeRun?: string; retryAfterMs?: number;
   /** Of a page that did not open: the browser's own code. */
   netError?: string;
+  /** Who ended it by hand, and when a person went on with one that had waited at its draft. */
+  stoppedBy?: Starter; wentOnAt?: string;
   /** Of a page: its title and how its text begins, so that the list shows what was read. */
   excerpt?: { title: string; text: string };
   /** Pages visited, and where; `more`: stopped with work left; `done` and `next`: what a module said about its next run. */
-  pages?: number; places?: Place[]; round?: { pages: number; fresh: number; failed: number }; more?: true; done?: true; next?: string;
+  held?: Held; pages?: number; places?: Place[]; round?: { pages: number; fresh: number; failed: number }; more?: true; done?: true; next?: string;
   /** What it was made with (context.ts). */
   context?: RunContext };
 /** `slot`: the scheduled time a run stands for; a manual run has none. `made`: whoever learns more of how it is made writes it here. */
@@ -91,6 +97,7 @@ export class ScheduleStore {
   /** Which schedules come after which, and what sets off those that no clock does. */
   readonly chain: Chain;
   readonly arrivals: Arrivals;
+  readonly shares: Shares;
   /** Files of the runs, in a folder beside the database. */
   readonly files: RunFiles;
   pace: Readonly<Pace> = DEFAULT_PACE;
@@ -119,6 +126,8 @@ export class ScheduleStore {
     this.items = new ItemStore(this.db);
     this.chain = new Chain(this.db);
     this.arrivals = new Arrivals(this.db, work => this.transaction(work));
+    this.shares = new Shares(this.db);
+    giveBack(this.db);
     this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`);
     this.files = new RunFiles(file === ':memory:' ? undefined : file.replace(/\.sqlite$/, '') + '-files');
   }
@@ -181,19 +190,20 @@ export class ScheduleStore {
     });
   }
 
-  /** How each schedule stands, for whoever only counts them: a console asks every few seconds, and the results of the last runs can be megabytes. */
-  standing(): Array<{ enabled: boolean; url?: string; seen?: boolean; last?: { status: string; code?: string } }> {
+  /** How each schedule stands, for whoever only counts them: a console asks every few seconds, and the results of the last runs can be megabytes. `waits`: its last run stands at the draft, and nobody has looked since. */
+  standing(): Array<{ id: string; name: string; enabled: boolean; url?: string; seen?: boolean; waits?: boolean; last?: { status: string; code?: string } }> {
     return this.reading(() => { const seen = this.seenAll(); return this.visible().map(({ id, definition }) => {
-      const { enabled, url } = readPlan(definition), last = this.ask("SELECT json_extract(report,'$.status') AS status, json_extract(report,'$.code') AS code FROM runs WHERE plan=? ORDER BY started DESC,rowid DESC LIMIT 1").get(id);
-      return { enabled, url, ...(this.wasSeen(id, seen) ? { seen: true } : {}), ...(last ? { last: { status: String(last.status), ...(last.code ? { code: String(last.code) } : {}) } } : {}) };
+      const plan = readPlan(definition), { name, enabled, url } = plan, last = this.ask("SELECT started, json_extract(report,'$.status') AS status, json_extract(report,'$.code') AS code, json_extract(report,'$.recipeRun') AS recipeRun, json_extract(report,'$.held.grantAt') AS grantAt FROM runs WHERE plan=? ORDER BY started DESC,rowid DESC LIMIT 1").get(id);
+      const ended = last && { status: String(last.status), ...(last.code ? { code: String(last.code) } : {}) }, waits = ended && (seen.get(id) ?? 0) < Number(last.started) && waitingRun(plan, { ...ended, recipeRun: String(last.recipeRun), ...(last.grantAt ? { held: { grantAt: String(last.grantAt) } } : {}) });
+      return { id, name, enabled, url, ...(this.wasSeen(id, seen) ? { seen: true } : {}), ...(waits ? { waits: true } : {}), ...(ended ? { last: ended } : {}) };
     }); });
   }
 
   /** What the list says of a run. With `preview`, also what its card shows: a round has a sentence of its own, and a recipe a page of its own. */
   private brief(run: Fields & { features?: Record<string, unknown> }, preview: boolean) {
-    const always = ['code', 'times', 'latestAt', 'retryAfterMs', 'round', 'more', 'summary'], shown = ['trigger', 'startedBy', 'stoppedBy', 'mode', 'run', 'excerpt', 'files', 'change', 'resultBytes', 'cleared'];
+    const always = ['code', 'why', 'held', 'times', 'latestAt', 'retryAfterMs', 'round', 'more', 'summary'], shown = ['trigger', 'startedBy', 'stoppedBy', 'mode', 'run', 'excerpt', 'files', 'change', 'resultBytes', 'cleared'];
     const { characters, lines, numbers, metadata } = run.features ?? {};
-    return { status: String(run.status), at: String(run.at), message: String(run.message), rows: run.rows as number | undefined, ...pick(run, always) as { code?: string; summary?: string },
+    return { status: String(run.status), at: String(run.at), message: String(run.message), rows: run.rows as number | undefined, ...(run.status === 'interrupted' && run.code === 'GATED' ? { run: String(run.run), recipeRun: String(run.recipeRun) } : {}), ...pick(run, always) as { code?: string; why?: Why; summary?: string; held?: Held; run?: string; recipeRun?: string },
       ...(preview ? { ...pick(run, shown), ...((run.module || run.recipe && hasForm(run.result)) && run.result !== undefined ? { result: previewOf(run.result, CARD) } : {}) } : {}),
       features: run.features && { characters, lines, numbers, ...(preview && metadata ? { metadata } : {}) } };
   }
@@ -443,8 +453,8 @@ export class ScheduleStore {
   }
 
   /** Back as it was. One that was on runs at its next time; what it missed meanwhile is not made up for. One whose only time is over comes back turned off. */
-  restore(id: string, now: number): Plan {
-    const old = this.inTrash(id), due = old.enabled ? nextSlot(old, now) : undefined, plan = old.once !== undefined && due === undefined ? { ...old, enabled: false } : old;
+  restore(id: string, now: number, mayBeOn: (plan: Plan) => boolean = () => true): Plan {
+    const old = this.inTrash(id), on = old.enabled && mayBeOn(old), due = on ? nextSlot(old, now) : undefined, plan = old.enabled && !on || old.once !== undefined && due === undefined ? { ...old, enabled: false } : old;
     this.transaction(() => {
       this.db.prepare('UPDATE plans SET definition=?, due=? WHERE id=?').run(written(plan), due ?? null, id);
       this.db.prepare('DELETE FROM trash WHERE plan=?').run(id);
@@ -501,6 +511,9 @@ export class ScheduleStore {
     return cleared;
   }
 
+  /** Removes whole runs, not only their files: `schedules.runDays` (oldRuns.ts). */
+  clearRuns(before: number, options?: { goesOn?: () => boolean; preview?: boolean }) { return clearRuns(this.db, this.files, before, options); }
+
   registerPool(pool: Pool, now: number, preview: boolean) {
     const { members, cohort, interval, timezone, metric, take, script, profile } = pool;
     if (new Set(members.map(m => new URL(m.url).href)).size !== members.length)
@@ -541,7 +554,7 @@ export class ScheduleStore {
   queue(now: number, atWork: (run: string) => boolean = () => false): Job[] {
     const expired = this.db.prepare('SELECT id,active FROM plans WHERE lease<=?').all(now).filter(({ active }) => !atWork(String(active)));
     for (const row of expired) this.complete(String(row.id), String(row.active), {
-      status: 'interrupted', message: 'Worker stopped before completion. Check the last observation before retrying.'
+      status: 'interrupted', message: 'Worker stopped before completion. Check the last observation before retrying.', why: { code: 'WAYMARK_ENDED' }
     }, now);
     // Separate index scans: the common no-work poll need not inspect every definition.
     const rows = this.db.prepare(`SELECT p.id,p.definition,p.due,p.rowid AS position FROM plans p
@@ -573,7 +586,7 @@ export class ScheduleStore {
    * Uses up a due slot without a visit, and records why. One reason that lasts for many slots is one record that counts
    * them. A plan that has no next time waits for the end of the reason instead, as long as its run would not be too late.
    */
-  skip(id: string, now: number, { message, ...more }: { message: string; code: string; retryAfterMs?: number }) {
+  skip(id: string, now: number, { message, ...more }: { message: string; code: string; retryAfterMs?: number; why?: Why }) {
     this.transaction(() => {
       const row = this.row(id);
       if (row.active || row.due === null || row.due > now) return;
@@ -698,7 +711,7 @@ export class ScheduleStore {
     return { arrived: (again.length ? again : there).slice(0, MOST_AT_ONCE).sort() };
   }
 
-  private record(job: Job, run: string, now: number, state: { status: string; message: string; trigger?: string; startedBy?: Starter; dueAt?: string; code?: string; retryAfterMs?: number; context?: RunContext } & Missed & Cause) {
+  private record(job: Job, run: string, now: number, state: { status: string; message: string; trigger?: string; startedBy?: Starter; dueAt?: string; code?: string; why?: Why; retryAfterMs?: number; context?: RunContext } & Missed & Cause) {
     const report = { ...state, at: iso(now), run, source: series(job), version: runtimeBuildInfo().version,
       mode: job.items ? 'items' : job.module ? 'module' : job.recipe ? 'recipe' : job.instruction ? 'analysis' : 'collect', script: job.script, module: job.module,
       ...(job.recipe ? { recipe: { id: job.recipe.id, version: job.recipe.version, grant: job.recipe.grant?.effect } } : {}),
@@ -722,12 +735,30 @@ export class ScheduleStore {
       this.db.prepare('UPDATE runs SET report=?,series=? WHERE id=?').run(JSON.stringify(report), report.source, run);
       if (result.done || result.next) this.settle(id, result, now);
       if (once !== undefined && report.trigger === 'scheduled') this.turnOff(id);
-      this.chain.ended({ schedule: id, run, name }, result.status, now);
+      if (!atDraft(result)) this.chain.ended({ schedule: id, run, name }, result.status, now);
       return report as RunReport;
     });
     if (!ended || !this.onComplete) return;
     // Who listens never decides whether a run is kept.
     try { this.onComplete(toJob(this.row(id)), ended); } catch { /* reported by the listener */ }
+  }
+
+  /** The run of a schedule that waits at its draft with this run of a recipe, or that a person went on with from there and that has not succeeded yet. */
+  drafted(recipe: string, recipeRun: string): { plan: string; run: string } | undefined {
+    const row = this.db.prepare("SELECT id,plan,report FROM runs WHERE plan IN (SELECT id FROM plans WHERE json_extract(definition,'$.recipe.id')=?) AND json_extract(report,'$.recipeRun')=? ORDER BY started DESC,rowid DESC LIMIT 1").get(recipe, recipeRun);
+    const report = row && JSON.parse(String(row.report)) as RunReport & { wentOnAt?: string };
+    return report && (atDraft(report) || report.wentOnAt && report.status !== 'succeeded') ? { plan: String(row.plan), run: String(row.id) } : undefined;
+  }
+
+  /** How such a run ended after all. What comes after it is due now, and once, however often it was gone on with. */
+  wentOn(plan: string, run: string, result: Result, now: number): void {
+    this.transaction(() => {
+      const row = this.db.prepare('SELECT report,definition FROM runs JOIN plans ON plans.id=runs.plan WHERE runs.id=?').get(run);
+      if (!row) return;
+      const { code: _code, held: _held, why: _why, ...before } = JSON.parse(String(row.report)) as Fields;
+      this.db.prepare('UPDATE runs SET report=? WHERE id=?').run(JSON.stringify({ ...before, ...result, recordedAt: iso(now) }), run);
+      if (this.trashedAt(plan) === undefined) this.chain.ended({ schedule: plan, run, name: readPlan(String(row.definition)).name }, result.status, now, before.wentOnAt !== undefined);
+    });
   }
 
   /** A module said that nothing is left to do, or nothing before a certain time. */

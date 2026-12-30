@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { legacyEncoding } from './output.js';
+import { legacyEncoding } from './registry.js';
 
 /** The text of a file somebody has, in whatever it was written in. */
 export function decoded(bytes: Buffer): string {

@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
+import { legacyEncoding } from './registry.js';
 
 /**
  * What a program says while it runs, and what it leaves as its result (docs/mounting.md). It has to say nothing: then its
@@ -24,13 +25,6 @@ function objectIn(line: string): ProgramResult | undefined {
 function progressIn({ progress, now }: ProgramResult): Progress | undefined {
   const [done, total] = Array.isArray(progress) ? progress.map(Number) : [Number(progress), NaN];
   return Number.isFinite(done) ? { done, total: Number.isFinite(total) ? total : 0, now: typeof now === 'string' ? now : '' } : undefined;
-}
-
-/** The code page programs on this Windows write in when nobody told them better. */
-export function legacyEncoding(locale = Intl.DateTimeFormat().resolvedOptions().locale): string {
-  const [language, ...rest] = locale.toLowerCase().split('-');
-  if (language === 'zh') return rest.some(part => ['tw', 'hk', 'mo', 'hant'].includes(part)) ? 'big5' : 'gb18030';
-  return ({ ja: 'shift_jis', ko: 'euc-kr', ru: 'windows-1251', uk: 'windows-1251', el: 'windows-1253', tr: 'windows-1254', he: 'windows-1255', ar: 'windows-1256', pl: 'windows-1250', cs: 'windows-1250', hu: 'windows-1250', th: 'windows-874', vi: 'windows-1258' } as Record<string, string>)[language] ?? 'windows-1252';
 }
 
 /** Making one takes longer than reading a line with it. */

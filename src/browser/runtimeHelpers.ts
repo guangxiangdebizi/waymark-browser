@@ -205,7 +205,7 @@ export function buildOpenFailedError(pageId: number, error: unknown): WaymarkErr
   const reason = message(error).split('\n')[0];
   return new WaymarkError(error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' : 'NAVIGATION_FAILED',
     `New tab ${pageId} could not load the address (${reason}).${STAYS_OPEN}`, {
-      page: pageId, hint: staysOpenHint(pageId)
+      page: pageId, hint: staysOpenHint(pageId), ...(error instanceof WaymarkError && error.data.appLink ? { appLink: error.data.appLink } : {})
     });
 }
 

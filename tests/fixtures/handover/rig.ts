@@ -65,10 +65,10 @@ export class Instance {
   running?: Running;
   private session?: string;
   private id = 0;
-  private constructor(readonly port: number, private readonly settings: Record<string, any>) {}
+  constructor(readonly port: number, private readonly settings: Record<string, any>) {}
 
-  static async create(t: TestContext, settings: Record<string, any> = {}): Promise<Instance> {
-    const instance = new Instance(await freePort(), settings);
+  static async create<T extends Instance = Instance>(this: new (port: number, settings: Record<string, any>) => T, t: TestContext, settings: Record<string, any> = {}): Promise<T> {
+    const instance = new this(await freePort(), settings);
     t.after(async () => {
       instance.running?.proc.kill('SIGKILL');
       await until('every browser of the test is gone', () => !browsersOf(instance.root).length).catch(() => { for (const pid of browsersOf(instance.root)) process.kill(pid, 'SIGKILL'); });
@@ -86,11 +86,16 @@ export class Instance {
     }));
   }
 
+  /** What a start runs. */
+  protected launch(): ChildProcess {
+    return spawn(process.execPath, ['--import', 'tsx', join(repo, 'src/index.ts')], { cwd: repo, env: { ...process.env, WAYMARK_CONFIG: join(this.root, 'config.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+
   async start(change?: Record<string, any>): Promise<Running> {
     this.configure(change);
-    const proc = spawn(process.execPath, ['--import', 'tsx', join(repo, 'src/index.ts')], { cwd: repo, env: { ...process.env, WAYMARK_CONFIG: join(this.root, 'config.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = this.launch();
     let text = '';
-    for (const stream of [proc.stdout, proc.stderr]) stream.on('data', chunk => { text += chunk; });
+    for (const stream of [proc.stdout!, proc.stderr!]) stream.on('data', chunk => { text += chunk; });
     this.running = { proc, output: () => text, exited: new Promise(resolve => proc.once('exit', () => resolve())) };
     await until('Waymark is ready', async () => {
       if (proc.exitCode !== null) throw new Error(`Waymark ended: ${text}`);
@@ -114,6 +119,7 @@ export class Instance {
     return text ? JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) : undefined;
   }
   async connect(): Promise<void> {
+    this.session = undefined;
     await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } });
     await this.rpc('notifications/initialized', {}, true);
   }

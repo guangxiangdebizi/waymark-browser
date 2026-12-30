@@ -13,7 +13,7 @@
 
 **A newer version** is installed the same way, over the running one. It is copied first while the old one goes on; then the old one is asked to close, the icons move to the new one, and it opens. Sign-ins, settings, schedules and the port stay. An installer that is ended before that leaves the old version as it was. An older version does not replace a newer one.
 
-Before switching, Setup checks the running copy for unfinished work. Browsers that support handover keep tabs, text and sessions. If work would be lost, retry after it finishes, explicitly interrupt it, or cancel. A version without restart support needs confirmation. Silent setup returns 4 rather than interrupting work. With `/NORUN` no browser is handed over. Setup does not check any update feed.
+Before switching, Setup checks the running copy for unfinished work. Chrome, Edge and Chromium stay open, and the new version takes them over with their tabs, what is typed in them and their sessions, from 0.44 on. Tabs of Waymark's own engine close and come back unloaded. If work would be lost, retry after it finishes, explicitly interrupt it, or cancel. A version without restart support needs confirmation. Silent setup returns 4 rather than interrupting work. With `/NORUN` no browser is handed over. Setup does not check any update feed; the console [says when there is a newer version](local-data.md#the-question-for-a-newer-version).
 
 With the CLI installed, `waymark service install --port N` includes an installed copy after its first start. `waymark service status` shows it. At sign-in the service resolves the installed name again so a new release needs no new entry.
 
@@ -35,7 +35,7 @@ npm run installer                              # from this checkout
 npm run installer -- <release folder> --out X  # from a release that is built
 ```
 
-The result is `dist-installer/Waymark-Setup-<version>.exe`. The NSIS compiler comes with electron-builder, which downloads it once and checks it; `ELECTRON_BUILDER_NSIS_DIR` names one that is there. It has about 120 MB and takes some minutes; `--quick` packs faster and larger, for tests.
+The result is `dist-installer/Waymark-Setup-<version>.exe`, and `Waymark-Setup-<version>.files.txt` beside it lists the SHA-256 and path of every file in it. From a checkout, only files that git knows go in, so a configuration you tried out stays with you. The NSIS compiler comes with electron-builder, which downloads it once and checks it; `ELECTRON_BUILDER_NSIS_DIR` names one that is there. It has about 120 MB and takes some minutes; `--quick` packs faster and larger, for tests.
 
 `--packs <folder>` puts [site packs](plaza.md#site-packs) of your own into it, one JSON file each: for a site only your people use, or one whose rules they have to keep to. The program reads them from `site-packs/` beside it, like those that ship with Waymark. They go along when a later version without packs of its own is installed over it, or an update replaces it.
 

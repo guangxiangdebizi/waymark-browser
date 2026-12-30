@@ -8,7 +8,7 @@ import type { RuntimeState } from '../browser/session/RuntimeState.js';
 import type { ChallengeBroker } from '../challenge/ChallengeBroker.js';
 import { fromRoot } from '../config.js';
 import { runtimeBuildInfo } from '../core/buildInfo.js';
-import { HANDOVER_VERSION, INSTANCE_RECORD, INSTANCE_RECORD_TTL_MS, takeRecord, writeRecord } from '../core/state/handoverRecord.js';
+import { FIRST_VERSION, INSTANCE_RECORD, INSTANCE_RECORD_TTL_MS, takeRecord, writeRecord } from '../core/state/handoverRecord.js';
 import type { HelpRequest } from '../core/taskPorts.js';
 import type { SavedSession } from '../mcp/sessions.js';
 import type { HumanHelp } from '../tasks/HumanHelp.js';
@@ -82,7 +82,7 @@ export async function leaveForNext(parts: HandoverParts, seconds = HANDOVER_SECO
   const sessions = parts.sessions(), known = new Set(sessions.map(({ key }) => key));
   const { profiles, memory } = await handOver(stateOf(parts.runtime), deadlineMs);
   const record: InstanceRecord = {
-    version: HANDOVER_VERSION, id: randomUUID(), app: runtimeBuildInfo().version, createdAt: new Date().toISOString(), runtime: memory,
+    version: FIRST_VERSION, id: randomUUID(), app: runtimeBuildInfo().version, createdAt: new Date().toISOString(), runtime: memory,
     tasks: parts.tasks.remember(session => known.has(session) || returnsByName(session)), help: parts.help.remember(), challenges: parts.challenges.remember(),
     callers: parts.identities.remember(), sessions, browsers: profiles
   };

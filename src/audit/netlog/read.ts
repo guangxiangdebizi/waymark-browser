@@ -35,18 +35,23 @@ export interface RowFilter {
   /** Milliseconds since 1970. */
   since?: number;
   until?: number;
+  /** Nothing that began to be written after this is opened: it is about later days. A request may end late, so this is later than `until`. */
+  began?: number;
   want?: (row: NetRow) => boolean;
   /** Stop once so many were found, looking from the newest. */
   limit?: number;
 }
 
+/** `20261223/101530-4242-1`, in UTC (NetStore.ts). */
+const beganAt = (name: string): number => Date.parse(name.replace(/^(\d{4})(\d\d)(\d\d)\/(\d\d)(\d\d)(\d\d)-.*$/, '$1-$2-$3T$4:$5:$6Z')) || 0;
+
 /** Rows from the newest segment back, each segment sorted by time, newest first. */
 export async function readRows(root: string, filter: RowFilter = {}): Promise<NetRow[]> {
-  const { since = 0, until = Infinity, want, limit = Infinity } = filter, found: NetRow[] = [];
+  const { since = 0, until = Infinity, began = Infinity, want, limit = Infinity } = filter, found: NetRow[] = [];
   /** Rows of older segments that ended here (their ids name the segment they began in). */
   const ended = new Set<string>();
   for (const segment of (await segmentsOf(root)).reverse()) {
-    if (segment.changed < since) continue;
+    if (segment.changed < since || beganAt(segment.name) > began) continue;
     const all = await rowsOf(segment.name, segment.files), own = `n${segment.name.replace('/', '-')}-`;
     const rows = [...all.values()].filter(row => !ended.has(row.id) && row.at >= since && row.at <= until && (!want || want(row)));
     for (const id of all.keys()) if (!id.startsWith(own)) ended.add(id);

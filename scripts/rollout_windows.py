@@ -224,11 +224,12 @@ def launch_detached(
     task_name: str | None = None,
     user: str | None = None,
 ) -> str:
-    """Start `script` so that it outlives this process. `user`: another signed-in account it has to run as."""
+    """Start `script` so that it outlives this process. `user`: the signed-in account it has to run as, with the rights of its desktop."""
     sid = current_session_id() if session_id is None else session_id
     tname = task_name or f"WaymarkRollout-{os.getpid()}-{time.time_ns()}"
     if user:
-        # Only Task Scheduler starts a process as someone else, in the session they are signed in to, without a password.
+        # Only Task Scheduler starts a process as someone else, in the session they are signed in to, without a password. It is
+        # also what starts one without administrator rights from a process that has them.
         task_launcher(script, cwd, interactive=True, task_name=tname, user=user)
         return "scheduled_task_interactive"
     if desktop and sid == 0:
@@ -520,7 +521,16 @@ def appdir_on(port):
         return None
 
 
-def prune(argv, *, home=None, lock=None, processes=windows_process.running):
+def in_use(home: Path) -> dict:
+    """What `release_prune.prune` asks to find out which releases something needs. The caller holds the deploy lock."""
+    current, pins = ports(home) if (home / "rollout.sqlite").is_file() else (None, {})
+    return {"processes": windows_process.running, "starters": windows_process.starters, "answering": appdir_on,
+            # What this Python imports, and what its user's other environments may: either can point into a release.
+            "pointers": [installed_cli(home), Path(site.getusersitepackages()) / "waymark_browser" / "__init__.py"],
+            "routed": [port for port in (current, *pins) if port]}
+
+
+def prune(argv, *, home=None, lock=None, **known):
     """Remove old releases. Needs no release identity: it is about the ones that are there."""
     parser = argparse.ArgumentParser(prog="rollout_windows.py prune", description=release_prune.__doc__)
     parser.add_argument("--keep", type=int, default=2, metavar="N", help="how many of the newest releases and rollback records stay, beside those in use (default 2)")
@@ -528,11 +538,7 @@ def prune(argv, *, home=None, lock=None, processes=windows_process.running):
     opts = parser.parse_args(argv)
     home = home or Path.home() / ".waymark"
     with (lock or deploy_lock)(home):
-        current, pins = ports(home) if (home / "rollout.sqlite").is_file() else (None, {})
-        result = release_prune.prune(home, opts.keep, dry_run=opts.dry_run, processes=processes, answering=appdir_on,
-                                     # What this Python imports, and what its user's other environments may: either can point into a release.
-                                     pointers=[installed_cli(home), Path(site.getusersitepackages()) / "waymark_browser" / "__init__.py"],
-                                     routed=[port for port in (current, *pins) if port])
+        result = release_prune.prune(home, opts.keep, dry_run=opts.dry_run, **{**in_use(home), **known})
     print(release_prune.report(result))
     return 1 if result["failed"] else 0
 

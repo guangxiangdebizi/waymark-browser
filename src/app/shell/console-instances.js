@@ -39,6 +39,7 @@
       const visit = () => { location.href = `${address}#/${section}`; };
       if (!item || item.self) return;
       if (inWindow) { void show(item, { open: async at => (await api.post(`/api/instances/${at}/open`, { section })).opened, list: async () => (await api.get('/api/instances')).items, say: text => { if (text) toast(text); }, visit }); return; }
+      if (item.state === 'updating') { toast(t('“{0}”正在更新，等更新完再打开它。', [nameOf(item)])); return; }
       if (item.state === 'stopped') { toast(t('“{0}”没在运行。在这里看不会启动它。', [nameOf(item)])); return; }
       if (!LOCAL.test(location.hostname)) { toast(t('它只在那台电脑上打得开：{0}', [address])); return; }
       visit();

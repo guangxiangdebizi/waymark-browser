@@ -81,7 +81,8 @@ for this commit unless records from there are added.
 Waymark is developed in one repository and published in another. A release is the same files squashed into one commit, and nothing is
 patched on the way: `git diff <development commit> <release tag>` has to be empty. A correction found while a release is
 prepared goes into the development repository first, then into the release. Anything that may not be published does not belong
-in either.
+in either. `top` in `scripts/release-paths.json` names all that may stand at the top of the published tree. Pull requests and the
+release workflow refuse anything else (`scripts/release_tree.py`), in a pull request also what a later commit removes again.
 
 ## Before a release: upgrade the releases people have
 

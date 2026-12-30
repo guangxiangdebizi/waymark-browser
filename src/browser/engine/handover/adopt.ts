@@ -36,6 +36,8 @@ export function handoverSettings(config: AppConfig, profile: string, listener?: 
   const policy = config.network;
   const local = listener ? [listener, ...(kind === 'pool' ? [policy?.underlay, policy?.profileUnderlays?.[profile], policy?.rules, policy?.hops] : [])] : [];
   const route = createHash('sha256').update(JSON.stringify([plan, identitySettings(config, profile), deviceSettingsOf(config, profile) ?? null, Boolean(config.browser.headless), isolationOf(config, profile), ...local])).digest('hex');
+  // Chrome tells a page of a screen with another size only when the page runs again, and first of the one in between (measured on 159).
+  if (deviceSettingsOf(config, profile)?.layout) return { route, reason: 'its pages would see the screen of this computer before that of the phone' };
   if (kind !== listener?.kind) return { route, reason: 'its proxy runs inside Waymark and has no matching listener' };
   return { route };
 }

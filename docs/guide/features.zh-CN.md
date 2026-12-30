@@ -1,4 +1,4 @@
-# Waymark 0.43.0 功能速查
+# Waymark 0.44.0 功能速查
 
 按要做的事查找界面入口、命令、工具，以及哪些条件下不能用。
 
@@ -69,8 +69,8 @@
 | [任务分组](../shared-control.md) | 按任务整理标签页，查看或更改分组。 | CLI `tab-groups`<br>MCP `tab_groups` | 0.10.0 |
 | [窗口管理](../live-view.md) | 列出、新建或关闭桌面窗口。 | CLI `windows`<br>MCP `windows` | 0.10.0 |
 | [恢复工作区](../memory.md) | 重启后，用到哪个标签页再加载哪个。 | 桌面窗口 | 0.14.0 |
-| [整理标签页](../memory.md) | 查看临时页面，挂起闲置的标签页，需要时再打开。操作前先检查是否有未保存的输入。 | AI 任务 → 标签 | 0.36.0 |
-| [故障恢复](../memory.md) | 浏览器崩溃后，可以从保留的标签页恢复工作。没提交的表单内容仍可能丢失。 | AI 任务 → 标签 | 0.40.0 |
+| [整理标签页](../memory.md) | 查看临时页面，挂起闲置的标签页，需要时再打开。操作前先检查是否有未保存的输入。 | 运行记录 → 标签 | 0.36.0 |
+| [故障恢复](../memory.md) | 浏览器崩溃后，可以从保留的标签页恢复工作。没提交的表单内容仍可能丢失。 | 运行记录 → 标签 | 0.40.0 |
 | [实时接管](../live-view.md) | 在 Waymark 的窗口里查看和操作外部浏览器的标签页。 | 实时画面 | 0.11.1 |
 | [按模式查找](../extract.md) | 用正则表达式筛选要读的网页文字。 | CLI `read` | 0.40.0 |
 | [读取结果](../auth-status.md) | 区分正文、登录页、验证环节和错误。 | MCP `read` | 0.16.0 |
@@ -230,7 +230,7 @@
 | [训练数据导出](../provenance.md) | 检查或导出会话中已隐藏敏感字段的样本。对外分享前仍需复核。 | CLI `traces`<br>MCP `traces` | 0.15.0 |
 | [控制台布局](../localization.md) | 切换语言、外观和控件，查看或更改界面偏好。 | CLI `ui`<br>MCP `ui_config` | 0.18.0 |
 | [批量管理](../several-at-once.zh-CN.md) | 多选账号、已存登录、任务、标签页或定时任务，逐项核对处理结果。 | 控制台各列表 | 0.37.0 |
-| [显示时区](tour.zh-CN.md) | 选择界面显示时间时采用的时区。 | 设置 → 通用 | 0.40.0 |
+| [显示时区](tour.zh-CN.md) | 选择 Waymark 和它发的消息用的时区；每个人还可以在自己的浏览器里另选一个。 | 设置 → 通用 | 0.40.0 |
 | [本机服务](../access.md) | Electron 会保护 Waymark 自己的端口。对外部网页额外封锁其他本机回环端口的功能**默认关闭**。 | 网络设置 | 0.30.0 |
 | [存储状况](../local-data.zh-CN.md) | 查看各项存储、占用空间和以往升级记录。 | MCP `instance` | 0.31.0 |
 | [磁盘缓存](../local-data.zh-CN.md) | 设置浏览器配置的缓存上限。挂起时自动清缓存**默认关闭**。 | 浏览器设置 | 0.33.0 |
@@ -250,7 +250,7 @@
 | `doctor` | `fingerprint` |
 | `clients` | `repair` |
 | `network` | `status`, `assign`, `nodes`, `rules` (get, set, test, explain), `settings`, `proxy`, `revoke`, `test` |
-| `recipes` | `list`, `show`, `install`, `run`, `schedule`, `runs`, `data`, `resume`, `stop`, `ungrant`, `save-script` |
+| `recipes` | `list`, `show`, `install`, `run`, `schedule`, `runs`, `data`, `resume`, `stop`, `allow`, `ungrant`, `save-script` |
 | `schedules` | `list`, `pace`, `tracks`, `pool`, `track`, `results`, `replay`, `install`, `installed`, `uninstall`, `create`, `edit`, `run`, `stop`, `enable`, `disable`, `runs`, `review`, `remove`, `restore`, `purge` |
 | `service` | `install`, `status`, `start`, `remove` |
 

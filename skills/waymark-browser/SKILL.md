@@ -66,6 +66,8 @@ Do not click, look, fill, look. A form you have seen once is one call:
 | `failed` | it is not as you wanted | read the reason, take a snapshot |
 | `unknown` | the connection or the time ended after something had been sent | **look before repeating**: it may have happened |
 
+When a reply has `appLink`, the page wants a program of the computer (`mailto:`, `tel:`, `intent:`). None is started. Do not repeat the click; look for a way that stays in the browser.
+
 An action already returns what it changed (`changes.added`, `changes.changed`, with new refs). Taking a snapshot after each action only pays for that twice.
 
 ## Reading
@@ -94,7 +96,7 @@ A ref lives as long as its page. `STALE_REF` means that the page moved on: take 
 
 Passwords, one-time codes, CAPTCHAs that Waymark did not solve, payments and anything that cannot be undone belong to the person.
 
-1. `request_human_help {kind: "login" | "captcha" | "approval" | "other", reason}`, with one sentence about what they should do. It returns an `id`. Your writes to that tab are held meanwhile.
+1. `request_human_help {kind: "login" | "captcha" | "approval" | "other", reason}`, with one sentence about what they should do. It returns an `id`. Your writes to that tab are held meanwhile. Also when a reply has `passkey` and the page offers no other way to sign in.
 2. `await_human_help {id}` waits up to a minute; call it again while the request is pending. Do not ask a second time.
 3. Take a new snapshot afterwards. The person has changed the page.
 

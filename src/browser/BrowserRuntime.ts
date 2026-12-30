@@ -13,7 +13,7 @@ import { assertAccess, assertProfileAccess, profileVisible, withoutAccess } from
 import { withControl } from '../core/abortRegistry.js';
 import { callSignal } from '../core/callSignal.js';
 import { fixDeadline } from '../core/deadline.js';
-import { LOCAL_PREVIEW, type ActionSafetyPolicy, type ConfirmPort } from '../core/safetyTypes.js';
+import { DEFAULT_SAFETY, LOCAL_PREVIEW, type ActionSafetyPolicy, type ConfirmPort } from '../core/safetyTypes.js';
 import type { IdleGating } from '../core/idleSettings.js';
 import { fromRoot } from '../core/paths.js';
 import { secretsOf } from '../core/secrets/instance.js';
@@ -23,7 +23,7 @@ import { wholeMs } from '../core/readTypes.js';
 import { taskDefaults, type CloseFilter, type HumanHelpPort, type TaskStorePort } from '../core/taskPorts.js';
 import { UiConfigStore } from '../core/uiConfig.js';
 import { netLogOf } from '../audit/netlog/netlog.js';
-import { recordAction, type RecordArgs } from './netlog/recordActions.js';
+import { recordAction, requestsOfTask, type Reader, type RecordArgs } from './netlog/recordActions.js';
 import { followTabs } from './netlog/tabs.js';
 import { parkNamedProfile, updateProfile, type ParkRequest, type UpdateRequest, deleteProfile, migrateProfileEngine } from './session/ProfileUpdate.js';
 import { networkAction } from './network/poolActions.js';
@@ -222,7 +222,8 @@ export class BrowserRuntime {
   get audit(): AuditLog { return this.s.audit; }
   /** What sites received and answered (docs/network-record.md). */
   get netlog() { return netLogOf(this.s.config); }
-  record(args: RecordArgs, taskId?: string) { return recordAction(this.s, args, taskId); }
+  record(args: RecordArgs, reader: Reader) { return recordAction(this.s, args, reader); }
+  requestsOfTask(timeline: Parameters<typeof requestsOfTask>[1], asked: Parameters<typeof requestsOfTask>[2], reader: Reader) { return requestsOfTask(this.s, timeline, asked, reader); }
   get capabilities(): CapabilityRegistry { return this.s.capabilities; }
   get tasks(): TaskStorePort | undefined { return this.s.tasks; }
   set tasks(value: TaskStorePort | undefined) { this.s.tasks = value; }
@@ -443,6 +444,8 @@ export class BrowserRuntime {
   batch(given: BatchInput) { const input = fixDeadline(given); return this.via('batch', input.page, [input], async () => { if (typeof input.page === 'number') await this.assertPageAccess(input.page); return await runBatch(this, input); }, { write: !input.dryRun }); }
   setConfirmPort(port?: ConfirmPort): void { this.guards.setConfirmPort(port); this.shard.setConfirmPort(port); }
   /** Replace the safety settings (the person changed them) and pass them on to engine shards. */
+  /** How long a question to a person may hold up the work of an AI. */
+  confirmTimeout(): number { return this.s.config.safety?.confirmTimeoutMs ?? DEFAULT_SAFETY.confirmTimeoutMs; }
   setSafetyConfig(safety: AppConfig['safety']): void { this.s.config.safety = safety; this.shard.syncSafety(); }
   /** Clear loop counters here and in every engine shard. */
   resetLoopGuard(pageId?: number): void {

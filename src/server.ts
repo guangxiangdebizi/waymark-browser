@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
-import { readerSettings } from './core/readerClock.js';
+import { pageZone, readerSettings } from './core/readerClock.js';
+import { onTheirClock } from './http/readerClock.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { AppConfig } from './types.js';
 import { BrowserRuntime } from './browser/BrowserRuntime.js';
@@ -10,6 +11,7 @@ import { createMcpServer, type McpOptions } from './mcp/server.js';
 import { handleMuxedRequest } from './mcp/sessionMux.js';
 import { introduceAgain, type McpSession, type SavedSession } from './mcp/sessions.js';
 import { dashboardHtml } from './web/dashboard.js';
+import { OWN_PICTURES } from './web/console.js';
 import { mountConsole } from './web/consoleRoutes.js';
 import { mountPlaza } from './web/plazaRoutes.js';
 import { plazaOf } from './ecosystem/plaza/service.js';
@@ -26,6 +28,7 @@ import { readBody } from './http/requestBody.js';
 import { answerFailures } from './http/failures.js';
 import { attachCopilotApi } from './http/copilotApi.js';
 import { attachProfileMemoryApi } from './http/profileMemoryApi.js';
+import { attachSitePermissionsApi } from './http/sitePermissionsApi.js';
 import { attachCdpLeaseApi } from './http/cdpLeaseApi.js';
 import { attachProvenanceApi } from './http/provenanceApi.js';
 import { attachProfileApi, consoleChallenges } from './http/profileApi.js';
@@ -44,6 +47,7 @@ import { attachBackupApi } from './http/backupApi.js';
 import { attachSyncApi } from './http/syncApi.js';
 import { attachUiAndLifecycleApi } from './http/uiConfigApi.js';
 import { AccessControl } from './http/accessControl.js';
+import { jobKey, ownerOf, sharedKey } from './http/caller.js';
 import { programReach } from './http/programReach.js';
 import { requestedToolProfile } from './mcp/toolProfiles.js';
 import { attachAccessApi } from './http/accessApi.js';
@@ -52,7 +56,7 @@ import { TokenStore } from './core/auth/tokenStore.js';
 import { instanceId } from './core/instanceId.js';
 import { fromRoot } from './config.js';
 import type { UiConfigStore } from './core/uiConfig.js';
-import { connectionOptions, identify, IdentityRegistry, jobName, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, underItsName } from './audit/Actor.js';
+import { connectionOptions, identify, IdentityRegistry, LOCAL_UI_ACTOR, runAs, agentLabel, normalizeAgent, underItsName } from './audit/Actor.js';
 import { agentOf } from './insights/Insights.js';
 import { agentsHtml } from './web/agents.js';
 import { insightsHtml } from './web/insights.js';
@@ -72,6 +76,8 @@ import { tellChanges } from './http/changes.js';
 import { attachInstancesApi } from './http/instancesApi.js';
 import { attachWindowApi } from './http/windowApi.js';
 import { attachSchedules } from './http/schedules.js';
+import { attachStorageApi } from './http/storageApi.js';
+import { attachUpdatesApi } from './http/updatesApi.js';
 import { taskSettings } from './tasks/settings.js';
 import type { Actor } from './audit/Actor.js';
 import { ProfileMemory } from './tasks/ProfileMemory.js';
@@ -88,7 +94,6 @@ const initMessage = (body: unknown) => (Array.isArray(body) ? body : [body]).fin
  * The key of a job (#187). A script that opens a connection for every call names its job, and all of them are one task.
  * Such a task does not end with a connection but when no call has come for the idle time. One token cannot name the job of another.
  */
-const jobKey = (req: Request, owner: string): string | undefined => { const name = jobName(req.headers, req.query); return name && `job:${owner}:${name}`; };
 const isJob = (key: string): boolean => key.startsWith('job:'), jobOf = (key: string): string => key.slice(key.indexOf(':', 4) + 1);
 
 function trackTaskCleanup(config: AppConfig, tasks: TaskStore, runtime: BrowserRuntime) {
@@ -134,7 +139,7 @@ function startSweeper(tasks: TaskStore, identities: IdentityRegistry, idleMs: ()
  */
 function refuseFraming(res: Response): void {
   res.set('X-Frame-Options', 'DENY');
-  res.set('Content-Security-Policy', "frame-ancestors 'none'");
+  res.set('Content-Security-Policy', `frame-ancestors 'none'; ${OWN_PICTURES}`);
 }
 
 /**
@@ -155,7 +160,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   if (!['127.0.0.1', 'localhost', '::1'].includes(config.server.host)) throw new Error('Waymark HTTP must bind to loopback.');
   config.uiLanguage = normalizeLanguage(config.uiLanguage);
   config.taskSettings = taskSettings(config.taskSettings);
-  const tasks = new TaskStore(config.taskDirectory ?? resolve(dirname(runtime.audit.root), 'tasks'), Date.now,
+  const tasks = await TaskStore.open(config.taskDirectory ?? resolve(dirname(runtime.audit.root), 'tasks'), Date.now,
     () => config.uiLanguage?.startsWith('zh') ? '\u6d4f\u89c8' : 'Browsing', hooks.resumed?.tasks);
   const help = new HumanHelp(tasks);
   runtime.tasks = tasks;
@@ -167,7 +172,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   app.use(access.guard);
   const taskCleanup = trackTaskCleanup(config, tasks, runtime);
   app.use(readBody());
-  app.use(access.enter);
+  app.use(access.enter, onTheirClock);
   app.use('/api', requireJson);
   const skills = new SkillStore(skillDirectory(runtime.audit.root, config.taskDirectory), runtime.audit);
   const sse = attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) }); const changes = tellChanges(app, runtime.audit, sse, hooks); hooks = changes.hooks;
@@ -181,8 +186,6 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   const waiting = new Map(hooks.resumed?.sessions.map(saved => [saved.id, saved])), opening = new Map<string, Promise<unknown>>();
   const sockets = new WeakMap<Socket, Map<string, string>>();
   const legacyClientInfo = new WeakMap<Socket, Map<string, { name?: string; version?: string }>>();
-  // A session name is chosen by the caller, so one token cannot name the session of another.
-  const cliKey = (session: string, owner: string) => owner ? `cli:${owner}:${session}` : `cli:${session}`;
   const actorFor = (key: string, info?: { name?: string; version?: string }, cli?: string, stateful = false, isolation: Actor['isolation'] = 'per-connection', principal?: Principal): Actor => {
     const auth = actorAuth(principal);
     const client = identifyTaskClient(info, cli);
@@ -227,7 +230,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
     if (!initializing) {
       const cli = req.get('x-waymark-client');
       const explicit = req.get('x-waymark-session')?.slice(0, 160);
-      const keyType = job ?? (cli?.startsWith('cli/') && explicit ? cliKey(explicit, owner) : undefined);
+      const keyType = sharedKey(req, owner);
       let connection = sockets.get(req.socket);
       if (!connection) {
         connection = new Map();
@@ -271,7 +274,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   await attachMemoryApi(app, runtime, tasks, sessions);
   attachAuditAndStatusRoutes(app, { config, runtime, challenges, hooks, identities, uiConfigStore: uiServices.uiConfigStore });
   const cdpLeases = attachCdpLeaseApi(app, { runtime, tasks, identities });
-  attachTabsApi(app, runtime, tasks, { window: Boolean(hooks.focusWindow) || !config.browser.headless, focus: hooks.focusWindow }); attachDownloadsApi(app, { runtime, tasks, changed: () => sse.emit('downloads', {}), showFile: hooks.showFile }); attachProfileApi(app, runtime); attachProfileMemoryApi(app, mcpOptions.memory!); attachNetworkApi(app, runtime); attachNetlogApi(app, runtime); attachHealthApi(app, runtime); attachSecretsApi(app, config, runtime.audit); attachBackupApi(app, config, runtime.audit); const sync = attachSyncApi(app, { config, runtime, sse, hooks });
+  attachTabsApi(app, runtime, tasks, { window: Boolean(hooks.focusWindow) || !config.browser.headless, focus: hooks.focusWindow }); attachDownloadsApi(app, { runtime, tasks, changed: () => sse.emit('downloads', {}), showFile: hooks.showFile }); attachProfileApi(app, runtime); attachProfileMemoryApi(app, mcpOptions.memory!); attachSitePermissionsApi(app, config, runtime.audit); attachNetworkApi(app, runtime); attachNetlogApi(app, runtime, tasks); attachHealthApi(app, runtime); attachSecretsApi(app, config, runtime.audit); attachBackupApi(app, config, runtime.audit); const sync = attachSyncApi(app, { config, runtime, sse, hooks });
   const settings = attachSettingsApi(app, { config, runtime, challenges, sse, hooks });
   mountPlaza(app, { runtime, challenges, principalOf: req => access.principalOf(req) });
   const schedules = attachSchedules(app, config, runtime, tasks, challenges);
@@ -280,11 +283,11 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   attachInstancesApi(app, { audit: runtime.audit, port: req => config.server.port || req.socket.localPort || 0, counted: { tasks, help, plans: () => 'store' in schedules ? schedules.store.standing() : [], requests: () => plazaOf(runtime, challenges).registry.requests() }, shown: hooks.windowShown }); let left = false, bound = 0;
   const assistant = await attachAssistantApi(app, { config, runtime, challenges, tasks, sse, mcpOptions, confirms: settings.confirms, clients: () => sessions.size,
     plans: () => 'store' in schedules ? schedules.store.standing() : [], principalOf: req => access.principalOf(req),
-    actor: (key, principal) => actorFor(key, { name: ASSISTANT_NAME, version }, undefined, true, 'per-connection', principal) });
+    actor: (key, principal) => actorFor(key, { name: ASSISTANT_NAME, version }, undefined, true, 'per-connection', principal) }), storage = attachStorageApi(app, { config, runtime, tasks, runs: 'store' in schedules ? schedules.store : undefined, conversations: assistant.conversations });
   const lifecycle = { config, runtime, challenges, help, runningSchedules: () => schedules.running(), backgroundWork: () => ({
     automation: existingRecipes(runtime)?.runningUnscheduled() ?? 0, assistant: assistant.running(), bulk: bulk.list().filter(job => !job.endedAt).length
   }) };
-  mcpOptions.instance = instanceDesk({ ...lifecycle, settings });
+  mcpOptions.instance = instanceDesk({ ...lifecycle, settings, updates: attachUpdatesApi(app, config) });
   const leave = async (seconds?: number) => {
     left = true;
     return leaveForNext({ config, runtime, tasks, help, challenges, identities, sessions: () => [...waiting.values(), ...[...sessions.values()].map(savedSession)] }, seconds);
@@ -292,7 +295,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   attachLifecycleApi(app, { ...lifecycle, quit: hooks.quit, windowReturns: hooks.windowReturns, leave }); answerFailures(app);
   const dispose = async (started: boolean) => {
     clearInterval(sweeper);
-    notifications.close(); changes.close(); sync?.stop();
+    notifications.close(); changes.close(); storage.close(); sync?.stop();
     try {
       await assistant.close(); await bulk.stop(); await schedules.stop(); await cdpLeases.close();
       if (started) {
@@ -388,9 +391,6 @@ function createAccess(config: AppConfig, runtime: BrowserRuntime): AccessControl
   return new AccessControl(config, runtime.audit, new TokenStore(join(root, `access-${instanceId(fromRoot(config.browser.userDataDir))}.sqlite`)));
 }
 
-/** Empty for a program without a token, whose sessions are kept as before. */
-const ownerOf = (principal: Principal): string => principal.kind === 'local' ? '' : principal.tokenId ?? principal.kind;
-
 function attachConsolePages(app: express.Express, config: AppConfig) {
   const labelsPath = join(dirname(fileURLToPath(import.meta.url)), 'app', 'shell', 'labels.js');
   app.get('/assets/labels.js', (_req, res) => res.type('application/javascript').send(readFileSync(labelsPath, 'utf8')));
@@ -399,9 +399,9 @@ function attachConsolePages(app: express.Express, config: AppConfig) {
   }
   app.get('/', (_req, res) => res.redirect('/home'));
   mountConsole(app, config);
-  app.get(['/agents', '/legacy/agents'], (_req, res) => res.type('html').send(agentsHtml(config.uiLanguage, config.uiTimezone)));
+  app.get(['/agents', '/legacy/agents'], (_req, res) => res.type('html').send(agentsHtml(config.uiLanguage, pageZone(config))));
   app.get(['/insights', '/legacy/insights'], (_req, res) => res.type('html').send(insightsHtml(config.uiLanguage)));
-  app.get(['/audit', '/legacy/audit'], (_req, res) => res.type('html').send(dashboardHtml(config.uiLanguage, config.uiTimezone)));
+  app.get(['/audit', '/legacy/audit'], (_req, res) => res.type('html').send(dashboardHtml(config.uiLanguage, pageZone(config))));
 }
 
 function attachAuditAndStatusRoutes(

@@ -206,6 +206,7 @@ test('a file no entry covers is reported', t => {
 const ELSEWHERE: Record<string, string> = {
   'app.json': 'which app `waymark start` runs, written by the command line', 'instance-names.json': 'names of the instances of a computer, beside them and not in one',
   'window.json': 'where the window is that the instances of a computer share, beside them and not in one',
+  'policy.json': 'written by `waymark update`, beside the instances of a computer; the console only reads it (#427)', 'status.json': 'the same',
   'default.json': 'configuration in the release', 'electron.json': 'configuration in the release', 'development.json': 'configuration in the release', 'local.json': 'configuration in the release', 'package.json': 'the release', 'waymark.json': 'configuration that `waymark run --data` writes anew at every start',
   'mcp.json': "an AI client's configuration", 'claude_desktop_config.json': "an AI client's configuration", 'mcp_config.json': "an AI client's configuration", 'mcp-config.json': "an AI client's configuration", 'opencode.json': "an AI client's configuration", '.claude.json': "an AI client's configuration", 'extensions.json': 'another program',
   'config.json': "another program's configuration (~/.browseros, #87), or that of one run of an experiment, removed with it", 'me.json': "a site's address in an auth recipe (#87)",
@@ -214,6 +215,7 @@ const ELSEWHERE: Record<string, string> = {
   'assistant.enc': 'inside secrets, which has one entry as a whole (#423)',
   'index.json': 'the list inside the assistant folder, backed up with the conversations (#423)',
   'conversation.json': 'inside the assistant folder, backed up with its tool results (#423)',
+  'changes.jsonl': 'what came since beside it (#480)', 'said.json': 'its words alone for the search, made again when they are missing (#480)',
   'messages.json': 'inside an extension package', '.waymark.json': 'inside extensions, which has one entry as a whole',
   '.waymark-skill.json': "beside the skill in an AI client's folder", 'install-targets.json': 'the release',
   'waymark-package.json': 'inside a plaza package, whose copies are in plaza/packages',

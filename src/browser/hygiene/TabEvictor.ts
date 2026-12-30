@@ -5,6 +5,7 @@ import { DEFAULT_PROFILE } from '../../profiles.js';
 import { isRestorableUrl } from '../WorkspaceStore.js';
 import { hasUnsavedInput } from './leases.js';
 import { keepSignInsOfLastTab } from './ProfileParking.js';
+import { personAt } from './PersonWindow.js';
 import { heldByRun } from './runHolds.js';
 import { mayReturn, ownerOf } from './tabOwners.js';
 import type { ParkedTab, RuntimeState } from '../session/RuntimeState.js';
@@ -103,8 +104,10 @@ export async function findReusableTabForProfile(s: RuntimeState, profile: string
     candidates.push({ id, last: lastActivityOfTab(s, id), sameSession });
   }
   candidates.sort((a, b) => Number(b.sameSession) - Number(a.sameSession) || b.last - a.last);
+  const theirs = new Set<number>();
+  for (const { id } of candidates) if (await personAt(s, id)) theirs.add(id); else break;
   // Looked at again after the waits above: two parallel calls of one task must not load two addresses in one tab.
-  const chosen = candidates.find(({ id }) => !s.reusing.has(id) && s.alive(id) && availableAgentTab(s, id))?.id;
+  const chosen = candidates.find(({ id }) => !theirs.has(id) && !s.reusing.has(id) && s.alive(id) && availableAgentTab(s, id))?.id;
   if (chosen !== undefined) {
     s.reusing.add(chosen);
     transferTabToCaller(s, chosen, caller);
@@ -131,6 +134,7 @@ export async function parkSingleTab(
 ): Promise<ParkedTab | undefined> {
   const page = s.pages.get(id);
   if (!page || page.isClosed()) return undefined;
+  if (await personAt(s, id)) return undefined;
   const profile = await s.profileOf(id);
   const lazy = s.lazyTabs.get(id);
   let url = lazy?.url ?? '';
@@ -190,7 +194,7 @@ export async function enforceProfileTabCap(
     const page = s.pages.get(id);
     const url = redactUrl(s.pages.get(id)?.url() ?? '');
     try {
-      if (await hasUnsavedInput(s, [id])) continue;
+      if (await hasUnsavedInput(s, [id]) || await personAt(s, id)) continue;
       const result = await runAs(SYSTEM_ACTOR, () => s.ops.closeTab(id, () => s.pages.get(id) === page && overCap() && isEvictableAgentTab(s, id) && spare(id)));
       if (!result.closed) continue;
       evicted.push(id);

@@ -65,6 +65,7 @@ try {
   await app.call('upload', { page: cover, files: [picture] });
   await until('the page has its picture', async () => (await tabs()).some(tab => tab.id === cover && (tab as { title?: string }).title === 'got cover.png'));
   console.log('a file window that opens 1.5 s after the click takes the file of an upload');
+  assert.deepEqual(app.ledgerFile(event => event.action === 'persona.apply_failed'), [], 'a tab that was opened for a file is no fault');
   console.log('PAGE DOWNLOADS ELECTRON E2E PASS');
 } catch (error) { console.error(error); process.exitCode = 1; }
 finally { site.close(); await app.stop(); removeDir(directory); }

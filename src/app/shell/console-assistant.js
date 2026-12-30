@@ -323,9 +323,11 @@
         { key: 'rows', html: `<ul class="as-list">${items.map(one => `<li${one.id === talk.id ? ' class="on"' : ''}><button type="button" class="as-one" data-as="open" data-f="${esc(one.id)}" data-id="${esc(one.id)}"><span translate="no">${esc(one.title)}</span>${stateHtml(one)}</button><button type="button" class="icon-btn" data-as="one-menu" data-f="${esc('menu:' + one.id)}" data-id="${esc(one.id)}" aria-haspopup="menu" aria-label="${th('更多操作：{0}', [one.title])}">${ic('more')}</button></li>`).join('')}</ul>` },
         ...(items.length ? [] : [{ key: 'none', html: `<p class="muted">${q ? th('没有找到。') : th('还没有对话。')}</p>` }]), ...(next ? [{ key: 'older', html: `<div class="as-acts"><button type="button" class="btn sm" data-as="older" data-f="older">${th('更早的')}</button></div>` }] : [])];
     }
+    /** The next letter ends the search for the ones before, here and in Waymark. */
     let searching;
     async function read({ more = false } = {}) {
-      const mine = searching = {}, { conversations = [], nextBefore = '' } = await api.get(`${ROOT}/conversations?${new URLSearchParams({ ...(list.q ? { q: list.q } : {}), ...(more ? { before: list.next } : {}) })}`);
+      searching?.abort();
+      const mine = searching = new AbortController(), { conversations = [], nextBefore = '' } = await api.get(`${ROOT}/conversations?${new URLSearchParams({ ...(list.q ? { q: list.q } : {}), ...(more ? { before: list.next } : {}) })}`, { signal: mine.signal }).catch(error => { if (mine !== searching) return {}; throw error; });
       if (mine !== searching) return;
       list = { ...list, items: more ? [...list.items, ...conversations] : conversations, next: nextBefore };
       if (!list.q && !more) all.conversations = conversations;

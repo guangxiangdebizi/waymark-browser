@@ -116,8 +116,8 @@ Every metric appears in `/api/insights`, the MCP `stats` tool and `waymark stats
 - Everything stays on this computer. Nothing is uploaded.
 - Fill values, typed text, pasted text and OCR answers never enter the ledger; only their length does. Password values never enter snapshots. Tool-call summaries keep argument names, refs and URL paths, never values.
 - Credential-like URL parameters (`token`, `password`, `code`, `sig`, `session`, `api_key`, ...) are replaced by `***` in the ledger, including OAuth fragments. Turn off with `audit.redactUrls: false`.
-- Screenshots are small JPEGs under `<audit dir>/screens/`, deleted after `audit.screenshotRetentionDays` (default 14). Beyond `audit.maxScreenshotBytes` (default 2 GB, 0 for no limit) the oldest go earlier. An entry whose picture is gone was not lost: `audit.retention` in the ledger says how many were removed, by which setting, and how old the oldest one left is. Turn them off with `audit.captureScreenshots: false`.
-- `audit.retentionDays` (default 0 = keep) removes older ledger entries after a start, while Waymark is already at work. `waymark prune --days N` shows what would be removed and deletes with `--yes`; the ledger is rewritten through a temporary file, so an interruption never corrupts it.
+- Screenshots are small JPEGs under `<audit dir>/screens/`, deleted after `audit.screenshotRetentionDays` (default 14), at a start and once a day. Beyond `audit.maxScreenshotBytes` (default 2 GB, 0 for no limit) the oldest go earlier. An entry whose picture is gone was not lost: `audit.retention` in the ledger says how many were removed, by which setting, and how old the oldest one left is. Turn them off with `audit.captureScreenshots: false`.
+- `audit.retentionDays` (default 0 = keep) removes older ledger entries after a start and once a day, while Waymark is at work. **Settings → Storage and sync** sets it. `waymark prune --days N` shows what would be removed and deletes with `--yes`; the ledger is rewritten through a temporary file, so an interruption never corrupts it.
 
 ## APIs
 

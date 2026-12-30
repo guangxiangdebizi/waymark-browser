@@ -1,11 +1,15 @@
+import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ScheduleRefused, type Plan } from './plan.js';
+import type { Starter } from './starter.js';
 import { readPlan } from './stored.js';
 
 /** The run of another schedule after which one comes. */
 export interface Follows { schedule: string; run: string; name: string }
 /** What set a plan off that no clock does: the end of another one, or files that came, with their full paths. The record of its run has the same. */
 export interface Cause { follows?: Follows; arrived?: string[] }
+/** Of a run that no clock set off. */
+export const startedByCause = ({ follows, arrived = [] }: Cause): Starter => follows ? { by: 'after', ...follows } : { by: 'files', name: arrived[0] === undefined ? undefined : basename(arrived[0]), count: arrived.length };
 /** The one a plan follows, for whoever wonders why it does not run. `hidden`: it is there, and not for the eyes of the caller. */
 export interface Predecessor { schedule: string; name?: string; state: 'on' | 'off' | 'trashed' | 'gone' | 'hidden' }
 
@@ -46,16 +50,26 @@ export class Chain {
     this.db.prepare('INSERT INTO causes(plan,cause,due) VALUES(?,?,?) ON CONFLICT(plan) DO UPDATE SET cause=excluded.cause,due=MIN(COALESCE(causes.due,excluded.due),excluded.due)').run(plan, JSON.stringify(cause), due);
   }
 
-  /** A run has ended, whoever started it: the schedules that come after it are due. */
-  ended(follows: Follows, status: string, now: number): void {
+  /** A run has ended, whoever started it: the schedules that come after it are due. `again`: it had ended without success before, and those that wait for any end have had theirs. */
+  ended(follows: Follows, status: string, now: number, again = false): void {
     const rows = this.db.prepare("SELECT id,definition FROM plans WHERE json_extract(definition,'$.when.after.schedule')=? AND json_extract(definition,'$.enabled')=1 AND id NOT IN (SELECT plan FROM trash)").all(follows.schedule);
-    for (const { id, definition } of rows) if (status === 'succeeded' || readPlan(String(definition)).after!.on === 'end') this.setOff(String(id), { follows }, now);
+    for (const { id, definition } of rows) if (readPlan(String(definition)).after!.on === 'end' ? !again : status === 'succeeded') this.setOff(String(id), { follows }, now);
   }
 
   /** The last run of the other schedule after which this one would have come, for a run by hand. */
   lastEnd({ schedule, on }: NonNullable<Plan['after']>): Follows | undefined {
-    const row = this.db.prepare(`SELECT runs.id,definition FROM runs JOIN plans ON plans.id=runs.plan WHERE plan=? AND json_extract(report,'$.status') IN ('succeeded'${on === 'end' ? ",'failed','interrupted'" : ''}) AND json_extract(report,'$.code') IS NOT 'MISSED' ORDER BY started DESC,runs.rowid DESC LIMIT 1`).get(schedule);
+    const row = this.db.prepare(`SELECT runs.id,definition FROM runs JOIN plans ON plans.id=runs.plan WHERE plan=? AND json_extract(report,'$.status') IN ('succeeded'${on === 'end' ? ",'failed','interrupted'" : ''}) AND coalesce(json_extract(report,'$.code'),'') NOT IN ('MISSED','GATED') ORDER BY started DESC,runs.rowid DESC LIMIT 1`).get(schedule);
     return row && { schedule, run: String(row.id), name: readPlan(String(row.definition)).name };
+  }
+
+  /** Who started the first of the runs that led to this one by hand. Undefined: it was its time, or nobody knows any more. */
+  behind(follows: Follows | undefined): Starter | undefined {
+    for (let run = follows?.run; run !== undefined;) {
+      const row = this.db.prepare("SELECT json_extract(report,'$.trigger') AS trigger, json_extract(report,'$.startedBy') AS starter, json_extract(report,'$.follows.run') AS before FROM runs WHERE id=?").get(run);
+      if (!row || row.trigger === 'manual') return row?.starter ? JSON.parse(String(row.starter)) as Starter : undefined;
+      run = row.before === null ? undefined : String(row.before);
+    }
+    return undefined;
   }
 
   predecessor({ schedule }: NonNullable<Plan['after']>, visible: (plan: Plan) => boolean): Predecessor {

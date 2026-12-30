@@ -45,6 +45,7 @@ A snapshot marks the button: `[saved sign-in: click to sign in]`. The agent clic
 | `signed_in` | Signed in |
 | `needs_code` | The site wants a code or a captcha. That stays with the person |
 | `refused` | The site did not take it. It is not used again until you sign in with it yourself, or press **Use again** |
+| `not_sent` | The page sent nothing and still shows the form: it wants something first, such as a box to be ticked. The sign-in is offered again at once |
 | `unknown` | The page does not show whether it worked. This tab leaves it alone for ten minutes |
 
 There is one attempt, never an automatic second one, and never a second account in its place. A page with a guest view stays as it is: a sign-in field alone starts nothing. A sign-in gives no right to post or pay; those steps are judged as before.
@@ -67,7 +68,7 @@ Not covered:
 ## Limits
 
 - Firefox and Camoufox use saved sign-ins and do not save new ones.
-- Sign-in forms inside a frame, QR codes and passkeys are left to the person. "Sign in with …" works on the other site's own page, as a sign-in of that site.
+- Sign-in forms inside a frame, QR codes and passkeys are left to the person. While a page waits for a passkey, each reply about it has `passkey` with a note: the question stands in a window of the system on the computer itself, so the agent goes on another way or hands over. In Chrome, Edge, Chromium and the desktop window; a page cannot tell that Waymark looks. Waymark does not answer such a request, also not on a locked computer. "Sign in with …" works on the other site's own page, as a sign-in of that site.
 - A site that keeps its session only in the page's memory shows no success signal, so its sign-in is not kept.
 - There is no import from another browser's password manager, and [sync](sync.md) does not carry sign-ins to another computer.
 

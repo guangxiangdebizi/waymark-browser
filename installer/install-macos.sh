@@ -4,6 +4,9 @@
 # and one line in the profile of your shell that puts ~/.local/bin on the PATH.
 #
 #   bash install-macos.sh [--version X.Y.Z] [--port N] [--source auto|global|china] [--apps DIR] [--no-open] [--no-path]
+#                         [--wheel FILE]
+#
+# --wheel installs a waymark_browser wheel from this Mac instead of the published version.
 #
 # macOS ships bash 3.2, so: no associative arrays, no ${x,,}, no empty arrays under `set -u`, and ${x} with braces before any
 # character outside ASCII, which it takes for a part of the name in some locales (tests/mac_installer.test.ts).
@@ -33,7 +36,7 @@ say() { if [ -n "$ZH" ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 stage() { printf '\n'; say "[$1/5] $2" "[$1/5] $3"; }
 stop() { printf '\n' >&2; say "Stopped: $2" "已停止：$3" >&2; exit "$1"; }
 
-usage() { sed -n '2,6p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,9p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
 # ---------------------------------------------------------------- downloads
 # Two places hold the same files. The faster one is asked first, the other one when it fails. What is started from here
@@ -140,15 +143,18 @@ write_icon() { # <target .icns>, from the drawing of the installed version
   iconutil -c icns "$set" -o "$1" >/dev/null 2>&1 || true
 }
 
-write_app() {
+choose_app() {
   if [ -z "$APPS" ]; then
     if [ -w /Applications ]; then APPS=/Applications; else APPS="$HOME/Applications"; fi
   fi
   mkdir -p "$APPS"
   APP="$APPS/Waymark.app"
-  if [ -e "$APP" ] && ! grep -qs "$MARK" "$APP/Contents/MacOS/Waymark"; then
+  if [ -e "$APP" ] && ! grep -qs 'com\.guangxiangdebizi\.waymark' "$APP/Contents/Info.plist"; then
     stop 5 "$APP belongs to another program and was not changed. Choose another folder with --apps." "$APP 是别的程序，没有改动。请用 --apps 指定别的文件夹。"
   fi
+}
+
+write_app() { # for versions up to 0.43: a small program that starts Waymark. The setup of newer ones puts Waymark itself there.
   local new="$TEMP_DIR/Waymark.app"
   mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
   # LSArchitecturePriority: without it, an Apple silicon Mac offers to install Rosetta for a program that is a script.
@@ -203,6 +209,12 @@ python_from() { # <global|china>: where uv gets Python and the pip that belongs 
 install_waymark() { # from the chosen place, then from the other one: a mirror can get a new version hours later
   local newest have='' wanted index indexes="$PYPI $PYPI_CHINA"
   [ "$SOURCE" = china ] && indexes="$PYPI_CHINA $PYPI"
+  if [ -n "$WHEEL" ]; then
+    for index in $indexes; do
+      "$UV" pip install --python "$TOOLS/venv/bin/python" --reinstall-package waymark-browser --default-index "$index" "$WHEEL" </dev/null && return 0
+    done
+    stop 3 "could not install $WHEEL." "没能安装 ${WHEEL}。"
+  fi
   if [ -n "$VERSION" ]; then
     wanted="waymark-browser==$VERSION"
   else
@@ -224,12 +236,12 @@ install_waymark() { # from the chosen place, then from the other one: a mirror c
 }
 
 main() {
-  VERSION= PORT= SOURCE=${WAYMARK_INSTALL_SOURCE:-auto} APPS= OPEN=1 SHELL_PATH=1
+  VERSION= PORT= SOURCE=${WAYMARK_INSTALL_SOURCE:-auto} APPS= OPEN=1 SHELL_PATH=1 WHEEL=
   while [ $# -gt 0 ]; do
     case "$1" in
-      --version | --port | --source | --apps)
+      --version | --port | --source | --apps | --wheel)
         [ $# -ge 2 ] || { usage >&2; exit 2; }
-        case "$1" in --version) VERSION=${2#v} ;; --port) PORT=$2 ;; --source) SOURCE=$2 ;; --apps) APPS=$2 ;; esac
+        case "$1" in --version) VERSION=${2#v} ;; --port) PORT=$2 ;; --source) SOURCE=$2 ;; --apps) APPS=$2 ;; --wheel) WHEEL=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;; esac
         shift 2 ;;
       --no-open) OPEN=; shift ;;
       --no-path) SHELL_PATH=; shift ;;
@@ -255,6 +267,7 @@ main() {
   mkdir -p "$TOOLS"
   TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/waymark-install.XXXXXX")
   trap 'rm -rf "$TEMP_DIR"' EXIT
+  choose_app
   choose_port
   wait_until_closed
   cd "$TOOLS"
@@ -309,13 +322,15 @@ main() {
   fi
   # Only the Node.js of this folder: an old one of the person's own is a frequent cause of a failed setup.
   export WAYMARK_HOME="$ROOT" PATH="$TOOLS/node/bin:$TOOLS/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  waymark setup </dev/null || stop 3 "the build did not finish; the reason is above. Run this again." "构建没有完成，原因见上面几行。请再运行一次。"
+  local with_app=
+  case "$(waymark setup --help)" in *--applications*) with_app=1 ;; esac
+  waymark setup ${with_app:+--applications "$APPS" --port "$PORT"} </dev/null || stop 3 "the build did not finish; the reason is above. Run this again." "构建没有完成，原因见上面几行。请再运行一次。"
 
   stage 5 "The icon in Applications" "在「应用程序」里放上图标"
   printf '%s\n' "$PORT" >"$TOOLS/port"
   write_command
   [ -z "$SHELL_PATH" ] || write_path
-  write_app
+  [ -n "$with_app" ] || write_app
 
   printf '\n'
   say "Waymark $INSTALLED is installed: $APP" "Waymark $INSTALLED 装好了：$APP"

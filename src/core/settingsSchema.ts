@@ -9,6 +9,8 @@ import type { AppConfig, AuditOptions, AuthMatcher, AuthRecipe, CookieReuseOptio
 import type { NetlogOptions } from './netlogOptions.js';
 import { MODULES_AT_ONCE, modulesAtOnceProblem } from './modulesAtOnce.js';
 import { COLLECT_SETTINGS, type CollectOptions } from './collectOptions.js';
+import { ASSISTANT_SETTINGS, AUDIT_SETTINGS, type AssistantOptions } from './keepOptions.js';
+import { UPDATE_SETTINGS, type UpdateOptions } from './updateOptions.js';
 import { SCHEDULE_SETTINGS, type ScheduleOptions } from './scheduleOptions.js';
 import type { InputRule } from './inputPolicyTypes.js';
 import type { IdentityRule, SessionCadenceOptions } from './readTypes.js';
@@ -107,7 +109,7 @@ export const SETTINGS_SCHEMA = {
         directory: V, captureScreenshots: V, screenshotQuality: V, screenshotRetentionDays: V, retentionDays: V, redactUrls: V, mode: V, maxSegmentBytes: V, maxSegments: V,
         maxSnapshots: V, maxScreenshots: V, maxScreenshotBytes: V, flushIntervalMs: V
       }),
-      schedules: group<ScheduleOptions>({ pagesAtOnce: V, resultRetentionDays: V, finishedDays: V, healthHistoryRuns: V }), collecting: group<CollectOptions>({ atOnce: V, tries: V, keepRawDays: V }),
+      schedules: group<ScheduleOptions>({ pagesAtOnce: V, resultRetentionDays: V, runDays: V, finishedDays: V, healthHistoryRuns: V }), assistant: group<AssistantOptions>({ keepDays: V }), updates: group<UpdateOptions>({ check: V, feed: V }), collecting: group<CollectOptions>({ atOnce: V, tries: V, keepRawDays: V }),
       netlog: group<NetlogOptions>({ enabled: V, retentionDays: V, maxMb: V, maxBodyKb: V, keepSignedIn: V }),
       insights: group<EstimateAssumptions>({
         charsPerToken: V, screenshotTokens: V, captchaTokensPerAttempt: V, captchaAttemptsWithoutOcr: V, humanSecondsPerCaptcha: V, sessionGapMinutes: V, thinkCapSeconds: V,
@@ -128,14 +130,14 @@ export const SETTINGS_SCHEMA = {
 /** Settings whose value is looked at when a file is read: what is wrong with it, and what holds instead. */
 export const SETTING_VALUES: Readonly<Record<string, (value: unknown) => string | undefined>> = {
   'ecosystem.modulesAtOnce': value => { const problem = modulesAtOnceProblem(value); return problem && `${problem}. ${MODULES_AT_ONCE} applies.`; },
-  ...Object.fromEntries([SCHEDULE_SETTINGS, COLLECT_SETTINGS].flatMap(({ name, keys, defaults, problem }) => keys.map((key): [string, (value: unknown) => string | undefined] =>
-    [`${name}.${key}`, value => { const wrong = problem(key, value); return wrong && `${wrong}. ${(defaults as Record<string, number>)[key]} applies.`; }])))
+  ...Object.fromEntries([SCHEDULE_SETTINGS, COLLECT_SETTINGS, AUDIT_SETTINGS, ASSISTANT_SETTINGS, UPDATE_SETTINGS].flatMap(({ name, keys, defaults, problem }) => keys.map((key): [string, (value: unknown) => string | undefined] =>
+    [`${name}.${key}`, value => { const wrong = problem(key, value); return wrong && `${wrong}. ${(defaults as Record<string, unknown>)[key]} applies.`; }])))
 };
 
 /** The settings `settingsFile` may hold: config.ts applies these from it and nothing else. */
 export const RUNTIME_SETTINGS: readonly string[] = [
   ...Object.keys(task), 'tasks', 'taskSettings', 'uiLanguage', 'uiTimezone', 'network', 'access', 'uploads', 'extensions', 'capabilities', 'safety', 'ecosystem.pluginsDir', 'ecosystem.trustedModules', 'ecosystem.modulesAtOnce', 'ecosystem.plazaFolders', 'downloads',
-  'auth', 'home', 'notifications', 'profiles', 'proxy', 'engine', 'audit', 'netlog', 'schedules', 'collecting', 'browser.ambientMouse.enabled', 'browser.ambientMouse.protectedSites', 'browser.ambientMouse.agentInactiveMinutes', 'browser.fastInputSites', 'browser.typing',
+  'auth', 'home', 'notifications', 'profiles', 'proxy', 'engine', 'audit', 'netlog', 'schedules', 'collecting', 'assistant', 'updates', 'browser.ambientMouse.enabled', 'browser.ambientMouse.protectedSites', 'browser.ambientMouse.agentInactiveMinutes', 'browser.fastInputSites', 'browser.typing',
   'browser.allowPageScripts', 'browser.engine', 'browser.engineRules', 'browser.persona', 'browser.geo', 'browser.languages', 'browser.identityRules', 'browser.inputRules', 'browser.cadence',
   'browser.hygiene', 'browser.persistSessionCookies', 'browser.openHomeOnStartup', 'browser.navReadinessMs', 'browser.navCommitTimeoutMs', 'browser.gpuWatchMs'
 ];

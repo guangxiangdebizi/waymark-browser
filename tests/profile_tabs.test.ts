@@ -23,6 +23,8 @@ class FakePage extends EventEmitter {
   url() { return this.address; }
   async title() { return this.address; }
   isClosed() { return this.closed; }
+  mainFrame() { return this; }
+  isDetached() { return this.closed; }
   async bringToFront() {}
   async waitForTimeout() {}
   async evaluate() { return undefined; }

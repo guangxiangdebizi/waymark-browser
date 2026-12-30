@@ -261,6 +261,16 @@ test('what can be read in two ways is asked back, with both readings as examples
   ['5/6 at 9:00', 'WHICH_DATE', /2027-05-06 at 09:00 \| 2027-06-05 at 09:00/],
   ['明天午夜', 'WHICH_MIDNIGHT', /2026-12-29 00:00 \| 2026-12-30 00:00/],
   ['every Monday at 24:00', 'WHICH_MIDNIGHT', /every Monday at 23:59 \| every Tuesday at 00:00/],
+  // #483: midnight is one end of the day or the other, whether that comes once, every week or every other one.
+  ['every Friday at midnight', 'WHICH_MIDNIGHT', /every Friday at 00:00 \| every Saturday at 00:00/], ['每周日午夜', 'WHICH_MIDNIGHT', /每周日 00:00 \| 每周一 00:00/],
+  ['Monday to Friday at midnight', 'WHICH_MIDNIGHT', /every Monday, Tuesday, Wednesday, Thursday and Friday at 00:00 \| every Tuesday, Wednesday, Thursday, Friday and Saturday at 00:00/],
+  ['工作日24:00', 'WHICH_MIDNIGHT', /每周一、周二、周三、周四、周五 23:59 \| 每周二、周三、周四、周五、周六 00:00/],
+  ['every 2 weeks on Friday at midnight', 'WHICH_MIDNIGHT', /every 14 days from 2027-01-01 00:00 \| every 14 days from 2027-01-02 00:00/],
+  ['every 3 days from 2027-01-05 at midnight', 'WHICH_MIDNIGHT', /every 3 days from 2027-01-05 00:00 \| every 3 days from 2027-01-06 00:00/],
+  ['Friday at midnight', 'WHICH_MIDNIGHT', /2027-01-01 at 00:00 \| 2027-01-02 at 00:00/], ['Monday at midnight', 'WHICH_MIDNIGHT', /2026-12-29 at 00:00 \| 2027-01-04 at 00:00/],
+  // The end of Friday is the beginning of Saturday, in the examples too.
+  ['周五晚上十二点', 'WHICH_MIDNIGHT', /每周六 00:00 \| 2027-01-02 00:00/], ['Friday at 24:00', 'WHICH_MIDNIGHT', /every Saturday at 00:00 \| 2027-01-02 at 00:00/],
+  ['next Friday night at 12', 'WHICH_WEEK', /2027-01-02 at 00:00 \| 2027-01-09 at 00:00/], ['5/6 晚上十二点', 'WHICH_DATE', /2027-05-07 00:00 \| 2027-06-06 00:00/], ['周一 2026-12-29 晚上十二点', 'OTHER_WEEKDAY', /2026-12-30 00:00 \| 每周二 00:00/],
   ['每隔三天', 'EVERY_OR_GAP', /每 3 天.*每 4 天/],
   ['at 9', 'NO_DAY', /every day at 09:00 \| tomorrow at 09:00/],
   ['下午3点', 'NO_DAY', /每天 15:00 \| 明天 15:00/]
@@ -287,6 +297,23 @@ test('what is missing or cannot be is named, with two sentences that work', () =
   ['every full moon at 9', 'NOT_UNDERSTOOD', /"full moon"/], ['every day around 9', 'NOT_UNDERSTOOD', /around 9/], ['every day at 8 or 9', 'NOT_UNDERSTOOD'], ['随便什么时候', 'NOT_UNDERSTOOD'], ['every', 'NOT_UNDERSTOOD']
 ]));
 
+/** Loose talk, a line of it for each kind. What the person is told may get better; that nothing is guessed has to stay. */
+const LOOSE = `every 2nd Tuesday of the month at 10|the first Monday of each month at 9|last day of the month at 18:00|every quarter at 9|quarterly|every 6 months|monthly at 9|once a month|once a year
+in a fortnight|every two weeks|once a week|twice a week at 9|every weekday|on weekends|Monday|Mondays and Thursdays|Monday morning|tomorrow morning|tonight|this afternoon
+next week|next week at 9|next month|in a few hours|in some minutes|soon|later|later today|as soon as possible|whenever you like|sometime tomorrow|once|midnight|noon
+around noon every day|every day about 8|every day between 8 and 9|every day before 9|every day after 6pm|not before 9 every day|every day at 9 except holidays|every working day except Friday
+every day at 8 and every Friday at 17|weekdays at 9 and weekends at 11|every day at 9, 12 and 15|at 9 and 18 every day|several times a day|every few hours|every couple of days
+every 30 seconds|every second|every day at sunrise|every day at lunch|every day at 30|31 June at 9|29 February 2027 at 9|2026-13-01 9:00|yesterday|last Monday at 9|an hour ago
+at 9 tomorrow or the day after|Monday or Tuesday at 9|if it rains at 9|every day at 9 for a week|every day at 9 ten times|every hour during the day|every hour on weekdays|every 2 hours between 8 and 20
+after lunch|after Fetch|when the file is there|when something changes|when the price drops|when a new file arrives
+每两周|隔一天9点|每季度|每季度第一天9点|每月最后一天18点|每月|每年|每半年|月底|月初9点|下周|下周9点|下个月|过几天|过一会儿|等会儿|稍后|马上|尽快|有空的时候|今晚|今天下午|明天早上|后天|大后天下午
+周一|每周一|周一早上|每个工作日|周末|每天|每天上午|每逢周五|每天中午前|每天9点左右|每天大约9点|每天8点到9点之间|每天9点或10点|每天9点、12点、15点|每天早中晚|每周两次|每隔几小时|每10秒|每秒|每半分钟
+每天日出|每天饭点|每天早上15点|每天下午25点|6月31日9点|2027年2月29日9点|13月1日9点|昨天|上周一9点|一小时前|一次|每天9点除了节假日|每个节假日|每天9点持续一周|工作时间每小时|工作日每小时|周一每两小时
+下雨的时候|价格变了的时候|有新文件时|备份之后|吃完饭以后|周一或周二9点|明天9点或后天9点|初一十五9点|逢五9点`.split(/[|\n]/);
+test('what people say loosely is asked back, as often as a sentence is understood here', () => {
+  assert.ok(LOOSE.length > 130, `${LOOSE.length}`);
+  for (const text of LOOSE) problem(text);
+});
 test('a zone in the sentence, and clocks that are changed', () => {
   assert.equal(reading('every day at 9:00 UTC'), 'every day at 09:00 (UTC)');
   assert.equal(reading('每天 9 点 UTC'), 'every day at 09:00 (UTC)');

@@ -40,6 +40,11 @@
   const reportedUsage = (report, value, format) =>
     value || report.sessions?.some(session => session.tokensReported !== undefined) ? format(value) : '—';
 
+  /** Those that are no AI are in the ledger under names of Waymark (src/audit/Actor.ts); a page calls them as its other pages do. */
+  const OWN = { 'waymark-scheduler': '定时任务', human: '人工', unknown: '未知' };
+  const called = (agent, label) => Object.hasOwn(OWN, agent) ? root.WaymarkI18n.t(OWN[agent]) : label;
+  const named = agents => (agents || []).map(one => ({ ...one, label: called(one.agent, one.label) }));
+
   /** The two insights views use the same daily totals. Keep every call, including those outside the top seven. */
   function dailySeries(daily, agents, colorOf, other, steps) {
     const totals = new Map(), labels = new Map(agents.map(a => [a.agent, a.label]));
@@ -151,5 +156,5 @@
     return `<svg class="ring" viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="${r}" class="ring-bg"/><circle cx="32" cy="32" r="${r}" stroke="${color}" stroke-dasharray="${(c * p) / 100} ${c}" transform="rotate(-90 32 32)" class="ring-fg"/></svg>`;
   }
 
-  root.WaymarkCharts = { dailySeries, reportedUsage, savedTokens, columns, heatmap, hbars, ring, showTip, hideTip, esc };
+  root.WaymarkCharts = { called, named, dailySeries, reportedUsage, savedTokens, columns, heatmap, hbars, ring, showTip, hideTip, esc };
 })(globalThis);

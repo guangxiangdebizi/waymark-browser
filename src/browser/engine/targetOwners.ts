@@ -1,5 +1,7 @@
+import { siteOfUrl } from '../network/place.js';
 import type { DevicePersona } from '../persona/PersonaCatalog.js';
-import { sharedOverrides } from '../persona/PersonaInjector.js';
+import { placeOverrides, sharedOverrides } from '../persona/PersonaInjector.js';
+import type { UserAgentOverride } from '../persona/engineUa.js';
 import { phoneMetrics } from '../persona/phonePersona.js';
 import type { SendClient, SessionState, UpCall } from './stealthWorlds.js';
 
@@ -79,23 +81,62 @@ export function browserOwnedSwitches({ userAgent, languages }: BrowserOwned): st
   return [...(userAgent ? [`--user-agent=${userAgent}`] : []), ...(languages ? [`--accept-lang=${languages}`] : [])];
 }
 
+export interface WorkerIdentity { persona?: DevicePersona; userAgent: UserAgentOverride }
+
+/**
+ * The tabs of the desktop app have their identity from a DevTools client of the app (app/personaApplier.ts), one for each
+ * tab. Shared and service workers belong to no tab, and Chrome does not show them to such a client: only this proxy meets
+ * them (#416). They get what the tabs of their profile have, asked for by one of these.
+ */
+export interface WorkerPorts {
+  identity(tab: string): WorkerIdentity | undefined;
+  /** The tab says again where it is: another document took that along when it left their process. */
+  placeAgain(tab: string): void;
+  /** The tab is about to be sent to an address. */
+  inUse(tab: string): void;
+}
+
+/** The pages in the renderer process of this one, as far as DevTools tells: those of its site among the ones that opened each other. */
+export function pagesBeside(sid: string, sess: SessionState, owners: TargetOwners, sessions: ReadonlyMap<string, SessionState>): string[] {
+  const groupOf = ({ group, targetId }: SessionState) => group ?? targetId, siteOfHost = (host: string | undefined) => host && siteOfUrl(`http://${host}`), site = siteOfHost(sess.host);
+  return owners.sessions().filter(other => { const page = other !== sid && sessions.get(other); return page && page.type === 'page' && groupOf(page) === groupOf(sess) && siteOfHost(page.host) === site; });
+}
+/** A tab that a page opened and can reach begins in that page's process, whatever address it goes to. */
+export function openedBy(opener: unknown, child: SessionState, sessions: ReadonlyMap<string, SessionState>): void {
+  const by = opener ? [...sessions.values()].find(({ type, targetId, guestOf }) => type === 'page' && targetId === opener && !guestOf) : undefined;
+  if (by) { child.group = by.group ?? by.targetId; child.host ??= by.host; }
+}
+
+/** The tabs of the profile a session belongs to, by target. */
+export function tabsBeside({ context }: Pick<SessionState, 'context'>, sessions: ReadonlyMap<string, SessionState>): string[] {
+  return context === undefined ? [] : [...new Set([...sessions.values()].flatMap(other => other.type === 'page' && other.context === context && other.targetId ? [other.targetId] : []))];
+}
+
+/** What can hold the time zone and locale of a renderer process for the others in it. */
+export const PLACE_HOLDERS: ReadonlySet<string> = new Set(['page', 'iframe', 'service_worker']);
+
 const otherPlatform = (persona: DevicePersona): boolean => Boolean(persona.phone || persona.allowCrossOs);
 
 type Send = (method: string, params: Record<string, unknown>, sid: string) => void;
 
 /**
  * Chrome keeps some overrides for a whole page or a whole renderer process, and drops them when any session leaves, not
- * only the one that set them (measured on 159): the platform of a page when a guest detaches, the connection type of a
- * process when a guest or another tab of it does, the time zone and locale of a process when the tab that held them
- * closes or the service worker that held them ends. The owners that stay set theirs again.
+ * only the one that set them (measured on 159): the platform of a page when a guest detaches, the time zone and locale
+ * of a process when the tab that held them closes or goes to another site, or the service worker that held them ends. The
+ * owners that stay set theirs again.
  */
-export function restoreIdentity(owners: TargetOwners, persona: DevicePersona | undefined, left: Pick<SessionState, 'guestOf' | 'type'>, typeOf: (sid: string) => string, send: Send): void {
-  if (!persona || !['page', 'iframe', 'service_worker'].includes(left.type)) return;
+export function restoreIdentity(owners: TargetOwners, persona: DevicePersona | undefined, left: Pick<SessionState, 'guestOf' | 'type'>, typeOf: (sid: string) => string, send: Send, moved = false): void {
+  if (!persona || !PLACE_HOLDERS.has(left.type)) return;
   if (left.guestOf && !otherPlatform(persona)) return;
   for (const sid of left.guestOf ? [left.guestOf] : owners.sessions()) {
     const type = typeOf(sid);
-    if (type === 'page' || type === 'iframe') for (const [method, params] of sharedOverrides(persona, !left.guestOf)) send(method, params, sid);
+    if (type === 'page' || type === 'iframe') for (const [method, params] of moved ? placeOverrides(persona) : sharedOverrides(persona, !left.guestOf)) send(method, params, sid);
   }
+}
+
+/** A service worker lives on without the page that held the place of their process (#416). */
+export function workersStay(left: Pick<SessionState, 'context'>, sessions: ReadonlyMap<string, SessionState>, send: Send): void {
+  for (const [sid, { type, context, persona }] of sessions) if (type === 'service_worker' && persona && context === left.context) for (const [method, params] of placeOverrides(persona)) send(method, params, sid);
 }
 
 interface OwnerPorts { upCall: UpCall; sendClient: SendClient }

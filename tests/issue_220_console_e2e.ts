@@ -109,13 +109,13 @@ try {
     await press('[data-do=direct]');
     const area = tab.locator('#nw-direct textarea');
     await area.fill('https://git.example.com/x');
-    await press('#nw-direct .btn.primary');
+    await press('[form=nw-direct]');
     await tab.locator('#nw-err:visible').waitFor();
     assert.match(await tab.locator('#nw-err').innerText(), language === 'en' ? /“https:\/\/git\.example\.com\/x” is neither/ : /“https:\/\/git\.example\.com\/x”不是网站名/);
     assert.equal(await area.inputValue(), 'https://git.example.com/x', 'what was typed stays');
     await shot('direct-refused');
     await area.fill('*.corp.example.com\n10.0.0.0/8，git.example.com a-rather-long-name-of-a-machine.department.subsidiary.example.com');
-    await press('#nw-direct .btn.primary');
+    await press('[form=nw-direct]');
     await tab.locator('#nw-direct').waitFor({ state: 'detached' });
     assert.deepEqual((await s.send('/api/network')).body.directHosts, ['*.corp.example.com', '10.0.0.0/8', 'git.example.com', 'a-rather-long-name-of-a-machine.department.subsidiary.example.com']);
     await tab.waitForFunction(() => document.querySelector('.nw-feeds')?.textContent?.includes('10.0.0.0/8'));
@@ -130,7 +130,7 @@ try {
     if (name === 'phone') await entry.tap(); else await entry.click();
     await area.fill('intranet\n192.168.1.0/24');
     await shot('direct-account');
-    await press('#nw-direct .btn.primary');
+    await press('[form=nw-direct]');
     await tab.waitForFunction(() => !document.querySelector('#nw-direct') || !(document.querySelector('#nw-err') as HTMLElement).hidden);
     assert.equal(await tab.locator('#nw-err').count() && await tab.locator('#nw-err').innerText(), 0);
     assert.deepEqual((await saved()).profiles.find((item: { name: string }) => item.name === 'work').directHosts, ['intranet', '192.168.1.0/24']);
@@ -158,7 +158,7 @@ async function fits(tab: Page, where: string): Promise<void> {
       const box = el.getBoundingClientRect();
       if (box.width && box.height && (box.right > innerWidth + 1 || box.left < -1) && !scrolls(el)) found.push(`outside: ${name(el)}`);
     }
-    if (matchMedia('(pointer:coarse)').matches) for (const el of document.querySelectorAll<HTMLElement>('.nw-feeds :is(.icon-btn,.btn),#nw-direct .btn,.dialog .acts .btn')) {
+    if (matchMedia('(pointer:coarse)').matches) for (const el of document.querySelectorAll<HTMLElement>('.nw-feeds :is(.icon-btn,.btn),.dialog .acts .btn')) {
       const { width, height } = el.getBoundingClientRect();
       if (width && (height < 43.5 || width < 43.5)) found.push(`small: ${name(el)} ${width}x${height}`);
     }

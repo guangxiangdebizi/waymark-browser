@@ -4,12 +4,16 @@ import type { Input, MenuItemConstructorOptions } from 'electron';
 // on Windows and Linux they return what desktopMain.ts did before macOS was supported.
 
 /**
- * Chromium features switched off so a covered window keeps drawing its pages (desktopMain.ts explains why).
+ * Chromium features switched off. Two so that a covered window keeps drawing its pages (desktopMain.ts explains why):
  * CalculateNativeWinOcclusion is Windows' occlusion tracking; MacWebContentsOcclusion is macOS's, which marks a
  * window's pages hidden while another window covers it.
+ *
+ * AsyncDns: only on macOS does Electron ask the name server by itself. That is mostly the router, so macOS took it for
+ * a search of the local network and asked the person to allow it, seconds after the first start (seen on macOS 15 and
+ * 26). The system's own resolver, which Electron uses on Windows and Linux, may ask.
  */
-export function occlusionFeatures(platform: NodeJS.Platform): string {
-  return platform === 'darwin' ? 'CalculateNativeWinOcclusion,MacWebContentsOcclusion' : 'CalculateNativeWinOcclusion';
+export function disabledFeatures(platform: NodeJS.Platform): string {
+  return platform === 'darwin' ? 'CalculateNativeWinOcclusion,MacWebContentsOcclusion,AsyncDns' : 'CalculateNativeWinOcclusion';
 }
 
 /**

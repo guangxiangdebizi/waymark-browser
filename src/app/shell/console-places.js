@@ -10,7 +10,7 @@
   /** name of a view = its address (#/name). `module` can be switched off in the settings. */
   const VIEWS = {
     home: { label: () => t('主页') },
-    history: { label: () => t('AI 任务') }, tabs: { label: () => t('标签') }, downloads: { label: () => t('下载') },
+    history: { label: () => t('运行记录') }, tabs: { label: () => t('标签') }, downloads: { label: () => t('下载') },
     schedules: { label: () => t('定时任务') },
     network: { label: () => t('账号') }, proxies: { label: () => t('代理') }, rules: { label: () => t('网络规则') }, 'sign-ins': { label: () => t('已存登录') },
     automations: { label: () => t('自动化') }, skills: { label: () => t('技能'), module: 'skills' },

@@ -56,7 +56,13 @@ For example, `{"zh-CN": {"Video file": "视频文件"}}` supplies the Simplified
 `read < draft < publish < delete < pay`. A run takes `read` and `draft` phases when it is asked to. A phase above `draft`
 starts only when a person granted that effect **for this run** (or for that schedule, see below). Without the grant the
 run stops before the phase with the status `gated`: the draft is ready, the checks have read it back, and the receipt
-says what would happen next. Granting it and running again goes on from there; nothing before is repeated.
+says what would happen next. Granting it and running again goes on from there; nothing before is repeated. **Not this
+time** (`waymark recipes stop <run>`) gives it up: its tab is closed, and running it again later comes back to the same place.
+
+A run of a schedule that stops there has not ended (`status: interrupted`, `code: GATED`), whoever started it. It is on
+Home and on the schedule, where one press allows this run, or gives it up. A schedule that comes after it, after a success
+or after any end, waits as well: it starts once when the run was let go on and has ended, on whichever page or command line
+that was. When the run was given up, only a schedule that waits for any end starts.
 
 A phase with the effect `read` has no click, entry, choice or upload: a click can submit, in any language, so it belongs
 to a phase that is at least `draft`. The runner cannot tell what a click does; the effect is the recipe's word, which the
@@ -155,6 +161,8 @@ waymark recipes install studio.publish-video       # with the permissions it ask
 waymark recipes run studio.publish-video --input video=/uploads/trip.mp4 --input title="Three days" \
   --input 'chapters=[{"at":0,"title":"Arrival"}]'   # waits, printing each phase, and ends at the draft
 waymark recipes resume <run> --grant publish       # the person allows publishing for this run; it goes on from the gate
+waymark recipes schedule studio.publish-video --inputs trip.json --when "every day 09:00" --grant publish   # --covers any: whatever is put in later
+waymark recipes allow <schedule>                    # shows what was changed since, asks, and lets the waiting run go on; without a grant only that run
 waymark recipes resume <run> --phase upload --happened yes   # after "may already have happened"
 waymark recipes schedule creators.works-tracker --inputs creators.json --every 6h
 waymark recipes runs --recipe studio.publish-video # receipts
@@ -169,12 +177,17 @@ takes the number of the schedule's run as well as that of the recipe's, also whi
 identifies the plan. A run that failed before a recipe started has no receipt. `recipes run` and `recipes resume` exit
 with 1 when the run failed, was stopped or needs somebody to look first.
 
+`waymark recipes schedule` answers with what was saved: when it runs and by whose clock, what it runs with, how far it
+may go, and whether a message can arrive. A strategy says that as its rule ("Watch for 3 times the usual count"), every
+other recipe as the fields of its form (`set` with `--json`, `recipeSaid.set` in a list), defaults included. A password
+is named and not shown.
+
 | | Console and CLI (a person) | Agent (MCP, or a token) |
 |---|---|---|
 | Find | Automations page; `recipes list`, `show` | `plugins {"action": "plaza_search"}` lists recipes with how to run each; `plugins {"action": "inspect", "name": …}` shows its form |
 | Install | Install button; `recipes install` | `plugins {"action": "plaza_propose"}`: waits for a person |
 | Run | Run button, `recipes run` | `schedules {"action": "run", "plan": {"recipe": {"id", "inputs"}, "profile"}}` runs it once now and answers with the receipt (or the run id after 50 s); `schedules {"action": "run_result", "run": …}` reads it later |
-| Effects above draft | A grant for this run or this schedule | Never: the run stops at the gate and says that a person can allow it |
+| Effects above draft | A grant for this run or this schedule | Never gives one. Its own runs stop at the draft, and so do the runs of a schedule that wait for a person's look ([below](#what-a-grant-for-a-schedule-covers)) |
 | Schedule | Schedule button, `recipes schedule` | `schedules create` with `plan.recipe`; read and draft only |
 
 No MCP tool was added and no tool's schema changed: recipes are reached through `plugins` and `schedules`, whose `plan`
@@ -186,11 +199,53 @@ visitors of their own (the [strategies](strategies.md)) have places of their own
 schedule of a recipe that only reads goes on with a new version of it, unless the first number changed. Every
 other one is pinned to the version it was made for: after an update it says so and waits to be edited, because a grant
 is for what a person has looked at. A recipe that goes beyond `draft` is turned on only with a person's grant for that
-schedule (`recipe.grant`: effect, who, when), shown on the schedule and taken away with one button (`waymark recipes
-ungrant`), which also turns the schedule off. An agent can change the rest of such a schedule, turn it off or take the
-grant away, but cannot give a grant, turn it on, or put another recipe or another version under the grant. **A missed run of a recipe that publishes, deletes or pays is never
+schedule (`recipe.grant`: effect, who, when, what it covers), shown on the schedule and taken away in its form or with
+`waymark recipes ungrant`, which also turns the schedule off. An agent can turn such a schedule off, take the grant away
+and change its name and times. It cannot give a grant, widen one, turn the schedule on (nor by restoring it from the
+trash: it comes back turned off), or put another recipe or another version under the grant. It can change the inputs and
+the account, and what then happens is up to what the grant covers. **A missed run of a recipe that publishes, deletes or pays is never
 made up for**: it runs within five minutes of its time or not at all, and the run record says why. Read and draft
 recipes are made up for within six hours, like other plans.
+
+### What a grant for a schedule covers
+
+Whoever allows a schedule to publish, delete or pay is asked one question: if an agent changes the content or the account
+later, do you want to see it first?
+
+- **Yes** (`covers: "content"`, the default). The grant is for what the person had before them. Waymark keeps the inputs,
+  the account, and the size and time of each file named there, and compares them at every run. Where something differs,
+  and where an agent or a program started the run out of its turn, the run stops at the draft (`status: interrupted`,
+  `code: GATED`, with the reasons in `held`). What comes after it [waits too](#effects-and-grants).
+- **No** (`covers: "any"`): whatever is put in. It is meant for schedules whose content changes every day, or comes from
+  another schedule or a new file.
+
+What waits is on Home, on the schedule and, where a chat or phone is set up, in a message with a link: who changed it,
+what it was and what it is. One press on the schedule allows what stands there now, and lets the run that waits go on
+from its draft; nothing before is repeated. It is refused if the schedule has changed again since the page was drawn. In
+a terminal: `waymark recipes allow <schedule>`. A person who changes the inputs in the form has seen them. An agent on the
+command line is known as one when it says so, as those that Waymark recognises do; a program that does not say whose it is
+is no person either.
+
+Grants given before Waymark asked this go on as they are and cover whatever is put in. The schedule says so under
+**Allowed up to**, with a button that narrows it.
+
+| What changes | A grant for "this content" |
+|---|---|
+| Inputs or account, by an agent, over MCP or HTTP, with or without a token | Sees it: the run stops at the draft |
+| A run that an agent or a program starts, also by starting the schedule before this one | Sees it |
+| Content filled in from the run before (`{{before.summary}}`) or files that arrive (`{{files}}`) | Sees it: each time is something nobody has seen, so each time waits and is allowed by itself |
+| A file that an input of the type file names, or a script added by its path, under the same name | Sees it by size and time of the last change, once, when the run begins |
+| The run of another schedule that began at its time, or a file that arrives and is not sent | Does not count as a change: the content is what the person saw |
+| The times of the schedule | Not covered. The same work is published once however often it runs, unless it is a script |
+| What lies in a folder, or behind a path or address in a plain text field | Not seen. A script that chooses its content itself publishes what it chooses |
+| Who is signed in to the account, and what the site itself shows or changes | Not seen |
+| A backup that is restored | Brings back the grants of its day with the content each was for, those taken away since included. Restoring takes the person's own command with Waymark stopped |
+| A program that edits Waymark's files, or that says it is the person's console | Not seen. Whoever has your whole user account has this too; a token of its own keeps an agent to its rights |
+
+The receipt says who allowed it (`grantedBy`), who set the run off (`startedBy`) and who had changed the content last if
+that was no person (`filledBy`), whatever the grant covers. The ledger has the same in `schedule.save`, `schedule.run`
+and `recipe.run`. The command line counts as the person's: what is allowed there with `--grant` holds, and an agent that
+says who it is leaves its name on it.
 
 **A scheduled reading begins anew at each of its times**, because a reading belongs to its day, and it takes the entries
 of its lists in turn: first those that no run has read, then the one read longest ago. With ten creators and time
@@ -217,6 +272,9 @@ Console → **Automations** (`#/automations`) is the page for a person who has n
 
 - **Ready-made strategies** come first ([strategies.md](strategies.md)): what each tells, **Set up…**, and under it what was
   set up, when it runs and what it said last. What was just started stays on top with what came of it.
+- **The name of an automation opens the page of its own** (`#/automations?open=<id>`): when it runs, with a switch for each
+  schedule of it, the last result with its table and files, and every run, whoever or whatever began it. Its schedules are
+  those of the **Schedules** page: what is changed in one place shows in the other at once.
 - Filter by site and by how far a recipe goes (`read` … `pay`). Each card shows what it does, its sites, whether it
   needs a sign-in, its phases with the effect of each, and, for a recipe beyond draft, that it stops at the draft unless
   the run or the schedule is allowed more.
@@ -227,7 +285,7 @@ Console → **Automations** (`#/automations`) is the page for a person who has n
   be in a folder allowed for uploads), secrets (used for that run only), choices, numbers, yes/no, a list one per line
   and a list of rows with add and remove. The account is chosen when there is more than one. For a recipe beyond draft
   the form has one box, "allow it to publish this time" (or for this schedule, where a missed run is not made up for),
-  which is off by default. A schedule that is saved without it is turned off, and the page says so. After a mistake the
+  which is off by default. For a schedule it then asks whether later changes by an agent are to be shown first. A schedule that is saved without it is turned off, and the page says so. After a mistake the
   form comes back with everything that was typed.
 - A card and its form are those of the version that is installed, also while an update is on offer. **Edit** on the
   Schedules page opens the same form, and saves the schedule for the version that is installed now, with what the person

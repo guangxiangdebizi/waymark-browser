@@ -2,7 +2,7 @@ import { layer } from '../../core/experiment.js';
 import type { DevicePersona } from './PersonaCatalog.js';
 import { withChromeVersion, type LanguageOverride, type UaMetadata, type UserAgentOverride } from './engineUa.js';
 import { geolocationOverride } from './personaCoords.js';
-import { PHONE_NETWORK, phoneCommands, phoneMetrics } from './phonePersona.js';
+import { phoneCommands, phoneMetrics } from './phonePersona.js';
 
 /** Emulation.setDeviceMetricsOverride for a persona: the viewport is left as it is (0 x 0), DPR and screen are the persona's. */
 export interface PersonaDeviceMetrics { width: 0; height: 0; deviceScaleFactor: number; mobile: false; screenWidth: number; screenHeight: number; screenOrientation?: undefined }
@@ -73,7 +73,7 @@ export function personaCdpOverrides(persona: DevicePersona): PersonaCdpOverrides
 }
 
 /** Where the persona is. Chrome keeps these for a whole renderer process, as long as the document whose session set them first is there. */
-function placeOverrides(persona: DevicePersona): Array<[method: string, params: Record<string, unknown>]> {
+export function placeOverrides(persona: DevicePersona): Array<[method: string, params: Record<string, unknown>]> {
   const { timezoneId, locale } = personaCdpOverrides(persona);
   return [
     ...(timezoneId && layer('persona.timezone') ? [['Emulation.setTimezoneOverride', { timezoneId }] as [string, Record<string, unknown>]] : []),
@@ -86,8 +86,7 @@ export function sharedOverrides(persona: DevicePersona, whole: boolean): Array<[
   const { userAgentOverride } = personaCdpOverrides(persona);
   return [
     ...(layer('persona.user-agent') ? [['Emulation.setUserAgentOverride', { ...userAgentOverride }] as [string, Record<string, unknown>]] : []),
-    ...(whole ? placeOverrides(persona) : []),
-    ...(persona.phone ? [PHONE_NETWORK] : [])
+    ...(whole ? placeOverrides(persona) : [])
   ];
 }
 
@@ -153,12 +152,13 @@ function frameScreenScript(persona: DevicePersona): string {
  * the persona's own (Electron's); from any but 1 and 2 Chrome gives 1.4999999330593994 for 1.5, so a page gets it too.
  */
 export function buildEngineInitScript(persona: DevicePersona, targetType: 'page' | 'iframe' | 'worker' = 'page', windowScale = 1): string {
-  if (persona.noiseMode === 'compat' || persona.byScript) return buildPersonaInitScript(persona);
+  const connection = persona.phone ? CONNECTION_JS : '';
+  if (persona.noiseMode === 'compat' || persona.byScript) return buildPersonaInitScript(persona) + connection;
   const inexact = windowScale !== 1 && windowScale !== 2 && !persona.windowHasDpr;
   const early = targetType === 'iframe' && Number(persona.chromeMajor) < FRAMES_FOLLOW_SCREEN;
   const screen = early || !persona.phone && inexact && targetType !== 'worker' ? frameScreenScript(persona) : '';
   return screen + (persona.kernelOwns?.includes('kernel.webglFamilies') ? '' : gpuScript(persona)) + (persona.memoryIsSet ? navigatorScript('deviceMemory', persona.deviceMemory) : '')
-    + (persona.phone || persona.allowCrossOs ? navigatorScript('platform', persona.platform, true) : '');
+    + (persona.phone || persona.allowCrossOs ? navigatorScript('platform', persona.platform, true) : '') + connection;
 }
 
 /**
@@ -176,6 +176,20 @@ function navigatorScript(name: 'deviceMemory' | 'platform', value: number | stri
   Object.defineProperty(proto, name, own);
 })();`;
 }
+
+/**
+ * A phone is on Wi-Fi, which a computer's own network is most like. DevTools can say so (Network.overrideNetworkState), but
+ * not so that it holds: the pages of a renderer process share one state, which goes back to the computer's whenever any
+ * session of theirs ends, and in the next document when one of them has said nothing yet. The page hears of both
+ * (measured on 159). So nothing is said there, and speed and latency are this computer's own. Without a network a phone
+ * says so too.
+ */
+const CONNECTION_JS = `(() => {
+  const call = Reflect.apply, proto = globalThis.NetworkInformation && NetworkInformation.prototype, own = proto && Object.getOwnPropertyDescriptor(proto, 'type');
+  if (!own || !own.get) return;
+  own.get = new Proxy(own.get, { apply(native, self, args) { return call(native, self, args) === 'none' ? 'none' : 'wifi'; } });
+  Object.defineProperty(proto, 'type', own);
+})();`;
 
 function gpuScript(persona: DevicePersona): string {
   if (!layer('persona.webgl') || persona.gpu && persona.gpu.basis !== 'family' && persona.gpu.basis !== 'set') return '';

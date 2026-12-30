@@ -1,5 +1,5 @@
-import type { Session } from 'electron';
-import { blocksLoopback, isOwnLoopbackPort, ownLoopbackPort } from '../core/auth/loopbackGuard.js';
+import type { Session, WebContents } from 'electron';
+import { blocksLoopback, isOwnLoopbackPort, loopbackPort, ownLoopbackPort } from '../core/auth/loopbackGuard.js';
 import { ownAuthorization } from '../core/auth/masterToken.js';
 import type { AppConfig } from '../types.js';
 
@@ -23,18 +23,34 @@ export function authorizeOwnPages(store: Session, server: AppConfig['server']): 
   });
 }
 
-const LOOPBACK_URLS = ['http', 'https', 'ws', 'wss'].flatMap(scheme =>
-  ['localhost', '*.localhost', '127.0.0.1', '0.0.0.0', '[::1]', '[::]'].map(host => `${scheme}://${host}/*`));
+/**
+ * Waymark's own windows load nothing from the network (#508): whatever a site puts into them, a picture, a font, a frame,
+ * would be asked for past the proxy of the account it belongs to, and in the name of this computer. They need their own files,
+ * and the servers of the Waymarks on this computer.
+ */
+export function keepOffNetwork(ui: Session, server: Pick<AppConfig['server'], 'host'>): void {
+  const own = (address: string): boolean => {
+    if (!/^(?:https?|wss?|ftp):/i.test(address) || loopbackPort(address) !== undefined) return true;
+    try { return new URL(address).hostname.replace(/^\[|\]$/g, '') === server.host; } catch { return false; }
+  };
+  ui.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: !own(url) }));
+}
 
-/** The loopback guard of a profile's session. Redirects come here again, so a public address that leads to a port is caught. */
-export function guardLoopback(store: Session, config: AppConfig): void {
+/**
+ * The loopback guard of a profile's session. Redirects come here again, so a public address that leads to a port is
+ * caught. The document of a tab is asked for once the tab is `ready`: one that a page opened loads by itself.
+ */
+export function guardLoopback(store: Session, config: AppConfig, ready: (tab: WebContents) => Promise<void> = async () => undefined): void {
   ownLoopbackPort(config.server.port);
   const { blockLoopback, allowLoopbackPorts } = config.network ?? {};
   const policy = { own: isOwnLoopbackPort, blockAll: blockLoopback, allowPorts: allowLoopbackPorts };
-  store.webRequest.onBeforeRequest(blockLoopback ? { urls: ['<all_urls>'] } : { urls: LOOPBACK_URLS }, (details, callback) => {
-    let initiator: string | undefined;
-    // For a frame's own document the page around it asked.
-    try { initiator = (details.resourceType === 'subFrame' ? details.frame?.parent : details.frame)?.origin; } catch { /* the frame is gone */ }
-    callback({ cancel: blocksLoopback({ url: details.url, initiator, mainFrame: details.resourceType === 'mainFrame' }, policy) });
+  store.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+    const { resourceType, webContents, referrer } = details;
+    if (resourceType === 'mainFrame') { void (webContents ? ready(webContents) : Promise.resolve()).then(() => callback({})); return; }
+    callback({ cancel: blocksLoopback({ url: details.url, get initiator() {
+      // For a frame's own document the page around it asked.
+      // The icon of a tab has no frame, and names its page (siteIcons.ts).
+      try { return (resourceType === 'subFrame' ? details.frame?.parent : details.frame)?.origin ?? (referrer || undefined); } catch { return undefined; /* the frame is gone */ }
+    } }, policy) });
   });
 }

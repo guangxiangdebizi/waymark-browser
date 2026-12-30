@@ -9,7 +9,7 @@ import vm from 'node:vm';
 const words = createRequire(import.meta.url)('../src/app/shell/i18n.cjs') as { create(locale: string): Record<string, any> };
 const esc = (text: unknown) => String(text ?? '').replace(/[&<>"']/g, sign => `&#${sign.charCodeAt(0)};`);
 function pageOf(locale = 'en') {
-  const window: Record<string, any> = { WaymarkI18n: words.create(locale), AgentLabels: { esc }, WaymarkList: { ago: () => 'now' } }, context = vm.createContext({ window, document: {}, structuredClone });
+  const window: Record<string, any> = { WaymarkI18n: words.create(locale), AgentLabels: { esc }, WaymarkList: { ago: () => 'now' } }, context = vm.createContext({ window, document: { addEventListener() {} }, structuredClone });
   for (const file of ['console-recipe-form.js', 'console-mounted.js']) vm.runInContext(readFileSync(`src/app/shell/${file}`, 'utf8'), context, { filename: file });
   return window;
 }

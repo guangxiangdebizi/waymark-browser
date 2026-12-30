@@ -6,6 +6,7 @@ import { isFullPath } from '../../core/plaza/recipe.js';
 import { interpreterFor, onPath, readerFor, THIS_COMPUTER, type Computer } from './interpreter.js';
 import { ownModules } from './project.js';
 import type { Commanded } from './draft.js';
+import { inRegistry, legacyEncoding, type Registry } from './registry.js';
 
 /** What python/describe_script.py says of a script. */
 export interface PythonSays extends Partial<Commanded> { python: string; wrong?: { line: number | null; message: string }; missing?: string[]; traits?: Array<'asks' | 'repeats' | 'paths'> }
@@ -27,15 +28,33 @@ async function under(folder: string, name: RegExp): Promise<string[]> {
   catch { return []; }
 }
 
-/** The Pythons of this computer besides the usual one: installed for the person or for everybody, and those of conda. */
-export async function pythonsOf(computer: Computer = THIS_COMPUTER): Promise<string[]> {
+/** Every installer of Python notes in the registry where it has put one, those of conda as well (PEP 514). */
+export function installedIn(printed: string): string[] {
+  return printed.split(/\r?\n(?=HKEY_)/).flatMap(part => {
+    const [key, ...lines] = part.split(/\r?\n/);
+    if (!/\\InstallPath\s*$/i.test(key)) return [];
+    const values = lines.flatMap(line => { const [, name, value] = /^\s+(\S.*?)\s{2,}REG_(?:EXPAND_)?SZ\s{2,}(\S.*?)\s*$/.exec(line) ?? []; return name ? [{ name, value }] : []; });
+    // The value without a name goes by a word of the language of Windows, in brackets.
+    const program = values.find(({ name }) => name === 'ExecutablePath')?.value, folder = values.find(({ name }) => /^[(（]/.test(name))?.value;
+    return program ? [program] : folder ? [join(folder, 'python.exe')] : [];
+  });
+}
+const PYTHONS = ['HKCU\\Software\\Python', 'HKLM\\Software\\Python', 'HKLM\\Software\\WOW6432Node\\Python'];
+
+/**
+ * The Pythons of this computer besides the usual one: installed for the person or for everybody, and those of conda. Only
+ * where the person or an administrator has put them (#483): in `C:\` every account of the computer may make a folder, so
+ * a Python there counts when its installer has noted it.
+ */
+export async function pythonsOf(computer: Computer = THIS_COMPUTER, registry: Registry = inRegistry): Promise<string[]> {
   const { platform, env, home, exists, read } = computer, windows = platform === 'win32', name = windows ? 'python.exe' : join('bin', 'python');
   const conda = ['miniconda3', 'anaconda3', 'miniforge3', 'mambaforge'].map(folder => join(home, folder));
   let listed: string[] = [];
   try { listed = read(join(home, '.conda', 'environments.txt')).split(/\r?\n/).map(line => line.trim()).filter(Boolean); } catch { /* no conda */ }
-  const installed = windows ? (await Promise.all([join(env.LOCALAPPDATA ?? home, 'Programs', 'Python'), env.ProgramFiles ?? 'C:\\Program Files', 'C:\\'].map(folder => under(folder, /^Python3/)))).flat() : ['/usr/local', '/opt/homebrew', '/usr'];
+  const installed = windows ? (await Promise.all([join(env.LOCALAPPDATA ?? home, 'Programs', 'Python'), env.ProgramFiles ?? 'C:\\Program Files'].map(folder => under(folder, /^Python3/)))).flat() : ['/usr/local', '/opt/homebrew', '/usr'];
   const environments = (await Promise.all(conda.map(folder => under(join(folder, 'envs'), /./)))).flat();
-  const found = [onPath(windows ? ['python', 'python3'] : ['python3', 'python'], computer), ...[...installed, ...conda, ...environments, ...listed].map(folder => join(folder, name))];
+  const noted = windows ? (await Promise.all(PYTHONS.map(async key => installedIn(new TextDecoder(legacyEncoding()).decode(await registry(key, '/s')))))).flat() : [];
+  const found = [onPath(windows ? ['python', 'python3'] : ['python3', 'python'], computer), ...[...installed, ...conda, ...environments, ...listed].map(folder => join(folder, name)), ...noted];
   return [...new Set(found.filter((path): path is string => Boolean(path) && exists(path!)))];
 }
 

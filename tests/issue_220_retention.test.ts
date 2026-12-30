@@ -108,16 +108,16 @@ test('#220: the settings of schedules are read, saved, and refused with what is 
   t.after(() => s.close());
   const token = s.master(), get = async () => (await s.send('/api/settings', { token })).body;
   const before = await get();
-  assert.deepEqual([before.schedules, before.defaults.schedules], [{ pagesAtOnce: 2, resultRetentionDays: 0, finishedDays: 14, healthHistoryRuns: 500 }, { pagesAtOnce: 2, resultRetentionDays: 0, finishedDays: 14, healthHistoryRuns: 500 }]);
+  assert.deepEqual([before.schedules, before.defaults.schedules], [{ pagesAtOnce: 2, resultRetentionDays: 0, runDays: 0, finishedDays: 14, healthHistoryRuns: 500 }, { pagesAtOnce: 2, resultRetentionDays: 0, runDays: 0, finishedDays: 14, healthHistoryRuns: 500 }]);
   const saved = await s.send('/api/settings', { token, body: { schedules: { resultRetentionDays: 90 } } });
-  assert.deepEqual([saved.status, saved.body.schedules], [200, { pagesAtOnce: 2, resultRetentionDays: 90, finishedDays: 14, healthHistoryRuns: 500 }]);
+  assert.deepEqual([saved.status, saved.body.schedules], [200, { pagesAtOnce: 2, resultRetentionDays: 90, runDays: 0, finishedDays: 14, healthHistoryRuns: 500 }]);
   await s.send('/api/settings', { token, body: { schedules: { pagesAtOnce: 6 } } });
   for (const [wrong, says] of [[{ pagesAtOnce: 0 }, /pagesAtOnce is 0, and it must be a whole number from 1 up/], [{ resultRetentionDays: -1 }, /from 0 up/], [{ days: 3 }, /schedules\.days is no setting/], [5, /is no setting/]] as const) {
     const refused = await s.send('/api/settings', { token, body: { schedules: wrong, showWorking: false } });
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, says);
   }
-  assert.deepEqual([(await get()).schedules, (await get()).showWorking], [{ pagesAtOnce: 6, resultRetentionDays: 90, finishedDays: 14, healthHistoryRuns: 500 }, before.showWorking]);
+  assert.deepEqual([(await get()).schedules, (await get()).showWorking], [{ pagesAtOnce: 6, resultRetentionDays: 90, runDays: 0, finishedDays: 14, healthHistoryRuns: 500 }, before.showWorking]);
   assert.ok(existsSync(s.config.settingsFile));
   assert.deepEqual(JSON.parse(readFileSync(s.config.settingsFile, 'utf8')).schedules, { resultRetentionDays: 90, pagesAtOnce: 6 });
   // #330: strategies have places of their own. The scheduler asks for both numbers at every start.

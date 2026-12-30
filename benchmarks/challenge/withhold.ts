@@ -13,8 +13,8 @@ import { buildWidgetDetectJs } from '../../src/challenge/widgetDetector.js';
 export const WITHHELD = ['nothing', 'structure', 'code-form'] as const;
 export type Withheld = typeof WITHHELD[number];
 
-const CODE_FORM: Partial<PageFacts> = { otpForm: false, otpOnly: false };
-const STRUCTURE: Partial<PageFacts> = { ...CODE_FORM, field: false, widget: false, knownFrame: false, frameCheck: false, interstitial: false, captchaImage: false, controls: undefined };
+const CODE_FORM: Partial<PageFacts> = { otpForm: false, otpOnly: false, form: false };
+const STRUCTURE: Partial<PageFacts> = { ...CODE_FORM, field: false, widget: false, knownFrame: false, frameCheck: false, interstitial: false, captchaImage: false, waiting: undefined, controls: undefined };
 
 export const without = (facts: PageFacts, what: Withheld): PageFacts => what === 'nothing' ? facts : { ...facts, ...(what === 'structure' ? STRUCTURE : CODE_FORM) };
 

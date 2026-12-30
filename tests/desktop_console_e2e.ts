@@ -223,6 +223,10 @@ try {
   assert.equal(backup.status, 200, await backup.text());
   assert.equal(await context.pages().filter(page => page.url().startsWith(base + '/home')).length, 1);
   if (!release) await shot(consolePage, '07-console-settings.png');
+  // #481: the bar of the window is a file and sends no cookies, and what its person chose in the console counts there too.
+  await consolePage.evaluate(() => fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': 'console' }, body: '{"readerTimezone":"Asia/Tokyo"}' }));
+  assert.equal((await shell.evaluate(() => (window as any).agentShell.apiGet('/api/settings'))).readerTimezone, 'Asia/Tokyo');
+  assert.equal((await fetch(base + '/api/settings').then(r => r.json())).readerTimezone, '');
 
   await shell.evaluate((id: number) => (window as any).agentShell.activate(id), native.id);
   await shell.locator('#takeover [data-help-cmd="claim"]').click();

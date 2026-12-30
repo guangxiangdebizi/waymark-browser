@@ -29,6 +29,7 @@
     "LEGACY_DRIVER": "chosen by whoever starts the desktop",
     "ROLLOUT_BACKGROUND": "one start that no person made, so no window comes with it",
     "START_WINDOW": "how the window of this start comes: front, behind or none",
+    "OPENED_BY_HAND": "set by Waymark.app on macOS: a person opened it, and gets a window when the start fails",
     "START_WAIT_SECONDS": "how long this start waits for a Waymark on the same data that is closing",
     "LOG_FILE": "where the output of this start goes",
     "RUN_ID": "belongs to one `waymark run`",

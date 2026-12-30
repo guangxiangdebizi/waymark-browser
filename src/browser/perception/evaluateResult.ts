@@ -2,6 +2,7 @@ import type { JSHandle, Page } from 'playwright-core';
 import { WaymarkError } from '../../errors.js';
 import type { SavedText } from '../media/savedText.js';
 import { measuredRoom, type Room } from '../hygiene/room.js';
+import { framePool } from '../protocol/framePool.js';
 
 /**
  * What `evaluate` does with its result. Up to `IN_ONE_ANSWER` characters asked for, the browser sends it in one message.
@@ -36,6 +37,11 @@ const tooLong = (resultLength: number, limit: number) => ({
   resultLength, limit,
   note: `The result has ${resultLength} JSON characters. For a read-only script, retry with maxChars >= ${resultLength}, or with save: true for a file. Do not replay side effects.`
 });
+
+/** The page counts it as a press for the next five seconds, as Chrome does for what somebody types into its console. Gecko has no such call. */
+export async function tellOfPress(page: Page): Promise<void> {
+  await framePool.using(page, async () => { await (await framePool.session(page))?.send('Runtime.evaluate', { expression: '0', userGesture: true }); });
+}
 
 /** A result that is still in the page: `raw` is a text as it is, anything else is there as JSON. */
 interface Held { text: string; raw: boolean; json: number }

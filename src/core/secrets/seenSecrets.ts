@@ -10,6 +10,8 @@ export class SeenSecrets {
   private readonly values = new Map<string, string[]>();
   /** Every written form, by its first four characters, so that a text is read once whatever the number of secrets. */
   private readonly byStart = new Map<number, string[]>();
+  /** How many of them begin with these two characters. Nearly every place of a text is passed over by this alone. */
+  private readonly pairs = new Uint16Array(0x10000);
   /** Those that Waymark uses for as long as it runs. The values of sites come and go, and must not push them out. */
   private readonly held = new Set<string>();
 
@@ -24,7 +26,7 @@ export class SeenSecrets {
     for (const form of forms) {
       const key = start(form, 0), same = this.byStart.get(key);
       // The longest first: a secret can begin with another one.
-      if (same) { same.push(form); same.sort((a, b) => b.length - a.length); } else this.byStart.set(key, [form]);
+      if (same) { same.push(form); same.sort((a, b) => b.length - a.length); } else { this.byStart.set(key, [form]); this.pairs[key & 0xffff]++; }
     }
     if (this.values.size - this.held.size > MAX_VALUES) for (const oldest of this.values.keys()) if (!this.held.has(oldest)) { this.forget(oldest); break; }
   }
@@ -38,18 +40,20 @@ export class SeenSecrets {
   private forget(value: string): void {
     for (const form of this.values.get(value) ?? []) {
       const key = start(form, 0), left = this.byStart.get(key)?.filter(item => item !== form);
-      if (left?.length) this.byStart.set(key, left); else this.byStart.delete(key);
+      if (left?.length) this.byStart.set(key, left); else if (this.byStart.delete(key)) this.pairs[key & 0xffff]--;
     }
     this.values.delete(value);
   }
 
-  clear(): void { this.values.clear(); this.byStart.clear(); this.held.clear(); }
+  clear(): void { this.values.clear(); this.byStart.clear(); this.pairs.fill(0); this.held.clear(); }
 
   has(text: string): boolean { return this.find(text, 0) !== undefined; }
 
   private find(text: string, from: number): { at: number; form: string } | undefined {
     if (!this.byStart.size) return undefined;
+    const { pairs } = this;
     for (let at = from; at + 4 <= text.length; at++) {
+      if (!pairs[(text.charCodeAt(at) & 0xff) | (text.charCodeAt(at + 1) & 0xff) << 8]) continue;
       const forms = this.byStart.get(start(text, at));
       const form = forms?.find(item => text.startsWith(item, at));
       if (form) return { at, form };

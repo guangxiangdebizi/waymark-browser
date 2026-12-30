@@ -53,6 +53,8 @@ interface AckEntry {
 
 const SAFE_TARGET = /^[a-z0-9_:/-]{1,32}$/i;
 const MAX_ENTRIES = 5000;
+/** The file may hold so many more before it is written anew, or every click would rewrite all of it from then on (#484). */
+const REWRITE_AFTER = 1000;
 const RETENTION_MS = 30 * 86_400_000;
 const DISMISS_COOLDOWN_MS = 7 * 86_400_000;
 
@@ -99,6 +101,8 @@ export class UiBehaviorTracker {
   private pendingLines: string[] = [];
   private flushTimer?: ReturnType<typeof setTimeout>;
   private flushing?: Promise<void>;
+  /** How many lines the file has, or will have when what waits is written. */
+  private lines = 0;
 
   constructor(directory: string, private readonly now = () => Date.now()) {
     const dir = resolve(directory);
@@ -113,6 +117,7 @@ export class UiBehaviorTracker {
     if (existsSync(this.filePath)) {
       try {
         const lines = readFileSync(this.filePath, 'utf8').split('\n').filter(Boolean);
+        this.lines = lines.length;
         const loaded: UiBehaviorEvent[] = [];
         for (const line of lines.slice(-MAX_ENTRIES)) {
           try {
@@ -157,10 +162,9 @@ export class UiBehaviorTracker {
     if (!event) return undefined;
     if (release && event.type === 'console_route') event.release = release;
     this.events.push(event);
-    if (this.events.length > MAX_ENTRIES) {
-      this.events = this.events.slice(-MAX_ENTRIES);
-      this.compactSync();
-    } else {
+    if (this.events.length > MAX_ENTRIES) this.events = this.events.slice(-MAX_ENTRIES);
+    if (++this.lines > MAX_ENTRIES + REWRITE_AFTER) this.compactSync();
+    else {
       this.pendingLines.push(JSON.stringify(event) + '\n');
       this.scheduleFlush();
     }
@@ -203,6 +207,7 @@ export class UiBehaviorTracker {
     this.pendingLines = [];
     const cutoff = this.now() - RETENTION_MS;
     this.events = this.events.filter(e => Date.parse(e.ts) >= cutoff).slice(-MAX_ENTRIES);
+    this.lines = this.events.length;
     const body = this.events.map(e => JSON.stringify(e)).join('\n') + (this.events.length ? '\n' : '');
     try { atomicWriteFileSync(this.filePath, body, { mode: 0o600 }); } catch { /* best-effort */ }
   }
@@ -217,6 +222,7 @@ export class UiBehaviorTracker {
     if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = undefined; }
     this.pendingLines = [];
     this.events = [];
+    this.lines = 0;
     this.acks = {};
     rmSync(this.filePath, { force: true });
     rmSync(this.ackPath, { force: true });

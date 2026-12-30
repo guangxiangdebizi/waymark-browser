@@ -52,6 +52,12 @@ const PAGES: Record<string, string> = {
   '/student': `<h1>统一身份认证登录</h1><form method="post" action="/session">学号 <input name="email" placeholder="学号"> 图形验证码 <input name="captcha" placeholder="验证码"> 密码 <input type="password" name="password"><button>登录</button></form>`,
   // Sends a hash, and puts it where the password was typed.
   '/hashed': `<h1>Sign in</h1><form method="post" action="/session?from=hashed" onsubmit="this.password.value = btoa(this.password.value)">${field('text', 'email')}${field('password', 'password')}<button>Sign in</button></form>`,
+  // Sends nothing until the rules are agreed to: by script, and by the browser itself.
+  '/agree': `<h2>Sign in</h2>${field('email', 'email')}${field('password', 'password')}<label><input type="checkbox" name="rules"> I have read the rules</label><button id="go">Sign in</button><p id="say"></p>
+    <script>${fetchForm("location.href = '/home';").replace('async () => {', "async () => { if (!document.querySelector('[name=rules]').checked) { document.querySelector('#say').textContent = 'Please agree to the rules first.'; return; }")}</script>`,
+  // Something lies over the button until it is sent away.
+  '/covered': `<h1>Sign in</h1><form method="post" action="/session?from=classic">${field('email', 'email')}${field('password', 'password')}<button>Sign in</button></form><div id="over" style="position:fixed;inset:80px 0 0 0;background:#eee">We use cookies <button onclick="over.remove()">Fine</button></div>`,
+  '/required': `<h1>Sign in</h1><form method="post" action="/session?from=classic">${field('email', 'email')}${field('password', 'password')}<label><input type="checkbox" name="rules" required> I have read the rules</label><button>Sign in</button></form>`,
   '/signup': `<h1>Create your account</h1><form method="post" action="/register">${field('email', 'email')}${field('password', 'password', 'autocomplete="new-password"')}${field('password', 'repeat', 'autocomplete="new-password"')}<button>Sign up</button></form>`,
   '/public': `<h1>Prices</h1><button onclick="document.title='added'">Add to list</button><aside>${field('email', 'email')}${field('password', 'password')}<button id="go">Sign in</button><p id="say"></p></aside><script>${fetchForm("location.href = '/home';")}</script>`
 };

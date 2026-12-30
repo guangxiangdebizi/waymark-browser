@@ -28,7 +28,7 @@ before(async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));
   ({ port } = server.address() as AddressInfo);
-  const config = { browser: { userDataDir: root, executablePath: 'auto', headless: true, persona: 'on', geo: 'JP' }, network: { checkEgress: false } } as unknown as AppConfig;
+  const config = { settingsFile: join(root, 'settings.json'), browser: { userDataDir: root, executablePath: 'auto', headless: true, persona: 'on', geo: 'JP' }, network: { checkEgress: false } } as unknown as AppConfig;
   ({ context } = await launchStealthChromium({ config, profile: 'default', engine: 'chromium', userDir: join(root, 'engine-chromium'), managedProxyPort: async () => 0 }));
   page = context.pages()[0] ?? await context.newPage();
 });

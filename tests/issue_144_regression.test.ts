@@ -23,7 +23,7 @@ const WIN = { hostPlatform: 'win32' as const, hostRelease: '10.0.26100' };
 const gpu = (name: string, id: string, label: string) => hostGpuOf({ glVendor: `Google Inc. (${label})`, glRenderer: `ANGLE (${label}, ${name} (0x0000${id}) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.8278)` })!;
 const UHD = gpu('Intel(R) UHD Graphics', '9BC4', 'Intel'), RTX = gpu('NVIDIA GeForce RTX 5060', '2D05', 'NVIDIA'), BASIC = gpu('Microsoft Basic Render Driver', '008C', 'Microsoft');
 const HOST = { country: 'US', region: 'US', timezone: 'America/New_York', locale: 'en-US', languages: ['en-US', 'en'], acceptLanguage: 'en-US,en;q=0.9', source: 'host' as const };
-const configAt = (root: string, extra: Record<string, unknown> = {}) => ({ mode: 'desktop', network: { checkEgress: false }, browser: { userDataDir: root, headless: true }, ...extra }) as unknown as AppConfig;
+const configAt = (root: string, extra: Record<string, unknown> = {}) => ({ mode: 'desktop', settingsFile: join(root, 'settings.json'), network: { checkEgress: false }, browser: { userDataDir: root, headless: true }, ...extra }) as unknown as AppConfig;
 
 test('#144: every card of an architecture is one the same WebGPU would name so', () => {
   for (const key of GPU_FAMILY_KEYS) {

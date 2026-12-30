@@ -10,6 +10,8 @@ type Options = { force?: boolean; returns?: boolean; ask?: Ask };
 const refused = { code: 12 };
 const legacy = { code: 10 };
 const clear = { code: 0 };
+/** How long the browsers wait for the new version: it starts for the first time, from files that nobody has read yet. */
+const BROWSERS_WAIT_SECONDS = 300;
 
 /** Same wait as a second start (claim.ts). Timeout never authorizes forced shutdown. */
 function patience() {
@@ -53,7 +55,7 @@ export async function installerRestart(data: string, options: Options = {}): Pro
   if (!Array.isArray(blockers)) return refused;
   if (blockers.length && !options.force) return busy(blockers);
   if (readUserDataLock(folder)?.pid !== lock.pid) return refused;
-  const quit = await ask('/api/restart/quit', { returns, handover, force: options.force === true });
+  const quit = await ask('/api/restart/quit', { returns, handover, ...(handover ? { seconds: BROWSERS_WAIT_SECONDS } : {}), force: options.force === true });
   if (quit.status === 409) return busy(quit.body.blockers);
   if (quit.status !== 200 || !quit.body.ok) return refused;
   // It closes from here on, and only this setup starts a Waymark again. Giving up early left a computer on which none ran.

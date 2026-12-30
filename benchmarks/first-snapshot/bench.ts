@@ -10,7 +10,7 @@ assert.ok(Number.isInteger(rounds) && rounds > 0 && Number.isFinite(settleMs) &&
 const controls = Array.from({ length: 32 }, (_, i) => `<button>Open item ${i}</button>`).join('');
 const h = await perceptionHarness(({ url }) => ({
   html: `<title>${url}</title><script>document.title += " ready"</script><main>${controls}</main>`
-}), config => { config.browser.settleMs = settleMs; config.network = { ...config.network, checkEgress: false }; });
+}), config => { config.browser.settleMs = settleMs; config.network = { ...config.network!, checkEgress: false }; });
 
 function median(samples: number[]) {
   const sorted = samples.slice().sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);

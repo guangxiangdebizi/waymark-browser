@@ -46,6 +46,10 @@ Like every look at a page, `evaluate` notices a verification that came up since 
 the reply carries `challenge` (its kind, status and what to do next) beside `result` while the job is open. A script that
 fails on such a page has the same `challenge` in its error.
 
+## Presses
+
+A browser lets a page do some things only within five seconds of a press: open a window or a file picker, go full screen, play sound, write to the clipboard. A script that presses something or asks for one of these by name (`click()`, `requestSubmit()`, `dispatchEvent()`, `window.open()`, `showPicker()`, `requestFullscreen()`, `play()`, `navigator.clipboard`, …) counts as a press, and the page can see that. A script that only reads does not count, and neither does one that reaches a button in a roundabout way (`button['click']()`); press it with `act` then.
+
 ## What is recorded
 
 The ledger records an `evaluate` entry with the script's length, hash and class (`scriptClass`: `reads`, `acts`, `scrolls`, `fetches`, `storage`, `changes` or `unsure`, decided from the words of the script), the result's length, timing and success or

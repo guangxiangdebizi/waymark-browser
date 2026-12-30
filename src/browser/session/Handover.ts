@@ -3,7 +3,7 @@ import { SYSTEM_ACTOR, type Actor } from '../../audit/Actor.js';
 import { runtimeBuildInfo } from '../../core/buildInfo.js';
 import { fromRoot } from '../../core/paths.js';
 import { WaymarkError } from '../../errors.js';
-import { browserRecords, HANDOVER_VERSION, type BrowserRecord, type HandoverPage } from '../../core/state/handoverRecord.js';
+import { browserRecords, FIRST_VERSION, WINDOW_VERSION, type BrowserRecord, type HandoverPage, type StripTab } from '../../core/state/handoverRecord.js';
 import type { TabOwnership } from '../../core/taskPorts.js';
 import { DEFAULT_PROFILE, profileDataDir, profileNames, proxyPlan, requiresLocalBridge } from '../../profiles.js';
 import { sharedProxyBridgePool } from '../network/ProxyBridge.js';
@@ -32,6 +32,8 @@ export interface RuntimeMemory {
   parked: ParkedTab[];
   /** Whose each tab is, for one whose browser did not wait long enough. */
   owners?: Array<[number, TabOwnership]>;
+  /** The tabs of the desktop's window from left to right (#496). */
+  strip?: StripTab[];
 }
 
 /** The one reason that passes by itself: the restart waits for it like for any other work. */
@@ -101,7 +103,7 @@ async function restoreListener(s: RuntimeState, profile: string, own: boolean, l
 function reasonFor(s: RuntimeState, context: BrowserContext): { reason?: string } {
   const live = liveBrowserOf(context);
   if (!live) return { reason: s.driver && context === s.driver.context ? 'its tabs run inside the Waymark window' : 'this engine cannot be handed over' };
-  if (s.driver) return { reason: 'the desktop window mirrors its tabs' };
+  if (s.driver && !s.driver.strip) return { reason: 'this window cannot say which tabs it shows' };
   const { reason } = handoverSettings(s.config, live.profile, listenerOf(s, live));
   return reason ? { reason } : live.downloads() ? { reason: DOWNLOAD_RUNS } : {};
 }
@@ -155,15 +157,23 @@ async function leaveOne(s: RuntimeState, live: LiveBrowser, deadlineMs: number):
   if (settings.reason) throw new Error(settings.reason);
   const identity: PresentedIdentity = { launched: live.identity, ...(live.persona ? { persona: live.persona } : {}) };
   const record: Omit<BrowserRecord, 'keeperPort' | 'token' | 'deadline'> = {
-    version: HANDOVER_VERSION, app: runtimeBuildInfo().version, createdAt: new Date().toISOString(), profile: live.profile, engine: live.engine, executablePath: live.executablePath,
+    version: s.driver ? WINDOW_VERSION : FIRST_VERSION, app: runtimeBuildInfo().version, createdAt: new Date().toISOString(), profile: live.profile, engine: live.engine, executablePath: live.executablePath,
     pid, started, port: live.port, engineVersion: live.engineChrome ?? '', route: settings.route, listener, identity, ...rows
   };
   const pause = live.persona && { persona: live.persona };
   await leaveBrowser(live, record, deadlineMs, pause);
 }
 
+/** By the numbers of the tabs: a tab of the window's own engine has the same one after the restart, too. */
+function stripOf(s: RuntimeState): StripTab[] | undefined {
+  const pages = new Map([...s.shellIds].map(([page, shell]) => [shell, page]));
+  return s.driver?.strip?.().flatMap(({ shell, ...tab }) => tab.path !== undefined ? [tab] : pages.has(shell) ? [{ page: pages.get(shell)!, ...tab }] : []);
+}
+
 function remember(s: RuntimeState): RuntimeMemory {
+  const strip = stripOf(s);
   return {
+    ...(strip ? { strip } : {}),
     nextPageId: s.nextPageId, activePage: s.activePage, agentPage: s.agentPage, focus: [...s.focus], lastOpened: [...s.lastOpened],
     tabTakeovers: s.tabTakeovers.kept(), taskTakeovers: [...s.takeover],
     owners: [...s.tabOwnership],
@@ -206,11 +216,11 @@ function park(s: RuntimeState, profile: string, { id, url, title, opener, owners
 
 /** At the start: takes over the browsers that were left open, with their tabs, before anyone can ask for one. */
 export async function takeOverBrowsers(s: RuntimeState, bringIn: (profile: string, engine: BrowserRecord['engine'], own: boolean) => Promise<BrowserContext>): Promise<void> {
-  if (s.driver) return;
+  // A server's own browser lies in the folder of a profile itself. The desktop has its window there and no place for that one.
   const found = profileNames(s.config).flatMap(profile => {
     const folder = profile === DEFAULT_PROFILE ? fromRoot(s.config.browser.userDataDir) : profileDataDir(s.config, profile);
     return browserRecords(folder).map(userDir => ({ profile, userDir, own: userDir === folder }));
-  });
+  }).filter(({ own }) => !own || !s.driver);
   await Promise.all(found.map(async ({ profile, userDir, own }) => {
     const taken = await reopenKept({ config: s.config, profile, userDir, handedOver: noteHandover(s),
       restoreListener: listener => restoreListener(s, profile, own, listener) });
@@ -223,6 +233,14 @@ export async function takeOverBrowsers(s: RuntimeState, bringIn: (profile: strin
   const pages = [...s.pages].sort(([a], [b]) => a - b);
   s.pages.clear();
   for (const [id, page] of pages) s.pages.set(id, page);
+}
+
+/** The saved workspace may have opened a tab of the window's own engine, still empty, for one that is still there elsewhere. */
+async function clearPlaceOf(s: RuntimeState, id: number, page: Page): Promise<void> {
+  const holder = s.pages.get(id);
+  if (!holder || holder === page) return;
+  s.ops.unregister(id, null);
+  await holder.close().catch(() => undefined);
 }
 
 /** Gives the tabs of a browser that was taken over their ids, owners and titles back. False: this browser was started here. */
@@ -238,6 +256,7 @@ export async function restoreTabs(s: RuntimeState, profile: string, context: Bro
     if (target && target === known.helper) { s.helperPages.add(page); continue; }
     if (!row) { s.ops.register(page); continue; }
     rows.delete(row.targetId);
+    await clearPlaceOf(s, row.id, page);
     s.nextPageId = Math.max(s.nextPageId, row.id + 1);
     s.parked.delete(row.id);
     adoptPage(s, page, row.id);

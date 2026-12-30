@@ -1,7 +1,8 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { inThread } from '../core/thread.js';
+import { StandingThread } from '../core/thread.js';
 
+const looks = new StandingThread();
 /** A watched folder with more in it than this counts as changed: looking must stay cheaper than running. */
 const LOOKED_AT = 20_000;
 
@@ -18,7 +19,7 @@ export function changedSince(path: string, since: number): boolean {
 }
 
 /**
- * The same for a scheduler in a Waymark that serves others (#262): a look runs in a thread of its own. The pass of the
+ * The same for a scheduler in a Waymark that serves others (#262): a look runs in another thread. The pass of the
  * scheduler that asks gets no answer yet and leaves the schedule for the next one, which `ready` calls for.
  */
 export class WatchedFolders {
@@ -46,6 +47,6 @@ export class WatchedFolders {
 
   /** For whoever can wait. */
   look(path: string, since: number): Promise<boolean> {
-    return inThread<typeof changedSince>(import.meta.url, 'changedSince', path, since).catch(() => true);
+    return looks.until<typeof changedSince>(undefined, import.meta.url, 'changedSince', path, since).catch(() => true);
   }
 }

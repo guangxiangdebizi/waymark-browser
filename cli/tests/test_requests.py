@@ -44,6 +44,13 @@ class RequestsTests(unittest.TestCase):
         run_requests_cmd(client, build_parser().parse_args(["requests", "export"]), False, lambda value, as_json: said.append(value))
         self.assertEqual((client.calls, said), ([("requests", {"action": "har"})], ["4 requests written to x.har"]))
 
+    def test_an_agent_reads_that_there_is_more_and_why(self):
+        hidden = {"requests": 7, "why": "They are not of your own tabs."}
+        self.assertEqual(show_requests({"total": 0, "refused": 0, "hidden": hidden, "requests": []}), "0 requests, 0 refused\n7 more are not shown. They are not of your own tabs.")
+        client, said = Recorder({"file": "x.har", "requests": 4, "hidden": hidden}), []
+        run_requests_cmd(client, build_parser().parse_args(["requests", "export"]), False, lambda value, as_json: said.append(value))
+        self.assertEqual(said, ["4 requests written to x.har\n7 more are not shown. They are not of your own tabs."])
+
 
 if __name__ == "__main__":
     unittest.main()

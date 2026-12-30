@@ -114,12 +114,12 @@ try {
     await shot('form');
     server.refuse = { reason: 'rule-hop', hop: 'http-7890', port: 7890 };
     before = sent();
-    await box.locator('.btn.primary').click();
+    await page.locator('[form=nr-form]').click();
     await box.locator('#nw-err:not([hidden])').waitFor();
     assert.match(await box.locator('#nw-err').innerText(), /127\.0\.0\.1:7890/, 'why, in words');
     assert.equal(await box.locator('[name=most]').inputValue(), '2', 'nothing has to be typed twice');
     await shot('refused');
-    await box.locator('.btn.primary').click();
+    await page.locator('[form=nr-form]').click();
     await box.waitFor({ state: 'hidden' });
     assert.deepEqual(last().rules[2], { ...(called ? { name: called } : {}), when: { domainSuffix: ['douyin.com', 'douyinpic.com'] }, underlay: 'direct', fallback: ['via:http-7890'], limit: { bytesPerDay: 2 * GB, then: 'next' } });
     assert.deepEqual(last().hops, { 'http-7890': { type: 'http', port: 7890 } });
@@ -146,7 +146,7 @@ try {
     await shot('own', true);
     // Editing keeps what the form has no field for changed: the rule stays off.
     await page.locator('.nr-rules [data-do=edit]').first().click();
-    await box.locator('.btn.primary').click();
+    await page.locator('[form=nr-form]').click();
     await until(before + 5);
     assert.deepEqual(last().rules[0], { enabled: false, when: { purpose: 'download' }, underlay: 'direct' });
 
@@ -183,7 +183,7 @@ try {
     await page.locator('#nr-hop [data-port]').fill('7891');
     await dialogFits(page, name, touch);
     await shot('hop');
-    await page.locator('#nr-hop .btn.primary').click();
+    await page.locator('[form=nr-hop]').click();
     await until(before + 3);
     assert.deepEqual([last().rules, last().hops, last().underlay], [[{ underlay: 'via:first' }], { first: { type: 'http', port: 7891 } }, 'via:first']);
     await page.locator('[role=radio][data-id="through"][aria-checked=true]').waitFor();
@@ -205,7 +205,7 @@ try {
     await tap('[data-id="through"]');
     await page.locator('.dialog [data-dlg="1"]').click();
     await page.locator('#nr-hop [data-port]').fill('7891');
-    await page.locator('#nr-hop .btn.primary').click();
+    await page.locator('[form=nr-hop]').click();
     await until(before + 1);
     assert.deepEqual([last().rules, last().hops, last().underlay], [[{ underlay: 'via:first-2' }], { first: { type: 'socks5', port: 1080 }, 'first-2': { type: 'http', port: 7891 } }, 'via:first-2']);
     await page.locator('[role=radio][data-id="through"][aria-checked=true]').waitFor();
@@ -252,7 +252,7 @@ try {
     await fresh.locator('#prof-new-anon').scrollIntoViewIfNeeded();
     await dialogFits(page, name, false);
     await shot('visitor');
-    await fresh.locator('#prof-new-submit').click();
+    await page.locator('#prof-new-submit').click();
     await fresh.waitFor({ state: 'hidden' });
     assert.deepEqual(made[0], ['POST', '/api/profiles', { name: 'visitor', anonymous: true }]);
     assert.equal(made[1][2].proxy, 'pool:public');

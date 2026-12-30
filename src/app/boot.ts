@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from 'playwright-core';
-import { externalTarget } from './external-protocol.js';
+import { appAddress } from '../core/appAddress.js';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../types.js';
 import { isWaymarkLocalUiUrl } from '../core/engineState.js';
@@ -15,12 +15,17 @@ import type { HelpRequest } from '../tasks/HumanHelp.js';
 import type { TaskClient } from '../tasks/TaskStore.js';
 import { applyRetention } from '../audit/retention.js';
 import { keepLogInLimits } from '../core/logRotation.js';
-import { runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
+import { LOCAL_UI_ACTOR, runAs, SYSTEM_ACTOR, type Actor } from '../audit/Actor.js';
 import { shellTabs } from './shellTabs.js';
 import type { WindowPort } from '../browser/WindowPort.js';
 import type { PdfOptions } from '../browser/media/Pdf.js';
 import type { PoolBridge } from '../browser/network/runtime.js';
-import type { DeviceIdentityMetrics } from '../browser/session/RuntimeState.js';
+import type { DeviceIdentityMetrics, RuntimeDriver, RuntimeState } from '../browser/session/RuntimeState.js';
+import { runtimeStateOf } from '../browser/session/profileCookieJar.js';
+import { adoptedTabs } from '../browser/engine/attachedBrowser.js';
+import type { StripTab } from '../core/state/handoverRecord.js';
+import { resumeRuntime, takeInstanceRecord } from '../http/handover.js';
+import { layStrip } from './strip.js';
 
 /** What the runtime needs from the desktop shell (desktopMain.ts's agentShell), however it reaches it. */
 export interface ShellBridge {
@@ -90,6 +95,10 @@ export interface ShellBridge {
   reconfigureProfile?(name: string): Promise<void>;
   isWindowed?(shellId: number): boolean;
   activeShellTab?(): number | undefined;
+  /** The tabs of the window as they are, and what puts them back after an update that left their browsers open (#496). */
+  strip?: RuntimeDriver['strip'];
+  openOwn?(path: string, profile?: string): Promise<number | undefined>;
+  arrange?(order: number[], front?: number): Promise<void>;
   /** Re-apply profile proxies and flush stale socket pools on OS wake or Wi-Fi change (#16). */
   resetNetworkSessions?(mode: 'resume' | 'network_change'): Promise<void>;
 }
@@ -149,8 +158,10 @@ function attachShellHooks(
   bridge: ShellBridge,
   native: ReturnType<typeof shellTabs>,
   nativePages: Map<number, number>,
-  sendGroup: (pageId: number, id: number) => void
-): void {
+  sendGroup: (pageId: number, id: number) => void,
+  /** Settled when the window has the tabs again that an update left open. */
+  laid: () => Promise<unknown>
+): (pageId: number, actor: Actor | undefined, page: Page) => Promise<void> {
   const webContentsOf = native.of;
   const mirrors = new Set<number>();
   const mirrorOf = new WeakMap<Page, number>();
@@ -182,7 +193,7 @@ function attachShellHooks(
       return page;
     },
     navigate: async (page, url) => {
-      if (!externalTarget(url)) return false;
+      if (!appAddress(url)) return false;
       let tab: number | string | undefined = await webContentsOf(page);
       if (tab === undefined) {
         const cdp = await context.newCDPSession(page);
@@ -191,7 +202,7 @@ function attachShellHooks(
       await bridge.openDirectExternal(tab, url);
       return true;
     },
-    activate: page => mirrorOf.has(page) ? bridge.activate(mirrorOf.get(page)!) : native.activate(page),
+    activate: async page => { await laid(); await (mirrorOf.has(page) ? bridge.activate(mirrorOf.get(page)!) : native.activate(page)); },
     canClaimPopup: bridge.ownerOf ? (page, source) => canClaimDesktopPopup(page, source, {
       externalEngine: target => runtime.externalEngine(target),
       webContentsOf,
@@ -204,7 +215,7 @@ function attachShellHooks(
     } : undefined,
     close: page => native.close(page)
   });
-  runtime.setTabOpenedHook(async (pageId, actor, page) => {
+  const opened = async (pageId: number, actor: Actor | undefined, page: Page) => {
     let id = await webContentsOf(page);
     if (id === undefined && bridge.createMirrorTab && runtime.externalEngine(page)) {
       id = await bridge.createMirrorTab(pageId, await runtime.profileOf(pageId));
@@ -219,7 +230,22 @@ function attachShellHooks(
       if (actor?.agent === 'human') await bridge.setOwner(id, 'user');
       else if (actor && actor.agent !== 'unknown') await bridge.setAgent(id, agentLabel(actor.agent));
     }
-  });
+  };
+  runtime.setTabOpenedHook(opened);
+  return opened;
+}
+
+/** The window gets the tabs back whose browsers came through an update (#496). False: there are none. */
+async function tabsBack(runtime: BrowserRuntime, bridge: ShellBridge, strip: StripTab[] | undefined, nativePages: Map<number, number>, opened: ReturnType<typeof attachShellHooks>): Promise<boolean> {
+  const pages = runtimeStateOf<RuntimeState>(runtime)?.pages, { arrange, openOwn } = bridge;
+  if (!pages || !arrange || !openOwn) return false;
+  // As for a tab that a person opens behind another one: none of them comes to the front while they are put back.
+  return await runAs(LOCAL_UI_ACTOR, () => layStrip(strip, {
+    unseen: () => [...pages].filter(([id, page]) => !nativePages.has(id) && !page.isClosed() && adoptedTabs(page.context())).map(([id]) => id),
+    shellOf: page => nativePages.get(page),
+    mirror: async page => { const there = pages.get(page); if (there && !there.isClosed()) await opened(page, runtime.openerOf(page), there); },
+    own: (path, profile) => openOwn(path, profile), arrange: (order, front) => arrange(order, front)
+  }));
 }
 
 export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>, reconnect?: (signal: AbortSignal) => Promise<BrowserContext>, listener?: StartupListener) {
@@ -234,7 +260,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     passwordCipher: bridge.passwordCipher,
     dialogs: bridge.dialogs, files: bridge.files,
     reconfigureProfile: bridge.reconfigureProfile,
-    ...(bridge.activeShellTab ? { activeShellTab: () => bridge.activeShellTab!() } : {}),
+    ...(bridge.activeShellTab ? { activeShellTab: () => bridge.activeShellTab!() } : {}), strip: bridge.strip,
     ...(bridge.resetNetworkSessions ? { resetNetworkSessions: mode => bridge.resetNetworkSessions!(mode) } : {}) });
   // Native tab id by DevTools target id, for every tab of the window, not only those the factory made (shellTabs.ts).
   const native = shellTabs(page => runtime.targetIdOf(page), bridge);
@@ -248,8 +274,12 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
       ownerLabel: task.client.label, client: task.client
     } : {}) });
   };
-  attachShellHooks(runtime, config, context, bridge, native, nativePages, sendGroup);
+  let laid = Promise.resolve(false);
+  const opened = attachShellHooks(runtime, config, context, bridge, native, nativePages, sendGroup, () => laid);
   const challenges = new ChallengeBroker(runtime, config, capabilities);
+  // A planned restart left browsers open (#142): their tabs, tasks and sessions go on here.
+  const resumed = takeInstanceRecord(config);
+  resumeRuntime(runtime, resumed);
   // Startup steps (opening the start page) are Waymark's own, not an unknown agent's.
   return await runAs(SYSTEM_ACTOR, async () => {
   await runtime.launch();
@@ -270,13 +300,14 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
     settingsChanged: bridge.settingsChanged,
     showFile: bridge.showFile,
     chooseFolder: async () => await (await import('./folderDialog.js')).chooseFolder(),
-    quit: () => { void closeApp(); }
+    quit: () => { void closeApp(); }, resumed
   }, listener);
+  laid = tabsBack(runtime, bridge, resumed?.runtime.strip, nativePages, opened).catch(error => { console.warn('Waymark: the tabs could not be put back into the window:', error); return false; });
   runtime.tasks?.on('task', task => {
     for (const [pageId, id] of nativePages) if (runtime.tabOwnership.get(pageId)?.taskId === task.id) sendGroup(pageId, id);
   });
   try {
-    if (config.browser.openHomeOnStartup !== false) {
+    if (!await laid && config.browser.openHomeOnStartup !== false) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         openHome(runtime, config, webContentsOf, bridge),
@@ -289,6 +320,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   } catch (error) {
     console.warn(`[waymark] non-fatal startup /home warning: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (resumed) { runtime.humanHelp?.tellAgain?.(); bridge.publishTakeover?.(); }
   console.log('Waymark is running with native WebContentsView tabs.');
   // Warm the OCR model once the window is up and idle, so the first CAPTCHA is not a cold start.
   setTimeout(() => challenges.prepare('startup'), 3000).unref();

@@ -23,6 +23,7 @@ import { givenDirectHosts } from '../network/directHosts.js';
 import { exitsOf } from '../network/exits.js';
 import { assertExitFree, claimExit } from '../network/sharedExits.js';
 import { parkableTabs, workingTask, type LeaseOptions } from '../hygiene/leases.js';
+import { personAt } from '../hygiene/PersonWindow.js';
 import { isAgent } from '../hygiene/tabOwners.js';
 import { parkProfile, parkUnleasedProfile, whileParking } from '../hygiene/ProfileParking.js';
 import { invalidateProfileCaches, noteConfiguredEngine } from './profileCaches.js';
@@ -129,6 +130,12 @@ export function canClose(s: RuntimeState, id: number) {
     !(owner?.taskId && s.takeover.has(owner.taskId)) && !s.challengeOpen(id) && !s.humanHelp?.pending(id);
 }
 
+/** Somebody holds one of these tabs, or a person is at its window. */
+async function isHeld(s: RuntimeState, tabs: number[]): Promise<boolean> {
+  for (const id of tabs) if (await personAt(s, id)) return true;
+  return tabs.some(id => s.pages.has(id) && !canClose(s, id));
+}
+
 export interface ParkRequest extends LeaseOptions {
   /** Park although a page holds unsaved input, is on screen or belongs to another working task. Running calls and people still refuse it. */
   force?: boolean;
@@ -140,7 +147,7 @@ export async function parkNamedProfile(s: RuntimeState, name: string, { force = 
   const defaultExternal = name === DEFAULT_PROFILE && Boolean(s.externalEngines.contextIfOpen?.(DEFAULT_PROFILE));
   if (name === DEFAULT_PROFILE && !defaultExternal) throw usage('Park requires a named profile or a default profile running in an external engine.');
   if (s.updatingProfiles.has(name) || s.openingProfiles.has(name)) throw usage('The profile is busy. Retry when idle.');
-  if (parkableTabs(s, name).some(id => !canClose(s, id))) throw usage('Finish active work or hand back the profile before parking.');
+  if (await isHeld(s, parkableTabs(s, name))) throw usage('Finish active work or hand back the profile before parking.');
   const parked = force
     ? await whileParking(s, name, () => parkProfile(s, name))
     : await parkUnleasedProfile(s, name, { ownTask: currentActor()?.taskId, quiet: isAgent(currentActor()), ...options });
@@ -160,7 +167,7 @@ function assertNoneWorking(s: RuntimeState, name: string, tabs: number[]): void 
 async function recycleProfile(s: RuntimeState, name: string, force: boolean) {
   if (s.driver && !s.driver.reconfigureProfile) throw usage('This driver requires a restart for route changes.');
   const tabs = [...s.pages].filter(([id]) => s.pageProfiles.get(id) === name);
-  if (tabs.some(([id]) => !canClose(s, id))) throw refusal('profile-busy', 'Finish active work or hand back the profile before switching routes.');
+  if (await isHeld(s, tabs.map(([id]) => id))) throw refusal('profile-busy', 'Finish active work or hand back the profile before switching routes.');
   if (!force) assertNoneWorking(s, name, tabs.map(([id]) => id));
   for (const [id, page] of tabs) {
     if (s.pages.get(id) !== page) continue;

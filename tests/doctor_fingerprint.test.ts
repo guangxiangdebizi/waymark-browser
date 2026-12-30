@@ -20,7 +20,7 @@ import type { AppConfig } from '../src/types.js';
 import { removeDir } from './fixtures/removeDir.js';
 
 const configAt = (root: string, extra: Record<string, unknown> = {}) =>
-  ({ browser: { userDataDir: root, headless: true }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
+  ({ settingsFile: join(root, 'settings.json'), browser: { userDataDir: root, headless: true }, network: { checkEgress: false }, ...extra }) as unknown as AppConfig;
 
 test('FpAgentHarness honestly reports offline-config-consistency with no synthetic percentiles', () => {
   const root = mkdtempSync(join(tmpdir(), 'wm-fp-honest-'));

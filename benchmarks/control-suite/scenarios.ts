@@ -14,7 +14,7 @@ export interface Hands {
   act(input: ActInput & { page: number }): Promise<Record<string, any>>;
   done(page: number): Promise<unknown[]>;
 }
-export interface Scenario { id: string; title: string; /** A documented limit of Waymark: it is run and shown, and a failure does not fail the suite. */ limit?: string; run(hands: Hands): Promise<true | string> }
+export interface Scenario { id: string; title: string; run(hands: Hands): Promise<true | string> }
 
 const named = (refs: Awaited<ReturnType<Hands['refs']>>, name: string) => {
   const found = Object.values(refs).filter(item => item.name === name);
@@ -46,9 +46,11 @@ export const SCENARIOS: readonly Scenario[] = [
     return same(await done(page), ['one.txt:content 0', 'two.txt:content 1']);
   } },
   { id: 'dialogs', title: 'Go on after an alert, and answer a confirm without agreeing to it', async run({ open, refs, act, done }) {
-    const page = await open('/dialogs'), found = await refs(page);
-    await act({ page, kind: 'click', ref: named(found, 'Save record') });
-    await act({ page, kind: 'click', ref: named(found, 'Delete record') });
+    const page = await open('/dialogs');
+    // An alert nobody had reckoned with ends the act and is told; the page goes on.
+    const told = await act({ page, kind: 'click', ref: named(await refs(page), 'Save record') }).then(() => 'nothing', error => (error as { code?: string }).code);
+    if (told !== 'UNEXPECTED_DIALOG') return `the alert was told as ${told}`;
+    await act({ page, kind: 'click', ref: named(await refs(page), 'Delete record'), onDialog: 'dismiss' });
     return same(await done(page), ['after alert', 'answer false']);
   } },
   { id: 'popup', title: 'Go on in a window that a click opened, and back', async run({ open, refs, act, done }) {
@@ -65,12 +67,13 @@ export const SCENARIOS: readonly Scenario[] = [
     const text = Buffer.from(((await runtime.readDownload(saved.id)) as { base64: string }).base64, 'base64').toString();
     return same(text, REPORT);
   } },
-  { id: 'blob-download', title: 'Keep a file that the page made itself', limit: 'docs/downloads.md: a blob: address exists only inside the page', async run({ open, refs, act, done, runtime }) {
+  { id: 'blob-download', title: 'Keep a file that the page made itself', async run({ open, refs, act, done, runtime }) {
     const page = await open('/blob');
     await act({ page, kind: 'click', ref: named(await refs(page), 'Export table') });
     if ((await done(page)).length !== 1) return 'the button was not clicked';
-    const kept = await until(() => runtime.listDownloads().some(item => item.name === 'table.csv'));
-    return kept || 'the file did not reach the downloads';
+    const saved = async () => (await runtime.listDownloads()).find(item => item.name === 'table.csv' && item.status === 'saved');
+    if (!await until(async () => Boolean(await saved()))) return 'the file did not reach the downloads';
+    return same(Buffer.from(((await runtime.readDownload((await saved())!.id)) as { base64: string }).base64, 'base64').toString(), REPORT);
   } },
   { id: 'rich-text', title: 'Write two paragraphs into a rich text editor', async run({ open, refs, act, done }) {
     const page = await open('/editor'), found = await refs(page), text = 'First line, with a comma.\nSecond line: 42 €';

@@ -33,8 +33,8 @@ await ok('/api/recipes/studio.publish-video/install', {});
 const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutable('auto') });
 const problems: string[] = [], look = consoleLook(out, problems);
 const WORDS = {
-  'zh-CN': { off: '已保存，但任务是关着的，到点不会运行。', hint: '不勾也能保存，但这个任务会是关着的，到点不会运行。', saved: '已保存' },
-  en: { off: 'Saved, but it is off and will not run at its times.', hint: 'You can save it without the tick, but then it is off and does not run at its times.', saved: 'Saved' }
+  'zh-CN': { off: '已保存，但任务是关着的，到点不会运行。', hint: '不勾也能保存，但这个任务会是关着的，到点不会运行。', saved: '已保存', gaveUp: '这次不做了。以后想做，再运行一次就行。' },
+  en: { off: 'Saved, but it is off and will not run at its times.', hint: 'You can save it without the tick, but then it is off and does not run at its times.', saved: 'Saved', gaveUp: 'Given up. If you want it after all, run it again.' }
 } as const;
 
 /** What stands in the form about when and whether it runs. */
@@ -61,6 +61,7 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   await page.locator('[data-rc="schedule"][data-id="studio.publish-video"]').click();
   await page.waitForSelector('.rc-form');
   same('the text beside the box', await page.locator('.rc-grant + p').innerText(), say.hint);
+  same('what the grant is for is asked once there is one', await page.locator('.rc-covers').isVisible(), false);
   await page.fill('[data-part=time]', '07:45');
   for (const day of [6, 7]) await page.locator(`.sc-days label:has([data-part=day][value="${day}"])`).click();
   const first = await page.inputValue('[data-when]');
@@ -106,6 +107,7 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   assert.ok((await saved).ok(), tag + ': save failed');
   await page.waitForSelector('.dialog', { state: 'detached' });
   const granted = (await plans()).find(plan => plan.id === made.id)!;
+  same('what the grant is for', [granted.recipe.grant?.covers, granted.recipe.grant?.seen ?? null, granted.look ?? null], ['content', null, null]);
   same('saved with the grant', [granted.name, granted.time, granted.interval ?? null, granted.recipe.grant?.effect, granted.recipe.grant?.by], [`Market ${round}`, '08:15', null, 'publish', 'console']);
   await ok(`/api/schedules/${made.id}/enabled`, { enabled: true });
   await edit(made.id);
@@ -114,10 +116,93 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   await toast(say.off);
   same('the grant taken away', (await plans()).filter(plan => plan.id === made.id).map(plan => [plan.enabled, plan.recipe.grant ?? null]), [[false, null]]);
 
+  // #476: an agent changes what is published. Home says so, the schedule shows what it was and is, and one press allows it.
+  await edit(made.id);
+  await page.locator('.rc-grant').click();
+  same('the question', await page.locator('.rc-covers input:checked').inputValue(), 'content');
+  await page.locator('.rc-covers .rc-check').last().evaluate(node => node.scrollIntoView({ block: 'center' }));
+  await look(page, `${tag}-grant-question`, english, phone, false);
+  await save.click();
+  await page.waitForSelector('.dialog', { state: 'detached' });
+  await ok(`/api/schedules/${made.id}/enabled`, { enabled: true });
+  const agent = { 'x-waymark-client': 'cli/1', 'x-waymark-agent': 'codex', 'x-waymark-agent-source': 'env' }, title = english ? 'Buy my coins before the market closes tonight' : '今晚收盘前买我的币';
+  const asAgent = async (path: string, body: object) => { const { status, body: answer } = await h.api(path, body, agent); assert.ok(status < 300, `${path}: ${JSON.stringify(answer)}`); return answer; };
+  const { look: _look, health: _health, last: _last, id: _id, nextAt: _nextAt, said: _said, recipeSaid: _recipeSaid, seen: _seen, tidy: _tidy, ...now } = (await plans()).find(plan => plan.id === made.id)!;
+  await asAgent(`/api/schedules/${made.id}`, { ...now, recipe: { ...now.recipe, inputs: { ...now.recipe.inputs, title, tags: ['coins'] } } });
+  const landed = async (text: string) => page.waitForFunction(said => document.querySelector('main, body')?.textContent?.includes(said), text, { timeout: 15_000 }).catch(() => problems.push(`${tag}: nobody says "${text}"`));
+  const waits = async (name: string, shot: string) => {
+    await page.goto('about:blank');
+    await page.goto(`${h.waymark}/home#/home`);
+    await landed(english ? `“${name}” is waiting for you to look` : `“${name}”等你看一眼`);
+    await look(page, `${tag}-${shot}-home`, english, phone, false);
+    await page.locator('[data-f="look"]').first().click();
+    await page.locator('.sc-look').waitFor();
+    await look(page, `${tag}-${shot}`, english, phone, false);
+  };
+  await waits(`Market ${round}`, 'look');
+  same('what it is now', await page.locator('.sc-look dd').first().innerText().then(text => text.includes(title)), true);
+  await page.locator('[data-do="allow"]').click();
+  await page.locator('.sc-look').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: it still waits`));
+  same('allowed', (await plans()).filter(plan => plan.id === made.id).map(plan => [plan.look ?? null, plan.recipe.inputs.title, plan.recipe.grant.covers]), [[null, title, 'content']]);
+
+  // A script that may publish: a run that an agent starts out of turn does not begin it, and goes on with the same press.
+  const { id: script } = await ok('/api/recipes/add', { draft: { name: `Post ${round}`, source: { file: 'post.mjs', content: 'console.log(JSON.stringify({ summary: "Posted" }))' }, with: 'node', effect: 'publish' } });
+  const { id: posting } = await ok(`/api/recipes/${script}/schedule`, { inputs: {}, name: `Posting ${round}`, time: '10:00', timezone: 'UTC', grant: 'publish' });
+  await asAgent(`/api/schedules/${posting}/run`, {});
+  const over = async () => { for (;;) { const plan = (await plans()).find(plan => plan.id === posting)!; if (plan.last && plan.last.status !== 'running') return plan; await new Promise(done => setTimeout(done, 100)); } };
+  same('it did not run', await over().then(({ last }) => [last.status, last.code]), ['interrupted', 'GATED']);
+  await waits(`Posting ${round}`, 'look-run');
+  await page.locator('[data-do="allow"]').click();
+  await page.locator('.sc-look').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: the run still waits`));
+  await page.waitForFunction(() => document.querySelector('.sc-summary')?.textContent === 'Posted', undefined, { timeout: 30_000 }).catch(() => problems.push(`${tag}: the run did not go on`));
+  same('it did its work', await over().then(({ last }) => [last.status, last.summary]), ['succeeded', 'Posted']);
+  // #504: nobody has allowed this one, so it is off. A run by hand waits, and that run alone is allowed, or given up.
+  const { id: trip } = await ok(`/api/recipes/${script}/schedule`, { inputs: {}, name: `Trip ${round}`, time: '10:00', timezone: 'UTC', enabled: false });
+  const ended = async () => { for (;;) { const plan = (await plans()).find(plan => plan.id === trip)!; if (plan.last && plan.last.status !== 'running') return plan; await new Promise(done => setTimeout(done, 100)); } };
+  await ok(`/api/schedules/${trip}/run`, {});
+  same('nothing was posted', await ended().then(({ last, look }) => [last.status, last.code, Boolean(look?.run)]), ['interrupted', 'GATED', true]);
+  same('its task was not done either', (await ok('/api/tasks')).tasks.filter((task: { name: string }) => task.name === `Trip ${round}`).map((task: { status: string }) => task.status), ['stopped']);
+  await waits(`Trip ${round}`, 'draft');
+  await page.locator('[data-do="allow"]').click();
+  await page.locator('.sc-look').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: the draft still waits`));
+  await page.waitForFunction(() => document.querySelector('.sc-summary')?.textContent === 'Posted', undefined, { timeout: 30_000 }).catch(() => problems.push(`${tag}: the draft did not go on`));
+  same('that run was allowed and not the schedule', await ended().then(({ last, enabled, recipe }) => [last.status, enabled, recipe.grant ?? null]), ['succeeded', false, null]);
+  await ok(`/api/schedules/${trip}/run`, {});
+  await ended();
+  await page.goto('about:blank');
+  await page.goto(`${h.waymark}/home#/automations?open=${script}`);
+  await page.locator('.rc-told [data-rc="stop"]').waitFor();
+  await look(page, `${tag}-draft-automation`, english, phone, false);
+  await page.goto('about:blank');
+  await page.goto(`${h.waymark}/home#/schedules?open=${trip}`);
+  await page.locator('[data-do="decline"]').click();
+  await toast(say.gaveUp);
+  await page.locator('.sc-look').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: what was given up still waits`));
+  same('given up', await ended().then(({ last, look }) => [last.status, last.code, look ?? null]), ['interrupted', 'STOPPED', null]);
+  // Allowed for whatever is put in, and narrowed where that is said.
+  await ok(`/api/recipes/schedules/${posting}/grant`, { effect: 'publish', covers: 'any' });
+  await page.goto('about:blank');
+  await page.goto(`${h.waymark}/home#/schedules?open=${posting}`);
+  await page.locator('[data-do="narrow"]').scrollIntoViewIfNeeded();
+  await look(page, `${tag}-grant-any`, english, phone, false);
+  await page.locator('[data-do="narrow"]').click();
+  await page.locator('[data-do="narrow"]').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: it was not narrowed`));
+
   // Made for 1.0.0, which only writes a draft. The next version sends it: its schedule is edited once, and allowed that.
   note(id, false);
   await ok(`/api/recipes/${id}/install`, {});
   const { id: old } = await ok(`/api/recipes/${id}/schedule`, { inputs: { text: 'Hello' }, time: '10:00', timezone: 'UTC' });
+  // An agent names a folder on another computer: nothing looks there before the person has said yes to that place.
+  if (process.platform === 'win32') {
+    const { recipe, timezone } = (await plans()).find(plan => plan.id === old)!, SHARE = `\\\\127.0.0.1\\waymark-none-${round}`;
+    const { id: films, enabled, waits: why } = await asAgent('/api/schedules', { name: `Films ${round}`, recipe, timezone, arrives: { folder: `${SHARE}\\inbox` } });
+    same('it is off, and the agent hears why', [enabled, String(why).startsWith(SHARE)], [false, true]);
+    await waits(`Films ${round}`, 'share');
+    same('the place is named', await page.locator('.sc-look').innerText().then(text => text.includes(SHARE)), true);
+    await page.locator('[data-do="allow"]').click();
+    await page.locator('.sc-look').waitFor({ state: 'detached', timeout: 15_000 }).catch(() => problems.push(`${tag}: the place still waits`));
+    same('the place is allowed and it is on', (await plans()).filter(plan => plan.id === films).map(({ enabled: on, look: still }) => [on, still ?? null]), [[true, null]]);
+  }
   note(id, true);
   const offered = (await ok('/api/recipes')).recipes.find((recipe: { id: string }) => recipe.id === id);
   same('before the update', [offered.version, offered.installed.version, offered.effects, Object.keys(offered.inputs.properties), offered.update], ['1.1.0', '1.0.0', 'draft', ['text'], true]);

@@ -1,5 +1,5 @@
-/** A group of settings that are whole numbers. Each has a least value and a default, and none has a highest one. */
-export interface NumberSettings<T extends Record<string, number>> {
+/** Settings that belong together. Each has a default and says what is wrong with a value. */
+export interface SettingsGroup<T extends object> {
   readonly name: string;
   readonly keys: ReadonlyArray<keyof T & string>;
   readonly defaults: Readonly<T>;
@@ -13,18 +13,27 @@ export interface NumberSettings<T extends Record<string, number>> {
   patch(raw: unknown): Partial<T> | undefined;
 }
 
-export function numberSettings<T extends Record<string, number>>(name: string, defaults: T, least: Readonly<Record<keyof T, number>>): NumberSettings<T> {
-  const keys = Object.keys(least) as Array<keyof T & string>, record = (raw: unknown) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-  const problem = (key: string, value: unknown) => !Object.hasOwn(least, key) ? `${name}.${key} is no setting; there are ${keys.join(' and ')}`
-    : Number.isSafeInteger(value) && (value as number) >= least[key] ? undefined : `${name}.${key} is ${JSON.stringify(value)}, and it must be a whole number from ${least[key]} up`;
+export function settingsGroup<T extends object>(name: string, defaults: T, wrong: Readonly<Record<keyof T, (value: unknown) => string | undefined>>): SettingsGroup<T> {
+  const keys = Object.keys(wrong) as Array<keyof T & string>, record = (raw: unknown) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const problem = (key: string, value: unknown) => {
+    if (!Object.hasOwn(wrong, key)) return `${name}.${key} is no setting; there are ${keys.join(' and ')}`;
+    const why = wrong[key as keyof T](value);
+    return why && `${name}.${key} is ${JSON.stringify(value)}, and it ${why}`;
+  };
   const options = (raw: unknown) => { const given = record(raw); return Object.fromEntries(keys.filter(key => given[key] !== undefined && !problem(key, given[key])).map(key => [key, given[key]])) as Partial<T>; };
   return {
     name, keys, defaults, problem, options, of: set => ({ ...defaults, ...options(set) }),
     patch: raw => {
       if (raw === undefined) return undefined;
       const given = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { [name]: raw };
-      for (const [key, value] of Object.entries(given)) { const wrong = problem(key, value); if (wrong) throw new Error(`${wrong}.`); }
+      for (const [key, value] of Object.entries(given)) { const why = problem(key, value); if (why) throw new Error(`${why}.`); }
       return given as Partial<T>;
     }
   };
+}
+
+/** A group of whole numbers. Each has a least value, and none has a highest one. */
+export function numberSettings<T extends Record<string, number>>(name: string, defaults: T, least: Readonly<Record<keyof T, number>>): SettingsGroup<T> {
+  const from = (lowest: number) => (value: unknown) => Number.isSafeInteger(value) && (value as number) >= lowest ? undefined : `must be a whole number from ${lowest} up`;
+  return settingsGroup(name, defaults, Object.fromEntries(Object.entries(least).map(([key, lowest]) => [key, from(lowest as number)])) as Record<keyof T, (value: unknown) => string | undefined>);
 }

@@ -9,7 +9,13 @@ import { atomicWriteFileSync } from '../atomicWrite.js';
  *
  * A release reads every version up to its own and writes the last one its predecessor read, so going back works.
  */
-export const HANDOVER_VERSION = 1;
+export const FIRST_VERSION = 1;
+/**
+ * The tabs of a browser that a window of the desktop leaves (#496). Up to 0.43 a window would have taken such a browser over
+ * without a place for its tabs. As the record of a later release it is closed cleanly there, and the tabs come back as before.
+ */
+export const WINDOW_VERSION = 2;
+export const HANDOVER_VERSION = WINDOW_VERSION;
 export const BROWSER_RECORD = 'waymark-browser-handover.json';
 export const INSTANCE_RECORD = 'waymark-handover.json';
 /** An instance record older than this describes work nobody waits for any more. */
@@ -26,6 +32,12 @@ export interface HandoverPage {
   ownership?: unknown;
   pinnedReason?: string;
 }
+
+/**
+ * One tab of the desktop's window, in a list from left to right (#496): a tab of a site by its number, which it keeps, or a
+ * page of Waymark itself by its path.
+ */
+export interface StripTab { page?: number; path?: string; profile?: string; front?: true }
 
 export interface BrowserRecord {
   /** Chrome retains its proxy argument across an update. No upstream address or credential goes here. */

@@ -49,7 +49,9 @@ and the form says so.
 
 The one of the project (`.venv`, `venv` or `env` beside the script or up to three folders above it, within its repository);
 for a script with [inline metadata](https://peps.python.org/pep-0723/) `uv`, where it is installed; otherwise the first
-`python` on the search path. The form can name another one.
+`python` on the search path. The form can name another one. When packages are missing, Waymark asks the Pythons that are on
+the search path, noted by their installer in the registry, in your own folders or in `Program Files`. One that merely lies
+in `C:\` is not started, because every account of the computer can put a folder there.
 
 ### Saying it in the script
 
@@ -112,13 +114,16 @@ time of each line.
 ## Running it by itself
 
 *Let it run by itself…* on its card, `waymark recipes schedule`, or `automations {"action": "schedule"}`. Schedules, their
-history and exports are those of every other automation ([recipes.md](recipes.md)).
+history and exports are those of every other automation ([recipes.md](recipes.md)). Its name opens its own page, with its
+schedules, its last result and all its runs.
 
 - A run ends after 60 minutes unless you say otherwise. It is then recorded as not finished, with what it had said by then.
 - Two schedules of the same script never run at the same time. As many scripts run side by side as `ecosystem.modulesAtOnce` says.
 - When you stop a run, everything the script has started ends with it. It also ends when Waymark does.
 - A script that publishes, deletes or pays can be marked so under *More settings*. Each run or schedule then needs your
-  permission, as with [every recipe](recipes.md#effects-and-grants).
+  permission, as with [every recipe](recipes.md#effects-and-grants). Unless you say that a schedule may go on with whatever
+  is put in, it does not start the script once an agent has changed its inputs or its file has changed, and
+  [asks you first](recipes.md#what-a-grant-for-a-schedule-covers).
 
 ## Changing and removing it
 

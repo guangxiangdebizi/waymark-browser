@@ -193,6 +193,12 @@ def _owner(home: Path, port: int, *, recovering: Path | None = None) -> tuple[di
     return info, app, profile
 
 
+def _stay_open(port: int, answer: dict) -> bool:
+    """Browsers that a restart would leave open while their files are to be copied. The app closes them with its window, as it did before it could do otherwise."""
+    return any(not row.get("reason") for row in answer.get("handover", {}).get("profiles", [])) \
+        and upgrade.call(port, "GET", "/api/settings")[1].get("mode") != "desktop"
+
+
 def _idle(port: int, profile: Path, external: bool):
     status, answer = upgrade.call(port, "GET", "/api/restart?strict=1")
     _require(status == 200 and answer.get("ok") is True and answer.get("strict") is True,
@@ -202,7 +208,7 @@ def _idle(port: int, profile: Path, external: bool):
     _require(isinstance(answer.get("blockers"), list), "Restart status is incomplete")
     if answer["blockers"] or answer.get("ready") is not True:
         raise Deferred("Work in progress or page state unknown", "waiting")
-    if external and any(not row.get("reason") for row in answer.get("handover", {}).get("profiles", [])):
+    if external and _stay_open(port, answer):
         raise Deferred("Waiting for external profile browsers to close before backup", "waiting")
 
 
@@ -261,6 +267,9 @@ class AutomaticUpgrade(upgrade.Upgrade):
         plan = super().plan()
         _require(self.clean and not self.unread and not self.user and not self.move and self.pid == self.expected["pid"]
                  and self.before == self.expected["version"] and self.old == Path(self.expected["appDir"]), "Instance changed")
+        if self.desktop and self.handover and self.lock_file().parent.parent != self.root / "data":
+            self.handover = False
+            plan["browsers"] = self.browsers = [{**row, "result": "restarted", "reason": row.get("reason", "its files are copied while it is closed")} for row in self.browsers]
         if self.blockers or (self.handover and self.lock_file().parent.parent != self.root / "data"):
             raise Deferred("Work in progress", "waiting")
         if short := self.short_of_room(self.lock_file().parent.parent):

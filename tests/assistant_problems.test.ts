@@ -104,7 +104,16 @@ test('a connection is tried for real: its model, its tools, its list, its key an
 
   server.think(({ tools }) => tools.length ? { error: { status: 400, body: { error: 'library/x does not support tools' } } } : { text: 'ok' });
   const talks = await ask({}, 'old');
-  assert.ok(talks.ok && !talks.tools, 'it can talk and not do');
+  assert.ok(talks.ok && talks.tools === false, 'it can talk and not do');
+
+  // Words are no refusal: many models that call tools answer such a question now and then with "pong".
+  server.think(({ tools }, turn) => tools.length && turn ? { calls: [{ name: 'waymark_ping' }] } : { text: 'pong' });
+  const second = await ask({}, 'old');
+  assert.ok(second.ok && second.tools === true, 'it is asked once more');
+  server.think(() => ({ text: 'pong' }));
+  const asked = server.asked.length, unknown = await ask({}, 'old');
+  assert.ok(unknown.ok && unknown.tools === undefined, 'nobody has said that it cannot');
+  assert.equal(server.asked.length - asked, 2, 'and no more than once');
 
   server.think(({ body }) => body.model === 'new' ? { error: { status: 404, body: { error: { message: 'The model `new` does not exist or you do not have access to it.' } } } } : { calls: [{ name: 'waymark_ping' }] });
   const allowed = await ask();

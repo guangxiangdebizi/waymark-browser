@@ -1,10 +1,12 @@
 import type { WebContentsView } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { currentActor, LOCAL_UI_ACTOR, runAs, SYSTEM_ACTOR } from '../audit/Actor.js';
 import { WaymarkError } from '../errors.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { autoExternalEngine, findEngineExecutable } from '../browser/engine/ExternalEngines.js';
+import { browsersIcon, type ShownIcon } from '../browser/siteIcon.js';
 import { runtimeStateOf } from '../browser/session/profileCookieJar.js';
 import type { RuntimeState } from '../browser/session/RuntimeState.js';
 import { hasLegacyElectronBrowsingData, isWaymarkLocalUiUrl, readEngineMode } from '../core/engineState.js';
@@ -79,6 +81,11 @@ export function shouldAdoptElectronPersona(input: {
   return true;
 }
 
+/** Those that keep icons in Chromium's file. */
+const ICON_BROWSERS: ReadonlySet<string> = new Set(['chrome', 'edge', 'chromium']);
+/** Pauses between looks. The browser writes a new icon down within ten seconds. */
+const ICON_LOOKS_MS = [0, 3000, 9000];
+
 export interface RoutedTabState {
   view: WebContentsView;
   profile: string;
@@ -91,6 +98,7 @@ export interface RoutedTabState {
   loading: boolean;
   zoom: number;
   addressFailure?: AddressFailure;
+  icon?: ShownIcon;
 }
 
 export interface AddressFailure { address: string; code?: string }
@@ -139,6 +147,8 @@ export interface ProfileRouterDeps<T extends RoutedTabState> {
  *   rather than overwriting the mirror WebContentsView.
  */
 export class ProfileTabRouter<T extends RoutedTabState> {
+  /** The page each mirror shows the icon of. */
+  private readonly iconsOf = new WeakMap<T, string>();
   private readonly boundMirrors = new WeakSet<Page>();
   private readonly recovery = new WeakMap<T, MirrorRecovery>();
 
@@ -282,6 +292,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       const state = this.d.tabs.get(id);
       if (!state || state.mirrorPageId !== pageId) return;
       void this.refreshMirrorNavState(state).then(() => this.d.publish());
+      void this.mirrorIcon(state, page);
     };
     page.on('framenavigated', frame => {
       if (frame !== page.mainFrame()) return;
@@ -293,6 +304,24 @@ export class ProfileTabRouter<T extends RoutedTabState> {
       refresh();
     });
     page.on('load', refresh);
+    const opened = this.d.tabs.get(id);
+    if (opened) void this.mirrorIcon(opened, page);
+  }
+
+  /** The icon the tab's own browser has for the page. Another site's goes at once; the new one comes when the browser has written it down. */
+  private async mirrorIcon(state: T, page: Page): Promise<void> {
+    const url = page.url(), engine = this.d.runtime()?.externalEngine(page), here = () => this.iconsOf.get(state) === url && this.mirrorPageOf(state.mirrorPageId!) === page;
+    if (this.iconsOf.get(state) === url || !engine || !ICON_BROWSERS.has(engine)) return;
+    if (URL.parse(this.iconsOf.get(state) ?? '')?.origin !== URL.parse(url)?.origin) state.icon = undefined;
+    this.iconsOf.set(state, url);
+    for (const wait of ICON_LOOKS_MS) {
+      if (wait) await new Promise<void>(resolve => { setTimeout(resolve, wait).unref(); });
+      const icon = here() ? await browsersIcon(join(profileDataDir(this.d.config, state.profile), `engine-${engine}`), url) : undefined;
+      if (!here()) return;
+      if (icon && icon.address !== state.icon?.address) { state.icon = icon; this.d.publish(); }
+    }
+    // The browser was slower, or there is none: the next load of the page looks again.
+    if (!state.icon) this.iconsOf.delete(state);
   }
 
   async refreshMirrorNavState(state: T): Promise<void> {

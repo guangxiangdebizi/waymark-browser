@@ -23,6 +23,7 @@ class FakePage extends EventEmitter {
   context() { return this.owner; }
   frames() { return []; }
   mainFrame() { return this; }
+  isDetached() { return this.closed; }
   viewportSize() { return null; }
   async evaluate() { return undefined; }
   async waitForLoadState() {}

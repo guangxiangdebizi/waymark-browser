@@ -10,6 +10,8 @@ import { failureOf } from '../src/ecosystem/programs/failure.js';
 import { interpreterFor, onPath, THIS_COMPUTER, type Computer } from '../src/ecosystem/programs/interpreter.js';
 import { logEnd } from '../src/ecosystem/programs/log.js';
 import { ProgramOutput, type Progress } from '../src/ecosystem/programs/output.js';
+import { pythonsOf } from '../src/ecosystem/programs/pythons.js';
+import { codePageIn, inRegistry, legacyEncoding } from '../src/ecosystem/programs/registry.js';
 import { environmentOf, LOG_FILE, runProgram, type ProgramCall } from '../src/ecosystem/programs/run.js';
 import { asFile } from '../src/ecosystem/programs/text.js';
 
@@ -46,6 +48,38 @@ test('a program that prints one JSON text over several lines is understood, and 
 test('colours, a line that is written over, and the code page of an old Windows program do not spoil the text', () => {
   const said = heard(out => { out.push(Buffer.from('\u001b[32mok\u001b[0m\n 10%\r 100%\n')); out.push(Buffer.from([0xbf, 0xe2, 0xb4, 0xe6, 0x0a])); });
   assert.deepEqual(said.lines, ['ok', ' 100%', '库存']);
+});
+
+test('#483 an old program is read in the code page of the computer, whatever language its person reads', async () => {
+  const printed = (page: string) => Buffer.from(`\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage\r\n    ACP    REG_SZ    ${page}\r\n\r\n`);
+  assert.deepEqual(['936', '65001', ''].map(page => codePageIn(printed(page))), [936, 65001, undefined]);
+  assert.deepEqual([legacyEncoding('en-US', 936), legacyEncoding('zh-CN', 1252), legacyEncoding('de-DE', 932)], ['gb18030', 'windows-1252', 'shift_jis']);
+  // UTF-8 for every program is no page that a line could be in which is not UTF-8.
+  assert.deepEqual([legacyEncoding('zh-CN', 65001), legacyEncoding('zh-TW', undefined), legacyEncoding('en-US', undefined)], ['gb18030', 'big5', 'windows-1252']);
+  for (const page of [874, 932, 936, 949, 950, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258]) assert.ok(new TextDecoder(legacyEncoding('en-US', page)));
+  if (process.platform === 'win32') assert.ok(codePageIn(await inRegistry('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'ACP')), 'this computer says it');
+});
+
+test('#483 a Python that merely lies in C:\\ is not started; one that its installer has noted is, wherever it is', async () => {
+  const noted = (key: string) => Buffer.from(key.startsWith('HKCU') ? `
+HKEY_CURRENT_USER\\Software\\Python\\ContinuumAnalytics\\Anaconda311\\InstallPath
+    (Standard)    REG_SZ    D:\\Tools and more\\Anaconda3
+` : key.includes('WOW6432') ? '' : `
+HKEY_LOCAL_MACHINE\\Software\\Python\\PythonCore\\3.12
+    DisplayName    REG_SZ    Python 3.12 (64-bit)
+
+HKEY_LOCAL_MACHINE\\Software\\Python\\PythonCore\\3.12\\InstallPath
+    (Default)    REG_SZ    C:\\Python312\\
+    ExecutablePath    REG_SZ    C:\\Python312\\python.exe
+    WindowedExecutablePath    REG_SZ    C:\\Python312\\pythonw.exe
+
+HKEY_LOCAL_MACHINE\\Software\\Python\\PythonCore\\3.12\\PythonPath
+    (Default)    REG_SZ    C:\\Python312\\Lib\\;C:\\Python312\\DLLs\\
+`.replaceAll('\n', '\r\n'));
+  const there = new Set(['C:\\Python312\\python.exe', 'D:\\Tools and more\\Anaconda3\\python.exe', 'C:\\Python313\\python.exe', 'C:\\Kit\\python.exe'].map(path => path.replaceAll('/', '\\')));
+  const computer: Computer = { ...THIS_COMPUTER, platform: 'win32', env: { PATH: 'C:\\Kit', LOCALAPPDATA: 'C:\\nowhere', ProgramFiles: 'C:\\nowhere' }, home: 'C:\\nowhere', exists: path => there.has(path.replaceAll('/', '\\')), size: () => 1, read: () => { throw new Error('no conda'); } };
+  const found = (await pythonsOf(computer, async key => noted(key))).map(path => path.replaceAll('/', '\\')).sort();
+  assert.deepEqual(found, ['C:\\Kit\\python.exe', 'C:\\Python312\\python.exe', 'D:\\Tools and more\\Anaconda3\\python.exe']);
 });
 
 test('what a progress bar has written over is gone, however often and long it does so', () => {
@@ -203,6 +237,10 @@ test('a script that fails says why, one that is gone never starts, and one that 
   const failing = await runProgram(call(script('bad.mjs', 'console.error("the shop is closed"); process.exit(3);')));
   assert.equal(failing.exit, 3);
   assert.equal(failing.failure?.message, 'bad.mjs ended with exit code 3: the shop is closed');
+  // What it gives as its result is its last word (#500), also after a line of something else.
+  const spoken = await runProgram(call(script('told.mjs', 'console.error("a warning of a library"); console.log(JSON.stringify({ ok: false, error: "The shop is closed today." })); process.exitCode = 1;')));
+  assert.equal(spoken.failure?.message, 'told.mjs ended with exit code 1: The shop is closed today.');
+  assert.equal(spoken.failure?.about.said, 'The shop is closed today.');
   await assert.rejects(runProgram(call(join('/nowhere', 'gone.py'))), /is not there\. It was moved, renamed or deleted\. Nothing ran/);
   const long = script('long.mjs', `import { spawn } from 'node:child_process';
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });

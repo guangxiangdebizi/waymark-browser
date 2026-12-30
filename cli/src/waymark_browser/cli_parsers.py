@@ -66,6 +66,8 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--allow-unverified", action="store_true", help="install the source of --ref (a branch, a commit, an old tag) although nothing published vouches for it")
     p.add_argument("--allow-downgrade", action="store_true", help="replace the installed app with an older version")
     p.add_argument("--no-build", action="store_true", help="only install the app source")
+    p.add_argument("--applications", metavar="DIR", help="macOS: put Waymark.app into this folder, e.g. /Applications; later setups keep it up to date")
+    p.add_argument("--port", type=int, help="macOS: the port that Waymark.app starts at")
 
     p = sub.add_parser("start", help="start the desktop app")
     source = p.add_mutually_exclusive_group()
@@ -78,6 +80,8 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     p.add_argument("--port", type=int)
     p.add_argument("--foreground", action="store_true", help="stay attached (Ctrl+C to quit)")
     p.add_argument("--timeout", type=float, default=120)
+    p.add_argument("--as-process", type=int, help=argparse.SUPPRESS)  # these two: Waymark.app was opened (mac_app.py)
+    p.add_argument("--program", help=argparse.SUPPRESS)
     p = sub.add_parser("forget", help="unregister a stopped instance and keep its data")
     p.add_argument("--port", type=int, required=True)
     p = sub.add_parser("stop", help="stop a task, or stop the app when no task ID is given")
@@ -417,6 +421,8 @@ def build_parser(page_arg) -> argparse.ArgumentParser:
     add_backup_parsers(sub)
     from .auto_update import add_parser as add_update_parser
     add_update_parser(sub)
+    from .tidy import add_parser as add_tidy_parser
+    add_tidy_parser(sub)
     add_service_parser(sub)
     add_clients_parser(sub)
     add_sync_parser(sub)

@@ -13,7 +13,7 @@ import { loadConfig } from '../../src/config.js';
 import { measure } from './biometrics.js';
 import { record, tappingPage, type Arm } from './collect.js';
 import { startFixture } from './fixture.js';
-import { judgeArm, markdown, type ArmResult, type ScenarioResult, type SuiteResult } from './report.js';
+import { controlIsBlind, judgeArm, markdown, type ArmResult, type ScenarioResult, type SuiteResult } from './report.js';
 import { SCENARIOS, type Hands } from './scenarios.js';
 import { StageClock } from './stages.js';
 
@@ -31,10 +31,13 @@ export function options(argv: readonly string[]): Options {
 const git = (...args: string[]) => { try { return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim(); } catch { return 'unknown'; } };
 const actor: Actor = { agent: 'control-suite', session: 'control-suite', source: 'declared', transport: 'mcp-session' };
 
-/** The runtime as a new installation has it: only its folders and the window are set here. */
-async function startRuntime(dir: string, headless: boolean) {
+/**
+ * The runtime as a new installation has it: only its folders and the window are set here, and that the pages of the
+ * suite are sites like any other. Waymark takes the short way on pages of this computer, and that is not measured here.
+ */
+async function startRuntime(dir: string, headless: boolean, { base, other }: Fixture) {
   const config = loadConfig('server', { quiet: true });
-  Object.assign(config.browser, { headless, userDataDir: join(dir, 'profile') });
+  Object.assign(config.browser, { headless, userDataDir: join(dir, 'profile'), inputRules: [base, other].map(origin => ({ origin, tier: 'standard_web' })) });
   config.settingsFile = join(dir, 'settings.json');
   config.audit.directory = join(dir, 'audit');
   config.downloads = { ...config.downloads, directory: join(dir, 'downloads') };
@@ -52,7 +55,7 @@ type Fixture = Awaited<ReturnType<typeof startFixture>>;
 async function hardPages({ runtime, clock }: Started, fixture: Fixture, folder: string, opts: Options): Promise<ScenarioResult[]> {
   const results: ScenarioResult[] = [];
   for (const scenario of SCENARIOS.filter(item => !opts.only || opts.only.includes(item.id))) {
-    const result: ScenarioResult = { id: scenario.id, title: scenario.title, runs: 0, passed: 0, ms: [], problems: [], ...(scenario.limit ? { limit: scenario.limit } : {}) };
+    const result: ScenarioResult = { id: scenario.id, title: scenario.title, runs: 0, passed: 0, ms: [], problems: [] };
     for (let i = 0; i < opts.repeat; i++) {
       const opened: number[] = [], from = performance.now();
       const hands: Hands = {
@@ -106,7 +109,7 @@ async function bareArm(url: string, rounds: number, headless: boolean, executabl
 
 export async function runSuite(opts: Options): Promise<SuiteResult> {
   const dir = mkdtempSync(join(tmpdir(), 'wm-control-suite-')), fixture = await startFixture({ '/tapping': tappingPage }), startedAt = new Date().toISOString();
-  const started = await startRuntime(dir, opts.headless);
+  const started = await startRuntime(dir, opts.headless, fixture);
   try {
     const scenarios = await hardPages(started, fixture, dir, opts), arms: ArmResult[] = [], url = `${fixture.base}/tapping`;
     const executable = (started.runtime as unknown as { s: { resolveExecutable(): string } }).s.resolveExecutable();
@@ -137,5 +140,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   writeFileSync(join(opts.out, 'report.md'), markdown(result));
   for (const arm of result.arms) console.error(`${arm.title}: ${arm.judged - arm.outside.length}/${arm.judged} inside published human ranges${arm.outside.length ? ` (outside: ${arm.outside.join(', ')})` : ''}`);
   console.error(`Wrote ${join(opts.out, 'report.md')}`);
-  return result.scenarios.some(item => item.passed < item.runs && !item.limit) ? 1 : 0;
+  const blind = controlIsBlind(result.arms);
+  if (blind) console.error('Waymark is inside no more ranges than Playwright alone: either its input has changed, or the page did not get the input of an ordinary site.');
+  return blind || result.scenarios.some(item => item.passed < item.runs) ? 1 : 0;
 }

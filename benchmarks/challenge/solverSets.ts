@@ -1,13 +1,13 @@
 import { random } from './seed.js';
 
 /**
- * Three kinds of challenge, drawn by the page itself from a seed. They are made here for this measurement and are no
+ * Four kinds of challenge, drawn by the page itself from a seed. They are made here for this measurement and are no
  * copy of a provider's. The server knows the answer and judges the first one it gets. The solvers see pixels only;
  * that a script of the page draws them is nothing they read.
  */
-export const SOLVER_KINDS = ['text_image', 'slider', 'click_sequence'] as const;
+export const SOLVER_KINDS = ['text_image', 'slider', 'slider_reveal', 'click_sequence'] as const;
 export type SolverKind = typeof SOLVER_KINDS[number];
-export interface Sample { kind: SolverKind; index: number; /** Faint, middling or heavy noise; for ordered clicks the number of characters. */ level: string; html: string; judge(answer: string): boolean; /** How far off an answer is, where that is a number of pixels. */ miss?(answer: string): number }
+export interface Sample { kind: SolverKind; index: number; /** Faint, middling or heavy noise; when the gap shows itself; for ordered clicks the number of characters. */ level: string; html: string; judge(answer: string): boolean; /** How far off an answer is, where that is a number of pixels. */ miss?(answer: string): number }
 
 const FONTS = ['Arial', 'Georgia', 'Courier New', 'Verdana', 'Trebuchet MS', 'Times New Roman'];
 // Without characters that people mix up as well: 0 O 1 I l 5 S 8 B 2 Z.
@@ -30,18 +30,22 @@ function textImage(seed: string, index: number): Sample {
   };
 }
 
-function slider(seed: string, index: number): Sample {
-  const r = random(`${seed}/slider/${index}`), level = index % 3, gap = { x: r.int(100, 236), y: r.int(24, 92) }, size = 44;
+const REVEALS = ['on hover', 'on press', 'on hover, with the piece', 'on press, with the piece'];
+/** `reveal`: the picture is whole until the pointer comes to the handle, or until it is held. */
+function slider(seed: string, index: number, reveal = false): Sample {
+  const r = random(`${seed}/${reveal ? 'reveal' : 'slider'}/${index}`), level = index % 3, gap = { x: r.int(100, 236), y: r.int(24, 92) }, size = 44;
   const shapes = Array.from({ length: 14 + 12 * level }, () => [r.int(0, 300), r.int(0, 160), r.int(12, 46), r.int(0, 360)]);
+  const cut = `g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(${gap.x}, ${gap.y}, ${size}, ${size}); g.strokeStyle = '#eee'; g.strokeRect(${gap.x} + .5, ${gap.y} + .5, ${size - 1}, ${size - 1});`, way = index % 4;
+  const later = `${way > 1 ? `piece.style.visibility = 'hidden'; ` : ''}grip.addEventListener('${way % 2 ? 'mousedown' : 'mouseenter'}', () => { ${cut} piece.style.visibility = ''; }, { once: true });`;
   return {
-    kind: 'slider', index, level: ['few shapes', 'more shapes', 'many shapes'][level], judge: answer => Math.abs(Number(answer) - gap.x) <= 5, miss: answer => Math.round(Number(answer) - gap.x),
+    kind: reveal ? 'slider_reveal' : 'slider', index, level: reveal ? REVEALS[way] : ['few shapes', 'more shapes', 'many shapes'][level], judge: answer => Math.abs(Number(answer) - gap.x) <= 5, miss: answer => Math.round(Number(answer) - gap.x),
     html: page('Security check', `<h1>Security check</h1><div class="captcha-box"><p>Drag the slider to complete the puzzle</p><div style="position:relative;width:300px;height:160px"><canvas id="bg" width="300" height="160"></canvas><canvas id="piece" width="${size}" height="${size}" style="position:absolute;left:0;top:${gap.y}px"></canvas></div>
       <div class="slider-track" style="position:relative;width:300px;height:44px;margin-top:10px;background:#e4e7ee"><div class="slider-handle" id="grip" style="position:absolute;left:0;top:0;width:44px;height:44px;background:#3a7bd5;cursor:grab"></div></div></div><script>${SEND}
       const b = document.getElementById('bg'), g = b.getContext('2d'), p = document.getElementById('piece').getContext('2d'), grip = document.getElementById('grip');
       const sky = g.createLinearGradient(0, 0, 300, 160); sky.addColorStop(0, '#cfe3f7'); sky.addColorStop(1, '#8fb58a'); g.fillStyle = sky; g.fillRect(0, 0, 300, 160);
       for (const [x, y, s, h] of ${JSON.stringify(shapes)}) { g.fillStyle = 'hsl(' + h + ' 45% 55%)'; g.beginPath(); g.arc(x, y, s / 2, 0, 7); g.fill(); }
       p.drawImage(b, ${gap.x}, ${gap.y}, ${size}, ${size}, 0, 0, ${size}, ${size}); p.strokeStyle = '#fff'; p.lineWidth = 2; p.strokeRect(1, 1, ${size - 2}, ${size - 2});
-      g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(${gap.x}, ${gap.y}, ${size}, ${size}); g.strokeStyle = '#eee'; g.strokeRect(${gap.x} + .5, ${gap.y} + .5, ${size - 1}, ${size - 1});
+      ${reveal ? later : cut}
       let from; const move = x => { const at = Math.max(0, Math.min(256, x - from)); grip.style.left = piece.style.left = at + 'px'; return at; };
       grip.addEventListener('mousedown', event => { from = event.clientX; }); addEventListener('mousemove', event => { if (from !== undefined) move(event.clientX); });
       addEventListener('mouseup', event => { if (from === undefined) return; const at = move(event.clientX); from = undefined; send(at); });</script>`)
@@ -63,5 +67,5 @@ function orderedClick(seed: string, index: number): Sample {
   };
 }
 
-const MAKERS: Record<SolverKind, (seed: string, index: number) => Sample> = { text_image: textImage, slider, click_sequence: orderedClick };
+const MAKERS: Record<SolverKind, (seed: string, index: number) => Sample> = { text_image: textImage, slider: (seed, index) => slider(seed, index), slider_reveal: (seed, index) => slider(seed, index, true), click_sequence: orderedClick };
 export const sample = (seed: string, kind: SolverKind, index: number): Sample => MAKERS[kind](seed, index);

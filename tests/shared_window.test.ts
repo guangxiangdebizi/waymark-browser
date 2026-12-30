@@ -1,17 +1,20 @@
 // #338: the Waymarks of a computer are one window on the desktop. The one that was asked for last has it, at the place
 // where the one before had it, and that one works on out of sight.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import express from 'express';
 import { InstanceWatch } from '../src/app/instanceWatch.js';
 import { placeOn, SharedWindow } from '../src/app/sharedWindow.js';
 import { WindowPresence } from '../src/app/windowPresence.js';
-import { openInstance } from '../src/core/instances.js';
+import { openInstance, stateOf } from '../src/core/instances.js';
 import { attachInstancesApi } from '../src/http/instancesApi.js';
 import { attachWindowApi } from '../src/http/windowApi.js';
 import { FakeWindow } from './fixtures/fakeWindow.js';
@@ -214,6 +217,37 @@ test('another one is started from the folder of any account, also one with lette
     for (let left = 100; left && !existsSync(join(folder, 'startup.log')); left--) await new Promise(done => setTimeout(done, 100));
     assert.match(readFileSync(join(folder, 'startup.log'), 'utf8'), /started/);
   } finally { await removeDir(join(home, '..')); }
+});
+
+test('#475: opening one that an updater has closed starts nothing: the release from before would take the data it is copying', { skip: process.platform !== 'win32' }, async () => {
+  const home = mkdtempSync(join(tmpdir(), 'wm-475-')), port = await freeLoopbackPort(), folder = join(home, 'instances', String(port)), started: string[] = [];
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'launch.cmd'), '');
+  const open = () => openInstance(port, undefined, home, at => { started.push(at); });
+  const code = 'import sys\nfrom pathlib import Path\nsys.path.insert(0, "cli/src")\nfrom waymark_browser import instance_files\nwith instance_files.switching(Path(sys.argv[1])):\n    print("held", flush=True)\n    sys.stdin.read()';
+  const updater = spawn(process.env.WAYMARK_PYTHON || 'python', ['-c', code, folder], { stdio: ['pipe', 'pipe', 'inherit'] }), ended = once(updater, 'exit');
+  try {
+    await once(updater.stdout, 'data');
+    assert.deepEqual([await open(), (await stateOf(port, home)).state, started], ['updating', 'updating', []]);
+    updater.stdin.end();
+    await ended;
+    assert.deepEqual([(await stateOf(port, home)).state, await open(), started], ['stopped', 'starting', [folder]], 'its lock file stays and says nothing any more');
+  } finally { updater.kill(); await removeDir(home); }
+});
+
+test('#475: the window waits for an update as long as it takes, and only then for the start', async () => {
+  const page = { WaymarkI18n: { t: (text: string) => text, th: (text: string) => text }, AgentLabels: { esc: String } } as Record<string, any>;
+  let now = 0;
+  runInNewContext(readFileSync('src/app/shell/instance-rows.js', 'utf8'), { window: page, Date: { now: () => now }, setTimeout: (next: () => void, ms: number) => { now += ms; setImmediate(next); } });
+  const run = async (states: string[], answers: string[]) => {
+    const said: string[] = [], asked = [...answers];
+    await page.WaymarkInstanceRows.show({ port: 7 }, { open: async () => asked.shift(), list: async () => [{ port: 7, state: states.length > 1 ? states.shift() : states[0] }], say: (text: string) => { said.push(text); }, visit: () => { said.push('visit'); } });
+    return { said, left: asked.length, seconds: Math.round(now / 1000) };
+  };
+  const long = await run([...Array(200).fill('updating'), 'running'], ['updating', 'shown']);
+  assert.deepEqual([long.said, long.left, long.seconds > 290], [['“{0}”正在更新，更新完就打开…', ''], 0, true]);
+  assert.deepEqual((await run(['updating', 'stopped', 'running'], ['updating', 'starting', 'shown'])).said, ['“{0}”正在更新，更新完就打开…', '正在启动“{0}”…', ''], 'the updater left it down: it is started');
+  assert.deepEqual((await run(['stopped'], ['starting'])).said, ['正在启动“{0}”…', '“{0}”没有启动成功。']);
 });
 
 test('#338: opening another one: its window comes, one that does not run is started, one without a window is left to its console', async () => {

@@ -4,10 +4,12 @@ import { noteCookieRestore } from '../browser/Cookies.js';
 import { sharedProxyBridgePool } from '../browser/network/ProxyBridge.js';
 import { useSystemProxy } from '../browser/network/systemProxy.js';
 import { bypassList } from '../core/hostPatterns.js';
-import { authorizeOwnPages, guardLoopback } from './accessHooks.js';
+import { authorizeOwnPages, guardLoopback, keepOffNetwork } from './accessHooks.js';
+import { SitePermissions } from '../core/sitePermissions.js';
 import type { ExternalNavigation } from './external-protocol.js';
 import { profileFetch } from './netFetch.js';
 import { PersonaApplier, uiSession } from './personaApplier.js';
+import { guardPermissions, type PermissionGuardDeps } from './sitePermissions.js';
 import { profileCookieOps } from './profileCookies.js';
 import { resolveDesktopEffectiveEngine, resolveDesktopUsesElectron } from './profileRouter.js';
 import { keepCookies, restoreSessionCookies } from './sessionCookies.js';
@@ -36,6 +38,8 @@ export interface SessionManagerDeps {
   selectedPoolRegion: (profile: string) => string | undefined;
   selectedPoolNode?: (profile: string) => string | undefined;
   externalOfTab: (webContentsId: number) => ExternalNavigation | undefined;
+  /** A site of a tab wants something of this computer: a person's word, on the tab. */
+  askPermission: PermissionGuardDeps['ask'];
   /** Takes the files the session's tabs receive (tabDownloads.ts). */
   watchDownloads?: (store: Session) => void;
   findExecutable?: typeof findEngineExecutable;
@@ -136,12 +140,13 @@ export class SessionProxyManager {
   hasProfileSession(profile: string): boolean { return this.profileSessions.has(profile); }
 
   private async prepareSession(store: Session, profile: string): Promise<void> {
-    store.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (permission !== 'openExternal') { callback(true); return; }
-      const url = 'externalURL' in details ? details.externalURL : undefined;
-      callback(Boolean(contents && url && this.deps.externalOfTab(contents.id)?.consume(url, u => app.getApplicationNameForProtocol(u))));
+    guardPermissions(store, {
+      answers: new SitePermissions(profileDataDir(this.deps.config, profile)),
+      ask: this.deps.askPermission,
+      external: (contents, url) => Boolean(contents && url && this.deps.externalOfTab(contents.id)?.consume(url, u => app.getApplicationNameForProtocol(u))),
+      decided: ({ allowed, ...detail }) => this.deps.audit({ action: 'site.permission', status: allowed ? 'info' : 'warning', detail: { profile, ...detail, allowed } })
     });
-    guardLoopback(store, this.deps.config);
+    guardLoopback(store, this.deps.config, tab => this.personaApplier.ready(tab));
     this.deps.watchDownloads?.(store);
     await this.applyProxy(store, profile);
     if (this.usesElectron(profile)) {
@@ -196,12 +201,16 @@ export class SessionProxyManager {
     prepareProfileEngineMode(this.deps.config, DEFAULT_PROFILE);
     if (this.usesElectron(DEFAULT_PROFILE)) prepareIdentityMode(this.deps.config, DEFAULT_PROFILE);
     this.personaApplier.install();
-    void app.whenReady().then(() => authorizeOwnPages(uiSession(), this.deps.config.server));
+    void app.whenReady().then(() => { authorizeOwnPages(uiSession(), this.deps.config.server); keepOffNetwork(uiSession(), this.deps.config.server); });
     // A session of its own that nothing ever sets, so what it answers is the system's proxy as Chromium reads it.
     useSystemProxy(async url => { await app.whenReady(); return await session.fromPartition('waymark-system-proxy').resolveProxy(url); });
   }
 
   personaReady(contents: WebContents): Promise<void> { return this.personaApplier.ready(contents); }
+  personaFollows(contents: WebContents, opener: WebContents): void { this.personaApplier.follow(contents, opener); }
   deviceMetrics(contents: WebContents) { return this.personaApplier.deviceMetrics(contents); }
+  workerIdentity(contents: WebContents) { return this.personaApplier.workerIdentity(contents); }
+  restorePlace(contents: WebContents): void { this.personaApplier.restorePlace(contents); }
+  personaInUse(contents: WebContents): void { this.personaApplier.inUse(contents); }
   reapplyMetrics(contents: WebContents): Promise<void> { return this.personaApplier.reapplyMetrics(contents); }
 }

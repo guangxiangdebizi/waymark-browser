@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -64,7 +65,13 @@ test('HTTP: a rebound Host is 403, a cross-site Origin is 403, a write without J
     const home = await raw(port, '/home', { headers: { host: own } });
     assert.equal(home.status, 200);
     assert.equal(home.headers['x-frame-options'], 'DENY');
-    assert.match(String(home.headers['content-security-policy']), /frame-ancestors 'none'/);
+    const policy = String(home.headers['content-security-policy']);
+    assert.match(policy, /frame-ancestors 'none'/);
+    // What runs in the console are its own files and the one line that stands in its HTML (#477).
+    const inline = [...home.body.matchAll(/<script>([^]*?)<\/script>/g)].map(([, code]) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`);
+    assert.equal(inline.length, 1);
+    assert.deepEqual(/script-src ([^;]*)/.exec(policy)![1].split(' '), ["'self'", ...inline]);
+    assert.doesNotMatch(home.body, /<[^>]+\son[a-z]+=/, 'no handler inside the HTML');
 
     // DNS rebinding: a name the attacker controls now points at 127.0.0.1, so the browser sends that name as Host.
     for (const host of [`evil.example:${port}`, `localhost.evil.example:${port}`, `127.0.0.1.nip.io:${port}`]) {
