@@ -4,6 +4,8 @@ Versions 0.11 through 0.40.2 were developed in private and are published togethe
 
 ## v0.42.1 - Restart checks and scheduled updates
 
+- **File uploads on touch layouts.** Wait for the page's audit capture to finish before targeting the upload button. This keeps the evidence and avoids sending the tap while Chrome is scaling the captured frame.
+- **Drag and drop.** A touch drag settles at the drop point before the finger lifts, so a quick follow-up tap is not taken for the end of a fling. Scroll gestures retain their original timing.
 - **Browser recovery.** If an owned browser drops its connection before the OS releases its process ID, pending calls no longer have to time out to learn that the connection was lost. A normal tab close stays a tab close.
 - **Intel Mac graphics diagnostics.** When Metal reports a known Intel model without its PCI ID, the diagnostic can now compare it with WebGPU. Unknown and ambiguous names still report that no comparison was possible.
 - **macOS regression coverage.** The Chrome routing tests use a local test name instead of relying on the Mac's own hostname. Keyboard tests let the initial viewport settle before measuring input. Neither change modifies how Waymark routes traffic or handles typing.
