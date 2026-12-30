@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -10,8 +11,30 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from waymark_browser import update_schedule as timer
+from waymark_browser import cli, update_schedule as timer
 from waymark_browser.client import WaymarkError
+
+
+class QuietTick(unittest.TestCase):
+    def test_scheduled_tick_preserves_exit_code_without_standard_streams(self):
+        with tempfile.TemporaryDirectory() as home, patch.multiple(sys, stdin=None, stdout=None, stderr=None):
+            args = ["update", "run", "--scheduled", "--home", home]
+            self.assertEqual(cli.main(args), 0)  # No policy: disabled, no network or task registration.
+            self.assertEqual(cli.main([*args, "--retry"]), 1)  # Only manual runs can retry.
+            with patch.object(cli, "run", side_effect=BrokenPipeError):
+                self.assertEqual(cli.main(args), 1)
+
+    @unittest.skipUnless(os.name == "nt", "Windows scheduled interpreter")
+    def test_detached_pythonw_exits_cleanly_for_disabled_home(self):
+        quiet = Path(sys.executable).with_name("pythonw.exe")
+        if not quiet.is_file():
+            self.skipTest("No pythonw.exe beside this interpreter")
+        with tempfile.TemporaryDirectory() as home:
+            args = [str(quiet), "-E", "-m", "waymark_browser", "update", "run", "--scheduled", "--home", home]
+            # DETACHED_PROCESS without redirected pipes reproduces the scheduler's lack of standard handles.
+            tick = subprocess.run(args, cwd=Path(__file__).resolve().parents[1] / "src",
+                                  creationflags=0x00000008, close_fds=True, timeout=30)
+            self.assertEqual(tick.returncode, 0)
 
 
 class UpdateSchedule(unittest.TestCase):

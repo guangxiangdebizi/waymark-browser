@@ -27,8 +27,6 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: npm run build
-      - name: A folder without a link in its path, and a name that is found at once
-        run: |
-          echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
-          echo "127.0.0.1 $(hostname)" | sudo tee -a /etc/hosts
+      - name: Use a physical path for the temporary directory
+        run: echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
       - run: node scripts/ci-unit.mjs ${{ matrix.part }}/2

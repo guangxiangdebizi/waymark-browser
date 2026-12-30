@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { lookup } from 'node:dns/promises';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { hostname, tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 import { chromium } from 'playwright-core';
@@ -21,11 +20,27 @@ import { replaceProfiles } from '../src/profiles.js';
 import { chromeServer } from './fixtures/chromeServer.js';
 import { removeDir } from './fixtures/removeDir.js';
 
-// Z9 with a real Chrome: this computer's own name is a host of the own network, and a proxy that cannot reach it resets
-// the connection, as one outside of a company does. Nothing leaves this computer.
+// Chrome and Node need not agree on a Mac's .local name. Give both the same fixture DNS record.
+// The site still uses a real private interface: Chromium implicitly bypasses proxies for loopback.
+const NAME = 'office.waymark.test';
+const adapter = Object.values(networkInterfaces()).flat().find(n => n?.family === 'IPv4' && !n.internal && isPrivateAddress(n.address));
+assert.ok(adapter, 'The direct host tests need a private IPv4 interface other than loopback');
+const LAN = adapter.address;
 const root = mkdtempSync(join(tmpdir(), 'wm-direct-'));
 after(() => removeDir(root));
-const NAME = hostname().toLowerCase(), LAN = await lookup(NAME, { all: true }).then(found => found.find(({ family, address }) => family === 4 && isPrivateAddress(address) && !address.startsWith('127.'))?.address, () => undefined);
+
+function resolveFixture(args: string[]) {
+  const flag = '--host-resolver-rules=', index = args.findIndex(arg => arg.startsWith(flag));
+  const rules = index < 0 ? [] : args[index].slice(flag.length).split(/\s*,\s*/);
+  // Chromium applies EXCLUDE to every MAP. Replace just the permitted lookup, never a blocked one.
+  const allowed = rules.indexOf(`EXCLUDE ${NAME}`);
+  if (index >= 0) {
+    assert.notEqual(allowed, -1, 'the direct name must be allowed to resolve');
+    rules.splice(allowed, 1);
+    args.splice(index, 1);
+  }
+  args.push(flag + [`MAP ${NAME} ${LAN}`, ...rules].join(', '));
+}
 
 const listen = async (t: TestContext, listener: RequestListener, host: string) => {
   const server = createServer(listener).listen(0, host);
@@ -35,14 +50,16 @@ const listen = async (t: TestContext, listener: RequestListener, host: string) =
 };
 async function stage(t: TestContext) {
   const seen: string[] = [];
-  const site = await listen(t, (_request, response) => { response.setHeader('content-type', 'text/html'); response.end('<title>inside</title>'); }, '0.0.0.0');
+  const site = await listen(t, (_request, response) => { response.setHeader('content-type', 'text/html'); response.end('<title>inside</title>'); }, LAN);
   const proxy = await listen(t, (request, response) => {
     seen.push(new URL(request.url!).host);
     if (request.url!.includes(`:${site.port}/`)) return void request.socket.resetAndDestroy();
     response.setHeader('content-type', 'text/html'); response.end('<title>outside</title>');
   }, '127.0.0.1');
   const open = async (config: AppConfig, address: string) => {
-    const context = await chromium.launchPersistentContext(mkdtempSync(join(root, 'p-')), { channel: 'chrome', ...await chromeLaunchOptions(config, 'work', undefined, async () => 0), executablePath: undefined });
+    const options = await chromeLaunchOptions(config, 'work', undefined, async () => 0);
+    if (new URL(address).hostname === NAME) resolveFixture(options.args);
+    const context = await chromium.launchPersistentContext(mkdtempSync(join(root, 'p-')), { channel: 'chrome', ...options, executablePath: undefined });
     try {
       const page = await context.newPage();
       try { await page.goto(address, { timeout: 20_000 }); return { title: await page.title() }; }
@@ -53,7 +70,7 @@ async function stage(t: TestContext) {
 }
 const config = (work: Record<string, unknown>, proxy: Record<string, unknown> = {}) => ({ browser: { headless: true }, profiles: { work }, proxy, network: networkSettings({}) }) as unknown as AppConfig;
 
-test('Z9: Chrome goes around a proxy for the hosts on the list, and for no other', { skip: LAN ? false : 'this computer has no name in a private network', timeout: 110_000 }, async t => {
+test('Z9: Chrome goes around a proxy for the hosts on the list, and for no other', { timeout: 110_000 }, async t => {
   const { seen, site, proxy, open } = await stage(t), upstream = `http://127.0.0.1:${proxy.port}`;
   const byName = `http://${NAME}:${site.port}/`, byNumber = `http://${LAN}:${site.port}/`;
 
@@ -62,7 +79,7 @@ test('Z9: Chrome goes around a proxy for the hosts on the list, and for no other
   assert.equal((await proxyReason(before, async () => 'work', byNumber, { error: failed.error }))?.directAddress, `${LAN}:${site.port}`);
   assert.deepEqual([...new Set(seen.splice(0))], [`${LAN}:${site.port}`]);
 
-  for (const [entry, address] of [[NAME, byName], [`${LAN!.split('.')[0]}.0.0.0/8`, byNumber], [LAN, byNumber]] as const) {
+  for (const [entry, address] of [[NAME, byName], [`${LAN.split('.')[0]}.0.0.0/8`, byNumber], [LAN, byNumber]] as const) {
     assert.deepEqual(await open(config({ proxy: upstream, directHosts: [entry] }), address), { title: 'inside' }, entry);
     assert.deepEqual(seen, [], entry);
   }
@@ -70,7 +87,7 @@ test('Z9: Chrome goes around a proxy for the hosts on the list, and for no other
   assert.deepEqual([...new Set(seen.splice(0))], ['shop.example']);
 });
 
-test('Z9: Chrome with the system proxy and a list goes over the bridge; without one it says who is the reason', { skip: LAN ? false : 'this computer has no name in a private network', timeout: 110_000 }, async t => {
+test('Z9: Chrome with the system proxy and a list goes over the bridge; without one it says who is the reason', { timeout: 110_000 }, async t => {
   const { seen, site, proxy, open } = await stage(t), address = `http://${NAME}:${site.port}/`;
   t.after(() => { useSystemProxy(undefined); return sharedProxyBridgePool().closeAll(); });
   useSystemProxy(async () => `PROXY 127.0.0.1:${proxy.port}`);
@@ -78,17 +95,20 @@ test('Z9: Chrome with the system proxy and a list goes over the bridge; without 
   assert.deepEqual(await open(listed, address), { title: 'inside' });
   assert.deepEqual(seen, []);
   assert.deepEqual(await open(listed, 'http://shop.example/'), { title: 'outside' });
-  const found = await proxyReason(config({ proxy: 'system' }), async () => 'work', address, { error: new Error('net::ERR_CONNECTION_RESET') });
+  assert.deepEqual([...new Set(seen.splice(0))], ['shop.example']);
+  const found = await proxyReason(config({ proxy: 'system' }), async () => 'work', address, { error: new Error('net::ERR_CONNECTION_RESET') }, {
+    lookup: async host => { assert.equal(host, NAME); return [LAN]; }
+  });
   assert.equal(found?.directAddress, `${LAN}:${site.port}`);
 });
 
-test('a rule that sends "*.name" direct lets Chrome find the name itself', { skip: LAN ? false : 'this computer has no name in a private network', timeout: 60_000 }, async t => {
+test('a rule that sends "*.name" direct lets Chrome find the name itself', { timeout: 60_000 }, async t => {
   const { seen, site, proxy, open } = await stage(t);
   assert.deepEqual(await open(config({}, { default: `http://127.0.0.1:${proxy.port}`, rules: [{ match: [`*.${NAME}`], server: 'direct' }] }), `http://${NAME}:${site.port}/`), { title: 'inside' });
   assert.deepEqual(seen, []);
 });
 
-test('Z9: an agent is told the reason, makes the call that it is given, and reads the page', { skip: LAN ? false : 'this computer has no name in a private network', timeout: 110_000 }, async t => {
+test('Z9: an agent is told the reason, makes the call that it is given, and reads the page', { timeout: 110_000 }, async t => {
   const { seen, site, proxy } = await stage(t), waymark = await chromeServer({ '/': '<title>start</title>' });
   t.after(() => waymark.close());
   const upstream = `http://127.0.0.1:${proxy.port}`, address = `http://${LAN}:${site.port}/`;
@@ -113,7 +133,7 @@ test('Z9: an agent is told the reason, makes the call that it is given, and read
   assert.deepEqual(JSON.parse(readFileSync(waymark.config.settingsFile!, 'utf8')).profiles.work.directHosts, [LAN]);
   const opened = await call('navigate', { url: address, profile: 'work', newTab: true });
   assert.equal(opened.title, 'inside', JSON.stringify(opened));
-  assert.deepEqual(seen.filter(host => host.startsWith(LAN!)), []);
+  assert.deepEqual(seen.filter(host => host.startsWith(LAN)), []);
 
   // The browser of the default profile lives as long as Waymark, so it is told apart from one that can be parked.
   await call('navigate', { url: `${waymark.site}/`, newTab: true });

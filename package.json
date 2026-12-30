@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.42.0",
+  "version": "0.42.1",
   "private": true,
   "description": "Waymark is a desktop browser for AI agents and people. Automate tasks with MCP, Python or the CLI. You can take over a tab and review each step. Waymark Range compares what websites see in Waymark and ordinary Chrome.",
   "license": "MIT",

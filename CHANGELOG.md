@@ -2,7 +2,11 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.42.1 - Restart checks and scheduled updates
+
+- **macOS regression coverage.** The Chrome routing tests use a local test name instead of relying on the Mac's own hostname. Keyboard tests let the initial viewport settle before measuring input. Neither change modifies how Waymark routes traffic or handles typing.
+- **Console.** Opening a grouped list or changing its grouping no longer blocks a restart. Unsaved edits still do.
+- **Windows updates.** When a scheduled check finishes without a console window, Task Scheduler now receives the actual exit code. Previously a successful check could appear to have failed.
 
 Thanks to [@kadou111](https://github.com/kadou111) for these improvements:
 
