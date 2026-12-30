@@ -1,4 +1,4 @@
-# Waymark 0.42.1 feature reference
+# Waymark 0.42.2 feature reference
 
 Find a job, the control or tool that does it, and the conditions that can stop it.
 

@@ -2,7 +2,7 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.42.2 - File uploads and touch drags on phone profiles
 
 - **Uploads on phone profiles.** A tap on an upload button could be lost when a picture of the page was still being taken, or when it came right after a drag. The picture is finished first, and a drag rests at its end before the finger lifts. Scrolling keeps its pace.
 
