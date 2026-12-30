@@ -13,6 +13,27 @@ import { loadConfig } from '../src/config.js';
 import { accessServer } from './fixtures/accessServer.js';
 import { removeDir } from './fixtures/removeDir.js';
 
+test('a lost owned connection parks the page even while the PID still exists; a normal close does not', async t => {
+  const a = await accessServer();
+  t.after(() => a.close());
+  const { s } = a.runtime as any;
+  let disconnected = false;
+  noteBrowserPid(a.context, process.pid, () => disconnected);
+  const first = a.context.open('one:default', 'https://example.test/closed');
+  const firstId = s.ops.register(first);
+  await first.close();
+  await new Promise(done => setImmediate(done));
+  assert.equal(s.parked.has(firstId), false);
+  assert.equal(s.tombstones.has(firstId), true);
+  const lost = a.context.open('one:default', 'https://example.test/lost');
+  const id = s.ops.register(lost);
+  disconnected = true;
+  lost.emit('close');
+  await new Promise(done => setImmediate(done));
+  assert.equal(s.parked.get(id)?.browserEnded, true);
+  assert.equal(s.tombstones.has(id), false);
+});
+
 test('#307: page close before disconnect parks only the lost browser tabs, then lazy lookup keeps the number and owner', async t => {
   const a = await accessServer();
   t.after(() => a.close());

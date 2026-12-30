@@ -111,6 +111,8 @@ test('a rule that sends "*.name" direct lets Chrome find the name itself', { tim
 test('Z9: an agent is told the reason, makes the call that it is given, and reads the page', { timeout: 110_000 }, async t => {
   const { seen, site, proxy } = await stage(t), waymark = await chromeServer({ '/': '<title>start</title>' });
   t.after(() => waymark.close());
+  let siteRequests = 0;
+  site.server.on('request', () => { siteRequests++; });
   const upstream = `http://127.0.0.1:${proxy.port}`, address = `http://${LAN}:${site.port}/`;
   replaceProfiles(waymark.config, { work: { proxy: upstream, engine: 'chrome' } });
   const client = new Client({ name: 'codex', version: '1' });
@@ -125,7 +127,9 @@ test('Z9: an agent is told the reason, makes the call that it is given, and read
   assert.match(JSON.stringify(refused), /The proxy is the likely reason/, JSON.stringify(refused));
   assert.match(refused.hint, /The tab opened for this address is closed/, 'what became of the tab is still said');
   const other = await call('tabs', { action: 'new', url: address, profile: 'work' });
-  assert.deepEqual([other.ok, other.closed, other.hint, other.example], [false, true, refused.hint, refused.example], 'tabs new says the same');
+  assert.equal(siteRequests, 0, 'a failed proxy must not send an HTTP request directly to the site');
+  const trace = { ok: other.ok, code: other.code, closed: other.closed, proxyRequests: seen.length, siteRequests };
+  assert.deepEqual([other.ok, other.closed, other.hint, other.example], [false, true, refused.hint, refused.example], 'tabs new says the same: ' + JSON.stringify(trace));
   assert.deepEqual(refused.example, { tool: 'profiles', action: 'configure', profile: 'work', directHosts: [LAN] });
   seen.splice(0);
   const { tool, ...args } = refused.example;
@@ -133,6 +137,7 @@ test('Z9: an agent is told the reason, makes the call that it is given, and read
   assert.deepEqual(JSON.parse(readFileSync(waymark.config.settingsFile!, 'utf8')).profiles.work.directHosts, [LAN]);
   const opened = await call('navigate', { url: address, profile: 'work', newTab: true });
   assert.equal(opened.title, 'inside', JSON.stringify(opened));
+  assert.ok(siteRequests > 0, 'after approval the same site received the direct request');
   assert.deepEqual(seen.filter(host => host.startsWith(LAN)), []);
 
   // The browser of the default profile lives as long as Waymark, so it is told apart from one that can be parked.

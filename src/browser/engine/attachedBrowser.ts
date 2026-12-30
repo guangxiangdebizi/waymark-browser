@@ -71,19 +71,23 @@ export const liveBrowserOf = (context: BrowserContext): LiveBrowser | undefined 
 /** Playwright on a running browser, through the proxy that applies its persona, and the one way to close both. */
 export async function attachBrowser(input: AttachInput): Promise<LaunchedStealthChromium> {
   const { config, profile, engine, proc, persona, stopLifeline } = input;
-  const proxy = await startStealthCdpProxy(`http://127.0.0.1:${input.port}`, { persona, standstill: input.adopted && Boolean(persona), onApplied: input.onApplied, tap: networkTap(config, { profile, engine, persona }) });
+  let closing: Promise<void> | undefined, left = false, lost = false;
+  const proxy = await startStealthCdpProxy(`http://127.0.0.1:${input.port}`, {
+    persona, standstill: input.adopted && Boolean(persona), onApplied: input.onApplied,
+    tap: networkTap(config, { profile, engine, persona }),
+    onOwnerTransportLost: () => { if (!left && !closing) lost = true; }
+  });
   try {
     const browser = await chromium.connectOverCDP(proxy.endpoint, { isLocal: true });
     const context = browser.contexts()[0];
     if (!context) throw new Error(`External ${input.engine} browser exposed no default context`);
     if (isolationOf(config, profile).serviceWorkers === 'block') await blockServiceWorkers(context);
     await openRefWorld(context);
-    noteBrowserPid(context, proc.pid);
+    noteBrowserPid(context, proc.pid, () => lost);
     if (!persona) input.onApplied();
     // Disconnect and explicit close join the same cleanup, including owned process exit and lifeline teardown.
     const since = Date.now(), signIns = await tendSignIns(config, profile, engine, context, Boolean(input.adopted));
     const stopGraphics = attachedGraphics(config, browser);
-    let closing: Promise<void> | undefined, left = false;
     const close = () => closing ??= Promise.resolve().then(async () => {
       if (left) return;
       stopGraphics();

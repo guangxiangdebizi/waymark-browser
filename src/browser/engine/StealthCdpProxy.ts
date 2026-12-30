@@ -45,6 +45,8 @@ const DEFAULT_CALL_TIMEOUT_MS = 4000;
 const WORKER_DISABLE_FALLBACK_MS = 250;
 
 export interface StealthProxyOptions {
+  /** The owning client's browser socket ended before the client disconnected. */
+  onOwnerTransportLost?: () => void;
   /** Electron shell tabs: window.chrome and outerWidth geometry. Their identity (UA, UA-CH) is set by src/app/personaApplier.ts. */
   stealthShell?: boolean;
   /** The profile's persona, bound to this engine's Chrome version (IdentityResolver); absent in host mode (issue #15). */
@@ -158,12 +160,14 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, given: Stea
   });
 
   const wss = new WebSocketServer({ noServer: true });
+  let ownerLost = options.onOwnerTransportLost;
   server.on('connection', sock => { sockets.add(sock); sock.on('close', () => sockets.delete(sock)); });
   server.on('upgrade', (req, socket, head) => {
     const path = options.door ? behindDoor(options.door, req) : req.url ?? '/';
     if (!path || options.door && bridges.size) { socket.end(`HTTP/1.1 ${path ? '409 Conflict' : '404 Not Found'}\r\nConnection: close\r\n\r\n`); return; }
     wss.handleUpgrade(req, socket, head, (clientWs: any) => {
-      const bridge = bridgeCdpSocket(clientWs, upstreamHost, path, options);
+      const bridge = bridgeCdpSocket(clientWs, upstreamHost, path, options, ownerLost);
+      ownerLost = undefined;
       bridges.add(bridge);
       clientWs.on('close', () => bridges.delete(bridge));
     });
@@ -249,7 +253,7 @@ function endBridge({ pending, sessions, tap, files }: BridgeContext, reason: Err
   tap?.closed();
 }
 
-function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions): Bridge {
+function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions, ownerLost?: () => void): Bridge {
   const upWs = new WebSocket(`ws://${upstreamHost}${path}`, { perMessageDeflate: false });
   const sessions = new Map<string, SessionState>();
   const pending = new Map<number, PendingCall>();
@@ -319,7 +323,11 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
   const closeBoth = (target: any, reason: string) => { cleanupAll(reason); try { target.close(); } catch {} };
   clientWs.on('close', () => closeBoth(upWs, 'Client CDP socket closed'));
   clientWs.on('error', () => closeBoth(upWs, 'Client CDP socket error'));
-  for (const event of ['close', 'error']) upWs.on(event, () => closeBoth(clientWs, 'Upstream CDP socket closed'));
+  for (const event of ['close', 'error']) upWs.on(event, () => {
+    // Playwright announces closed pages before it announces a disconnected browser.
+    if (!closed && upOpen) ownerLost?.();
+    closeBoth(clientWs, 'Upstream CDP socket closed');
+  });
   return {
     underWay: ctx.underWay,
     present: () => presentAgain(options, sessions, upCall),

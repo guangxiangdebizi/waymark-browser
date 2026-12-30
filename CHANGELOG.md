@@ -4,6 +4,7 @@ Versions 0.11 through 0.40.2 were developed in private and are published togethe
 
 ## v0.42.1 - Restart checks and scheduled updates
 
+- **Browser recovery.** If an owned browser drops its connection before the OS releases its process ID, pending calls no longer have to time out to learn that the connection was lost. A normal tab close stays a tab close.
 - **Intel Mac graphics diagnostics.** When Metal reports a known Intel model without its PCI ID, the diagnostic can now compare it with WebGPU. Unknown and ambiguous names still report that no comparison was possible.
 - **macOS regression coverage.** The Chrome routing tests use a local test name instead of relying on the Mac's own hostname. Keyboard tests let the initial viewport settle before measuring input. Neither change modifies how Waymark routes traffic or handles typing.
 - **Console.** Opening a grouped list or changing its grouping no longer blocks a restart. Unsaved edits still do.
