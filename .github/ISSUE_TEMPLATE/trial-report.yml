@@ -33,7 +33,7 @@ body:
     attributes:
       label: Version
       description: "`waymark --version`"
-      placeholder: waymark-browser 0.41.1
+      placeholder: waymark-browser 0.42.1
     validations:
       required: true
   - type: dropdown

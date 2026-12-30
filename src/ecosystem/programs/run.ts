@@ -2,15 +2,17 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import type { Readable } from 'node:stream';
 import { attachParentLifeline } from '../../browser/engine/parentLifeline.js';
 import { INSTANCE_ENVIRONMENT, START_ENVIRONMENT } from '../../core/instanceEnvironment.js';
 import { host } from '../../core/platform/index.js';
-import type { InputValues, ProgramStep } from '../../core/plaza/recipe.js';
+import { isFullPath, type InputValues, type ProgramStep } from '../../core/plaza/recipe.js';
 import { WaymarkError } from '../../errors.js';
 import { commandFor, textOf, variableOf, type Command } from './command.js';
-import { failureOf, type Failure } from './failure.js';
+import { failureOf, lackedIn, type Failure } from './failure.js';
 import { ProgramLog } from './log.js';
 import { ProgramOutput, type ProgramResult, type Progress } from './output.js';
+import { ownModules } from './project.js';
 
 /**
  * Runs a program of a recipe (docs/mounting.md). It is an ordinary process of the person, as if they had started it: no
@@ -40,6 +42,8 @@ export interface ProgramEnd { exit: number | null; ms: number; sha256: string; r
 export const LOG_FILE = 'log.txt';
 /** After it was told to end, or its first process has, so long is waited for the rest of what it says. A browser it left open holds the line for ever. */
 const LAST_WORDS_MS = 2000;
+/** What a pipe hands over at once is smaller than this where nothing waits behind it. */
+const PIECE = 32 * 1024;
 /** Shorter than this, a password is a word that stands everywhere, and hiding it would spoil the log. */
 const SECRET_LENGTH = 4;
 
@@ -68,13 +72,21 @@ function handOver(call: ProgramCall): { tells: Record<string, string>; clear(): 
 
 function started({ program, words, cwd, env, verbatim }: Command, around: NodeJS.ProcessEnv): Promise<ChildProcess> {
   return new Promise((resolve, reject) => {
-    const refused = (error: NodeJS.ErrnoException) => reject(new WaymarkError('UNSUPPORTED', `${basename(program)} could not be started (${error.code ?? error.message}). Nothing ran.`, { reason: 'PROGRAM_NOT_STARTED', program }));
+    const refused = (error: NodeJS.ErrnoException) => reject(new WaymarkError('UNSUPPORTED', `${basename(program)} could not be started (${error.code ?? error.message}). Nothing ran.${['ENAMETOOLONG', 'E2BIG'].includes(error.code ?? '') ? ' What it is told is longer than a command line may be. The script can read the same from WAYMARK_INPUT_… or from the file WAYMARK_INPUTS.' : ''}`, { reason: 'PROGRAM_NOT_STARTED', program }));
     try {
       const child = spawn(program, words, { cwd, env: { ...around, ...env }, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], ...(verbatim ? { windowsVerbatimArguments: true } : {}) });
       child.once('error', refused);
       child.once('spawn', () => { child.off('error', refused); child.on('error', () => undefined); resolve(child); });
     } catch (error) { refused(error as NodeJS.ErrnoException); }
   });
+}
+
+/**
+ * Node reads a pipe for as long as there is something in it. A program that writes faster than that would have this
+ * thread for itself, and pages, schedules and agents would wait until it is done; so they get a turn after each piece.
+ */
+function hear(stream: Readable | null, push: (chunk: Buffer) => void): void {
+  stream?.on('data', (chunk: Buffer) => { push(chunk); if (chunk.length < PIECE) return; stream.pause(); setImmediate(() => stream.resume()); });
 }
 
 /** Waits for its end, and ends it when the run is called off. */
@@ -102,12 +114,13 @@ export async function runProgram(call: ProgramCall): Promise<ProgramEnd> {
   const output = new ProgramOutput({ progress: ({ now, ...at }) => call.onProgress({ ...at, now: hide(now) }), line: (text, error) => log.line(text, error) });
   try {
     const child = await started(command, environmentOf(inputs, { ...call.tells, ...tells })), letGo = attachParentLifeline(child);
-    child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
-    child.stderr?.on('data', (chunk: Buffer) => output.push(chunk, true));
+    hear(child.stdout, chunk => output.push(chunk));
+    hear(child.stderr, chunk => output.push(chunk, true));
     const { exit, signal: by } = await endOf(child, signal);
     void letGo();
     const said = output.end(), result = said.result && hidden(said.result, hide) as ProgramResult, last = said.last.map(hide);
-    const failure = exit === 0 ? undefined : failureOf({ runner: step.with, program: command.program, file, exit, signal: by, errors: said.errors.map(hide), last });
+    const lacks = exit === 0 ? undefined : lackedIn(said.errors), own = lacks && isFullPath(step.run) ? await ownModules(file, [lacks]) : undefined;
+    const failure = exit === 0 ? undefined : failureOf({ own, runner: step.with, program: command.program, file, exit, signal: by, errors: said.errors.map(hide), last });
     return { exit, ms: Date.now() - begun, sha256, ...(result ? { result } : {}), last, ...(failure ? { failure } : {}) };
   } finally {
     await log.end();

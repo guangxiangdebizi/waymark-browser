@@ -52,7 +52,7 @@ function itemsIn(text: string): Item[] {
     const at = found.index + found[0].lastIndexOf(value);
     const field = fieldBefore(found[1].trimEnd());
     if (!field || !value) { LABELLED.lastIndex = found.index + found[1].length; continue; }
-    add({ at, field, value: field === 'model' || field === 'models' ? /^[^\n|，。；]*/.exec(text.slice(at))![0].replace(/["'`)].*$/, '') : value, label: found[1] });
+    add({ at, field, value: field === 'model' || field === 'models' ? /^[^\n|，。；]*/.exec(text.slice(at))![0].replace(/[（(][^（）()]*[）)]?/g, ' ').replace(/["'`)].*$/, '') : value, label: found[1] });
     LABELLED.lastIndex = Math.max(at, found.index + 1);
   }
   for (const found of text.matchAll(ADDRESS)) if (items.length < 2 * MANY) add({ at: found.index, field: 'address', value: found[0] });
@@ -91,7 +91,8 @@ function tableIn(text: string): Raw[] {
 const SURROUNDINGS = /(?:os\.environ(?:\.get)?|os\.getenv|process\.env)\s*[[(]\s*["'](\w+)["'][^\])\n]*[\])]/g;
 
 export function fromProse(all: string): Raw[] {
-  const text = all.replace(SURROUNDINGS, '${$1}');
+  // 地址【https://…】, 【API Key】sk-…, https://…----sk-…: how a seller writes them in a message.
+  const text = all.replace(SURROUNDINGS, '${$1}').replace(/([^\s：:【】])【([^【】\n]{0,2000})】/g, '$1: $2 ').replace(/【([^【】\n]{0,2000})】[ \t]*[:：]?/g, '\n$1: ').replace(/-{4,}/g, ' ');
   const table = tableIn(text);
   if (table.length) return table;
   const from = /\bcurl\b/.test(text) ? 'curl' : SPEAKS.some(([look]) => look.test(text)) || /\bos\.(?:environ|getenv)|process\.env/.test(all) ? 'code' : 'text';

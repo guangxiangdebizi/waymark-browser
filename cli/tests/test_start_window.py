@@ -5,7 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 from waymark_browser import app, service
@@ -76,7 +76,7 @@ class StartWindow(unittest.TestCase):
                 out.isatty.return_value = terminal
                 self.assertEqual(app.start(*given), 0)
             env = self.popen.call_args.kwargs["env"]
-            return Path(self.popen.call_args.args[0][-1]).name, {key: env[key] for key in ("WAYMARK_HOME", "WAYMARK_START_WINDOW", *shell) if key in env}
+            return PureWindowsPath(self.popen.call_args.args[0][-1]).name, {key: env[key] for key in ("WAYMARK_HOME", "WAYMARK_START_WINDOW", *shell) if key in env}
         home = {"WAYMARK_HOME": str(self.home)}
         self.assertEqual(started(None, 9541, False, 1, None), ("launch.cmd", home), "nothing of the caller's, and no window for an agent")
         self.assertEqual(self.popen.call_args.kwargs["cwd"], own)

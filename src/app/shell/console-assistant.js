@@ -35,14 +35,15 @@
   const PHONE = matchMedia(`(max-width: ${px('at-sheet') - 1}px)`), FINGER = matchMedia('(pointer: coarse)');
 
   window.WaymarkAssistant = ctx => {
-    const { api, ic, toast, failed, copy, dialog, openMenu, lightbox, showPage, showRun, page, changed } = ctx;
+    const { api, ic, toast, copy, dialog, openMenu, lightbox, showPage, showRun, page, changed } = ctx;
+    const failed = error => ctx.failed({ message: words.refused(error) });
     /** GET /api/assistant. `null`: this Waymark has no assistant. */
     let all;
     let root, view = 'talk', before, marked = false;
     let talk = blank(), sending = false, offline = 0, refusal = '', leftOut = '', waits = '', list = { items: [], q: '', next: '' };
     const opened = new Set(), wholes = new Map(), pendings = new Map(), busy = new Set(), gone = new Set(), young = new Set(), made = new Map(), plans = { read: 0, items: [] }, spoken = new Set(), runs = new Map();
     let bell = () => undefined, following = 0, under_way = false, asked = '';
-    function blank() { return { id: '', conversation: null, parts: new Map(), seq: 0, earlier: false, known: false, stale: true }; }
+    function blank() { return { id: '', conversation: null, parts: new Map(), seq: 0, epoch: '', earlier: false, known: false, stale: true }; }
 
     const $ = selector => root?.querySelector(selector);
     // The dock is shared. Opening another panel must not start polling an unbuilt assistant.
@@ -72,15 +73,31 @@
       changed();
       return all;
     }
-    const setup = window.WaymarkAssistantSetup({ api, ic, toast, failed, openMenu, drawn: next => { paint(); if (next) onward(); }, reload: look, chosen });
+    const setup = window.WaymarkAssistantSetup({ api, ic, toast, failed, openMenu, drawn: next => { paint(); if (next) onward(); }, reload: look, chosen, mended });
     setup.show = to => { view = to; paint(); };
     /** A model works, or another one was chosen: this conversation goes on with it, and what waited for it starts. */
     function chosen(connection, model) {
       view = 'talk';
       if (waits) { const text = waits; waits = ''; paint(); void begin(text); return; }
-      if (talk.id) api.patch(at(), { connection: connection.id, model: model ?? connection.model }).then(() => wake(), failed);
+      if (talk.id) goOn({ connection: connection.id, model: model ?? connection.model }).catch(failed);
       paint();
       focus();
+    }
+    /** Whoever mends what stood in the way wants the answer it stood in the way of, and has nothing more to press. */
+    async function goOn(change) {
+      const last = parts().at(-1), waiting = talk.conversation?.state === 'trouble' && last?.kind === 'trouble' && last.helps?.some(help => ['model', 'edit', 'set-up'].includes(help.do));
+      if (change) await api.patch(at(), change);
+      if (waiting) await api.post(at('/again'), {});
+      wake();
+    }
+    /** A connection was changed and works. `before`: as it was. */
+    function mended(connection, before) {
+      if (!talk.id || talk.conversation?.connection !== connection.id || talk.conversation.state !== 'trouble') return false;
+      view = 'talk';
+      goOn(connection.model !== before.model && talk.conversation.model === before.model ? { connection: connection.id, model: connection.model } : undefined).catch(failed);
+      paint();
+      focus();
+      return true;
     }
 
     const pause = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); bell = () => { clearTimeout(timer); resolve(); }; });
@@ -99,6 +116,9 @@
           const answer = await api.get(`${at()}?after=${own.seq}${going ? `&wait=${WAIT_S}` : ''}`, { signal: stop.signal });
           if (mine !== following) return;
           offline = 0;
+          // Waymark ended without a goodbye and counts from an earlier number: what is here is no beginning for what comes.
+          if (own.epoch && answer.epoch !== own.epoch) { Object.assign(own, blank(), { id: own.id, conversation: own.conversation }); for (const cache of [wholes, made]) cache.clear(); continue; }
+          own.epoch = answer.epoch;
           take(answer);
         } catch (error) {
           if (mine !== following) return;
@@ -366,6 +386,7 @@
     /** With what the person looks at, so that "this schedule" is the one they mean. */
     const context = () => { const { route, kind, id, title } = page(); return leftOut === route ? { route: route.split('?')[0], kind } : { route, kind, ...(id ? { id: String(id), title } : {}) }; };
     async function begin(text) {
+      if (sending) return;
       sending = true;
       under();
       try {
@@ -379,7 +400,7 @@
       if (error.reason === 'NO_CONNECTION' || error.code === 'NO_CONNECTION') { waits = text; view = 'connect'; paint(); return; }
       const field = $('.as-write textarea');
       if (!field.value) { field.value = text; grow(); }
-      refusal = t('没有发出去：{0}', [error.message]);
+      refusal = t('没有发出去：{0}', [words.refused(error)]);
       paint();
     }
     /** What looks like a key is not for the model: it is for connecting one. The server looks once more before anything is asked. */
@@ -485,7 +506,7 @@
       return `curl -s ${ctx.mcp()} -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d ${quoted(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: input ?? {} } }))}`;
     }
     const HELP = {
-      again: async () => { await api.post(at('/again'), {}); wake(); }, model: () => ACTS['model-menu']($('.as-model')), new: () => anew(),
+      again: async () => { try { await api.post(at('/again'), {}); } catch (error) { if (error.status !== 409) throw error; /* another window was first */ } wake(); }, model: () => ACTS['model-menu']($('.as-model')), new: () => anew(),
       edit: () => { setup.edit(talk.conversation?.connection ?? all.current?.connection); view = 'connections'; paint(); }, 'set-up': () => ACTS['add-connection']()
     };
     /** Too long, or refused: a new one that begins with what was wanted here. */

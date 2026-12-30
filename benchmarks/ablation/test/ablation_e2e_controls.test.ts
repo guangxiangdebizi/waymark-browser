@@ -32,7 +32,7 @@ test('real browser: three background controls per recorded attempt, on its timel
     const get = (kind: string) => controls.find(r => r.attempt_id === attempt && r.kind === kind)!;
     assert.deepEqual(['no-action', 'snapshot-only', 'scripted-human'].map(k => get(k).timeline_sha256 === get('no-action').timeline_sha256), [true, true, true], 'one timeline per attempt');
     assert.equal(get('no-action').attributes_ref, 0);
-    assert.ok(get('snapshot-only').attributes_ref > 0, 'observing alone writes ref attributes');
+    assert.deepEqual([get('snapshot-only').attributes_ref, get('snapshot-only').attributes_all], [0, 0], 'observing alone writes nothing into the page (runtime #103)');
     assert.equal(get('scripted-human').attributes_ref, 0);
     assert.equal(get('scripted-human').comparable, true, get('scripted-human').not_comparable);
     assert.equal(get('scripted-human').final_sha256, get('scripted-human').attempt_final_sha256, 'the human control reached the attempt\'s end state');

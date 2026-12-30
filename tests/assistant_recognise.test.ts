@@ -20,6 +20,24 @@ test('nothing in a pasted text is fetched or run, and what is only a mask, a log
     assert.deepEqual(recognise(text).filter(one => one.key), [], text);
 });
 
+test('a key that came in two pieces is one key, and nothing else is taken for the rest of it', () => {
+  const long = `sk-${mix(48)}`, hashed = `sk-${hex(32)}`, relay = `sk-${mix(64)}`, cut = (key: string, at: number, gap = '\n') => key.slice(0, at) + gap + key.slice(at);
+  for (const [text, key] of [[cut(long, 28), long], [cut(long, 28, '\n  '), long], [cut(hashed, 20), hashed], [cut(long, 30, ' '), long], [cut(relay, 40), relay], [cut(cut(relay, 50), 26), relay],
+    [`密钥：${cut(long, 28)}\n地址：https://api.example.com/v1`, long], [`OPENAI_API_KEY="${cut(long, 28)}"\nOPENAI_BASE_URL=https://api.example.com/v1`, long], [`${cut(`sk-ant-api03-${mix(90)}`, 60)}\n`, `sk-ant-api03-${mix(90)}`]])
+    assert.deepEqual(recognise(text).map(one => one.key), [key], text);
+  for (const next of ['claude-opus-5-5', 'gpt-5.6', 'Zhang2026', 'https://api.example.com/v1', '20261229', 'default', long.replace('sk-a', 'sk-b')]) assert.equal(recognise(`${relay}\n${next}`)[0].key, relay, next);
+});
+
+test('how sellers, sentences and other keyboards write an address and a key', () => {
+  const key = `sk-${mix(48)}`, address = 'https://api.example.com/v1';
+  for (const text of [`地址【${address}】密钥【${key}】`, `【接口地址】${address}\n【API Key】${key}`, `${address}----${key}`, `地址：https：//api.example.com/v1 密钥：${key}`, `《API地址》：${address}，《密钥》：${key}！`,
+    `Your base URL is ${address} and your API key is ${key}.`, `Invoke-RestMethod -Uri "${address}/chat/completions" -Headers @{ "Authorization" = "Bearer ${key}" }`])
+    assert.deepEqual(recognise(text).map(one => [one.key, one.baseUrl]), [[key, address]], text);
+  assert.equal(recognise(`${address} ${key} 模型：claude-opus-5-5（推荐）`)[0].model, 'claude-opus-5-5');
+  assert.equal(recognise(`Use ${address} with ${key}, model: gpt-5.6.`)[0].model, 'gpt-5.6');
+  assert.ok(recognise('API Key: sk-ab12...')[0].masked, 'three dots at the end are no full stop');
+});
+
 test('a usage script or another secret of a link is never taken for the key', () => {
   const [one] = recognise(`ccswitch://v1/import?resource=provider&app=claude&endpoint=https%3A%2F%2Fapi.example.com&usageApiKey=sk-${hex(48)}&usageBaseUrl=https%3A%2F%2Fother.example&apiKey=sk-${mix(48)}`);
   assert.equal(one.key, `sk-${mix(48)}`);

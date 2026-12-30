@@ -282,6 +282,7 @@ export class NavigationService {
     await this.s.ops.materializeLazyTab(pageId, 'read');
     const page = this.s.page(pageId);
     await page.bringToFront();
+    await this.s.externalEngines.windows.shown(page);
     let note: string | undefined;
     try { await this.s.pageActivator?.(page); }
     catch (error) {

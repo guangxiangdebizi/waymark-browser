@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -103,6 +104,20 @@ function handleOf(child: ChildProcess, cleanup: () => Disposal | Promise<Disposa
   };
 }
 
+/**
+ * Review r8 §4.2: the result is the attempt's evidence now, so a lock the dying browser still holds on a temp file (EBUSY on
+ * Windows) is waited out before the removal is called unconfirmed, which ends the session. A busy computer was seen to need
+ * more than the 11 s this had at first. Nothing else waits meanwhile: a blocking wait would stop every other lane as well.
+ */
+export async function removeWorkingDirectory(cwd: string, waitMs = 60_000): Promise<Disposal> {
+  for (const until = performance.now() + waitMs; ;) {
+    try { await rm(cwd, { recursive: true, force: true }); return { clean: true, reason: null, evidence: { working_directory: 'removed' } }; } catch (err) {
+      if (performance.now() >= until) return { clean: false, reason: `its working directory could not be removed: ${(err as Error).message}`.slice(0, 200), evidence: { working_directory: 'left' } };
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
 export interface ProcessLauncherOptions { entry?: string; args?: string[]; env?: NodeJS.ProcessEnv }
 
 export class ProcessLauncher implements Launcher {
@@ -112,11 +127,7 @@ export class ProcessLauncher implements Launcher {
   async launch(ctx: { attempt_id: string; backend: Backend }): Promise<ExecutorHandle> {
     const cwd = mkdtempSync(join(tmpdir(), 'wm-exec-'));
     const child = spawn(process.execPath, ['--import', TSX_IMPORT, this.options.entry ?? EXECUTOR_ENTRY, '--backend', ctx.backend, ...(this.options.args ?? [])], { cwd, env: minimalEnv(this.options.env ?? process.env, cwd), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    return handleOf(child, () => {
-      // Review r8 §4.2: the result is the attempt's evidence now, so a lock the dying browser still holds on a temp file
-      // (EBUSY on Windows) is waited out (linear backoff, about 11 s in all) before the removal is called unconfirmed.
-      try { rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); return { clean: true, reason: null, evidence: { working_directory: 'removed' } }; } catch (err) { return { clean: false, reason: `its working directory could not be removed: ${(err as Error).message}`.slice(0, 200), evidence: { working_directory: 'left' } }; }
-    });
+    return handleOf(child, () => removeWorkingDirectory(cwd));
   }
 }
 

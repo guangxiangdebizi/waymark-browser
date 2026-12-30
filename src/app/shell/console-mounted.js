@@ -7,9 +7,11 @@
   const { t, th } = window.WaymarkI18n;
   const { esc } = window.AgentLabels;
   const { ago } = window.WaymarkList;
-  const When = window.WaymarkWhen;
+  const When = window.WaymarkWhen, Drafts = window.WaymarkDrafts;
   const { fieldHtml, readForm, gapIn, wireForm, statusName, needsGrant } = window.WaymarkRecipeForm;
   const nameOf = path => String(path).split(/[\\/]/).at(-1);
+  /** What a new script is called while nobody has saved it (console-drafts.js). */
+  const NEW = 'script';
   const ENDINGS = '.py,.pyw,.js,.mjs,.cjs,.ps1,.sh,.bash,.bat,.cmd';
 
   // ------------------------------------------------------------------------------------------------ what is wrong, in words
@@ -17,6 +19,8 @@
   const NOTES = {
     PACKAGES_MISSING: ({ packages, python }) => ({ text: t('运行它的 Python 里还没有这些包：{0}', [packages]), command: pip(python, packages) }),
     OTHER_PYTHON: ({ python }) => ({ text: t('会用这个 Python 运行，它需要的包都在里面：{0}', [python]), calm: true }),
+    MODULES_ELSEWHERE: ({ modules }) => ({ text: t('从这里没有找到：{0}。脚本自己加了 Python 的查找路径，运行时也许能找到，试跑一次就知道。', [modules]), calm: true }),
+    THERE: ({ name }) => ({ text: t('这个已经挂着了，名字是“{0}”。再添加一次，改的就是它。', [name]), calm: true }),
     ASKS: () => ({ text: t('脚本会停下来等人输入，自动运行时没有人在。改成参数，它就会变成这里的一个框。') }),
     REPEATS: () => ({ text: t('脚本自己会一直循环下去。去掉循环，在下面设好多久跑一次就行；不然到时间会被结束。') }),
     COMMANDS: ({ count }) => ({ text: t('脚本里有 {0} 个子命令。把要用的那个写在“另加的参数”最前面。', [count]) }),
@@ -44,6 +48,11 @@
     PROGRAM_SAYS_FAILED: () => ({ text: '' }),
     PROGRAM_FAILED: ({ exit }) => ({ text: exit === undefined || exit === null ? t('脚本被外面结束了。') : t('脚本没有正常结束（退出码 {0}）。', [exit]) })
   };
+  /** The same in one line, for a card and for Home. */
+  function whyText({ error }) {
+    const { reason, about = {}, message = '' } = error ?? {}, { text } = Object.hasOwn(WHY, reason) ? WHY[reason](about) : { text: '' };
+    return (text || String(about.said ?? message).trim().split('\n').at(-1)).replace(/[：:]\s*$/, '');
+  }
   function whyHtml({ error }) {
     if (!error) return '';
     const about = error.about ?? {}, { text, command } = Object.hasOwn(WHY, error.reason) ? WHY[error.reason](about) : { text: '' }, said = about.said ?? (text ? '' : error.message);
@@ -59,7 +68,7 @@
     return `<article class="card rc-card rc-mine" data-id="${esc(recipe.id)}"><div class="rc-head"><h3 translate="no">${esc(recipe.name)}</h3><span class="rc-mine-acts"><button class="btn sm primary" data-rc="start" data-id="${esc(recipe.id)}">${th('运行')}</button><button class="btn sm ghost" data-rc="more" data-id="${esc(recipe.id)}" aria-haspopup="menu" aria-label="${th('更多操作：{0}', [recipe.name])}">${ic('more')}</button></span></div>
       ${recipe.description === nameOf(file) ? '' : `<p translate="no">${esc(recipe.description)}</p>`}
       <p class="rc-places">${effectWarn(recipe.effects)} <span translate="no" title="${esc(file)}">${esc(kept ? file : nameOf(file))}</span> · ${kept ? th('内容存在 Waymark 里') : th('跟着原文件走，改了就生效')}</p>
-      ${mine.length ? `<div class="rc-setups">${mine.map(setupHtml).join('')}</div>` : last ? `<p class="rc-last"><span class="pz-badge ${last.status === 'succeeded' ? 'ok' : 'bad'}">${esc(statusName(last.status))}</span> <small class="muted">${esc(ago(last.startedAt))}</small> <span translate="no">${esc(last.report?.summary ?? '')}</span></p>` : ''}
+      ${mine.length ? `<div class="rc-setups">${mine.map(setupHtml).join('')}</div>` : last ? `<p class="rc-last"><span class="pz-badge ${last.status === 'succeeded' ? 'ok' : 'bad'}">${esc(statusName(last.status))}</span> <small class="muted">${esc(ago(last.startedAt))}</small> ${last.error ? `<span>${esc(whyText(last))}</span>` : `<span translate="no">${esc(last.report?.summary ?? '')}</span>`}</p>` : ''}
       ${mine.length ? '' : `<div class="pz-acts"><button class="btn sm" data-rc="schedule" data-id="${esc(recipe.id)}">${th('让它自己定时跑…')}</button></div>`}</article>`;
   }
 
@@ -103,12 +112,14 @@
   /** Asks for a script and answers with what was read in it. What is dropped or pasted is read at once; `file`: it was dropped on the page. */
   function choose(ctx, file) {
     return new Promise(resolve => {
+      const before = file ? undefined : Drafts.of(NEW);
       const shown = ctx.dialog({ title: t('添加脚本'), wide: true, actions: [{ label: t('取消') }],
-        body: `<div class="rc-source"><textarea class="input" data-source rows="6" spellcheck="false" aria-label="${th('脚本')}" placeholder="${th('把脚本文件拖进来，或者粘贴：\n· 文件的完整路径\n· 平时启动它的那行命令\n· 脚本的内容')}"></textarea>
+        body: `<div class="rc-source">${before ? `<p class="rc-kept" role="status">${esc(t('“{0}”还没有存。', [before.now.name]))} <button type="button" data-goon>${th('接着填')}</button></p>` : ''}<textarea class="input" data-source rows="6" spellcheck="false" aria-label="${th('脚本')}" placeholder="${th('把脚本文件拖进来，或者粘贴：\n· 文件的完整路径\n· 平时启动它的那行命令\n· 脚本的内容')}"></textarea>
           <p class="rc-source-said muted" role="status">${th('先读一遍，告诉你它要填什么、缺什么。读的时候不会运行它。')}</p><div class="rc-found"></div>
           <div class="rc-source-acts"><label class="btn sm">${th('选择文件…')}<input type="file" accept="${ENDINGS}" data-file></label><button type="button" class="btn sm primary" data-read disabled>${th('读一下')}</button></div></div>` });
       const box = document.querySelector('#layer .rc-source'), text = box.querySelector('[data-source]'), said = box.querySelector('.rc-source-said'), next = box.querySelector('[data-read]'), found = box.querySelector('.rc-found');
       let ticket = 0;
+      if (before) box.querySelector('[data-goon]').onclick = () => resolve({ before });
       const read = async source => {
         const mine = ++ticket;
         said.className = 'rc-source-said rc-now';
@@ -124,7 +135,13 @@
           found.innerHTML = (error.data?.data?.scripts ?? []).slice(0, 40).map(path => `<button type="button" class="btn sm" data-pick="${esc(path)}" translate="no">${esc(nameOf(path))}</button>`).join('');
         }
       };
-      const readText = () => { if (text.value.trim()) void read({ content: text.value }); }, readFile = async one => { if (one) void read({ file: one.name, content: await one.text() }); };
+      const readText = () => { if (text.value.trim()) void read({ content: text.value }); }, readFile = one => {
+        if (!one) return;
+        // As it is, and not as text: only the computer it comes from knows its code page.
+        const reader = new FileReader();
+        reader.onload = () => void read({ file: one.name, bytes: String(reader.result).replace(/^[^,]*,/, '') });
+        reader.readAsDataURL(one);
+      };
       text.addEventListener('input', () => { next.disabled = !text.value.trim(); });
       // Nobody types a script here letter by letter, so what is pasted is all of it.
       text.addEventListener('paste', () => setTimeout(readText));
@@ -151,9 +168,9 @@
     return `<fieldset class="rc-group"><legend>${th('它要知道的')}</legend><small class="muted">${th('先填好常用的，以后每次运行都可以改。')}</small>${names.map(name => fieldHtml(name, { ...properties[name], names: [name] }, undefined, required.includes(name))).join('')}</fieldset>`;
   }
 
-  function draftHtml(draft, { often, editing, error }) {
+  function draftHtml(draft, { often, editing, error, before }) {
     const { source, notes = [] } = draft, kept = 'content' in source;
-    return `${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}<form class="rc-form" onsubmit="return false">
+    return `${before ? Drafts.notice() : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}<form class="rc-form" onsubmit="return false">
       <label class="rc-field"><span>${th('名字')}</span><input class="input" data-draft="name" maxlength="80" value="${esc(draft.name)}"></label>
       <label class="rc-field"><span>${th('它做什么')}</span><textarea class="input rc-about" rows="2" maxlength="600" data-draft="description">${esc(draft.description === nameOf(source.path ?? source.file) ? '' : draft.description)}</textarea></label>
       <p class="rc-from muted">${kept ? th('存一份副本在 Waymark 里：{0}。原文件以后改了，这里不会跟着变；想跟着变，就填它的完整路径。', [source.file]) : th('跟着原文件走，改了就生效：{0}', [source.path])}</p>
@@ -192,18 +209,26 @@
    * The form of a draft. Answers with the run it started, true once it is saved, or false when it was given up.
    * `editing`: a script that is hung up already; its times are those of its schedules, which have forms of their own.
    */
-  async function fill(ctx, draft, { editing = false } = {}) {
-    const { api, dialog, toast } = ctx;
+  async function fill(ctx, draft, { editing = false, before } = {}) {
+    const { api, dialog, toast } = ctx, name = editing ? `script:${draft.id}` : NEW;
     // A script may say itself when it is to run.
-    let often = { mode: draft.when ? 'clock' : 'once', ...(draft.when ? { text: draft.when } : {}) }, now = draft, error = '';
+    let often = before?.often ?? { mode: draft.when ? 'clock' : 'once', ...(draft.when ? { text: draft.when } : {}) }, now = before?.now ?? draft, error = '';
     for (;;) {
       wireForm();
-      const shown = dialog({ title: editing ? t('修改“{0}”', [draft.name]) : t('添加“{0}”', [now.name]), wide: true, body: draftHtml(now, { often, editing, error }),
-        actions: [{ label: t('取消') }, { label: t('只保存'), value: 'save' }, { label: editing ? t('保存并运行') : t('保存并试跑'), value: 'try', primary: true }] });
+      const shown = dialog({ title: editing ? t('修改“{0}”', [draft.name]) : t('添加“{0}”', [now.name]), wide: true, body: draftHtml(now, { often, editing, error, before: editing && before }),
+        actions: [{ label: t('取消'), value: false }, { label: t('只保存'), value: 'save' }, { label: editing ? t('保存并运行') : t('保存并试跑'), value: 'try', primary: true }] });
       const place = document.querySelector('#layer .dialog');
       place.addEventListener('click', event => void copyCommand(ctx, event));
       When.wire(place, { api });
+      const closed = Drafts.follow(place, name, () => {
+        const value = { now: { ...typedDraft(place, now).draft, notes: now.notes }, often: editing ? often : When.typed(place) };
+        // The text of a script may hold a key, so it stays in this page. Without it there is nothing to go on with later.
+        return { value, lasting: 'content' in value.now.source ? null : value };
+      });
+      if (editing && before) place.querySelector('[data-afresh]').onclick = () => ctx.closeLayer('afresh');
       const { value, box } = await shown;
+      closed(value === false || value === 'afresh');
+      if (value === 'afresh') { before = undefined; now = draft; error = ''; continue; }
       if (!value) return false;
       const { draft: given, values, secrets } = typedDraft(box, now);
       if (!editing) often = When.typed(box);
@@ -216,6 +241,7 @@
         // From here on it is there, whatever comes of its schedule, so another try changes it.
         now = { ...now, id };
         if (when) await api.post(`${at}/schedule`, { inputs: secrets, ...when, enabled: !needsGrant(given.effect) });
+        Drafts.drop(name);
         if (value === 'try') { const run = await api.post(`${at}/run`, { inputs: secrets }); toast(t('已保存，正在试跑')); return run.run; }
         toast(when ? t('已保存，到点就跑') : t('已保存'));
         return true;
@@ -223,10 +249,13 @@
     }
   }
 
-  const add = async (ctx, file) => { const draft = await choose(ctx, file); return draft ? await fill(ctx, draft) : false; };
+  const add = async (ctx, file) => {
+    const draft = await choose(ctx, file);
+    return !draft ? false : draft.before ? await fill(ctx, draft.before.now, { before: draft.before }) : await fill(ctx, draft);
+  };
   /** The same for a script that is here already: { file, content }. */
   const addText = async (ctx, source) => await fill(ctx, await ctx.api.post('/api/recipes/inspect', source));
-  const edit = async (ctx, id) => await fill(ctx, await ctx.api.get(`/api/recipes/${encodeURIComponent(id)}/draft`), { editing: true });
+  const edit = async (ctx, id) => await fill(ctx, await ctx.api.get(`/api/recipes/${encodeURIComponent(id)}/draft`), { editing: true, before: Drafts.of(`script:${id}`) });
 
   /** Away with it and its schedules, and back with both for as long as the message stands there. */
   async function remove(ctx, recipe, plans, reload) {
@@ -255,5 +284,5 @@
     root.addEventListener('drop', event => { root.classList.remove('rc-dropping'); if (!files(event)) return; event.preventDefault(); take(event.dataTransfer.files[0]); });
   }
 
-  window.WaymarkMounted = { card, emptyCard, proposalHtml, runHtml, whyHtml, add, addText, edit, remove, showLog, wireDrop, copyCommand };
+  window.WaymarkMounted = { card, emptyCard, proposalHtml, runHtml, whyHtml, whyText, add, addText, edit, remove, showLog, wireDrop, copyCommand };
 })();

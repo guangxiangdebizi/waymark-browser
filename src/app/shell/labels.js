@@ -282,5 +282,11 @@
     return name;
   }
 
-  root.AgentLabels = { esc, icon, host, starter, stopper, place, describe, stepText, taskName, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
+  /** What an account is called, everywhere: as somebody named it, and the one that is there from the beginning by its own word. */
+  function account(name, known = []) {
+    const own = known.find(one => one.name === (name || 'default'));
+    return !name || name === 'default' || own?.isDefault ? t('默认账号') : own?.label || name;
+  }
+
+  root.AgentLabels = { esc, icon, host, account, starter, stopper, place, describe, stepText, taskName, when, dayLabel, collapseStarted, formatSize, challengeDetail, CHALLENGE_LABEL, CHALLENGE_TONE, KIND_LABEL, STATUS_LABEL, ACT_ACTIONS };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -10,13 +10,15 @@ Choose **Assistant** in the console or press **Ctrl+J** (**Command+J** on Mac). 
 2. Check the **host**, model and key ending. If several providers match, choose the one that issued the key. Open **Details** to edit the address or enter the exact model name. Remote addresses require HTTPS. Only a loopback address can use HTTP.
 3. Select **Connect**. This sends a test request to the provider. The provider may charge for tests and conversations. If you started from Home with a request, that request starts once the connection works.
 
+Waymark reaches a provider the way your other programs do. It follows the system proxy and trusts the certificates of the system. It does not follow a redirect with your key.
+
 For a local model, start Ollama or LM Studio on the Waymark computer, load a model, then select it in the panel. A chat-only model cannot call tools. Choose a model with tool support to perform tasks.
 
 ## Try a task
 
 Open a schedule and ask: “When does this run next?” The chip above the message shows what “this” refers to. Remove it to leave out the selection. To try a new automation, give the assistant the actual page addresses and ask: “Check these prices every morning at 8 and tell me what changed.”
 
-The assistant uses Waymark's MCP server. Review requests to access page contents or change something. Check the target, time, parameters and any proposed script before approving. A [mounted script](mounting.md) may run with your computer account's permissions. Decline if the scope is wrong. A reply from the model is not a receipt: check **Automations** and **Schedules** for the saved work and its next run.
+The assistant uses Waymark's MCP server. Review requests to access page contents or change something. Check the target, time, parameters and any proposed script before approving. For a page, the card names the control and the site, and your answer holds for that page only: if the tab has gone to another site since, nothing is done. If the card shows the text that will be sent, you can change it there, and your version is the one that goes. A [mounted script](mounting.md) may run with your computer account's permissions. Decline if the scope is wrong. A reply from the model is not a receipt: check **Automations** and **Schedules** for the saved work and its next run.
 
 Closing the panel does not stop a running conversation. Use **Stop** to interrupt it; finished actions are not undone. Reopen **Chats** to search titles and messages. Use the chat menu to rename, export or delete a conversation. Use **Undo** immediately to restore a deletion.
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { aboutOf, realCall, thingsOf, valueOf } from './about.js';
 import { askModel } from './clients/ask.js';
 import { helpsFor, ModelError } from './clients/problems.js';
-import { cut, FULL, messagesOf, shortened, sizeOf, summedUpTo, transcript, weightOf } from './context.js';
+import { cut, CUT_TO, FULL, messagesOf, shortened, sizeOf, squeeze, summedUpTo, transcript, weightOf } from './context.js';
 import type { Asks, Conversation, Did, Entry, NewPart, Part, Place, Said, State, Thought } from './parts.js';
 import type { Decision, NewAsk, Ports, Ready, Toolbox } from './ports.js';
 import { SUM_UP, titleOf } from './prompt.js';
@@ -69,6 +69,8 @@ export class Assistant {
 
   /** Words of the person. While it works they are taken up at the next step. */
   say(one: Conversation, text: string, place?: Place): number {
+    // It asked whether to go on because it had not heard from the person for so long.
+    for (const part of this.open(one)) if (part.what === 'money') { part.state = 'allowed'; this.store.touch(one, part); }
     one.turn++;
     this.store.add(one, { kind: 'said', by: 'person', text, ...place && { place }, done: true });
     this.tell(one, { kind: 'person', text: `${this.ports.around(place)}\n\n${text}` });
@@ -105,6 +107,8 @@ export class Assistant {
     return part;
   }
   private callOf(one: Conversation): string | null { const last = one.parts.findLast(part => part.kind === 'did'); return last?.kind === 'did' && last.state === 'running' ? last.id : null; }
+  /** Whether something waits that only a decision ends, and no words. */
+  asks(one: Conversation): boolean { return this.open(one).some(({ what }) => what !== 'money'); }
   private open(one: Conversation): Asks[] { return one.parts.filter((part): part is Asks => part.kind === 'asks' && part.state === 'open'); }
 
   /** The person's decision in the conversation. */
@@ -129,9 +133,11 @@ export class Assistant {
     if (this.runs.has(one.id) && waits) { if (!this.open(one).length) this.state(one, 'working'); return; }
     if (part.what === 'money') { if (state === 'allowed') this.go(one); else this.rest(one); return; }
     const what = part.title || part.says;
-    this.tell(one, { kind: 'person', aside: true, text: state === 'allowed' ? `[Waymark: the person allowed "${what}"${part.request ? ` (${part.request})` : ''}. Go on with it.]`
-      : state === 'refused' ? `[Waymark: the person refused "${what}". Do not try the same by another way; say what is left without it.]` : `[Waymark: the question about "${what}" is over without an answer: its time ran out or it was taken back.]` });
-    if (!this.runs.has(one.id)) { if (state === 'gone') this.rest(one); else this.go(one); }
+    // What a person did on a page is seen on the page, and not by their saying so.
+    const did = part.what === 'help' && state !== 'gone' && (state === 'allowed' ? `[Waymark: the person says that this is done: "${what}". Look at the page to see whether it worked, then go on.]` : `[Waymark: the person did not do this: "${what}". Say what is left without it.]`);
+    this.tell(one, { kind: 'person', aside: true, text: did || (state === 'allowed' ? `[Waymark: the person allowed "${what}"${part.request ? ` (${part.request})` : ''}. Go on with it.]`
+      : state === 'refused' ? `[Waymark: the person refused "${what}". Do not try the same by another way; say what is left without it.]` : `[Waymark: the question about "${what}" is over without an answer: its time ran out or it was taken back.]`) });
+    if (this.runs.has(one.id)) { if (!this.open(one).length) this.state(one, 'working'); } else if (state === 'gone') this.rest(one); else this.go(one);
   }
 
   // The work itself.
@@ -189,7 +195,7 @@ export class Assistant {
       const { steps: most } = this.ports.settings();
       if (most && steps >= most) { this.ask(one, { what: 'money', title: '', says: String(steps), request: null, until: null, always: false }, null); return; }
       const ready = this.ports.ready(one.connection, one.model);
-      if (!ready) throw new ModelError('NO_CONNECTION', 'No provider is set up for this conversation.');
+      if (!ready) throw one.connection ? new ModelError('CONNECTION_GONE', 'The connection of this conversation was removed.') : new ModelError('NO_CONNECTION', 'No provider is set up for this conversation.');
       const box = await this.box(one), tools = ready.tools === false ? [] : await box.tools(), system = this.ports.system();
       await this.makeRoom(one, ready, system, tools, signal);
       let heard: { answer: Answer; stop: Stop };
@@ -202,21 +208,35 @@ export class Assistant {
         continue;
       }
       const { answer, stop } = heard;
+      // Each of these is given up when it comes again at once, and not when it has come before in a long turn.
+      if (stop !== 'length') longer = 0;
+      if (stop !== 'full') full = 0;
+      if (answer.text || answer.calls.length) empty = 0;
       if (stop === 'declined') throw new ModelError('DECLINED', `${ready.connection.name} did not answer this.`, { provider: ready.connection.provider });
       if (!answer.text && !answer.calls.length && stop === 'done') {
         if (empty++) throw new ModelError('ANSWER_BROKEN', `${ready.connection.name} answered with nothing.`, { provider: ready.connection.provider });
         one.entries.push({ kind: 'person', aside: true, text: '[Waymark: your answer was empty. Say in a few words what you found or did, or go on.]' });
         continue;
       }
-      one.entries.push({ kind: 'answer', answer });
+      const silent = !answer.text && !answer.calls.length;
+      if (!silent || stop !== 'length') one.entries.push({ kind: 'answer', answer });
       steps++;
       if (answer.calls.length) {
         if (!tools.length) throw new ModelError('NO_TOOLS', 'This connection does not support tools.');
-        await this.calls(one, box, answer, seen, signal);
+        await this.calls(one, box, answer, stop === 'length', seen, signal);
         continue;
       }
-      if (stop === 'full' && !full++) { await this.shorten(one, ready, system, tools, signal); continue; }
-      if (stop === 'length' && longer++ < LONGER) { one.entries.push({ kind: 'person', aside: true, text: '[Waymark: your answer was cut off for its length. Go on exactly where it ended.]' }); continue; }
+      if (stop === 'full') {
+        if (full++) throw new ModelError('TOO_LONG', `${ready.connection.name}: ${ready.model} has no room left for its answer.`, { provider: ready.connection.provider });
+        await this.shorten(one, ready, system, tools, signal);
+        continue;
+      }
+      if (stop === 'length' && !run.said.length) {
+        // An answer without an end does not count as one: whoever reads it would take the half for the whole.
+        if (longer++ >= LONGER) throw new ModelError('ANSWER_BROKEN', `${ready.connection.name}: the answer was cut off for its length, ${longer} times in a row.`, { provider: ready.connection.provider });
+        one.entries.push({ kind: 'person', aside: true, text: silent ? '[Waymark: you reached your longest answer before you had said or done anything. Think less and go on.]' : '[Waymark: your answer was cut off for its length. Go on exactly where it ended.]' });
+        continue;
+      }
       if (stop !== 'again' && !run.said.length) return;
     }
   }
@@ -263,7 +283,7 @@ export class Assistant {
   private contextOf(ready: Ready): number { return ready.context ?? this.ports.settings().contextTokens; }
 
   /** The calls of one answer, one after the other. What is under way is on disk before it begins. */
-  private async calls(one: Conversation, box: Toolbox, answer: Answer, seen: Map<string, number>, signal: AbortSignal): Promise<void> {
+  private async calls(one: Conversation, box: Toolbox, answer: Answer, cutOff: boolean, seen: Map<string, number>, signal: AbortSignal): Promise<void> {
     const entry: Extract<Entry, { kind: 'results' }> = { kind: 'results', results: [] };
     one.entries.push(entry);
     for (const call of answer.calls) {
@@ -275,7 +295,7 @@ export class Assistant {
       // No durable intent, no side effect. Recovery must never mistake an interrupted write for work not begun.
       await this.store.save(one);
       signal.throwIfAborted();
-      const text = await this.call(one, box, call, part, input, signal).catch((error: unknown) => { if (error instanceof Stopped) result.text = error.why === 'person' ? STOPPED : UNDER_WAY; throw error; });
+      const text = await this.call(one, box, call, cutOff, part, input, signal).catch((error: unknown) => { if (error instanceof Stopped) result.text = error.why === 'person' ? STOPPED : UNDER_WAY; throw error; });
       const key = createHash('sha256').update(`${call.name} ${JSON.stringify(call.input)} ${text.replace(/nonce=[\w-]+/g, '')}`).digest('base64url'), times = (seen.get(key) ?? 0) + 1;
       seen.set(key, times);
       result.text = shortened(text, this.ports.settings().resultChars) + (times >= TOLD_AFTER ? `\n[Waymark: this is time ${times} of the same call with the same answer. Do something else, or tell the person what is in the way.]` : '');
@@ -284,10 +304,10 @@ export class Assistant {
     }
   }
 
-  private async call(one: Conversation, box: Toolbox, call: Call, part: Did, input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+  private async call(one: Conversation, box: Toolbox, call: Call, cutOff: boolean, part: Did, input: Record<string, unknown>, signal: AbortSignal): Promise<string> {
     const began = performance.now();
     let text: string, failed = true;
-    if (call.broken !== undefined) text = `The arguments of this call are no valid JSON, so nothing was done. Send the call again. What came: ${call.broken.slice(0, 300)}`;
+    if (call.broken !== undefined) text = `${cutOff ? 'Your answer reached its longest length in the middle of this call, so nothing was done. Send the call again with less in it, or in several steps.' : 'The arguments of this call are no valid JSON, so nothing was done. Send the call again.'} What came: ${call.broken.slice(0, 300)}`;
     else if (this.ports.scrub && this.ports.scrub(JSON.stringify(call.input)) !== JSON.stringify(call.input)) text = 'Waymark refused a secret in a tool call.';
     else {
       const outcome = await box.call(call.name, call.input, signal).catch((error: unknown) => { signal.throwIfAborted(); return { text: error instanceof Error ? error.message : String(error), failed: true }; });
@@ -295,12 +315,15 @@ export class Assistant {
       ({ text, failed = false } = outcome);
     }
     text = this.ports.scrub?.(text) ?? text;
-    const value = valueOf(text) as { error?: unknown; code?: string; reason?: string; ok?: boolean } | undefined;
+    const value = valueOf(text) as { error?: unknown; code?: string; reason?: string; ok?: boolean; completed?: number; haltedReason?: string; steps?: { ok?: boolean; error?: unknown; code?: string }[] } | undefined;
+    // Several steps in one call come back as an answer that says how far it came, also when none of them was done.
+    failed ||= value?.ok === false && [value.completed, value.error, value.haltedReason].some(said => said !== undefined);
+    const step = failed && Array.isArray(value?.steps) ? value.steps.findLast(one => one?.ok === false) : undefined;
     const refused = failed && ['ACTION_DENIED', 'CONFIRM_DENIED', 'ACCESS_DENIED', 'USER_ABORTED'].includes(String(value?.code));
     Object.assign(part, {
       state: refused ? 'refused' : failed ? 'failed' : 'done', ms: Math.round(performance.now() - began), about: { ...part.about, ...aboutOf(part.tool, input, value) }, things: thingsOf(part.tool, input, value),
       output: text.slice(0, SHOWN_CHARS), whole: text.length <= SHOWN_CHARS,
-      ...failed && { error: { ...value?.code && { code: value.code }, ...value?.reason && { reason: value.reason }, message: String(value?.error ?? text).slice(0, 1000) } }
+      ...failed && { error: { ...(value?.code ?? step?.code) && { code: value?.code ?? step?.code }, ...value?.reason && { reason: value.reason }, message: String(value?.error ?? step?.error ?? value?.haltedReason ?? text).slice(0, 1000) } }
     } satisfies Partial<Did>);
     this.store.touch(one, part);
     await this.store.keep(one.id, part.id, { input, output: text });
@@ -311,14 +334,23 @@ export class Assistant {
   // Room.
 
   private async makeRoom(one: Conversation, ready: Ready, system: string, tools: ToolSpec[], signal: AbortSignal): Promise<void> {
-    if (sizeOf(system, tools, messagesOf(one)) * one.weight > this.contextOf(ready) * FULL) await this.shorten(one, ready, system, tools, signal);
+    if (this.full(one, ready, system, tools)) await this.shorten(one, ready, system, tools, signal);
   }
+  private full(one: Conversation, ready: Ready, system: string, tools: ToolSpec[]): boolean { return sizeOf(system, tools, messagesOf(one)) * one.weight > this.contextOf(ready) * FULL; }
   private async shorten(one: Conversation, ready: Ready, system: string, tools: ToolSpec[], signal: AbortSignal): Promise<void> {
-    const context = this.contextOf(ready);
+    const context = this.contextOf(ready), { name, provider } = ready.connection;
     if (cut(one, system, tools, context)) return;
-    const upTo = summedUpTo(one), before = one.summary;
-    if (upTo <= (before?.upTo ?? 0)) throw new ModelError('TOO_LONG', `${ready.connection.name}: this conversation no longer fits into what ${ready.model} reads at once.`, { provider: ready.connection.provider });
-    const text = transcript(one.entries.slice(before?.upTo ?? 0, upTo), Math.round(context * 1.2)), signalled = { connection: ready.connection, model: ready.model, system: SUM_UP, tools: [], signal };
+    const upTo = summedUpTo(one), older = upTo > (one.summary?.upTo ?? 0);
+    if (older) await this.sumUp(one, ready, upTo, signal);
+    // Tight, and it fits.
+    if (older && !this.full(one, ready, system, tools) || squeeze(one, system, tools, context) || !this.full(one, ready, system, tools)) return;
+    const fixed = sizeOf(system, tools, []) * one.weight;
+    // A new conversation helps when this one is long, and not when the model has no room for any.
+    throw fixed > context * CUT_TO ? new ModelError('TOO_SMALL', `${name}: ${ready.model} reads ${context} tokens at once, and the tools of Waymark alone take about ${Math.round(fixed)}.`, { provider })
+      : new ModelError('TOO_LONG', `${name}: this conversation no longer fits into what ${ready.model} reads at once.`, { provider });
+  }
+  private async sumUp(one: Conversation, ready: Ready, upTo: number, signal: AbortSignal): Promise<void> {
+    const before = one.summary, text = transcript(one.entries.slice(before?.upTo ?? 0, upTo), this.contextOf(ready) / 3 / one.weight), signalled = { connection: ready.connection, model: ready.model, system: SUM_UP, tools: [], signal };
     let summary = '';
     for await (const event of askModel({ ...signalled, messages: [{ role: 'person', text: `${before ? `What was summed up before:\n${before.text}\n\n` : ''}${text}` }] }, this.ports.fetch, this.ports.patience)) {
       if (event.type === 'end') { summary = event.answer.text; this.count(one, ready, weightOf(text), event.usage, event.answer); }

@@ -147,7 +147,7 @@ export function recheckTables(snapshotDir: string, tablesDir: string, spec: Anal
   if (attempts.some(r => r.type === 'attempt_ended' && (r.cleanup as Obj | undefined)?.clean === false)) reasons.push('a cleanup that could not be confirmed');
   if (new Set(requestRows.filter(r => r.phase === 'sent').map(r => Boolean(r.synthetic))).size > 1) reasons.push('synthetic and real requests in one run');
   if (plan.some(k => !sealed.has(k))) reasons.push('a plan cell is not sealed');
-  const run = JSON.parse(snap.files.get('frozen/run.json')?.toString('utf8') ?? 'null') as { protocol: { id: string; sha256: string }; invariant: { price_table?: { version?: string; sha256?: string }; models?: Array<{ model: string; provider: string; options?: Obj }> } } | null;
+  const run = JSON.parse(snap.files.get('frozen/run.json')?.toString('utf8') ?? 'null') as { protocol: { id: string; sha256: string }; invariant: { price_table?: { version?: string; sha256?: string }; models?: Array<{ model: string; provider: string; options?: Obj }>; library?: { validity?: string; learned_on?: string[] } | null } } | null;
   if (!run) reasons.push('no run record');
   else {
     if (run.protocol.id !== spec.protocol?.id || run.protocol.sha256 !== spec.protocol?.sha256) reasons.push('protocol differs from the registration');
@@ -188,6 +188,11 @@ export function recheckTables(snapshotDir: string, tablesDir: string, spec: Anal
     if (index.totals[currency]?.cells_planned !== plan.length || index.totals[currency]?.cells_sealed !== sealed.size) problems.push(`counts ${currency}: index differs from the rows`);
   }
 
+  // A replay arm counts only with a library that transfers and was not learned here (issue #147), by own rules.
+  const library = run?.invariant.library, learned = library?.learned_on ?? [];
+  const replayUnproven = (cell: { arm: string; benchmark: string; task: string }) => cell.arm === 'L3' && (!library || !['held-out-transfer', 'no-scripts'].includes(String(library.validity)) || learned.some(t => t === `${cell.benchmark}/${cell.task}` || (cell.benchmark !== 'fixture' && t.startsWith(`${cell.benchmark}/`))));
+  const unproven = new Set(planCells.filter(c => replayUnproven({ arm: String(c.coords.arm), benchmark: String(c.coords.benchmark), task: String(c.coords.task_id) })).map(c => c.key));
+
   // Table 2: the expected row set, then every row.
   const strataOf = (task: string) => spec.clusters?.[task]?.stratum ?? 'unclustered';
   const scopeBlocks = index.scope === 'registration' ? regBlocks : [...new Map(planCells.map(c => [blockKey(c.coords), c.coords])).values()];
@@ -215,7 +220,8 @@ export function recheckTables(snapshotDir: string, tablesDir: string, spec: Anal
     if (r.cost_per_business_success) {
       const unit = (2n * total + BigInt(sB)) / (2n * BigInt(sB));
       const fmt = `${unit / 1_000_000_000n}.${(unit % 1_000_000_000n).toString().padStart(9, '0')}`;
-      if (missing || !index.formal || r.cost_per_business_success !== fmt) problems.push(`${where}: unit cost ${r.cost_per_business_success}, rows say ${missing || !index.formal ? 'none' : fmt}`);
+      const none = missing || !index.formal || members.some(k => unproven.has(k));
+      if (none || r.cost_per_business_success !== fmt) problems.push(`${where}: unit cost ${r.cost_per_business_success}, rows say ${none ? 'none' : fmt}`);
     }
     const w = wilson95(sB, st.length), got = r.business_wilson95;
     if ((w === null) !== (got === '') || (w && got && JSON.parse(got).some((x: number, i: number) => Math.abs(x - w[i]) > 1e-12))) problems.push(`${where}: Wilson interval differs`);
@@ -234,6 +240,7 @@ export function recheckTables(snapshotDir: string, tablesDir: string, spec: Anal
     const blocks = scopeBlocks.filter(b => String(b.model) === r.model).map(b => blockKey(b));
     const d = blocks.map(b => { const t = amount(`${b}/${enc(c.treatment)}`, r.currency), k = amount(`${b}/${enc(c.control)}`, r.currency); return t === null || k === null ? null : t - k; });
     if (d.some(x => x === null) || blocks.some(b => !sealed.has(`${b}/${enc(c.treatment)}`) || !sealed.has(`${b}/${enc(c.control)}`))) { problems.push(`2-contrasts ${r.contrast}/${r.model}: formal, but a block of the scope is not complete in the rows`); continue; }
+    if (blocks.some(b => unproven.has(`${b}/${enc(c.treatment)}`) || unproven.has(`${b}/${enc(c.control)}`))) { problems.push(`2-contrasts ${r.contrast}/${r.model}: formal, but its replay arm stands on a library not shown to transfer`); continue; }
     const diffs = d as bigint[], mean = Number(diffs.reduce((a, b) => a + b, 0n)) / diffs.length;
     if (!close(Number(r.estimate), mean)) problems.push(`2-contrasts ${r.contrast}/${r.model}: mean difference ${r.estimate}, rows say ${mean}`);
     const p = exactP(diffs);

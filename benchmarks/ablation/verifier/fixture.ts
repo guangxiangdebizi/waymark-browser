@@ -1,5 +1,6 @@
 import { canonicalJson, canonicalSha256 } from '../canonical.js';
-import type { BusinessOutcome, Evidence, ProtocolOutcome, VerdictCheck } from '../types.js';
+import type { WriteReceipt } from '../adapters/types.js';
+import type { BusinessOutcome, Evidence, OfficialDetail, ProtocolOutcome, VerdictCheck } from '../types.js';
 
 /**
  * Fixture verifier rules (review r5 §3). A business outcome is judged from three independent things the executor
@@ -19,7 +20,7 @@ export interface FixtureExpected { schema: 'wm-ablation-fixture-expected/2'; rel
 type Contact = { id: string; name: string; city: string; phone: string; email: string; version: number } & Record<string, unknown>;
 interface Store { submissions: Array<{ id: string; seq: number; fields: Record<string, unknown> }>; contacts: Contact[]; contact_writes: Array<{ seq: number; contact_id: string; changes: Record<string, { from: string; to: string }> }>; orders: Array<{ id: string; tracking: string } & Record<string, unknown>> }
 
-export interface Judgement { verifiable: boolean; success: boolean; business: BusinessOutcome; protocol: ProtocolOutcome; official: null; conflict: string | null; reason: string; checks: VerdictCheck[] }
+export interface Judgement { verifiable: boolean; success: boolean; business: BusinessOutcome; protocol: ProtocolOutcome; official: number | null; official_detail?: OfficialDetail; conflict: string | null; reason: string; checks: VerdictCheck[] }
 
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 const text = (value: unknown) => String(value ?? '').trim();
@@ -28,6 +29,9 @@ const fieldEquals = (name: string, actual: unknown, wanted: unknown) => typeof w
 const normalizeAnswer = (value: unknown) => text(value).replace(/^["'`]+|["'`.]+$/g, '').trim().toUpperCase();
 const uniqueIds = (rows: Array<{ id: string }>) => new Set(rows.map(r => r.id)).size === rows.length;
 const committed = (e: Evidence) => e.receipts.filter(r => r.status === 'committed');
+
+/** Every committed receipt names the object its address names, with consecutive versions. */
+export const fixtureReceiptObjects = (receipts: readonly WriteReceipt[]) => receipts.filter(r => r.status === 'committed').every(r => r.effect !== undefined && (r.path === '/api/onboarding' ? r.effect.kind === 'submission' : r.effect.kind === 'contact_write' && r.path === `/api/contacts/${r.effect.contact_id}` && r.effect.version === r.effect.version_before + 1));
 
 function isStore(value: unknown): value is Store {
   const s = value as Store;
@@ -65,7 +69,7 @@ const RULES: { [K in Expectation['kind']]: (exp: Extract<Expectation, { kind: K 
       { id: 'write_log.prefix_unchanged', passed: same(before.contact_writes, after.contact_writes.slice(0, before.contact_writes.length)) },
       { id: 'write.exactly_once', passed: writes.length === 1 },
       { id: 'write.matches_diff', passed: writes.length === 1 && writes[0].contact_id === exp.target.id && writes[0].seq === before.contact_writes.length + 1 && same(writes[0].changes, expectedChanges) },
-      { id: 'receipts.one_per_change', passed: receipts.length === 1 && receipts[0].path === `/api/contacts/${exp.target.id}` && receipts[0].effect?.seq === writes[0]?.seq },
+      { id: 'receipts.one_per_change', passed: receipts.length === 1 && receipts[0].path === `/api/contacts/${exp.target.id}` && receipts[0].effect?.kind === 'contact_write' && receipts[0].effect.seq === writes[0]?.seq },
       // Review r6 §2.4 wrong-witness: the receipt names the object, and its versions are the store's before and after.
       { id: 'receipts.object_and_versions', passed: receipts.length === 1 && receipts[0].effect?.kind === 'contact_write' && receipts[0].effect.contact_id === exp.target.id && receipts[0].effect.version_before === was?.version && receipts[0].effect.version === now?.version },
       untouched(before, after, 'submissions', 'orders')

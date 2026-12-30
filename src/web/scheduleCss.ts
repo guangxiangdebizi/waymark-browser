@@ -22,7 +22,7 @@ body:has(.sc-form,.sc-log) .toast{display:none}
 .sc-runs>svg path{stroke:var(--bad);stroke-width:2px;vector-effect:non-scaling-stroke}
 .sc-run{display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:36px;padding:4px 12px;border-top:1px solid var(--line)}
 .sc-run:first-child{border-top:0}
-.sc-text{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px}
+.sc-text{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px}.sc-text+.btn{margin-block:8px 4px}
 .sc-analysis{background:var(--surface-2);border-radius:var(--r);padding:12px}
 .sc-visits{list-style:none;margin:8px 0 0;padding:0;border-top:1px solid var(--line)}
 .sc-visits li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}

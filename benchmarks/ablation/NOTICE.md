@@ -7,6 +7,12 @@ Copyright the WebArena authors. The [Apache License, Version 2.0](licenses/Apach
 - [official.ts](webarena/official.ts) ports parts of `evaluation_harness/evaluators.py` and `evaluation_harness/helper_functions.py` to TypeScript.
 - [pyref_official.py](webarena/pyref_official.py) adapts the same functions to compare scores on local pages. Both files describe the changes at the top.
 - [postmill.ts](webarena/postmill.ts) and the [manifest](test/ablation_webarena_manifest.test.ts), [score](test/ablation_webarena_official.test.ts) and [browser](test/ablation_r8_official.test.ts) tests use selected task identifiers, paths and expected values from the benchmark. The pages in the tests are local fixtures. [pin.ts](webarena/pin.ts) identifies the full task list and its checksum. The list lives outside this repository.
+- [helpers.ts](webarena/helpers.ts) ports the helpers of `evaluation_harness/helper_functions.py` that ask a live site; the changes are listed at the top. [original_helpers.py](test/substitute/original_helpers.py) runs the original file, which is not in this repository, for a comparison.
+- [sites.ts](webarena/sites.ts) states archive names, ports, start commands, address settings, login pages and the benchmark's public test accounts from `environment_docker/README.md`, `browser_env/env_config.py` and `browser_env/auto_login.py`.
+
+## Postmill
+
+Copyright (c) 2016-2017 Emma. [Postmill](https://gitlab.com/postmill/Postmill) is under the zlib licence. No file of it is in this repository. [postmill.mjs](test/substitute/postmill.mjs) is a stand-in written for the tests; it uses Postmill's routes, form field names and CSS class names (revision `8cc13eb9d0b2d4c4b397beab704de89dff528303`), and [evidence.ts](webarena/evidence.ts) reads its tables by their names.
 
 ## WorkArena and BrowserGym
 

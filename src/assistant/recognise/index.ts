@@ -1,10 +1,10 @@
-import { addressFor, provider, providerAt, providerNamed, providerOfVariables, providersOfKey, type Provider } from '../providers.js';
+import { addressFor, provider, providerAt, providerNamed, providerOfVariables, providersOfKey, wholeKey, type Provider } from '../providers.js';
 import type { ModelApi } from '../types.js';
 import type { Raw, Source } from './fields.js';
 import { fileIn, fromFile, objectsIn } from './files.js';
 import { linksIn } from './links.js';
 import { fromProse, keyAlone } from './prose.js';
-import { keyIn, tidy, VERSION } from './values.js';
+import { keyIn, mended, tidy, VERSION } from './values.js';
 import { fromVariables, variablesIn, type Variables } from './variables.js';
 
 /**
@@ -124,7 +124,7 @@ function found(raw: Raw): Found {
 }
 
 export function recognise(pasted: string): Found[] {
-  const text = tidy(pasted.slice(0, LONGEST)).replace(/[“”„＂]/g, '"').replace(/[‘’＇]/g, "'");
+  const text = mended(tidy(pasted.slice(0, LONGEST)), wholeKey).replace(/[“”„＂]/g, '"').replace(/[‘’＇]/g, "'");
   const alone = keyAlone(text);
   if (alone && providersOfKey(alone.key!).length) return [found(alone)];
   const { raws: links, rest: withoutLinks } = linksIn(text);

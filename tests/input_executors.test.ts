@@ -47,15 +47,21 @@ let probe: Probe;
 before(async () => { if (chrome) probe = await probeRuntime(); });
 after(async () => { await probe?.close(); });
 
-test('a phone is tapped where Playwright would click with a mouse: the button of an upload', live, async () => {
+test('a phone is tapped where Playwright would click with a mouse: the button of an upload', live, async t => {
   const file = join(probe.root, 'a.txt'), tab = await probe.open('phone');
   writeFileSync(file, 'x');
-  const { text } = await probe.runtime.snapshot(tab.id), ref = /\[ref=(e\d+)\][^\n]*Choose file/.exec(text)![1];
-  await probe.runtime.upload(tab.id, ref, [file]);
+  assert.equal(await tab.page.locator('#file').isVisible(), false, 'only the button can open the picker');
+  const { text } = await probe.runtime.snapshot(tab.id), ref = /\[ref=(e\d+)\] button "Choose file"/.exec(text)?.[1];
+  assert.ok(ref, text);
+  try { await probe.runtime.upload(tab.id, ref, [file]); }
+  catch (error) {
+    t.diagnostic(JSON.stringify({ button: await tab.page.locator('#pick').boundingBox(), events: await tab.events() }));
+    throw error;
+  }
   assert.equal(await tab.page.evaluate("document.getElementById('file').files[0].name"), 'a.txt');
   const seen = await tab.events();
   assert.deepEqual(seen.filter(({ pointer }) => pointer === 'mouse'), []);
-  assert.ok(seen.some(({ type, at }) => type === 'touchstart' && at === 'pick'));
+  assert.ok(seen.some(({ type, at }) => type === 'touchstart' && at === 'pick'), JSON.stringify(seen));
 });
 
 const at = async (page: Page, id: string) => await page.evaluate(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { rx: (r.x + r.width / 2) / innerWidth, ry: (r.y + r.height / 2) / innerHeight }; })()`) as { rx: number; ry: number };

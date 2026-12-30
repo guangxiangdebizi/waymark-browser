@@ -12,9 +12,9 @@ export function unanswered({ message, data: { waitingFor, silentMs } }: WaymarkE
   };
 }
 
-/** The page said nothing before all of the input was out. */
+/** The page said nothing before all of the input was out, or has crashed. */
 export function notSent(error: WaymarkError, report: DispatchReport): WaymarkError {
-  error.message = `${error.message} ${report.dispatched === 'none' ? `Nothing was sent.${error.data.waitingFor ? ' Wait for the page, or open another address, which works at once.' : ''}` : 'Part of the input was sent before that: look at the page before you repeat it.'}`;
+  error.message = `${error.message} ${report.dispatched === 'none' ? `Nothing was sent.${error.data.waitingFor ? ' Wait for the page, or open another address, which works at once.' : ''}` : `${report.dispatched === 'part' ? 'Part of the input' : 'The input'} was sent before that: look at the page before you repeat it.`}`;
   Object.assign(error.data, report);
   return error;
 }

@@ -7,7 +7,7 @@ import { hygieneSettings } from '../../core/options.js';
 import { keepCachesInLimits } from './cacheLimits.js';
 import { acquireUserDataLock } from '../../core/userDataLock.js';
 import { WaymarkError } from '../../errors.js';
-import { type ConcreteEngine, directHostsOf, type ProxyPlan, type ProxyServer, profileDataDir, proxyPlan, requiresLocalBridge, resolveEnginePolicy } from '../../profiles.js';
+import { type ConcreteEngine, DEFAULT_PROFILE, directHostsOf, type ProxyPlan, type ProxyServer, profileDataDir, proxyPlan, requiresLocalBridge, resolveEnginePolicy } from '../../profiles.js';
 import type { AppConfig } from '../../types.js';
 import { tendSignIns } from '../cookies/engineCookies.js';
 import { echoReader, processHostGeo } from '../network/egressGeo.js';
@@ -19,6 +19,7 @@ import { bounded } from '../runtimeHelpers.js';
 import { launchIdentity } from '../persona/identityLaunch.js';
 import { prepareIdentityMode } from '../persona/IdentityResolver.js';
 import { LaunchGate } from './LaunchGate.js';
+import { MinimisedWindows } from './minimisedWindow.js';
 import { findNonChromiumExecutable, launchNonChromiumInstance } from './NonChromiumEngines.js';
 import type { TakenOver } from './handover/adopt.js';
 import { adoptedTabs } from './attachedBrowser.js';
@@ -125,6 +126,7 @@ export class ExternalEnginePool {
   private readonly externalPages = new WeakSet<Page>();
   private readonly pageEngines = new WeakMap<Page, ConcreteEngine>();
   private readonly contextProfiles = new WeakMap<BrowserContext, string>();
+  readonly windows = new MinimisedWindows(context => prepareIdentityMode(this.config, this.contextProfiles.get(context) ?? DEFAULT_PROFILE, false).mode === 'persona', () => Boolean(this.config.browser.automationViewport));
   private readonly launchGate = new LaunchGate(() => hygieneSettings(this.config).maxConcurrentLaunches);
   private readonly findExe: typeof findEngineExecutable;
   private readonly chromeBreakerTtlMs: number;
@@ -398,7 +400,8 @@ export class ExternalEnginePool {
       if (blank && await this.isResponsive(blank) && blank.url() === 'about:blank') return mark(blank);
       if (blank && !blank.isClosed()) void blank.close().catch(() => undefined);
     }
-    return mark(await this.freshTab(inst));
+    const windowed = !this.config.browser.headless && engine !== 'camoufox' && engine !== 'firefox';
+    return mark(windowed ? await this.windows.open(inst.context, () => this.freshTab(inst)) : await this.freshTab(inst));
   }
 
   private async launchInstance(profile: string, engine: Exclude<ConcreteEngine, 'electron'>, registerPage: (page: Page) => void): Promise<ActiveInstance> {

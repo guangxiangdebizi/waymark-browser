@@ -40,7 +40,7 @@ h2.set a:hover{color:var(--accent-text);text-decoration:underline}
 .setting.col>.select{align-self:flex-start}
 .setting>.btn,.setting>.select{flex:none}
 .set-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
-.set-back{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:var(--accent-text);font-size:var(--fs-xs);font-weight:500;cursor:pointer}
+.set-back{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0;border:0;background:none;color:var(--accent-text);font-size:var(--fs-xs);font-weight:500;cursor:pointer}
 .set-back:hover{text-decoration:underline}
 .set-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .set-number{width:88px}

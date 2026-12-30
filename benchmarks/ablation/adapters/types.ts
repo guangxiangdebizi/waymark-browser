@@ -41,8 +41,11 @@ export interface InitialWitness {
  * rejected_unlabelled: no attempt or operation label; rejected_duplicate_op: the operation key was used for another
  * payload (or is still in flight); rejected_wrong_object: the form token does not name the object written to (or is
  * missing); rejected_out_of_scope: the task may not write this kind of object (review r7 §2.1, §2.4).
+ * Real sites only (webarena/writeGate.ts): no_effect: the site answered and its database shows no change (a rejected
+ * form, a save of the same value); unconfirmed: the request left for the site and the environment cannot say what it
+ * changed (the site broke off, or its change log could not be read), so the attempt is not judgeable.
  */
-export type ReceiptStatus = 'committed' | 'replayed' | 'rejected_after_cutoff' | 'rejected_stale_epoch' | 'rejected_not_found' | 'rejected_invalid' | 'rejected_unlabelled' | 'rejected_duplicate_op' | 'rejected_wrong_object' | 'rejected_out_of_scope' | 'abandoned';
+export type ReceiptStatus = 'committed' | 'no_effect' | 'unconfirmed' | 'replayed' | 'rejected_after_cutoff' | 'rejected_stale_epoch' | 'rejected_not_found' | 'rejected_invalid' | 'rejected_unlabelled' | 'rejected_duplicate_op' | 'rejected_wrong_object' | 'rejected_out_of_scope' | 'abandoned';
 
 /**
  * The environment's own record of one business write request of this lease: accepted (admitted before the cutoff, or
@@ -59,8 +62,11 @@ export interface WriteReceipt {
   object?: string | null;
   /** replayed: the seq of the committed receipt it repeats. */
   duplicate_of?: number;
-  effect?: { kind: 'submission'; id: string; seq: number } | { kind: 'contact_write'; contact_id: string; seq: number; version_before: number; version: number };
+  effect?: { kind: 'submission'; id: string; seq: number } | { kind: 'contact_write'; contact_id: string; seq: number; version_before: number; version: number } | SiteWriteEffect;
 }
+
+/** What one forwarded request changed on a real site: the rows of the site database's own change log it caused. */
+export interface SiteWriteEffect { kind: 'site_write'; site: string; http_status: number; changes: Array<{ seq: number; table: string; op: string; key: string }> }
 
 /** A request the environment refused to attribute: wrong entry, another attempt, after release, stale epoch. */
 export interface QuarantinedRequest { lease_id: string | null; at: string; method: string; path: string; reason: string }
@@ -80,6 +86,39 @@ export interface EnvironmentRecord {
   quarantined: QuarantinedRequest[];
   /** This lease's rows in the environment journal (byte range of env/journal.jsonl). */
   journal: { path: string; from: number; to: number; rows: number; sha256: string };
+  /** Real sites (adapters/webarena.ts): the copies, what the attempt opened, and the recorded official evaluation. */
+  site?: SiteRecord;
+}
+
+/** The official evaluation as recorded on a frozen copy of the sealed end state (webarena/recorder.ts), or why not. */
+export interface OfficialRecord {
+  status: 'recorded' | 'unavailable';
+  reason: string | null;
+  /** The frozen copies, one per site of the task, and the digest of the state read back from them. */
+  replicas: Array<{ site: string; replica_id: string; image_id: string }>;
+  state_sha256: string | null;
+  /** Endpoints the eval spec was compiled for, and live origin -> copy origin. */
+  endpoints: Record<string, { origin: string; deployed: boolean; base_path?: string }> | null;
+  origin_map: Record<string, string>;
+  trace: Ref | null;
+}
+
+export interface SiteRecord {
+  schema: 'wm-ablation-site-record/1';
+  /** SHA-256 of the site lock this environment was built from (webarena/lock.ts). */
+  lock_sha256: string;
+  revision: string;
+  replicas: Array<{ site: string; replica_id: string; image_id: string }>;
+  /** Public address of each deployed site in this lease (the environment's own entry, never the container's port). */
+  origins: Record<string, string>;
+  principals: Record<string, string | null>;
+  /** Main-frame documents the site answered to this attempt, in order (path without query). */
+  documents: Array<{ site: string; path: string; status: number; at: string }>;
+  /** Requests that reached a site this lease does not have. */
+  missing_dependency_hits: Array<{ site: string; method: string; path: string; at: string }>;
+  /** The executor's page address when the agent loop ended, as declared. */
+  final_url: string | null;
+  official: OfficialRecord;
 }
 
 export interface LeaseRequest {
@@ -109,17 +148,28 @@ export interface EnvironmentLease {
   stopNewActions(reason: string): void;
   /** Waits until every business write accepted before the cutoff is booked (or the timeout). */
   settle(timeoutMs?: number): Promise<{ pending: number }>;
-  /** Retires the entry, writes the environment record and returns it with its Ref. */
-  seal(): Promise<{ ref: Ref; record: EnvironmentRecord }>;
+  /**
+   * Retires the entry, writes the environment record and returns it with its Ref. termination: the page address the
+   * executor declared when its loop ended (a real site's official evaluation starts from it).
+   */
+  seal(termination?: { final_url: string | null }): Promise<{ ref: Ref; record: EnvironmentRecord }>;
   /** Ends the lease; clean false (the environment is quarantined) when the entry could not be retired. */
   release(): Promise<{ clean: boolean; quarantine_reason?: string }>;
 }
+
+/** Whether a task can run in this environment at all; a task that cannot stays in the plan and is reported. */
+export interface TaskDependency { task_id: string; status: 'ready' | 'missing_dependency' | 'unsupported'; missing_sites: string[]; reasons: string[] }
 
 export interface TaskAdapter {
   readonly benchmark: string;
   readonly release: string;
   tasks(): TaskSpec[];
   task(id: string): TaskSpec;
+  /**
+   * What the task needs and this environment does not have (absent: every task can run). A task that is not ready is
+   * never leased; its cells stay pending and are reported as missing dependency, never dropped or counted as failures.
+   */
+  dependency?(taskId: string): TaskDependency;
   seedMapping(taskId: string, position: number): SeedMapping;
   /** The witness a restored lease of this task and seed position must show (frozen in the run record at the first start). */
   witnessOf(taskId: string, position: number): InitialWitness;

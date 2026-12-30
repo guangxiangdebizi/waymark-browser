@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { ProgramStep } from '../src/core/plaza/recipe.js';
-import { commandFor, textOf, variableOf, wordsOf } from '../src/ecosystem/programs/command.js';
+import { commandFor, takenForOptions, textOf, variableOf, wordsOf } from '../src/ecosystem/programs/command.js';
 import { failureOf } from '../src/ecosystem/programs/failure.js';
 import { interpreterFor, onPath, THIS_COMPUTER, type Computer } from '../src/ecosystem/programs/interpreter.js';
 import { logEnd } from '../src/ecosystem/programs/log.js';
 import { ProgramOutput, type Progress } from '../src/ecosystem/programs/output.js';
 import { environmentOf, LOG_FILE, runProgram, type ProgramCall } from '../src/ecosystem/programs/run.js';
+import { asFile } from '../src/ecosystem/programs/text.js';
 
 // Programs of recipes: what starts them, what they are told, what they say, and how they end.
 
@@ -37,7 +38,7 @@ test('a program may say nothing special: its last lines are kept, and the last J
 });
 
 test('a program that prints one JSON text over several lines is understood, and a log that only looks like it is not', () => {
-  assert.deepEqual(heard(out => out.push(Buffer.from('[\n {"asin": "B0"},\n {"asin": "B1"}\n]\n'))).result, { rows: [{ asin: 'B0' }, { asin: 'B1' }] });
+  assert.deepEqual(heard(out => out.push(Buffer.from('\n[\n {"asin": "B0"},\n {"asin": "B1"}\n]\n'))).result, { rows: [{ asin: 'B0' }, { asin: 'B1' }] });
   assert.deepEqual(heard(out => out.push(Buffer.from('{\n "price": 3\n}\n'))).result, { rows: [{ price: 3 }] });
   assert.equal(heard(out => out.push(Buffer.from('[INFO] started\n[INFO] done\n'))).result, undefined);
 });
@@ -45,6 +46,21 @@ test('a program that prints one JSON text over several lines is understood, and 
 test('colours, a line that is written over, and the code page of an old Windows program do not spoil the text', () => {
   const said = heard(out => { out.push(Buffer.from('\u001b[32mok\u001b[0m\n 10%\r 100%\n')); out.push(Buffer.from([0xbf, 0xe2, 0xb4, 0xe6, 0x0a])); });
   assert.deepEqual(said.lines, ['ok', ' 100%', '库存']);
+});
+
+test('what a progress bar has written over is gone, however often and long it does so', () => {
+  const bar = Array.from({ length: 200 }, (_, step) => `\r ${step / 2}% of 7`).join(''), said = heard(out => { out.push(Buffer.from('begun\n')); for (const part of [bar.slice(0, 700), bar.slice(700)]) out.push(Buffer.from(part)); out.push(Buffer.from('\r100% of 7\r')); out.push(Buffer.from('\nall 7 done\r\n')); });
+  assert.deepEqual(said.lines, ['begun', '100% of 7', 'all 7 done']);
+  assert.deepEqual(heard(out => out.push(Buffer.from('1 of 3\r2 of 3\r3 of 3'))).last, ['3 of 3']);
+});
+
+test('a line without an end does not gather in memory, and never ends Waymark', () => {
+  const part = Buffer.alloc(8 * 1024 * 1024, 'x'), before = process.memoryUsage().arrayBuffers;
+  let most = 0;
+  const said = heard(out => { for (let i = 0; i < 40; i++) { out.push(Buffer.from(part)); most = Math.max(most, process.memoryUsage().arrayBuffers); } out.push(Buffer.from('\n{"summary":"done"}\n')); });
+  assert.deepEqual(said.result, { summary: 'done' });
+  assert.equal(said.lines.join('').length, 40 * part.length, 'nothing of it is lost');
+  assert.ok(Math.max(...said.lines.map(line => line.length)) <= 40 * 1024 * 1024 && most - before < 200 * 1024 * 1024, `${Math.round((most - before) / 1e6)} MB`);
 });
 
 const windows = (there: string[], more: Partial<Computer> = {}): Computer => ({
@@ -73,6 +89,11 @@ test('an input becomes the words a script expects; one left empty leaves its fla
   assert.deepEqual(wordsOf(step({ args }), { site: '', dry: false, tags: [] }), ['--fast']);
   // A value that looks like a flag stays a value.
   assert.deepEqual(wordsOf(step({ args: [{ input: 'q', flag: '--query' }] }), { q: '-5 days' }), ['--query=-5 days']);
+  // Without a flag to be tied to, or behind a short one, it would not.
+  const taken = (arg: ProgramStep['args'][number], value: unknown, runner: ProgramStep['with'] = 'python') => takenForOptions([step({ args: ['--fast', arg], with: runner })], { q: value })?.word;
+  assert.deepEqual([taken({ input: 'q' }, '--out=x'), taken({ input: 'q' }, ['shoes', '-rf']), taken({ input: 'q', flag: '-q' }, '-x'), taken({ input: 'q', flag: '--query' }, ['a', '--out']), taken({ input: 'q' }, '--')], ['--out=x', '-rf', '-x', '--out', '--']);
+  for (const value of ['shoes', '-5', '-.5 °C', '- shoes', 'a --out=x', '', -3]) assert.equal(taken({ input: 'q' }, value), undefined, String(value));
+  assert.deepEqual([taken({ input: 'q', flag: '--query' }, '--out=x'), taken({ input: 'q' }, '--out=x', 'powershell')], [undefined, undefined]);
   assert.equal(variableOf('creatorList'), 'WAYMARK_INPUT_CREATOR_LIST');
   assert.equal(textOf(['a', 'b']), 'a\nb');
   assert.equal(textOf([{ at: 1 }]), '[{"at":1}]');
@@ -82,6 +103,22 @@ test('a batch file never gets a word the Windows command line would run', () => 
   const computer = windows(['C:\\jobs\\back up.bat'], { env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe', PATH: '' } }), batch = step({ run: 'C:\\jobs\\back up.bat', with: 'shell', args: [{ input: 'to' }] });
   assert.deepEqual(commandFor(batch, batch.run, { to: 'D:\\my files' }, 'C:\\run', computer).words, ['/d', '/s', '/c', '""C:\\jobs\\back up.bat" "D:\\my files""']);
   for (const to of ['a & del x', '%PATH%', 'a"b', 'a\nb']) assert.throws(() => commandFor(batch, batch.run, { to }, 'C:\\run', computer), /batch file.*Nothing ran/s);
+  // It starts in its folder, so the name of that is none of the words.
+  const odd = step({ run: 'C:\\R&D 100%\\go.bat', with: 'shell' });
+  assert.deepEqual(commandFor(odd, odd.run, {}, 'C:\\run', computer), { program: 'C:\\Windows\\System32\\cmd.exe', words: ['/d', '/s', '/c', '".\\go.bat"'], cwd: 'C:\\R&D 100%', env: {}, verbatim: true });
+});
+
+test('a batch file and a PowerShell script that are kept as texts do what they say in every language', { skip: process.platform !== 'win32' && 'Windows only' }, async t => {
+  const { dir, call } = place(t);
+  const kept = async (file: string, text: string) => {
+    const folder = join(dir, file), path = join(folder, file), files = join(folder, 'files');
+    mkdirSync(folder);
+    writeFileSync(path, asFile(file, text));
+    const { exit, last, failure } = await runProgram(call(path, { step: step({ run: file, with: file.endsWith('.ps1') ? 'powershell' : 'shell' }), folder, files }));
+    return { exit, last, failure: failure?.message, made: readdirSync(files) };
+  };
+  assert.deepEqual(await kept('make.bat', '@echo off\ncall :make 库存\ngoto :eof\n:make\nmkdir "%WAYMARK_FOLDER%\\%1 表"\necho %1 好了\n'), { exit: 0, last: ['库存 好了'], failure: undefined, made: ['库存 表'] });
+  assert.deepEqual(await kept('make.ps1', '$name = "库存"\nif ($name.Length -ne 2) { throw "$($name.Length) signs" }\nNew-Item -ItemType Directory (Join-Path $env:WAYMARK_FOLDER $name) | Out-Null\nWrite-Output "$name 好了"'), { exit: 0, last: ['库存 好了'], failure: undefined, made: ['库存'] });
 });
 
 test('the program sees the environment of the person, and nothing that would make it take itself for this Waymark', () => {
@@ -143,6 +180,22 @@ test('a script is started with its inputs, leaves files and a result, and a pass
   // What it was told is gone with it: the record has the inputs, without the password.
   assert.equal(existsSync(join(dir, 'run', 'inputs.json')), false);
   assert.equal(existsSync(join(dir, 'run', 'before.json')), false);
+});
+
+test('a program that writes as fast as it can leaves the others their turn', async t => {
+  const { dir, script, call } = place(t), line = 'x'.repeat(19), lines = 1_000_000;
+  const file = script('fast.cjs', `const part = ${JSON.stringify(`${line}\n`)}.repeat(1000); let n = 0;
+    const more = () => { while (n < ${lines / 1000}) { n++; if (!process.stdout.write(part)) return void process.stdout.once('drain', more); } console.log('{"summary":"done"}'); }; more();`);
+  let last = 0, longest = 0, going = true;
+  const turn = () => { const now = performance.now(); if (last) longest = Math.max(longest, now - last); last = now; if (going) setImmediate(turn); }, speaking = runProgram(call(file));
+  // The turns while it speaks are counted, and not the wait for its start.
+  while (!existsSync(join(dir, 'run', LOG_FILE))) await new Promise(resolve => setTimeout(resolve, 1));
+  turn();
+  const { result } = await speaking;
+  going = false;
+  assert.deepEqual(result, { summary: 'done' });
+  assert.equal(readFileSync(join(dir, 'run', LOG_FILE), 'utf8').split('\n').filter(said => said.endsWith(line)).length, lines);
+  assert.ok(longest < 400, `the others waited for ${Math.round(longest)} ms`);
 });
 
 test('a script that fails says why, one that is gone never starts, and one that is called off ends with all it started', async t => {

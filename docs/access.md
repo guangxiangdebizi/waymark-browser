@@ -69,7 +69,7 @@ The token (`wmk_…`) is shown once; Waymark keeps its SHA-256. Give it to the c
 | `profiles` | configuring, parking and retiring profiles |
 | `admin` | everything, settings and tokens included; cannot be limited to profiles |
 
-`--profiles` limits a token to those profiles. Tabs, downloads, challenges, schedules and ledger entries of other profiles are left out of its lists, and naming one of them directly fails. A schedule that runs a workflow module can use every profile, so such a token does not see it, and making, changing or running one takes `admin`. What belongs to no single profile (tasks, statistics, scripts and skills, cookies of other browsers on this computer) is closed to such a token.
+`--profiles` limits a token to those profiles. Tabs, downloads, challenges, schedules, runs of automations and ledger entries of other profiles are left out of its lists, and naming one of them directly fails. A schedule that runs a workflow module can use every profile, so such a token does not see it, and making, changing or running one takes `admin`. A script a person has added as an [automation](mounting.md) gets no more rights than the token that starts it; by the clock it runs with those of the person, so such a token cannot schedule one. What belongs to no single profile (tasks, statistics, scripts and skills, cookies of other browsers on this computer) is closed to such a token.
 
 | Answer | Meaning |
 |---|---|

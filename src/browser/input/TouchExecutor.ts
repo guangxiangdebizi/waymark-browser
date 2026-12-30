@@ -5,6 +5,7 @@ import { callSignal } from '../../core/callSignal.js';
 import { assertInput, pageInput } from '../../core/pageInput.js';
 import { WaymarkError } from '../../errors.js';
 import { planHold, planSwipes, planTap } from '../../capabilities/providers/touchPlan.js';
+import { answered } from '../../capabilities/execution/answered.js';
 import { heightAboveKeyboard, touching } from './phoneKeyboard.js';
 
 /** Delivers one contact of a finger as it was planned (#181, #202). A page that takes a mouse refuses it. */
@@ -14,7 +15,7 @@ export async function executeContact(page: Page, plan: ContactPlan, signal = cal
   // A tap, not a swipe: only that opens the keyboard of a field.
   if (plan.points.length === 1) touching(page);
   const cdp = await page.context().newCDPSession(page);
-  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', touchPoints: Point[] = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', touchPoints: Point[] = []) => answered(page, cdp.send('Input.dispatchTouchEvent', { type, touchPoints }));
   let down = false;
   try {
     for (const { x, y, dt } of plan.points) {

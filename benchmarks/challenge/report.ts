@@ -1,10 +1,12 @@
 import { madeWith } from '../shared/manifest.js';
 import type { ClassifierReport } from './classify.js';
+import type { LayeredReport } from './layered.js';
+import { layeredMarkdown } from './layeredReport.js';
 import type { Share } from './metrics.js';
 import type { SolverReport } from './solve.js';
 import { OUTCOMES, SURFACES, type TakeoverRow } from './takeover.js';
 
-export interface ChallengeResult { schema: 'wm-challenge-bench/1'; manifest: Record<string, unknown>; classifier?: ClassifierReport; solvers?: SolverReport; takeover?: TakeoverRow[] }
+export interface ChallengeResult { schema: 'wm-challenge-bench/1'; manifest: Record<string, unknown>; classifier?: ClassifierReport; layers?: LayeredReport; solvers?: SolverReport; takeover?: TakeoverRow[] }
 
 const percent = (value: number | undefined) => value === undefined ? 'n/a' : `${(100 * value).toFixed(1)}%`;
 const of = (item: Share) => `${item.hits}/${item.n} = ${percent(item.rate)}${item.interval ? ` (95%: ${percent(item.interval[0])} to ${percent(item.interval[1])})` : ''}`;
@@ -41,11 +43,12 @@ function takeover(rows: TakeoverRow[]): string[] {
     `| Ended | ${SURFACES.join(' | ')} |`, `|---|${SURFACES.map(() => '---:|').join('')}`, ...OUTCOMES.map(outcome => `| ${outcome} | ${SURFACES.map(surface => cell(surface, outcome)).join(' | ')} |`), '',
     '`native`: the input goes straight into the tab. `projected`: through the live view of the tab in Waymark.', '',
     `Written during a pause: ${rows.reduce((sum, row) => sum + row.writesDuringPause, 0)}. Placed more than once: ${rows.filter(row => row.submissions > 1).length}.`, '',
-    ...failed.slice(0, 10).map(row => `- ${row.surface}, ${row.outcome}, round ${row.round}: ${row.problem ?? Object.entries(row.checks).filter(([, good]) => !good).map(([name]) => name).join(', ')}`), ...(failed.length ? [''] : [])
+    `| Starting state | Right | Pause, median |`, '|---|---:|---:|', ...[...new Set(rows.map(row => row.state))].map(state => { const own = rows.filter(row => row.state === state), pauses = own.flatMap(row => row.pauseMs ?? []).sort((x, y) => x - y); return `| ${state} | ${own.filter(row => row.ok).length}/${own.length} | ${pauses.length ? `${(pauses[Math.floor(pauses.length / 2)] / 1000).toFixed(1)} s` : 'n/a'} |`; }), '',
+    ...failed.slice(0, 40).map(row => `- ${row.surface}, ${row.outcome}, ${row.state}: ${row.problem ?? Object.entries(row.checks).filter(([, good]) => !good).map(([name]) => name).join(', ')}`), ...(failed.length ? [''] : [])
   ];
 }
 
 export function markdown(result: ChallengeResult): string {
   return ['# Challenges: telling them apart, local solvers, taking over', '', `${madeWith(result.manifest)}, ${result.manifest.headless ? 'headless' : 'with a window'}. Measured ${result.manifest.startedAt}. Pages of this repository on 127.0.0.1 only.`, '',
-    ...(result.classifier ? classifier(result.classifier) : []), ...(result.solvers ? solvers(result.solvers) : []), ...(result.takeover ? takeover(result.takeover) : [])].join('\n');
+    ...(result.classifier ? classifier(result.classifier) : []), ...(result.layers ? layeredMarkdown(result.layers) : []), ...(result.solvers ? solvers(result.solvers) : []), ...(result.takeover ? takeover(result.takeover) : [])].join('\n');
 }

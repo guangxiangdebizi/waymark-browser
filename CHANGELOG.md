@@ -2,7 +2,70 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
-## Unreleased
+## v0.42.1 - Safer, and done to the end
+
+**Security: please upgrade**
+
+- **Web pages are kept away from the browser's DevTools port.** Waymark drives each browser through a port on this computer. A site that found out its address could connect to it and use every tab, signed-in accounts included. Requests of web pages are refused now. Agents, Playwright, Puppeteer, the command line and Python clients connect as before, also through a tunnel.
+- **Nothing that Waymark keeps for itself can be uploaded,** wherever its folder lies. With a copy of Waymark in Documents or on the desktop, an agent could send conversations, backups or the access token to a site.
+- A password you give a schedule goes only to the automation and the field you entered it for. A grant to publish, delete or pay stays with the recipe and the version you gave it for.
+- "Ask me first" asks before every use of a saved sign-in, also when the page offers it a moment after the click.
+- An agent can no longer name files on a network share. One such path could hold up all of Waymark for 21 seconds.
+- Text from a page can no longer become an option of a script that runs after another schedule.
+- A token limited to some profiles sees the automations of those only, counts as an agent over HTTP as well, and `/readyz` names no profile to a program without a token.
+- Passwords are also hidden where a form or a page has written them with other signs, and a provider's key stays hidden for as long as Waymark runs.
+
+**Work that ended half-way**
+
+- **A long form is finished.** Text without a `speed` was typed at the pace of the profile whatever its length, and a call that ran out of its 120 seconds left half a form behind. Typing now takes the first faster pace that fits into the time the call has. A `speed` in the call still holds ([typing](docs/plugins.md#keyboard-provider)).
+- **An act comes back when the page or a frame does not.** A page that hangs, crashes or is replaced while it takes an input ends the act with what was sent. It used to hold the call for ever.
+- **A return visit no longer hangs for 30 seconds.** On sites that work with a service worker, tidying up could end the worker while it fetched the page of a visit.
+- **Tabs opened in a minimised Chrome or Edge can be used, and the window stays away.** About every second new tab brought it to the front, and the others had no size, so nothing in them could be clicked.
+- **A browser that ends is noticed at once.** If its connection drops before the system has released its process, calls under way end instead of running into their timeout. A closed tab stays a closed tab.
+- `act` with a name that is found only in a frame says in which one. A network report no longer calls a request body readable that it did not keep.
+- **Sync over WebDAV** sends a piece again when the server had its file locked.
+
+**Scripts and schedules**
+
+- **Each command of one script is an automation of its own.** Adding `card.py asin` used to replace `card.py trends` without a word.
+- `waymark recipes remove` works again.
+- **A script starts as its line did,** with short options, words in their order, any folder name, and text in GBK or UTF-16. A module that lies in the script's project is not reported as missing, and no install line is offered for it.
+- Scheduled commands open no black windows. A schedule shows why its script failed, the file it left, and whether it waits for its turn. It also waits while the same script is run by hand.
+- A script that prints very fast no longer freezes Waymark, and one that runs often no longer pushes out the results of the others. PowerShell and batch scripts keep Chinese and other signs. A file trigger handles every file when hundreds arrive at once.
+- A watch that could read nothing says why, page by page.
+- When screen and computer have different clocks, Waymark asks once which one counts. Emptying a watched folder with thousands of files no longer stops Waymark for seconds.
+
+**Assistant**
+
+- **It finds the way to your model.** Requests go through the system proxy, and an error says what stands in the way: the key, the model's name, the quota, the network, or a web page in place of an answer. Settings are recognised in more of the forms people paste, and a wrong guess can be corrected where it stands.
+- **A conversation survives a bad moment.** An answer that broke off is shown as broken off, one broken call no longer makes the provider refuse the rest, and conversations that were at work when Waymark ended are found again. A long one is cut to size in milliseconds; that used to hold up all of Waymark for up to half a minute.
+- **Its question names the control and the page,** your yes holds for that site only, and a text you change in the question is the text that goes. No file of your computer is read for the model before you said yes.
+- Its pages stay open for your next sentence, and a sign-in it needs is a card in the chat.
+
+**Updates on Windows**
+
+- **An update that fails half-way brings the old Waymark back.** Setup waits for a Waymark that closes slowly, and takes its copy away again when it cannot go on.
+- `waymark start` and agents that start Waymark by themselves wait for an update that has it closed. They used to bring the old version up in between, and the update failed.
+- Updates work for accounts whose folder has letters outside English, or an `&`. A staged release can be read by the account that starts it and gets its name only when it is whole.
+- `waymark setup` leaves a running Waymark alone and says so. It used to replace the files under it. Run `waymark stop` first.
+- Task Scheduler gets the real result of an update check that runs without a console window. A check that went well could look failed.
+- `waymark update` says when GitHub refused the request, why a build was refused, and when a scheduled task starts a Python that is gone.
+
+**macOS**
+
+- Diagnostics can compare the graphics card of an Intel Mac, where Metal names the model and no PCI ID. Names that are unknown or fit several models still say that nothing could be compared.
+- The browser tests no longer depend on the Mac's own host name, and wait for the first layout before they measure input.
+
+**Console**
+
+- A change shows at once on every open screen. An account has one name on every page. Search finds scripts by name.
+- A half filled in form is kept when it is closed by mistake or the page begins anew. Controls are large enough to press on a phone, have names for screen readers, and follow the keyboard.
+- Home shows what you ran yourself, without an AI.
+- Opening a grouped list or changing its grouping no longer blocks a restart. Unsaved edits still do.
+
+**Speed**
+
+- **Many schedules, many agents.** With 500 schedules, Home is complete after 1.0 instead of 1.5 seconds, and counting them holds up nobody else. Agents at work write the file of their task about a sixteenth as often.
 
 Thanks to [@kadou111](https://github.com/kadou111) for these improvements:
 

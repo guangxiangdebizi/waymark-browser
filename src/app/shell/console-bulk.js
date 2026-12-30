@@ -41,9 +41,9 @@
     function cell(row) {
       if (!column()) return '';
       const id = String(row.id);
-      return `<div class="wl-c wl-pick" role="cell" data-p="0" data-slot="pick">${may(row) ? `<input type="checkbox" data-f="pick" data-pick="${esc(id)}" aria-label="${esc(t('选择 {0}', [kind.name(row)]))}"${chosen.has(id) ? ' checked' : ''}>` : ''}</div>`;
+      return `<div class="wl-c wl-pick" role="cell" data-p="0" data-slot="pick">${may(row) ? `<label><input type="checkbox" data-f="pick" data-pick="${esc(id)}" aria-label="${esc(t('选择 {0}', [kind.name(row)]))}"${chosen.has(id) ? ' checked' : ''}></label>` : ''}</div>`;
     }
-    const head = () => column() ? `<div class="wl-c wl-pick" role="columnheader" data-p="0"><input type="checkbox" data-f="pick-all" data-pick-all aria-label="${th('选择列出的全部')}"></div>` : '';
+    const head = () => column() ? `<div class="wl-c wl-pick" role="columnheader" data-p="0"><label><input type="checkbox" data-f="pick-all" data-pick-all aria-label="${th('选择列出的全部')}"></label></div>` : '';
 
     function toggle(id, on, range) {
       const drawn = list.drawn(), from = range && last !== undefined ? drawn.indexOf(last) : -1, to = drawn.indexOf(id);
@@ -146,6 +146,8 @@
       const at = selector => event.target.closest?.(selector), change = work => () => { work(); list.draw(); };
       if (at('[data-choose]')) return change(() => { choosing = true; });
       if (at('[data-pick]')) { const box = at('[data-pick]'), on = box.checked; return change(() => toggle(box.dataset.pick, on, event.shiftKey)); }
+      // Beside the box is the box: a press that misses it by a hair is not meant for the row. The label passes it on.
+      if (at('.wl-pick label') && !at('input')) return () => undefined;
       if (at('[data-pick-all]')) { const on = at('[data-pick-all]').checked; return change(() => all(on)); }
       const button = at('[data-bulk]');
       if (button) {

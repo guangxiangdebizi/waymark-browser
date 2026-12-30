@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runtimePackages, textTables } from '../scripts/build_installer.mjs';
+import { compileSetup, runtimePackages, textTables } from '../scripts/build_installer.mjs';
 import { makeDataFolder } from '../src/app/newData.js';
 import { chromiumUserAgent } from '../src/app/userAgent.js';
 import { parseWaymarkLaunchFlags, startArguments, windowsAppUserModelId } from '../src/app/windowsTaskbar.js';
@@ -58,4 +59,23 @@ test('#247: sites do not learn the name an executable was given', () => {
   const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.1.2 Safari/537.36';
   assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.1.2', 'Waymark/0.36.0.0 Chrome/147.0.1.2 Electron/45.3.0')), chrome);
   assert.equal(chromiumUserAgent(chrome.replace('Chrome/147.0.1.2', 'WaymarkBrowser/1.0 Two/2 Chrome/147.0.1.2'), '147.0.3.4'), chrome.replace('147.0.1.2', '147.0.3.4'));
+});
+
+// The real script with a payload of four files: Node.js as the program, and an answer in place of the running Waymark.
+const COMPILER = join(process.env.LOCALAPPDATA ?? '', 'electron-builder/Cache');
+test('an update that a busy Waymark refuses leaves no copy of itself behind', { skip: (process.platform !== 'win32' || !existsSync(COMPILER)) && 'the installer was never built here' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'wm-refused-')), payload = join(root, 'payload'), program = join(root, 'program'), work = join(root, 'work');
+  t.after(() => { removeDir(root); });
+  for (const folder of ['node_modules/electron/dist', 'dist/app']) mkdirSync(join(payload, folder), { recursive: true });
+  mkdirSync(work);
+  copyFileSync(process.execPath, join(payload, 'node_modules/electron/dist/electron.exe'));
+  writeFileSync(join(payload, 'package.json'), '{}');
+  writeFileSync(join(payload, 'dist/app/openFiles.js'), '');
+  writeFileSync(join(payload, 'dist/app/installerRestart.js'), "process.stdout.write('2'); process.exitCode = 11;"); // src/app/installerRestart.ts: 2 things in progress
+  const target = join(root, 'Waymark-Setup-9.9.9.exe');
+  await compileSetup({ payload, version: '9.9.9', target, work, quick: true });
+  for (let time = 0; time < 2; time++) {
+    const { status } = spawnSync(target, ['/S', `/NAME=wm-refused-${process.pid}`, `/DATA=${join(root, 'data')}`, `/D=${program}`], { windowsVerbatimArguments: true, timeout: 60_000 });
+    assert.deepEqual([status, readdirSync(program)], [4, ['waymark.ico']]);
+  }
 });

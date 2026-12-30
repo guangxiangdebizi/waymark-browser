@@ -74,10 +74,12 @@ ${hidden}{display:none}
 .wl-note{max-width:none}.wl-note>span{max-width:var(--read)}
 .wl-dl{display:grid;grid-template-columns:fit-content(38%) minmax(0,1fr);gap:8px 16px;margin:0}
 .wl-dl dt{color:var(--text-3)}.wl-dl dd{margin:0}
+.wl-links{display:grid;justify-items:start}.wl-links a,.wl-pane li a{padding-block:2px}
 .wl[data-beside][data-open] .wl-body{grid-template-columns:minmax(0,1fr) clamp(380px,40%,520px);gap:20px}
 .wl[data-beside] .wl-pane{position:sticky;top:12px;max-height:calc(100vh - 24px);border:1px solid var(--line);border-radius:var(--r-l)}
 .wl:not([data-beside]) .wl-pane{position:fixed;inset:0 var(--dock) 0 auto;z-index:12;width:min(460px,100%);box-shadow:var(--shadow-pop)}
-${windowBelow('sheet')}{.wl:not([data-beside]) .wl-pane{width:100%}}
+/* Where the pane covers everything, nothing lies behind it: a key or a screen reader would find what nobody sees. */
+${windowBelow('sheet')}{.wl:not([data-beside]) .wl-pane{width:100%}.wl[data-open]:not([data-beside]) :is(.wl-head,.wl-main),body:has(.wl[data-open]:not([data-beside])) #nav{visibility:hidden}}
 ${below('hand')}{.wl-top{gap:8px}.btn.slim{width:44px;padding:0;justify-content:center}.btn.slim span{display:none}}
 .wl[data-narrow] .wl-bar .btn.slim{width:44px;padding:0;justify-content:center}.wl[data-narrow] .wl-bar .btn.slim span{display:none}
 
@@ -100,5 +102,7 @@ ${below('hand')}{.wl-top{gap:8px}.btn.slim{width:44px;padding:0;justify-content:
 @media(pointer:coarse){
   .wl-chip,.wl-g button,.wl-h button{min-height:44px;min-width:44px}
   .wl-acts{gap:6px}.wl-acts .btn{padding:0 10px}
+  .wl-dl dd a,.wl-pane li a{display:inline-block;padding:12px 0;margin:-12px 0}
+  .wl-links{gap:0}.wl-dl .wl-links{margin:-12px 0}.wl-dl .wl-links a{margin:0}
 }
 `;

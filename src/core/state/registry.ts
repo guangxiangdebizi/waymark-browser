@@ -43,6 +43,8 @@ export interface StateEntry {
   adopt?: (places: StatePlaces) => boolean;
   /** The browser writes these while it runs. A profile whose browser stays open for the next start (#142) is not counted, copied or put back in them. */
   byBrowser?: true;
+  /** Those of the paths that hold files people and agents work with. An agent may send them to a site, and nothing else here (browser/media/uploadPaths.ts). */
+  forUse?: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -126,13 +128,13 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
     count: files => ({ recipeRuns: files.filter(file => file.endsWith('.json') && basename(dirname(file)) === 'runs').length }) },
   // Files a script left with its run may be videos, so an upgrade leaves them where they are, like downloads. What a person
   // removed waits here for a month (recipes/mounted.ts).
-  { id: 'recipe-files', title: 'What scripts left and said, and automations that were removed', area: 'records', files: ['recipes/runs/*/files', 'recipes/runs/*/log.txt', 'recipes/removed'], keep: 'history', format: 1 },
+  { id: 'recipe-files', title: 'What scripts left and said, and automations that were removed', area: 'records', files: ['recipes/runs/*/files', 'recipes/runs/*/log.txt', 'recipes/removed'], keep: 'history', format: 1, forUse: ['recipes/runs/*/files'] },
   // #330: what strategies read of sites, every reading of it, and the answers of the sites as they came. The database is
   // what "new since the last time" is told by. The answers are many times its size, so an upgrade leaves them where they are.
   { id: 'collected', title: 'What was read of sites, and when', area: 'records', files: ['collected/collected.sqlite', 'collected/collected.sqlite-*'], keep: 'must', format: 1,
     count: files => inTables({ collectedTargets: 'targets', collectedItems: 'items', collectedReadings: 'readings' })(files.filter(file => file.endsWith('.sqlite'))) },
   { id: 'collected-answers', title: 'Answers of sites as they came', area: 'records', files: ['collected/raw'], keep: 'history', format: 1 },
-  { id: 'uploads', title: 'Files to upload', area: 'records', files: ['uploads'], keep: 'history', format: 1 },
+  { id: 'uploads', title: 'Files to upload', area: 'records', files: ['uploads'], keep: 'history', format: 1, forUse: ['uploads'] },
   { id: 'downloads', title: 'Downloads', area: 'downloads', files: ['*/download.json'], keep: 'history', format: 1, count: each('downloads') },
   // Still format 1 with the times that 0.42 brought (once, after another schedule, when files arrive, within the hour): an
   // older Waymark finds a time it knows in the place it reads (schedules/stored.ts), and leaves the new tables alone.

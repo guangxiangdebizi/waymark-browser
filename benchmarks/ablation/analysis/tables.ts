@@ -110,7 +110,8 @@ export function table2(facts: FactSet, spec: AnalysisSpec, scope: Scope = 'batch
         : missing ? `${missing} started cell(s) have no amount in ${currency} (priced in ${[...new Set(amounts.filter(a => a.amount === null).flatMap(a => a.c.cost_currencies))].join(', ')}; no conversion)`
         : notClosed ? `${notClosed} expected cell(s) not sealed: the group is not closed`
         : gaps ? `${gaps} billing event(s) without a known cost: known subtotal only`
-        : aboutHarness ? `${aboutHarness} cell(s) sealed on an integrity or infrastructure verdict` : null;
+        : aboutHarness ? `${aboutHarness} cell(s) sealed on an integrity or infrastructure verdict`
+        : cells.find(c => c.replay_gap)?.replay_gap ?? null;
       const unit = (s: number) => withheld ? null : s > 0 ? formatNano(halfUp(total, BigInt(s))) : null;
       const money = (v: bigint) => (missing ? null : v.toString());
       rows.push({

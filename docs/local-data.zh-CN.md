@@ -39,7 +39,7 @@
 | 主令牌 | `~/.waymark/access/<端口>.token` | 第一次要求令牌时创建，供命令行和窗口使用，只有当前用户可读。 | 直到你删除；下次启动会重新生成。 |
 | 重启后启动 | `~/.waymark/service.json`；浏览器 profile 文件夹里的 `waymark-alive.json` | 前者只在执行 `waymark service install` 后才有：登录后要启动哪些实例、什么时候启动过、结果如何。后者一直有：这个实例最后一次在运行的时间，每分钟写一次（[重启之后](service.zh-CN.md)）。 | 前者保留到 `waymark service remove`；后者不断覆盖。 |
 | 进程文件 | `~/.waymark/app.json` | `waymark start` 启动的进程号、应用目录和地址，供 `waymark stop` 使用。 | `waymark stop` 时删除。 |
-| 原地升级的实例 | `~/.waymark/instances/<端口>/` | 由 `scripts/upgrade_windows.py` 创建。原来把数据放在版本目录里的实例，上面各行的 `data/...` 搬到这里的 `data/`；`backups/` 是每次升级前的一份副本（不含缓存，含登录状态）；`config.json`、`launch.cmd`、`startup.log` 用于启动。 | 手动删除前一直保留。 |
+| 原地升级的实例 | `~/.waymark/instances/<端口>/` | 由 `scripts/upgrade_windows.py` 创建。原来把数据放在版本目录里的实例，上面各行的 `data/...` 搬到这里的 `data/`；`backups/` 是每次升级前的一份副本（不含缓存，含登录状态）；`config.json`、`launch.cmd`、`startup.log` 用于启动；`switching.lock` 是空文件，升级关闭实例期间由升级程序占用。 | 手动删除前一直保留。 |
 | 更新期间不关的浏览器 | 浏览器配置目录里的 `waymark-handover.json`，每个浏览器自己目录里的 `waymark-browser-handover.json` | 只在两个版本交接的几秒里存在：哪些标签页、任务和 MCP 会话要接着用，以及一次性口令。只有你自己能读，读过就删，不进任何备份。里面没有 Cookie，也没有代理地址 |
 | 升级记录与留底 | `data/electron-profile/waymark-state.json`、`data/state-backups/` | 数据上次由哪个版本使用、各文件是什么格式；每次升级前的留底（[升级时怎么处理](#升级时怎么处理)）。 | 保留最近五份留底。 |
 | 实例的名字 | `~/.waymark/instance-names.json` | 你给这台电脑上各个 Waymark 起的名字，按端口记（[同一台电脑上的几个实例](service.zh-CN.md#同一台电脑上的几个实例)）。 | 直到你去掉名字。 |

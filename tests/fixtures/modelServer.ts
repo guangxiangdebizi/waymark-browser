@@ -44,6 +44,9 @@ const contentIn = (content: unknown): string => typeof content === 'string' ? co
 const plain = (value: unknown): string => JSON.stringify(value, (name, one: unknown) => name === 'cache_control' ? undefined : one);
 const seal = (...before: unknown[]): string => createHash('sha256').update(before.map(plain).join('\n')).digest('base64url').slice(0, 24);
 
+/** Ollama, vLLM and MiniMax read the arguments of earlier calls again. */
+const readable = (given: unknown): boolean => { try { return typeof JSON.parse(String(given)) === 'object'; } catch { return false; } };
+
 /** What the real ones answer with 400, because nobody notices it otherwise. */
 function wrongIn(path: string, body: Node): string | undefined {
   if (path.endsWith('/chat/completions')) {
@@ -52,16 +55,19 @@ function wrongIn(path: string, body: Node): string | undefined {
       const answered = new Set<unknown>();
       for (let next = i + 1; messages[next]?.role === 'tool'; next++) answered.add(messages[next].tool_call_id);
       const missing = list(calls).find(({ id }) => !answered.has(id));
+      if (list(calls).some(call => !readable((call.function as Node).arguments))) return 'invalid tool call arguments';
       if (missing) return `An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. The following tool_call_ids did not have response messages: ${String(missing.id)}`;
       if (body.model === 'thinker' && !messages[i].reasoning_content) return 'The `reasoning_content` in the thinking mode must be passed back to the API.';
     }
     return messages.some(({ role }, i) => role === 'tool' && !['tool', 'assistant'].includes(String(messages[i - 1]?.role))) ? "messages with role 'tool' must be a response to a preceeding message with 'tool_calls'" : undefined;
   }
+  if (path.endsWith('/responses')) return list(body.input).some(({ type, arguments: given }) => type === 'function_call' && !readable(given)) ? 'invalid function arguments json string' : undefined;
   if (!path.endsWith('/messages')) return undefined;
   const messages = list(body.messages);
   for (const [i, { role, content }] of messages.entries()) {
     if (i && role === messages[i - 1].role) return `messages: roles must alternate between "user" and "assistant", but found multiple "${String(role)}" roles in a row`;
     for (const block of list(content)) {
+      if (block.type === 'text' && !String(block.text).trim()) return `messages.${i}: text content blocks must be non-empty`;
       if (block.type === 'tool_use' && !list(messages[i + 1]?.content).some(one => one.type === 'tool_result' && one.tool_use_id === block.id)) return `messages.${i}: \`tool_use\` ids were found without \`tool_result\` blocks immediately after: ${String(block.id)}`;
       if (block.type === 'thinking' && block.signature !== seal(body.system, body.tools, messages.slice(0, i))) return `messages.${i}.content.0: this thinking block is bound to a different conversation`;
     }

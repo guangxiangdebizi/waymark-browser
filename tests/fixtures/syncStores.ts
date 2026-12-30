@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 
 /** What a store that speaks HTTP keeps, and how it treats `If-Match` and `If-None-Match`. */
-export interface HttpStore { url: string; objects: Map<string, { data: Buffer; tag: string }>; requests: Record<string, number>; close(): Promise<void>; /** Every request fails like an unplugged cable. */ down?: boolean; /** Writes whatever the conditions say. */ careless?: boolean; clockOffMs?: number }
+export interface HttpStore { url: string; objects: Map<string, { data: Buffer; tag: string }>; requests: Record<string, number>; close(): Promise<void>; /** Every request fails like an unplugged cable. */ down?: boolean; /** Writes whatever the conditions say. */ careless?: boolean; clockOffMs?: number; /** So many writes from now on meet a lock (WebDAV). */ locks?: number }
 
 const bodyOf = async (req: http.IncomingMessage) => { const parts: Buffer[] = []; for await (const part of req) parts.push(part as Buffer); return Buffer.concat(parts); };
 
@@ -48,6 +48,7 @@ export async function webDavServer(login = 'me:secret'): Promise<HttpStore> {
       res.writeHead(207).end(`<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">${names.map(name => `<D:response><D:href>${encodeURI(name).replaceAll('&', '&amp;')}</D:href><D:propstat><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`).join('')}</D:multistatus>`);
       return;
     }
+    if (req.method === 'PUT' && store.locks) { store.locks--; res.writeHead(423).end(); return; }
     if (req.method === 'PUT') { if (!folders.has(dirname(path))) { res.writeHead(409).end(); return; } write(store, req, res, path, body); return; }
     if (req.method === 'DELETE') { res.writeHead(store.objects.delete(path) ? 204 : 404).end(); return; }
     const found = store.objects.get(path);

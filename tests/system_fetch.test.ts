@@ -73,6 +73,12 @@ test('a proxy that cannot reach the address, or a system proxy that cannot be re
   useSystemProxy(async () => 'PROXY 127.0.0.1:9');
   await assert.rejects(systemFetch('http://models.example/x'), /CONNECT with 50/);
   useSystemProxy(async () => { throw new Error('unreadable'); });
-  await assert.rejects(systemFetch('http://models.example/x'), /CONNECT with 502/);
+  await assert.rejects(systemFetch('http://models.example/x'), /system proxy cannot be read/);
   assert.equal(seen.length, before);
+});
+
+test('without a proxy an error is that of the address, and not of a proxy nobody has', async () => {
+  useSystemProxy(async () => 'DIRECT');
+  await assert.rejects(systemFetch('http://no-such-host.invalid/x'), /ENOTFOUND|EAI_AGAIN/);
+  assert.deepEqual(through.filter(address => address.startsWith('no-such-host')), []);
 });

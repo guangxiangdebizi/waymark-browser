@@ -47,8 +47,13 @@ function headersOf({ headers }: Connection, own: Record<string, string>): Record
 }
 
 async function* once(ask: Ask, fetch: Fetch, silenceMs: number): AsyncGenerator<ModelEvent> {
-  const { connection, signal } = ask, protocol = PROTOCOLS[connection.api];
-  const body = protocol.body(ask);
+  const protocol = PROTOCOLS[ask.connection.api];
+  // What is given up is ended there as well, or the provider goes on with an answer nobody hears.
+  const own = new AbortController(), signal = AbortSignal.any([ask.signal, own.signal]);
+  try { yield* read(ask, protocol, fetch, silenceMs, signal); } finally { own.abort(); }
+}
+async function* read(ask: Ask, protocol: Protocol, fetch: Fetch, silenceMs: number, signal: AbortSignal): AsyncGenerator<ModelEvent> {
+  const { connection } = ask, body = protocol.body(ask);
   for (const { name, said } of learnt.get(placeOf(ask)) ?? []) REMEDIES.find(remedy => remedy.name === name)!.change(body, said);
   const response = await within(fetch(connection.baseUrl + protocol.path, { method: 'POST', headers: headersOf(connection, protocol.headers(connection)), body: JSON.stringify(body), signal }), silenceMs, signal,
     () => new ModelError('PROVIDER_DOWN', `${connection.name}: no answer for ${Math.round(silenceMs / 1000)} seconds`, { provider: connection.provider, again: true })).catch((error: unknown) => { if (signal.aborted) throw error; throw notReached(connection, error); });
@@ -94,7 +99,8 @@ export async function* askModel(ask: Ask, fetch: Fetch, patience: Patience = PAT
       ask.signal.throwIfAborted();
       const problem = error instanceof ModelError ? error : notReached(ask.connection, error);
       if (!begun && remedyFor(ask, problem)) continue;
-      const waitMs = problem.waitMs ?? patience.pausesMs[tries];
+      // "Again after 0 seconds" is no pause: all tries would be over in one moment.
+      const waitMs = problem.waitMs || patience.pausesMs[tries];
       if (!problem.again || tries >= patience.pausesMs.length || waitMs > patience.longestMs) throw problem;
       tries++;
       if (begun) yield { type: 'restart' };

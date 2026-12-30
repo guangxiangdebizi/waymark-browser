@@ -91,7 +91,8 @@ waymark update disable
 ```
 
 - `check` reads public release metadata and compares it to the CLI, without installing.
-  `status` reads local policy, scheduler registration and the last per-port results.
+  `status` reads local policy, scheduler registration and the last per-port results. A `note` says
+  when no check can run, such as after the Python that the task starts was removed.
 - `enable` checks for Node.js, confirms the active GitHub login and verifies the current
   stable manifest online before registering the task. It does not download the app.
   A failed preflight leaves any existing task and policy unchanged.
@@ -117,10 +118,14 @@ the update before any live switch. Use the normal installation path to change de
 
 One instance at a time, the worker verifies process and profile ownership, rehearses startup,
 then rechecks work and unsaved input. A stopped or busy instance waits for another pass;
-it is never force-closed. A post-start state mismatch triggers recovery with the old build.
+it is never force-closed. A backup that does not fit on the disk stops the update before the instance does.
+Once an instance has agreed to close, the worker waits as long as that takes, because nobody else starts it again.
+A new release that does not get ready is ended, and a post-start state mismatch triggers recovery with the old build.
+The result for the port says which version runs afterwards, or that none does.
 An interrupted or failed activation puts that release on hold. Inspect the affected port,
 the backup, `waymark doctor` and the startup record before `waymark update run --retry`.
-Do not use retry to suppress a failed state comparison. A newer stable release is considered
+Do not use retry to suppress a failed state comparison. A retry lifts the hold until something
+fails again, so an instance that is busy at that moment is updated by a later check. A newer stable release is considered
 automatically. Keep old releases and backups until the installation is verified.
 
 ## One update for the whole machine
@@ -281,7 +286,7 @@ Run the script from the Windows session and with the rights the instance normall
 the instance of another signed-in user, for example over SSH: set `USERPROFILE` to that user's profile folder, so that
 `~/.waymark` is theirs. The plan names the owner of the running process as `user`, and the new release starts as that user
 through Task Scheduler. The user has to stay signed in to the Windows desktop; locked is fine. The rehearsal uses
-`~/.waymark/rehearsal-<port>-<number>/` and removes it at the end.
+`~/.waymark/rehearsal-<port>-<id>/` and removes it at the end.
 
 ## Windows Firewall and new releases
 

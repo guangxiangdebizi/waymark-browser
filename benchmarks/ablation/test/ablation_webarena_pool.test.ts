@@ -3,6 +3,8 @@ import test from 'node:test';
 import { startRejectingEndpoint } from '../webarena/rejecting.js';
 import { DockerSitePool, FakeSitePool, webarenaSeed, type CommandRunner, type DockerSiteImage } from '../webarena/sitePool.js';
 import { SITES } from '../webarena/rawManifest.js';
+import { SITE_SPECS } from '../webarena/sites.js';
+import { poolFor } from '../webarena/lock.js';
 
 /**
  * Site pool (review r6 §5.1, §6.2): exclusive per-attempt copies, all-or-nothing for several sites, refusing endpoints
@@ -127,4 +129,69 @@ test('docker pool: wrong revision, a tag instead of an id, a foreign label at re
   await assert.rejects(pool4.acquire(owner(), ['reddit'], 'rev', seed), /not ready after 6000 ms.*HTTP 502/);
   assert.deepEqual(slow.calls.slice(-2).map(a => a[2]), ['stop', 'rm'], 'a site that never got ready is removed');
   assert.equal(pool4.quarantined, null);
+});
+
+test('docker pool: an engine that stumbles on removal is asked again; a container that is gone counts as removed; one that stays quarantines', async () => {
+  const options = (runner: CommandRunner) => ({ context: 'desktop-linux', revision: 'rev', images: { reddit: IMAGE }, runner, probe: async () => ({ ready: true, detail: '' }), allocatePort: async () => 47_006, sleep: async () => undefined });
+  const there = (runner: CommandRunner): CommandRunner => async argv => (argv[2] === 'ps' ? { code: 0, stdout: CID(1), stderr: '' } : await runner(argv));
+  let failures = 2;
+  const twice = fakeDocker({ fail: argv => argv[2] === 'rm' && failures-- > 0 });
+  assert.deepEqual(await (await new DockerSitePool(options(there(twice.runner))).acquire(owner(), ['reddit'], 'rev', seed)).release(), { clean: true });
+  assert.equal(twice.calls.filter(a => a[2] === 'rm').length, 3);
+  const lost = fakeDocker({ fail: argv => argv[2] === 'rm' });
+  assert.deepEqual(await (await new DockerSitePool(options(lost.runner)).acquire(owner(), ['reddit'], 'rev', seed)).release(), { clean: true }, 'the engine lists no such container any more');
+  const stays = fakeDocker({ fail: argv => argv[2] === 'rm' }), pool = new DockerSitePool(options(there(stays.runner)));
+  assert.equal((await (await pool.acquire(owner(), ['reddit'], 'rev', seed)).release()).clean, false);
+  assert.match(pool.quarantined!, /docker rm exited 1/);
+});
+
+test('docker pool: the end state is copied from the stopped container only, never from a volume; both are removed by label', async () => {
+  const image = `sha256:${'b'.repeat(64)}`, id = 'pl-00000000-0000-4000-8000-000000000001';
+  const engine = (mounts: object[]) => {
+    const docker = fakeDocker({ inspect: (cid, lease) => ({ Id: cid, Image: cid === CID(2) ? image : IMAGE.image_id, Config: { Labels: { 'wm146.lease': lease } }, Mounts: mounts }) });
+    const runner: CommandRunner = async argv => {
+      const out = await docker.runner(argv);
+      if (argv[2] === 'commit') return { code: 0, stdout: image, stderr: '' };
+      if (argv.slice(2, 4).join(' ') === 'image inspect') return { code: 0, stdout: JSON.stringify({ 'wm146.lease': id }), stderr: '' };
+      return out;
+    };
+    return { docker, pool: new DockerSitePool({ context: 'desktop-linux', revision: 'rev', images: { reddit: IMAGE }, runner, probe: async () => ({ ready: true, detail: '' }), allocatePort: async () => 47_007, sleep: async () => undefined }) };
+  };
+  const { docker, pool } = engine([]), lease = await pool.acquire(owner(), ['reddit'], 'rev', seed, { lease_id: id });
+  const frozen = await lease.freeze();
+  assert.deepEqual(frozen.replicas().map(r => [r.site, r.replica_id, r.image_id]), [['reddit', CID(2), image]]);
+  assert.deepEqual(docker.calls.map(a => a[2]).slice(-5), ['inspect', 'stop', 'commit', 'run', 'inspect'], 'stopped, so the database closed its files, then copied');
+  assert.ok(docker.calls.find(a => a[2] === 'commit')!.includes(`LABEL wm146.lease=${id}`));
+  assert.deepEqual(await lease.release(), { clean: true });
+  assert.deepEqual(docker.calls.filter(a => a[2] === 'rm').map(a => a.at(-1)).sort(), [CID(1), CID(2)]);
+  assert.deepEqual(docker.calls.filter(a => a[2] === 'image' && a[3] === 'rm').map(a => a.at(-1)), [image], 'the copy\'s image goes too, never the locked one');
+
+  const held = await engine([{ Type: 'volume', Name: 'f'.repeat(64) }]).pool.acquire(owner(), ['reddit'], 'rev', seed, { lease_id: id });
+  await assert.rejects(held.freeze(), /keeps data in a volume; a commit would not copy it/);
+  await held.release();
+  assert.equal(await pool.reclaim('wm146'), '"wm146" is not a pool lease id', 'only a whole lease id is searched for');
+});
+
+test('every deployable site starts from its table entry: port, command, mount and address settings of the official instructions', async () => {
+  const site = (name: 'gitlab' | 'wikipedia' | 'shopping_admin') => {
+    const calls: string[][] = [], runner: CommandRunner = async argv => {
+      calls.push(argv);
+      if (argv[2] === 'run') return { code: 0, stdout: CID(3), stderr: '' };
+      if (argv[2] === 'inspect') return { code: 0, stdout: JSON.stringify({ Id: CID(3), Image: IMAGE.image_id, Config: { Labels: { 'wm146.lease': 'pl-x' } }, Mounts: SITE_SPECS[name].data_mount ? [{ Type: 'bind', Destination: '/data', RW: false }] : [] }), stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const spec = SITE_SPECS[name];
+    const pool = new DockerSitePool({ context: 'desktop-linux', revision: 'rev', images: { [name]: { image_id: IMAGE.image_id, container_port: spec.container_port, ready_path: spec.ready.path, ready_marker: spec.ready.marker, command: spec.command, configure: spec.configure, ...(spec.data_mount ? { read_only_mount: { source: 'E:/webarena/wiki', target: spec.data_mount.target } } : {}) } }, runner, probe: async (_o, _i, host) => ({ ready: host === 'shop.example:7770', detail: String(host) }), allocatePort: async () => 47_008, sleep: async () => undefined });
+    return { calls, open: () => pool.acquire(owner(), [name], 'rev', seed, { lease_id: 'pl-x', public_origins: { [name]: 'http://shop.example:7770' } }) };
+  };
+  const gitlab = site('gitlab'); await (await gitlab.open()).release();
+  const run = gitlab.calls.find(a => a[2] === 'run')!;
+  assert.deepEqual([run.includes('127.0.0.1:47008:8023'), run.slice(-2)], [true, [IMAGE.image_id, '/opt/gitlab/embedded/bin/runsvdir-start']]);
+  assert.deepEqual(gitlab.calls.filter(a => a[2] === 'exec').map(a => a.slice(4)[0]), ['sed', 'gitlab-ctl']);
+  assert.ok(gitlab.calls.find(a => a.includes('sed'))!.some(x => x.includes("external_url 'http://shop.example:7770'")), 'the copy is told its public address');
+  const wiki = site('wikipedia'); await (await wiki.open()).release();
+  assert.ok(wiki.calls.find(a => a[2] === 'run')!.includes('type=bind,source=E:/webarena/wiki,target=/data,readonly'));
+  const admin = site('shopping_admin'); await (await admin.open()).release();
+  assert.deepEqual(admin.calls.filter(a => a[2] === 'exec').length, SITE_SPECS.shopping_admin.configure.length);
+  assert.throws(() => poolFor({ map: { image_id: 'x', source: '', archive_sha256: null, data_path: null } }, { command: ['docker'], context: 'desktop-linux' }), /full sha256 image id/);
 });

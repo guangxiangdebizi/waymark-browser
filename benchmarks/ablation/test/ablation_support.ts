@@ -29,7 +29,7 @@ export function memorySink(log: SinkLog = { dispatched: [], finished: [] }): Ste
 
 export function execContext(arm: ArmSpec, backend: ToolBackend, opts: { library?: LibraryView; deadlineMs?: number; maxAtomic?: number; origins?: string[] } = {}): ExecContext & { sink: ReturnType<typeof memorySink> } {
   return {
-    arm, backend, library: opts.library ?? new LibraryView(undefined), nonce: 'n0', deadline: new Deadline(opts.deadlineMs ?? 60_000),
+    arm, backend, library: opts.library ?? new LibraryView(), nonce: 'n0', deadline: new Deadline(opts.deadlineMs ?? 60_000),
     budget: new AtomicBudget(opts.maxAtomic ?? 80), sink: memorySink(), allowedOrigins: opts.origins ?? [TEST_ORIGIN], replayed: new Set(), observed: {}
   };
 }

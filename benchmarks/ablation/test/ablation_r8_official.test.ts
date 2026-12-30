@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
 import { compileWebArena, writeCompiled, type Endpoints, type PrivateEvalTask } from '../webarena/compile.js';
 import { judgeDualTrack, type AttemptFacts } from '../webarena/judge.js';
+import { gitlabMemberRole } from '../webarena/helpers.js';
 import { playwrightOfficialPage, pythonClientSource, RecordedPage, scoreOfficial, type OfficialScore, type Tokenizer } from '../webarena/official.js';
 import { loadPinnedManifest } from '../webarena/pin.js';
 import { judge66, type PostmillEvidence, type PostmillSnapshot } from '../webarena/postmill.js';
@@ -115,6 +116,35 @@ async function both(s: Site, e: RawEval, finalUrl: string, answer = ''): Promise
   }
   return port;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The members page helper of the GitLab tasks (#481-485, #576-579)
+
+/** A project members table as the helper's selectors expect it (two cells per row: the account, its role). */
+const members = (rows: Array<[account: string, role: string]>) => page(`<table>${rows.map(([account, role]) => `<tr><td data-label="Account"><span class="gl-avatar-labeled-label">${account}</span><span class="gl-avatar-labeled-sublabel">@${account}</span></td><td class="col-max-role"><span>${role}</span></td></tr>`).join('')}</table>`, 'Members');
+
+test('gitlab member role in a real browser: the role of that account, "" for one that is not there; as the original code', async t => {
+  const s = await site({ '/byteblaze/dotfiles/-/project_members': members([['byteblaze', 'Owner'], ['abisubramanya27', 'Guest'], ['abisub', 'Developer']]), '/empty/-/project_members': members([]) });
+  const accounts = ['abisubramanya27', 'byteblaze', 'abisub', 'nobody'], python = process.env.WM_PW_PYTHON, source = process.env.WM_WA_HELPERS_SOURCE;
+  try {
+    for (const [path, want] of [['/byteblaze/dotfiles/-/project_members', ['Guest', 'Owner', 'Developer', '']], ['/empty/-/project_members', ['', '', '', '']]] as const) {
+      const context = await browser.newContext(), p = await context.newPage();
+      await p.goto(s.origin + path);
+      const got: string[] = [];
+      for (const account of accounts) got.push(await gitlabMemberRole(playwrightOfficialPage(p), account));
+      await context.close();
+      assert.deepEqual(got, want);
+      if (!python || !source) continue;
+      const child = spawn(python, [join(import.meta.dirname, 'substitute', 'original_helpers.py'), source, '', s.origin + path, channel!], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+      let out = '';
+      child.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+      child.stdin.end(JSON.stringify(accounts.map(a => ['gitlab_get_project_memeber_role', a])));
+      assert.equal(await new Promise(resolve => child.once('close', resolve)), 0);
+      assert.deepEqual((JSON.parse(out) as Array<{ value: string }>).map(r => r.value), got, 'the original code on the same page');
+    }
+    t.diagnostic(python && source ? 'compared with the original Python code' : 'no reference (WM_PW_PYTHON / WM_WA_HELPERS_SOURCE unset)');
+  } finally { await s.close(); }
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // #399: Change my reddit bio to "I am a robot"  (program_html exact_match on the user page)

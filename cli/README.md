@@ -96,6 +96,10 @@ with WaymarkClient(agent="reader", session="example") as wm:
 
 Use `wm.tools()` to list tools and `wm.call(name, args)` to call one. Leaving the block closes the connection. Close any tabs you opened explicitly, as above. If the connection breaks during a write, check the page before repeating it. For Playwright, see [temporary access to a signed-in profile](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/external-programs.md).
 
+## New in 0.42.1
+
+Please upgrade: web pages are now kept away from the DevTools port of the browsers that Waymark drives, while agents and programs connect as before. `waymark setup` leaves a running Waymark alone, `waymark start` waits for an update under way, and an update that fails half-way brings the old version back. The [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.42.1) have the rest.
+
 ## New in 0.42.0
 
 Drop a script into **Automations**, review its form, then run it once or schedule it. Wait for new files or a previous job, and compare results with earlier runs. The built-in assistant can use the same tools with your chosen model. You do not need a model to use the forms.

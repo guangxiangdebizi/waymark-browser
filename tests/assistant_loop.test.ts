@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { Assistant } from '../src/assistant/Assistant.js';
-import { messagesOf } from '../src/assistant/context.js';
+import { messagesOf, weightOf } from '../src/assistant/context.js';
 import type { Conversation, Did, Part } from '../src/assistant/parts.js';
 import type { AssistantSettings, NewAsk, Ports, Ready, ToolOutcome } from '../src/assistant/ports.js';
 import { ConversationStore } from '../src/assistant/store.js';
@@ -121,6 +121,55 @@ test('after an end in the middle nothing is repeated by itself: the call that ra
   assert.match(model.asked.at(-1)!.results[1], /may have been done, in part or whole/);
 });
 
+test('an end between any two writes leaves no conversation that is at work for ever, and none that is gone', async () => {
+  const folder = join(root, 'assistant'), first = made();
+  const { id } = await first.settled(await first.assistant.start({ text: 'Go' }), 'idle'), own = join(folder, id, 'conversation.json');
+  await first.store.close();
+  const { store, assistant, settled } = made();
+  await assistant.recover();
+  const disk = new Map([own, join(folder, 'index.json')].map(path => [path, readFileSync(path, 'utf8')])), flying = new Set<[string, string]>(), states = new Set<string>();
+  // What an end at this moment can leave: each write that is under way has happened or not.
+  const look = () => { const open = [...flying]; for (let some = 0; some < 2 ** open.length; some++) states.add(JSON.stringify([...new Map([...disk, ...open.filter((_, i) => some >> i & 1)])])); };
+  const inner = store as unknown as { write(path: string, text: string): Promise<void> }, write = inner.write.bind(store);
+  inner.write = async (path, text) => { if (!disk.has(path)) return await write(path, text); const one: [string, string] = [path, text]; flying.add(one); look(); await write(path, text); flying.delete(one); disk.set(path, text); look(); };
+  model.next({ calls: [{ name: 'write' }] }, { text: 'Written.' });
+  const one = (await store.open(id))!;
+  assistant.say(one, 'Write');
+  await settled(one, 'idle');
+  await store.close();
+  assert.ok(states.size > 8);
+  const kept: Record<string, number> = {};
+  for (const state of states) {
+    for (const [path, text] of JSON.parse(state) as [string, string][]) writeFileSync(path, text);
+    const next = made();
+    await next.assistant.recover();
+    const [row] = (await next.store.find()).conversations, found = (await next.store.open(id))!;
+    assert.equal(row.state, found.state, 'the list says what the conversation is');
+    assert.ok(['idle', 'trouble'].includes(found.state), `${found.state}: nobody is at work after an end`);
+    kept[found.state] = (kept[found.state] ?? 0) + 1;
+    await next.store.close();
+  }
+  assert.ok(kept.trouble && kept.idle, JSON.stringify(kept));
+
+  // On Windows a file that is being read is first moved aside, and an end just then leaves both beside their place.
+  renameSync(own, join(folder, id, '.conversation.json.999999.aaaaaaaaaaaa.tmp'));
+  writeFileSync(join(folder, id, '.conversation.json.999999.bbbbbbbbbbbb.tmp'), disk.get(own)!);
+  utimesSync(join(folder, id, '.conversation.json.999999.aaaaaaaaaaaa.tmp'), 1, 1);
+  assert.equal((await made().store.open(id))?.title, 'Go');
+});
+
+test('a conversation that is still being written is not read again from the disk', async () => {
+  const { store, assistant, settled } = made();
+  const others = [];
+  for (let i = 0; i < 25; i++) others.push(await settled(await assistant.start({ text: `Other ${i}` }), 'idle'));
+  const one = await settled(await assistant.start({ text: 'Go' }), 'idle');
+  await store.save(one);
+  one.title = 'A better name';
+  store.changed(one, true);
+  for (const { id } of others) await Promise.race([store.open(id), new Promise(resolve => setImmediate(resolve))]);
+  assert.equal((await store.open(one.id))!.title, 'A better name');
+});
+
 test('a failed disk write blocks a tool before it can act', async () => {
   const { assistant, store, settled, done } = made();
   model.next({ calls: [{ name: 'write' }] });
@@ -206,6 +255,43 @@ test('when that is not enough the beginning is summed up by the model, and what 
   assert.ok(first.role === 'person' && first.text.includes('They want mice compared') && first.text.includes('First wish: only wireless ones') && first.text.includes('Second wish'));
 });
 
+test('several long pages read at once share the room there is, and the turn goes on', async () => {
+  const pages: Record<string, string> = { 1: '价'.repeat(60_000), 2: '很短', 3: '格'.repeat(60_000), 4: 'word '.repeat(20_000) };
+  const { assistant, settled } = made({ settings: { contextTokens: 64_000, resultChars: 24_000 }, act: (_name, { page }) => ({ text: pages[String(page)] }) });
+  const tokens = (text: string) => weightOf(text);
+  let rounds = 0;
+  model.think(({ results, tools }) => !tools.length ? { text: 'Prices were read.' } : rounds++ < 3 ? { calls: [1, 2, 3, 4].map(page => ({ name: 'look', input: { page } })) } : { text: `${results.length} pages` });
+  const one = await settled(await assistant.start({ text: '看看这几家的价格' }), 'idle');
+  assert.equal(shape(one.parts).at(-1), 'assistant: 4 pages');
+  for (const { results, body } of model.asked.filter(({ results }) => results.length)) {
+    assert.ok(tokens(JSON.stringify(body)) < 64_000 * 0.8);
+    assert.match(results[1], /^很短/, 'what is short stays whole');
+    assert.ok([0, 2, 3].every(i => tokens(results[i]) > 4000), `and the long ones share evenly: ${results.map(tokens)}`);
+  }
+  assert.equal((await assistant.store.whole(one.id, 'p2'))!.output.length, 60_000);
+});
+
+test('a model with no room for the tools of Waymark is told as that, and not as a conversation that is too long', async () => {
+  const { assistant, settled, tools } = made({ ready: { context: 4096 } });
+  tools.push({ name: 'large', description: 'words of a tool '.repeat(1000), inputSchema: { type: 'object' } });
+  const one = await settled(await assistant.start({ text: 'Hello' }), 'trouble'), trouble = one.parts.at(-1)!;
+  assert.ok(trouble.kind === 'trouble' && trouble.reason === 'TOO_SMALL' && /reads 4096 tokens at once/.test(trouble.message));
+  assert.deepEqual(trouble.helps, [{ do: 'model' }], 'a new conversation would not help');
+  assert.equal(model.asked.length, 0);
+});
+
+test('a long talk in Chinese goes on with a model that reads less at once', async () => {
+  const settings = { contextTokens: 200_000 }, { assistant, settled } = made({ settings });
+  model.think(({ system, body }) => { const size = weightOf(JSON.stringify(body)); return size > settings.contextTokens ? { error: { status: 400, body: { error: { message: `context_length_exceeded: ${size}` } } } } : { text: /sum up/.test(system) ? '说过价格。' : '好，'.repeat(400), usage: false }; });
+  const one = await settled(await assistant.start({ text: '说说价格。'.repeat(120) }), 'idle');
+  for (let i = 0; i < 12; i++) { assistant.say(one, '再说说。'.repeat(120)); await settled(one, 'idle'); }
+  settings.contextTokens = 8000;
+  assistant.use(one, 'k_1', 'smaller');
+  assistant.say(one, '接着说');
+  await settled(one, 'idle');
+  assert.equal(one.summary!.text, '说过价格。');
+});
+
 test('what only a person may allow stands in the conversation, and it goes on after their decision wherever it was made', async () => {
   const ask: NewAsk = { what: 'script', title: 'Prices', says: 'check.py', request: 'req_1', until: null, always: false, risk: 'code' };
   const decided: string[] = [];
@@ -257,6 +343,70 @@ test('arguments that cannot be read, tools that fail and empty answers are said 
   assert.equal(model.asked[2].results[0], 'The page is gone');
   assert.match(model.asked[3].said, /your answer was empty/);
   assert.deepEqual(shape(one.parts), ['person: Go', 'look failed', 'look failed', 'assistant: It is gone.']);
+});
+
+/** An answer that ends for its length in the middle of a call, `written` being what came of its arguments. */
+const cutOff = (api: ModelApi, written: string): string[] => {
+  const event = (piece: object) => `data: ${JSON.stringify(piece)}\n\n`;
+  if (api === 'openai-chat') return [event({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'write', arguments: written } }] } }] }), event({ choices: [{ delta: {}, finish_reason: 'length' }] }), 'data: [DONE]\n\n'];
+  if (api === 'openai-responses') return [event({ type: 'response.output_item.done', item: { type: 'function_call', id: 'f1', call_id: 'c1', name: 'write', arguments: written } }), event({ type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } })];
+  return [event({ type: 'message_start', message: {} }), event({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'c1', name: 'write', input: {} } }), event({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: written } }), event({ type: 'message_delta', delta: { stop_reason: 'max_tokens' } }), event({ type: 'message_stop' })];
+};
+for (const api of ['openai-chat', 'openai-responses', 'anthropic'] as const) test(`${api}: an answer cut off in the middle of a call runs nothing, and the provider takes the conversation afterwards`, async () => {
+  const { assistant, settled, done } = made({ api });
+  model.next({ raw: cutOff(api, '{"text":"a long scr') }, { raw: cutOff(api, '') }, { text: 'I write less.' });
+  const one = await settled(await assistant.start({ text: 'Write it down' }), 'idle');
+  assert.deepEqual(done, [], 'a call without its arguments looks like one that needs none');
+  assert.match(model.asked[1].results[0], /longest length in the middle of this call, so nothing was done.*a long scr/);
+  assert.deepEqual(shape(one.parts), ['person: Write it down', 'write failed', 'write failed', 'assistant: I write less.']);
+  // What an earlier version has kept is mended as well: with another model the same calls go back in the plain form.
+  assistant.use(one, 'k_1', 'another');
+  assistant.say(one, 'And now?');
+  await settled(one, 'idle');
+});
+
+test('several steps in one call count as done only when they were', async () => {
+  const answers = ['{"ok":false,"completed":1,"total":3,"steps":[{"step":0,"ok":true},{"step":1,"ok":false,"error":"No button with this name","code":"TARGET_NOT_FOUND"}]}', '{"ok":true,"completed":3,"total":3,"steps":[{"ok":true}]}', '{"ok":false,"engine":"behind"}'];
+  const { assistant, settled } = made({ api: 'anthropic', act: () => ({ text: answers.shift()! }) });
+  model.think((_asked, turn) => turn < 3 ? { calls: [{ name: 'write', input: { page: turn } }] } : { text: 'Two of them.' });
+  const one = await settled(await assistant.start({ text: 'Go' }), 'idle'), did = one.parts.filter((part): part is Did => part.kind === 'did');
+  assert.deepEqual(did.map(({ state, error }) => [state, error?.code, error?.message]), [['failed', 'TARGET_NOT_FOUND', 'No button with this name'], ['done', undefined, undefined], ['done', undefined, undefined]], 'a report that something is not well is still a report');
+  assert.match(JSON.stringify(model.asked[1].body), /"is_error":true/, 'and the model hears it as what it is');
+});
+
+test('an answer that never comes to its end is no finished one', async () => {
+  const { assistant, settled } = made(), event = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`;
+  model.think((_asked, turn) => ({ raw: [event({ content: `part ${turn} ` }), event({}, 'length')] }));
+  const one = await settled(await assistant.start({ text: 'Tell me all of it' }), 'trouble');
+  assert.match(shape(one.parts).at(-1)!, /^trouble ANSWER_BROKEN$/);
+  assert.equal(model.asked.length, 5);
+  model.think(() => ({ text: 'and the end.' }));
+  assistant.again(one);
+  await settled(one, 'idle');
+  assert.match(JSON.stringify(model.asked.at(-1)!.body), /part 4/, 'it goes on where it was');
+
+  model.think(() => ({ raw: [event({ reasoning_content: 'hm ' }), event({}, 'length')] }));
+  assert.match(shape((await settled(await assistant.start({ text: 'Think' }), 'trouble')).parts).at(-1)!, /ANSWER_BROKEN/, 'nor is one that only thinks');
+  model.think(() => ({ raw: [event({ content: 'half' }), event({}, 'model_context_window_exceeded')] }));
+  const full = await assistant.start({ text: 'First' });
+  await settled(full, 'trouble');
+  assert.match(shape(full.parts).at(-1)!, /TOO_LONG/, 'nor one for which there was no room');
+  model.think(({ body }, turn) => turn % 2 && (body.messages as unknown[]).length < 20 ? { raw: [event({ content: `line ${turn}` }), event({}, 'length')] } : turn < 16 ? { calls: [{ name: 'look', input: { page: turn } }] } : { text: 'Done.' });
+  assert.equal(shape((await settled(await assistant.start({ text: 'Many steps' }), 'idle')).parts).at(-1), 'assistant: Done.', 'and in a long turn it may happen now and then');
+});
+
+test('two calls that a server gives the same id keep their own results', async () => {
+  const { assistant, settled } = made({ act: (_name, { page }) => ({ text: `page ${page}` }) });
+  model.next({ raw: [`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [1, 2].map((page, index) => ({ index, id: 'call_0', function: { name: 'look', arguments: JSON.stringify({ page }) } })) }, finish_reason: 'tool_calls' }] })}\n\n`] });
+  await settled(await assistant.start({ text: 'Look at both' }), 'idle');
+  assert.deepEqual(model.asked[1].results, ['page 1', 'page 2']);
+});
+
+test('a text without a word in it does not go back to a provider that refuses it', async () => {
+  const { assistant, settled } = made({ api: 'anthropic' }), event = (piece: object) => `data: ${JSON.stringify(piece)}\n\n`;
+  model.next({ raw: [event({ type: 'message_start', message: {} }), event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }), event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'look', input: { page: 1 } } }), event({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }), event({ type: 'message_stop' })] });
+  await settled(await assistant.start({ text: 'Go' }), 'idle');
+  assert.equal(model.asked.length, 2);
 });
 
 test('conversations are kept as files: listed, searched, renamed by nobody else, thrown away and brought back', async () => {

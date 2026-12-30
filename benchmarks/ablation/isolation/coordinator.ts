@@ -199,7 +199,7 @@ class AttemptSession {
         type: 'attempt.issue', attempt_id: this.attemptId, task_id: this.issue.task_id, intent: this.issue.intent, start_path: this.lease.startPath, entry_prefix: this.lease.entry,
         arm: this.arm.id, backend: this.options.backend, limits: { maxTurns: limits.maxTurns, maxToolCalls: limits.maxToolCalls, maxMicroActions: limits.maxMicroActions, timeBudgetMs: limits.timeBudgetMs },
         wait_policy: { settle_ms: this.options.waitPolicy.settle_ms, pacing: this.options.waitPolicy.pacing, typing_tier: this.options.waitPolicy.typing_tier },
-        library: this.arm.replay ? this.deps.library.list().map(entry => ({ name: entry.name, description: entry.description, steps: this.deps.library.steps(entry.name, this.arm) ?? [] })) : []
+        library: this.arm.replay ? this.deps.library.offered().map(({ name, description, inputs, steps }) => ({ name, description, inputs, steps })) : []
       });
       const ready = await this.next('attempt.ready', startMs);
       this.setupMs = Math.round(performance.now() - this.started);

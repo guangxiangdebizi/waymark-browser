@@ -40,16 +40,18 @@ import release_prune  # noqa: E402
 import windows_process  # noqa: E402
 import windows_firewall  # noqa: E402
 
-DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-DETACHED_BREAKAWAY_FLAGS = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
+# Not DETACHED_PROCESS: without a console of its own the start script cannot switch to UTF-8, and cmd then reads a folder
+# such as C:\Users\Jörg in the code page of the computer, does not find it, and ends before Waymark or its log begins.
+BREAKAWAY_FLAGS = CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
 from release_archive import _load  # noqa: E402
 
 _files = _load("waymark_instance_files", Path(__file__).resolve().parents[1] / "cli/src/waymark_browser/instance_files.py")
 PROXY_VARIABLES, CLEAN_ENV_PREFIXES = _files.PROXY_VARIABLES, _files.CLEAN_ENV_PREFIXES
 write, write_launch_script, startup_logs = _files.write, _files.write_launch_script, _files.startup_logs
+beside, switching = _files.beside, _files.switching
 IDENTITY = ("version", "commit", "sha256")
 
 
@@ -146,14 +148,14 @@ def _ps_quote(value: str) -> str:
 
 
 def _launch_via_wmi(script: Path, cwd: Path, *, runner=subprocess.run) -> None:
-    cmd_line = f'cmd.exe /d /c "{script}"'
+    cmd_line = f"cmd.exe {_words_for(script)}"
     ps = (
         "$hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; "
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
         f"-Arguments @{{ CommandLine = {_ps_quote(cmd_line)}; CurrentDirectory = {_ps_quote(str(cwd))}; ProcessStartupInformation = $hidden }}; "
         "if (-not $r -or $r.ReturnValue -ne 0) { exit 1 }"
     )
-    done = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=30)
+    done = runner(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, errors="replace", timeout=30)
     require(done.returncode == 0, f"Win32_Process.Create failed: {done.stderr.strip() or done.stdout.strip()}")
 
 
@@ -174,8 +176,14 @@ def _task_result(output: str, user: str) -> None:
     require(result != 0 or words[1:] != ["Ready"], f"started as {user}, it ended at once")
 
 
+def _words_for(script: Path) -> str:
+    """cmd takes a path with & or a bracket apart, unless it is told that the outer quotes are only there for it (/s)."""
+    return f'/d /s /c ""{script}""'
+
+
 def _launch_via_scheduled_task(script: Path, cwd: Path, *, interactive: bool, task_name: str, user: str | None = None, runner=subprocess.run) -> None:
-    arg_str = f'/d /c "{script}"'
+    # conhost writes the quotes anew, so here the script is named from its folder. The whole path is for whoever looks for it in the list of processes.
+    arg_str = f'/d /c .\\{script.name} "{script}"'
     user_id = _ps_quote(user) if user else "$env:USERNAME"
     principal = (
         f"$principal = New-ScheduledTaskPrincipal -UserId {user_id} -LogonType Interactive; "
@@ -186,7 +194,7 @@ def _launch_via_scheduled_task(script: Path, cwd: Path, *, interactive: bool, ta
         # On the desktop a task gets a console of its own: a black window on the taskbar for as long as Waymark runs (#366).
         f"$run = @{{ Execute = 'cmd.exe'; Argument = {_ps_quote(arg_str)} }}; "
         f"if ([Environment]::OSVersion.Version.Build -ge {WINDOWLESS_CONSOLE_BUILD}) {{ $run = @{{ Execute = 'conhost.exe'; Argument = '--headless cmd.exe ' + $run.Argument }} }}; "
-        f"$action = New-ScheduledTaskAction @run -WorkingDirectory {_ps_quote(str(cwd))}; "
+        f"$action = New-ScheduledTaskAction @run -WorkingDirectory {_ps_quote(str(script.parent))}; "
         "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0); "
         f"$regArgs = @{{ TaskName = {_ps_quote(task_name)}; Action = $action; Settings = $settings; Force = $true }}; "
         f"{principal}"
@@ -226,17 +234,16 @@ def launch_detached(
     if desktop and sid == 0:
         task_launcher(script, cwd, interactive=True, task_name=tname)
         return "scheduled_task_interactive"
-    cmd = [os.environ.get("ComSpec", "cmd.exe"), "/d", "/c", str(script)]
     try:
         popen(
-            cmd,
+            f'"{os.environ.get("ComSpec", "cmd.exe")}" {_words_for(script)}',
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
-            creationflags=DETACHED_BREAKAWAY_FLAGS,
+            creationflags=BREAKAWAY_FLAGS,
         )
         return "breakaway"
     except OSError as err:
@@ -255,6 +262,18 @@ def _parse_started_at(value: str) -> float | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except ValueError:
         return None
+
+
+@contextlib.contextmanager
+def new_release(target: Path):
+    """Where a release is built: a folder that gets its name when everything in here went well, so whatever has the name of a release is whole.
+
+    What an interrupted build left, some hundred MB each time, goes first. The caller holds the deploy lock."""
+    for part in release_prune.interrupted(target.parent):
+        release_prune.remove_tree(part)
+    with beside(target.parent, release_prune.STAGING) as temp:
+        yield temp / "app"
+        (temp / "app").rename(target)
 
 
 def unpack_source(archive: Path, app: Path, version: str) -> None:
@@ -328,12 +347,13 @@ class Release:
             return
         old = self.preflight()
         verify_release.refuse_downgrade(read(Path(old["app_dir"]) / "package.json")["version"], self.version, self.allow_downgrade)
-        require(not self.app.exists(), "Incomplete stage exists; inspect before retrying")
-        unpack_source(archive, self.app, self.version)
-        build_stage(self.app, deps, self.version)
-        if verified:
-            staged_release.keep(archive, self.app)
-        write(self.record, dict(new=self.manifest, old=old, mode=self.mode, version=self.version, verified=verified))
+        require(not self.app.exists(), f"{self.app} is there without a record of its stage: one that an earlier release left unfinished, or a folder of your own. Look at it and remove it, then stage again")
+        with new_release(self.app) as app:
+            unpack_source(archive, app, self.version)
+            build_stage(app, deps, self.version)
+            if verified:
+                staged_release.keep(archive, app)
+            write(app / self.record.name, dict(new=self.manifest, old=old, mode=self.mode, version=self.version, verified=verified))
 
     def verify_stage(self):
         record = read(self.record)

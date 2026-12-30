@@ -176,12 +176,15 @@ export function advance(plan: Plan, due: number, now: number): Advance {
   throw noOccurrence();
 }
 
+/** By zone: making one takes longer than all that is asked of it for a schedule. */
+const CLOCKS = new Map<string, Intl.DateTimeFormat>();
 /** Reads the clock on the wall of a zone, as if that were UTC. */
 export function localClock(zone: string): (at: number) => number {
-  const format = new Intl.DateTimeFormat('en-CA', {
+  const format = CLOCKS.get(zone) ?? new Intl.DateTimeFormat('en-CA', {
     timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit'
   });
+  CLOCKS.set(zone, format);
   return (at: number) => {
     const p = Object.fromEntries(format.formatToParts(at).map(x => [x.type, Number(x.value)]));
     return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);

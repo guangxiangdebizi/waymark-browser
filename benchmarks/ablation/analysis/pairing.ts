@@ -15,13 +15,13 @@ import { pairKey, PAIR_FIELDS, type CellFact, type FactSet } from './facts.js';
  *   contrast with any incomplete or not comparable block is not closed (no formal estimate).
  */
 
-export type GapCode = 'not_in_scope' | 'not_planned' | 'not_started' | 'not_sealed' | 'duplicated' | 'not_judgeable' | 'integrity' | 'infrastructure'
-  | 'initial_state_drift' | 'initial_state_unwitnessed' | 'initial_state_mismatch' | 'model_drift' | 'model_unreported' | 'model_unexpected' | 'no_cluster' | 'cost_gap' | 'reachability_gap';
+export type GapCode = 'not_in_scope' | 'not_planned' | 'missing_dependency' | 'not_started' | 'not_sealed' | 'duplicated' | 'not_judgeable' | 'integrity' | 'infrastructure'
+  | 'initial_state_drift' | 'initial_state_unwitnessed' | 'initial_state_mismatch' | 'model_drift' | 'model_unreported' | 'model_unexpected' | 'no_cluster' | 'cost_gap' | 'reachability_gap' | 'replay_gap';
 export interface Gap { pair_key: string; arm: string | null; code: GapCode; detail: string }
 export interface Block { pair_key: string; task_id: string; model: string; cluster: string | null; stratum: string | null; cells: Record<string, CellFact>; complete: boolean; comparable: boolean; gaps: GapCode[] }
 
 /** Codes that make a block not comparable (the others are reported and decided per metric: cost gaps, not judgeable). */
-export const NOT_COMPARABLE: readonly GapCode[] = ['not_in_scope', 'initial_state_drift', 'initial_state_unwitnessed', 'initial_state_mismatch', 'model_drift', 'model_unreported', 'model_unexpected', 'no_cluster', 'integrity', 'infrastructure', 'reachability_gap', 'duplicated'];
+export const NOT_COMPARABLE: readonly GapCode[] = ['not_in_scope', 'initial_state_drift', 'initial_state_unwitnessed', 'initial_state_mismatch', 'model_drift', 'model_unreported', 'model_unexpected', 'no_cluster', 'integrity', 'infrastructure', 'reachability_gap', 'duplicated', 'replay_gap'];
 
 const parsePairKey = (key: string) => Object.fromEntries(key.split('/').map((v, i) => [PAIR_FIELDS[i], decodeURIComponent(v)])) as Record<(typeof PAIR_FIELDS)[number], string>;
 
@@ -48,12 +48,14 @@ export function pairCells(facts: FactSet, arms: readonly string[], options: { ex
       if (!of.length) { codes.push(add(arm, 'not_planned', 'no plan cell for this arm')); continue; }
       if (of.length > 1) { codes.push(add(arm, 'duplicated', `${of.length} cells`)); continue; }
       const c = of[0];
-      if (!c.started) codes.push(add(arm, 'not_started', 'planned, no attempt'));
+      if (!c.started && c.missing_dependency) codes.push(add(arm, 'missing_dependency', c.missing_dependency));
+      else if (!c.started) codes.push(add(arm, 'not_started', 'planned, no attempt'));
       else if (!c.sealed) codes.push(add(arm, 'not_sealed', `${c.attempts.length} attempt(s), not sealed (known cost is sunk)`));
       else picked[arm] = c;
       if (c.sealed && c.business === 'not_judgeable') codes.push(add(arm, 'not_judgeable', 'kept in the denominator, not a success'));
       if (c.integrity) codes.push(add(arm, 'integrity', 'sealed on evidence that did not hold together'));
       if (c.infrastructure) codes.push(add(arm, 'infrastructure', 'sealed on a harness or environment failure'));
+      if (c.replay_gap) codes.push(add(arm, 'replay_gap', c.replay_gap));
       if (c.cost_gaps) codes.push(add(arm, 'cost_gap', `${c.cost_gaps} billing event(s) without a known cost`));
       if (c.not_comparable_observations) codes.push(add(arm, 'reachability_gap', `${c.not_comparable_observations} observation(s) not comparable`));
       if (c.sealed && !c.initial_sha256.length) codes.push(add(arm, 'initial_state_unwitnessed', 'sealed without an initial-state witness'));

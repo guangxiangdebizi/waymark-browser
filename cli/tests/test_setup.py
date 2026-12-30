@@ -2,7 +2,9 @@ import contextlib
 import io
 import json
 import os
+import re
 import ssl
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -139,6 +141,51 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(marker["bundled"])
         self.assertEqual(marker["version"], app.__version__)
         self.assertEqual(len(marker["sha256"]), 64)
+
+    def test_a_waymark_that_runs_keeps_its_files(self):
+        """Closing the window leaves it running. Setup then took the files away under it, and `npm ci` failed at the Electron in use."""
+        bundled = self.home / "bundle.tar.gz"
+        bundled.write_bytes(release_archive())
+        target = make_app(self.home / "app")
+        (target / "old.js").touch()
+        lock = target / "data" / "electron-profile" / "waymark-userdata.lock"
+        lock.parent.mkdir(parents=True)
+
+        def held(pid=os.getpid(), started="2099-01-01T00:00:00.000Z"):
+            lock.write_text(json.dumps({"pid": pid, "port": 9777, "startedAt": started}), encoding="utf-8")
+
+        def setup():
+            with patch.object(app, "APP_ARCHIVE", bundled), contextlib.redirect_stdout(io.StringIO()):
+                app.setup(None, None, skip_install=True)
+        with patch.object(app.instances, "answering", return_value={}) as answering:
+            held()
+            with self.assertRaisesRegex(SystemExit, "running from .*waymark stop --port 9777"):
+                setup()
+            self.assertTrue((target / "old.js").exists())
+            lock.unlink()
+            answering.return_value = {9778: {"mcp": "/mcp", "appDir": str(target)}, 9779: {"mcp": "/mcp", "appDir": str(self.home / "another")}}
+            with self.assertRaisesRegex(SystemExit, "waymark stop --port 9778"):
+                setup()
+            self.assertTrue((target / "old.js").exists())
+            answering.return_value = {}
+            held(started="2001-01-01T00:00:00.000Z")  # its number was given to another program since: this one
+            setup()
+        self.assertFalse((target / "old.js").exists())
+
+    @unittest.skipUnless(os.name == "nt", "permissions of Windows")
+    def test_what_an_administrator_installs_has_no_permissions_of_its_own(self):
+        """The folders of tempfile let only their maker in, and a file that is moved out of one keeps that (#460)."""
+        def rules(path):
+            said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace").stdout.replace(str(path), "")
+            return sorted(line.replace("(I)", "") for line in re.findall(r"\S.*:\(.*\)", said))
+        bundled = self.home / "bundle.tar.gz"
+        bundled.write_bytes(release_archive())
+        with patch.object(app, "APP_ARCHIVE", bundled), contextlib.redirect_stdout(io.StringIO()):
+            target = app.setup(None, None, skip_install=True)
+        usual = Path(tempfile.gettempdir()) / f"waymark-usual-{os.getpid()}"
+        usual.touch()
+        self.addCleanup(usual.unlink)
+        self.assertEqual(rules(target / "package.json"), rules(usual))
 
     def test_explicit_release_bypasses_bundled_source_and_must_exist(self):
         with patch.object(app, "APP_ARCHIVE") as bundled, patch.object(app, "download") as download, \

@@ -4,12 +4,33 @@ import type { ModelApi } from '../types.js';
 
 export type Spoken = ModelApi | 'gemini';
 
-/** They come along from web pages and make a key wrong without anybody seeing why. */
-export const tidy = (text: string): string => text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u3000]/g, ' ').replace(/\r\n?/g, '\n');
+/** They come along from web pages and make a key wrong without anybody seeing why. A Chinese keyboard writes wide letters and `https：//`. */
+export const tidy = (text: string): string => text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u3000]/g, ' ').replace(/\r\n?/g, '\n')
+  .replace(/[０-９Ａ-Ｚａ-ｚ＿－．／]/g, wide => String.fromCharCode(wide.charCodeAt(0) - 0xfee0)).replace(/\b(https?)[:：]\/\//gi, '$1://');
+
+const CUT = /(?<![A-Za-z0-9_-])((?:sk|cr|gsk|xai|hf|pplx|ark|tp|ak|rk)[-_][A-Za-z0-9_-]{6,}|AIza[\w-]{6,})([ \t]*\n[ \t]*|[ \t]+)([A-Za-z0-9_-]{4,})(?![A-Za-z0-9_.:/=-])/g;
+/** Signs without a meaning: letters and digits that change places all the time. A name, a date and a model keep theirs together. */
+const random = (text: string): boolean => text.length >= 8 && !/-/.test(text) && (text.match(/[a-z](?=[A-Z\d])|[A-Z](?=[a-z\d])|\d(?=[A-Za-z])/g)?.length ?? 0) >= text.length / 3;
+/**
+ * A chat or a mail breaks a long key in two, and the first half looks like a key as well. It is put together when both make
+ * a key of a known length, or when what stands alone on the next line can be nothing but the rest of one. `whole` knows the lengths.
+ */
+export function mended(text: string, whole: (key: string) => boolean): string {
+  let out = text;
+  for (let again = true; again;) {
+    again = false;
+    out = out.replace(CUT, (all, first: string, gap: string, second: string) => {
+      const joins = !whole(first) && !/^(?:sk|cr|gsk|xai)[-_]/.test(second) && (whole(first + second) || gap.includes('\n') && second.length <= first.length && random(second));
+      again ||= joins;
+      return joins ? first + second : all;
+    });
+  }
+  return out;
+}
 
 const CHINESE = /[\u3400-\u9fff]/;
-/** Quotes, brackets and full stops that a sentence or Markdown puts around a value. */
-export const bare = (value: string): string => value.trim().replace(/^[\s"'`“”‘’「」<(（*[]+/, '').replace(/[\s"'`“”‘’「」>)）*,，。；;、\]]+$/, '');
+/** Quotes, brackets and full stops that a sentence or Markdown puts around a value. Three dots at its end say that something is missing. */
+export const bare = (value: string): string => value.trim().replace(/^[\s"'`“”‘’「」【】《》<(（*[]+/, '').replace(/[\s"'`“”‘’「」【】《》>)）*,，。；;、！？\]]+$/, '').replace(/(?<=[^.\s])\.$/, '');
 
 const REFERENCE = /^(?:os\.environ\/|\{env:|process\.env\.|(?:import\.meta|Deno)\.env\.|\$env:|\$\{?|%)([A-Za-z_]\w*)(?::-[^}]*)?[}%]?$/;
 const PLACEHOLDER = /^(?:sk-)?(?:x{3,}|\*{3,}|0+)$|your|<|>|^\{|example[-_]?key|^(?:none|null|undefined|empty|todo|test|(?:my[-_]?)?(?:api[-_]?)?key|token|secret|password)$/i;
@@ -33,7 +54,7 @@ export function keyIn(value: unknown, sure = true): Key {
 }
 
 /** Several keys in one field: a program may take turns with them, one is enough here. */
-export const keysIn = (value: string): string[] => value.split(/[\s,，;；]+/).map(bare).filter(Boolean);
+export const keysIn = (value: string): string[] => value.replace(/^[\s"']*Bearer\s+/i, '').split(/[\s,，;；]+/).map(bare).filter(Boolean);
 
 const ENDS: readonly [RegExp, Spoken | undefined][] = [
   [/\/chat\/completions$/i, 'openai-chat'], [/\/responses$/i, 'openai-responses'], [/\/messages(?:\/count_tokens)?$/i, 'anthropic'],

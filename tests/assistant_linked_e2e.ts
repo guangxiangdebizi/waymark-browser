@@ -19,7 +19,7 @@ process.env.WAYMARK_KEY_BACKEND = 'file';
 try {
   for (const touch of [true, false]) {
     const width = touch ? 390 : 1440, height = touch ? 844 : 900;
-    const h = await waymarkHarness({ '/': '<title>shop</title>' }, config => { config.uiLanguage = 'zh-CN'; });
+    const h = await waymarkHarness({ '/': '<title>shop</title>', '/account': '<title>My shop</title><button onclick="document.title=\'gone\'">Delete account</button>' }, config => { config.uiLanguage = 'zh-CN'; });
     const provider = await startModelServer(), key = provider.key = 'sk-' + randomUUID();
     const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch, locale: 'zh-CN' });
     const shot = (name: string) => look(page, `linked-${width}-${name}`, false, touch, false);
@@ -92,6 +92,21 @@ try {
           await shot('done');
         }
       }
+      // A ref says nothing to a person: the card names what it stands for, and where.
+      provider.next({ calls: [{ name: 'tabs', input: { action: 'new', url: h.base + '/account' } }] }, { calls: [{ name: 'snapshot' }] });
+      provider.think(({ results }) => {
+        const ref = /\[ref=(e\d+)\] button \\?"Delete account/.exec(results.at(-1) ?? '')?.[1];
+        return ref ? { calls: [{ name: 'act', input: { kind: 'click', ref } }] } : { text: '没有删除。' };
+      });
+      await send('把我的商店账号删掉。');
+      await review('allow', 'open');
+      await page.waitForSelector('.as-ask .as-fields');
+      assert.match(await page.locator('.as-ask .as-fields').innerText(), /My shop http/);
+      await review('allow', 'look');
+      await page.waitForSelector('.as-ask .as-fields');
+      assert.match(await page.locator('.as-ask .as-fields').innerText(), /目标\s+e\d+ = button "Delete account"/);
+      await review('refuse', 'press');
+      await page.locator('.as-log').getByText('没有删除。', { exact: true }).waitFor();
       const requests = provider.asked.length;
       await press('[data-as=model-menu]');
       await press('[role=menuitem]:has-text("换一个模型")');

@@ -1,10 +1,11 @@
+import os
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 
 from waymark_browser.cli import build_parser
-from waymark_browser.commands.recipes_cmd import receipt_text, recipes
+from waymark_browser.commands.recipes_cmd import receipt_text, recipes, script_line
 
 
 def here(text):
@@ -73,6 +74,21 @@ class RecipesCommandTest(unittest.TestCase):
         checked = FakeClient([("recipes/inspect", draft)])
         self.assertIn("It wants to be told:", recipes(checked, self.parse("add", "python D:\\kit\\run.py --day 3", "--check"), False))
         self.assertEqual(checked.calls, [("recipes/inspect", {"path": "python D:\\kit\\run.py --day 3"})])
+
+    def test_a_script_named_in_a_line_is_found_from_here_and_a_change_is_called_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script, before = Path(folder).resolve() / "card it.py", os.getcwd()
+            script.write_text("print(1)", "utf-8")
+            os.chdir(folder)
+            try:
+                lines = [script_line(["python \"card it.py\" trends --day 3"]), script_line(["card it.py", "trends"]), script_line(["python D:\\kit\\run.py \"two words\""])]
+            finally:
+                os.chdir(before)
+        self.assertEqual(lines, [f'python "{script}" trends --day 3', f'"{script}" "trends"', 'python D:\\kit\\run.py "two words"'])
+        draft = {"name": "Card", "source": {"path": "x"}, "inputs": {"properties": {}}}
+        client = FakeClient([("recipes/inspect", draft), ("recipes/add", {"id": "mine.card", "version": "1.1.0", "was": "1.0.0"})])
+        self.assertIn("Changed: mine.card 1.1.0 (it was 1.0.0)", recipes(client, self.parse("add", "card.py", "--id", "mine.card"), False))
+        self.assertEqual(client.calls[1][1]["draft"]["id"], "mine.card")
 
     def test_a_script_is_scheduled_in_words_read_line_by_line_and_taken_away(self):
         draft = {"name": "Stock", "source": {"path": "x"}, "inputs": {"properties": {}}, "when": "every day 08:30"}

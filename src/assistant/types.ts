@@ -4,7 +4,7 @@ export type ModelApi = 'openai-chat' | 'openai-responses' | 'anthropic';
 
 /** Why an answer could not be had. The page says each in its own words and offers a next step. */
 export type Reason =
-  | 'NO_CONNECTION' | 'KEY_REFUSED' | 'NO_CREDIT' | 'TOO_FAST' | 'MODEL_GONE' | 'NO_TOOLS' | 'TOO_LONG' | 'NOT_REACHED' | 'WRONG_ADDRESS' | 'NOT_SERVED_HERE'
+  | 'NO_CONNECTION' | 'CONNECTION_GONE' | 'KEY_REFUSED' | 'NO_CREDIT' | 'TOO_FAST' | 'MODEL_GONE' | 'NO_TOOLS' | 'TOO_LONG' | 'TOO_SMALL' | 'NOT_REACHED' | 'WRONG_ADDRESS' | 'NOT_SERVED_HERE'
   | 'PROVIDER_DOWN' | 'ANSWER_BROKEN' | 'NOT_TAKEN' | 'DECLINED' | 'WENT_ROUND' | 'RESTARTED';
 
 export interface Connection {

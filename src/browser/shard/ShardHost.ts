@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Actor } from '../../audit/Actor.js';
 import { callSignal } from '../../core/callSignal.js';
-import { timerMs } from '../../core/deadline.js';
+import { callTimeLeft, timerMs } from '../../core/deadline.js';
 import type { AuditEvent } from '../../audit/AuditLog.js';
 import { LOCAL_PREVIEW, type ConfirmDecision, type ConfirmRequest } from '../../core/safetyTypes.js';
 import type { Task } from '../../core/taskPorts.js';
@@ -184,7 +184,7 @@ export class ShardHost {
       this.pending.set(id, { resolve, reject, timer, detach, confirming: new Set(), restart() { this.timer = setTimeout(expire, limit); } });
       // V8 drops symbol keys. Only the host can mint this flag, never a caller's JSON options.
       const localPreview = method === 'openTab' && (args[1] as { [LOCAL_PREVIEW]?: boolean } | undefined)?.[LOCAL_PREVIEW] === true;
-      try { this.send({ type: 'call', id, method, args, actor: actor ? { ...actor } : undefined, reserve, task, localPreview }); }
+      try { this.send({ type: 'call', id, method, args, actor: actor ? { ...actor } : undefined, reserve, task, localPreview, endsAt: Date.now() + Math.min(limit, callTimeLeft()) }); }
       catch (error) { detach(); clearTimeout(timer); this.pending.delete(id); reject(error as Error); }
     });
   }

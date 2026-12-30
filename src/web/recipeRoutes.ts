@@ -30,7 +30,7 @@ import { revision } from '../schedules/store.js';
  *   POST /api/recipes/runs/:run/stop · /resume {inputs, grant, looked}
  *   POST /api/recipes/schedules/:id/grant {effect: null}   takes a schedule's grant away (a person may also give one)
  *   POST /api/recipes/from-script {script, id, name, inputs, values}   "save as recipe"
- *   POST /api/recipes/inspect {path} or {file, content}   reads a script and answers with the draft of an automation; nothing runs
+ *   POST /api/recipes/inspect {path}, {file, content} or {file, bytes}   reads a script and answers with the draft of an automation; nothing runs
  *   POST /api/recipes/add {draft}              makes it one; a caller with a token proposes
  *   GET  /api/recipes/:id/draft                the draft of a script that was added, to change it
  *   DELETE /api/recipes/:id                    away with it and its schedules; …/removed/:removed/restore {schedules} brings both back
@@ -61,7 +61,7 @@ export function mountRecipes(app: Express, deps: { runtime: BrowserRuntime; chal
 
   app.get('/api/recipes', handle(async req => ({ recipes: recipes().listFor(String(req.query.lang ?? ''), { site: req.query.site as string | undefined, effect: req.query.effect as string | undefined, q: req.query.q as string | undefined }), runs: await recipes().recent(), proposals: actor(req).person ? recipes().mounted.proposals() : [] })));
   const zone = () => readerZone(deps.runtime.getConfig());
-  app.get('/api/recipes/runs', handle(async req => ({ timezone: zone(), runs: await recipes().runs({ recipe: req.query.recipe as string | undefined, limit: Math.min(200, Number(req.query.limit) || 50) }) })));
+  app.get('/api/recipes/runs', handle(async req => ({ timezone: zone(), runs: await recipes().runs({ recipe: req.query.recipe as string | undefined, limit: Math.min(200, Number(req.query.limit) || 50), byHand: req.query.by === 'hand', language: req.query.lang as string | undefined }) })));
   app.get('/api/recipes/runs/:run', handle((req, res) => {
     if (req.query.format === undefined) return recipes().receipt(String(req.params.run));
     sendTable(res, recipes().exported(String(req.params.run), z.enum(TABLE_FORMATS).parse(req.query.format)));
@@ -94,7 +94,7 @@ export function mountRecipes(app: Express, deps: { runtime: BrowserRuntime; chal
     return await service.save({ ...plan, enabled, recipe, revision: revision(plan) }, id);
   }));
   app.post('/api/recipes/from-script', handle(req => recipes().fromScript(String(body(req).script ?? ''), { id: body(req).id, name: body(req).name, inputs: body(req).inputs, values: body(req).values }, actor(req))));
-  const source = z.object({ path: z.string().max(4000).optional(), file: z.string().max(200).optional(), content: z.string().optional() });
+  const source = z.object({ path: z.string().max(4000).optional(), file: z.string().max(200).optional(), content: z.string().optional(), bytes: z.base64().optional() });
   app.post('/api/recipes/inspect', handle(req => recipes().mounted.inspect(source.parse(body(req)), actor(req))));
   app.post('/api/recipes/add', handle(req => recipes().mounted.add(body(req).draft, actor(req))));
   app.post('/api/recipes/removed/:removed/restore', handle(req => recipes().mounted.restore(String(req.params.removed), z.array(z.string()).default([]).parse(body(req).schedules), actor(req))));

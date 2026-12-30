@@ -3,12 +3,13 @@
 (function () {
   'use strict';
 
-  const { t, th } = window.WaymarkI18n;
+  const { t, th, at, zone } = window.WaymarkI18n;
   const L = window.AgentLabels, C = window.WaymarkClients;
   const { esc } = L;
   const { patch, ago, clock } = window.WaymarkList;
   const KIND = { login: ['key', () => t('需要登录')], captcha: ['shield', () => t('人机验证')], approval: ['check', () => t('需要你确认')], other: ['hand', () => t('需要你帮忙')] };
   const STATE = { done: ['done', () => t('完成')], idle: ['', () => t('闲置结束')], stopped: ['', () => t('已停止')], failed: ['failed', () => t('失败')] };
+  const RAN = { succeeded: 'done', failed: 'failed', check_failed: 'failed', gated: 'waiting_human', needs_look: 'waiting_human' };
   /** What a phone may be scrolled for the whole page. */
   const LONG = 1.6;
   /** A height in the tokens of the page (src/web/tokensCss.ts): it differs with the density and for a finger. */
@@ -19,13 +20,15 @@
   const PHONE_TOP = 215, PHONE_ROW = 69;
   /** The sources that change seldom are asked for again after this, however many events come. */
   const SLOW_MS = 15_000, AGAIN_MS = 2_000;
+  /** So many of the runs that somebody started by hand; those of schedules are told with their schedule. */
+  const LAST = 5;
   const hosts = sites => (sites || []).map(C.host).filter(Boolean);
   const waiting = help => help.status === 'pending' || help.status === 'claimed';
   /** Schedules whose last run went wrong and that nobody has looked at since. A paused one was dealt with. */
   const broken = plans => (plans || []).filter(plan => !plan.seen && (plan.health ? ['thin', 'failing', 'stale'].includes(plan.health.state) : plan.enabled && ['failed', 'interrupted'].includes(plan.last?.status) && plan.last.code !== 'STOPPED'));
 
   window.WaymarkHome = ({ api, ic, S, elapsed, greeting, shotUrl, latestShot, boot, onboarding, extras }) => {
-    let read = 0, revision = 0, plans = [], installs = [];
+    let read = 0, revision = 0, plans = [], installs = [], runs = [];
     const opened = new Set();
     const text = task => L.taskName(task.name);
 
@@ -37,7 +40,8 @@
       const late = () => { if (mine === revision) read = Date.now() - SLOW_MS + AGAIN_MS; };
       await Promise.all([
         api.get('/api/schedules').then(({ items }) => { if (mine === revision) plans = items || []; }).catch(late),
-        api.get('/api/plaza').then(({ requests }) => { if (mine === revision) installs = requests || []; }).catch(late)
+        api.get('/api/plaza').then(({ requests }) => { if (mine === revision) installs = requests || []; }).catch(late),
+        api.get(`/api/recipes/runs?by=hand&limit=${LAST}&lang=${encodeURIComponent(document.documentElement.lang)}`).then(({ runs: own }) => { if (mine === revision) runs = own || []; }).catch(late)
       ]);
     }
     /** How much waits for the person: the number at Home in the navigation. */
@@ -69,15 +73,23 @@
       return line('task:' + task.id, `<span class="hm-shot">${shot ? `<img src="${esc(shotUrl(shot))}" alt="" loading="lazy" data-site="${esc(site)}">` : `<span class="ph">${C.siteAvatar(site, 22)}</span>`}</span>`, text(task), [C.label(task.client), step, ...hosts(task.sites).slice(0, 1)].join(' · '),
         { since: task.startedAt }, `${button('watch', t('查看'), `data-task="${esc(task.id)}"`)}<button class="icon-btn" data-f="stop" data-act="stop" data-task="${esc(task.id)}" title="${th('停止')}" aria-label="${th('停止')}">${ic('stop')}</button>`, '#/history/' + encodeURIComponent(task.id));
     }
-    const nextLine = plan => line('next:' + plan.id, `<b class="hm-at">${esc(clock(plan.nextAt).split(/,? /).at(-1))}</b>`, plan.name, plan.module || C.host(plan.items?.[0]?.url || plan.url) || '', plan.nextAt, '', '#/schedules?open=' + encodeURIComponent(plan.id));
+    const nextLine = plan => line('next:' + plan.id, `<b class="hm-at">${esc(clock(plan.nextAt).split(/,? /).at(-1))}</b>`, plan.name, [window.WaymarkSchedules.overdue(plan) && window.WaymarkSchedules.nextText(plan), plan.module || C.host(plan.items?.[0]?.url || plan.url)].filter(Boolean).join(' · '), window.WaymarkSchedules.overdue(plan) ? '' : plan.nextAt, '', '#/schedules?open=' + encodeURIComponent(plan.id));
     const doneLine = task => line('done:' + task.id, C.siteAvatar(task.sites?.[0] || task.name, 24), text(task), [C.label(task.client), ago(task.endedAt || task.startedAt)].join(' · '), '', `<span class="wl-st ${STATE[task.status]?.[0] || ''}">${esc(STATE[task.status]?.[1]() || task.status)}</span>`, '#/history/' + encodeURIComponent(task.id));
+    /** An automation that somebody started: how far it is, or what came of it. The page of automations opens at it. */
+    function runLine(run) {
+      const { done = 0, total = 0, now = '' } = run.counted ?? {}, going = run.status === 'running', name = run.recipe.name || run.recipe.id;
+      const said = going ? [total ? t(run.programs ? '做了 {0}/{1}' : '看了 {0}/{1}', [done, total]) : t('正在运行'), now].filter(Boolean).join(' · ') : [run.error ? window.WaymarkMounted.whyText(run) : run.report?.summary, ago(run.endedAt || run.startedAt)].filter(Boolean).join(' · ');
+      return line('run:' + run.run, icon('play', 'calm'), name, said, going ? { since: run.startedAt } : '', going ? '' : `<span class="wl-st ${RAN[run.status] ?? ''}">${esc(window.WaymarkRecipeForm.statusName(run.status))}</span>`, '#/automations?run=' + encodeURIComponent(run.run));
+    }
+    const endOf = one => one.endedAt || one.startedAt;
     const holdLine = hold => line('hold:' + hold.id, icon('hand'), hold.object, [C.host(hold.site), hold.task ? t('{0} 正在用', [L.taskName(hold.task.name)]) : t('你拿着，AI 不会动'), hold.kind === 'form' && t('有没保存的内容')].filter(Boolean).join(' · '), '',
       `<button class="btn sm" data-f="hold" data-act="hold" data-verb="${hold.task ? 'take' : 'free'}" data-id="${esc(hold.id)}">${hold.task ? th('我来接手') : th('放开')}</button>`);
 
     /** The parts of the page and their rows, spent from the budget. */
     function parts(summary) {
       // Not innerHeight: on a phone that one changes while the address bar slides away, and lines would come and go.
-      const { clientWidth, clientHeight: height } = document.documentElement, narrow = clientWidth <= 860, clientHeight = height - (document.querySelector('.hm-say')?.offsetHeight ?? 0), live = summary.happeningNow || [], done = (summary.recent || []).filter(task => STATE[task.status]);
+      const { clientWidth, clientHeight: height } = document.documentElement, narrow = clientWidth <= 860, clientHeight = height - (document.querySelector('.hm-say')?.offsetHeight ?? 0), live = [...(summary.happeningNow || []).map(task => [task, runningLine]), ...runs.filter(run => run.status === 'running').map(run => [run, runLine])];
+      const done = [...(summary.recent || []).filter(task => STATE[task.status]).map(task => [task, doneLine]), ...runs.filter(run => run.status !== 'running').map(run => [run, runLine])].sort(([a], [b]) => endOf(b).localeCompare(endOf(a)));
       const room = Math.max(9, Math.floor((clientHeight * (narrow ? LONG : 1) - frame(narrow)) / (narrow ? token('row-2') + 2 : token('row') + 7))), below = narrow ? 6 : 3;
       const need = needs(Math.max(3, Math.min(room - below - Math.min(live.length, 2), narrow ? Math.floor((clientHeight - PHONE_TOP) / PHONE_ROW) : Infinity)));
       const used = opened.has('needs') ? Math.min(need.rows.length, room - below) : need.rows.length;
@@ -88,12 +100,25 @@
       const pair = next.length > 0 && done.length > 0;
       return [
         need.rows.length && { key: 'needs', cls: 'need', title: t('需要你处理'), total: need.all, more: need.all > need.rows.length || opened.has('needs'), rows: need.rows },
-        live.length && { key: 'live', title: t('正在进行'), total: live.length, more: live.length > running || opened.has('live'), rows: live.slice(0, running).map(runningLine) },
+        live.length && { key: 'live', title: t('正在进行'), total: live.length, more: live.length > running || opened.has('live'), rows: live.slice(0, running).map(([one, lineOf]) => lineOf(one)) },
         quiet && { key: 'quiet', bare: `<p class="hm-quiet">${ic('sparkle')}${th('现在没有 AI 在工作，也没有事等你。')}</p>` },
         S.holds?.length && { key: 'holds', title: t('AI 占用着的内容'), total: S.holds.length, rows: S.holds.slice(0, 3).map(holdLine) },
         next.length && { key: 'next', half: pair, title: t('接下来'), link: ['#/schedules', t('全部定时任务')], rows: next.slice(0, rest).map(nextLine) },
-        done.length && { key: 'done', half: pair, title: t('刚完成'), link: ['#/history', t('全部任务')], rows: done.slice(0, rest).map(doneLine) }
+        done.length && { key: 'done', half: pair, title: t('刚完成'), link: ['#/history', t('全部任务')], rows: done.slice(0, rest).map(([one, lineOf]) => lineOf(one)) }
       ].filter(Boolean);
+    }
+
+    /**
+     * This screen and the computer Waymark runs on have different clocks, and nobody has said which one counts. Results,
+     * reasons, files and messages are written by one, so the same run would have two times on one page: that is asked once.
+     */
+    function clocks() {
+      const { uiTimezone, systemTimezone: there } = S.settings || {}, here = zone();
+      const wall = (timeZone, day) => new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(Date.now() + day * 86_400_000);
+      // Two names of one clock are no difference, and in half a year one of them may have changed to another hour.
+      if (uiTimezone || !there || [0, 182].every(day => wall(here, day) === wall(there, day))) return;
+      const now = timeZone => at(Date.now(), { timeZone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      return { key: 'clocks', html: `<div class="in-line in-ask">${ic('info')}<span>${th('你这里是 {0}，运行 Waymark 的电脑上是 {1}。时间都按哪边写？', [now(here), now(there)])}</span><button type="button" class="btn sm soft" data-f="here" data-act="zone" data-zone="${esc(here)}">${th('按我这里')}</button><button type="button" class="btn sm" data-f="there" data-act="zone" data-zone="${esc(there)}">${th('按那台电脑')}</button></div>` };
     }
 
     /** The recent task list may be truncated. Count only what is visible, not a purported total. */
@@ -104,7 +129,7 @@
       const updated = plans.filter(plan => Date.parse(plan.last?.latestAt || plan.last?.at) > since);
       if (!tasks.length && !updated.length) return;
       const message = th('上次访问后，最近记录里有 {0} 个 AI 任务结束，{1} 个定时任务有新记录。', [tasks.length, updated.length]);
-      return { key: 'return', html: `<p class="card" data-return>${message} <a href="#/history">${th('AI 任务')}</a> · <a href="#/schedules">${th('定时任务')}</a></p>` };
+      return { key: 'return', html: `<p class="in-line" data-return>${message} <a href="#/history">${th('AI 任务')}</a> · <a href="#/schedules">${th('定时任务')}</a></p>` };
     }
 
     function draw() {
@@ -112,9 +137,9 @@
       if (!view || !summary) return;
       patch(view.querySelector('.hm-say'), [extras.say?.()].filter(Boolean));
       // What is wrong, or waits elsewhere, is said before the first agent is connected as well.
-      patch(view.querySelector('.hm-top'), [...extras.top(summary), sinceLastVisit(summary)].filter(Boolean));
+      patch(view.querySelector('.hm-top'), [...extras.top(summary), clocks(), sinceLastVisit(summary)].filter(Boolean));
       const live = summary.happeningNow || [];
-      if (!live.length && !(summary.recent || []).length && !plans.length && !S.helps.length) { patch(view.querySelector('.hm-parts'), [{ key: 'first', html: `<div class="card">${onboarding()}</div>` }]); return; }
+      if (!live.length && !(summary.recent || []).length && !plans.length && !S.helps.length && !runs.length) { patch(view.querySelector('.hm-parts'), [{ key: 'first', html: `<div class="card">${onboarding()}</div>` }]); return; }
       const all = parts(summary);
       patch(view.querySelector('.hm-parts'), all.map(({ key, cls = '', half, title, link, bare }) => ({ key, html: bare || `<section class="hm-part ${cls}${half ? ' half' : ''}"><h2><span>${esc(title)}</span><small></small>${link ? `<a href="${link[0]}">${esc(link[1])}</a>` : `<button data-f="all" data-act="home-all" data-part="${key}" hidden></button>`}</h2><div class="hm-rows"></div></section>` })));
       for (const { key, total, more, rows } of all) {

@@ -388,6 +388,9 @@ export const WORK_LIMITS: ReadonlyArray<{ why: string; at: readonly string[] }> 
     'browser/session/Handover.ts: MAX_HANDOVER_SECONDS = 300',
     'http/handover.ts: Math.min(MAX_HANDOVER_SECONDS, Math.max(1, seconds))'
   ] },
+  { why: 'A model that never comes to the end of an answer: each part is as long as the provider allows and goes on where the last one stopped, what was written stays, and only cuts one after the other count. Without it one that repeats itself is paid for without end.', at: [
+    'assistant/Assistant.ts: longer++ >= LONGER'
+  ] },
   { why: 'Not a limit: a share of a score, the smallest value that makes sense, or the number of a status.', at: [
     'mcp/toolSearch.ts: Math.min(scored[0].score, 1000)',
     'browser/perception/RuntimePerception.ts: options.maxWidth >= 100',

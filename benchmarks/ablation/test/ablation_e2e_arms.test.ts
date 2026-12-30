@@ -29,7 +29,7 @@ test('scripted provider, real browser: all nine arms complete the fixture tasks 
   const { library, checks } = libraryFromRun(join(dir, 'capture'), join(dir, 'library.json'));
   assert.deepEqual(checks.map(c => c.reason), [null, null, null]);
   assert.equal(library.file.entries.length, 3);
-  assert.ok(library.file.entries.every(e => e.captured_from.source_root && e.captured_from.index_sha256));
+  assert.ok(library.file.entries.every(e => e.sources.length === 1 && e.sources[0].source_root && e.sources[0].index_sha256 && e.validity === 'connectivity-only'));
   const ds = verifySnapshot(readSnapshot(join(dir, 'capture')), 'publishable');
   const capture = readdirSync(join(dir, 'capture', 'captures')).flatMap(file => readRows<CaptureFile>(join(dir, 'capture', 'captures', file)).rows)[0];
   assert.equal(checkCapture(ds, capture), null);
@@ -60,11 +60,11 @@ test('scripted provider, real browser: all nine arms complete the fixture tasks 
     assert.deepEqual([g.sealed, g.strict_success, g.business_success, g.verifiable, g.conflicts], [3, 3, 3, 3, 0], arm.id);
     assert.equal(g.micro_actions, 10, `${arm.id}: the same work (10 browser actions) in every arm`);
     assert.deepEqual([g.coverage.usage_received, g.coverage.usage_valid, g.coverage.events_priced, g.coverage.events_allocated, g.cost.gaps], [g.requests, g.requests, g.coverage.events, g.coverage.events, 0], `${arm.id}: every request has usage, every billing event a price and a cell`);
-    assert.match(g.unit_cost.strict.XTS, /^\d+\.\d{9}$/, `${arm.id}: a formal unit cost`);
+    if (arm.replay) assert.deepEqual([g.unit_cost.strict, /never shown to transfer/.test(g.unit_cost.withheld ?? '')], [{}, true], 'scripts of the very tasks they are run on give no formal figure (issue #147)');
+    else assert.match(g.unit_cost.strict.XTS, /^\d+\.\d{9}$/, `${arm.id}: a formal unit cost`);
     if (arm.observation === 'full-ax') assert.ok(g.reachability.observations > 0 && g.reachability.not_comparable === 0, 'R saw every ref L0 could act on');
     assert.equal(g.dom.frames_uncovered, 0);
-    if (arm.directTarget) assert.equal(g.dom.attributes_ref, 0, `${arm.id}: direct targeting writes no ref attributes`);
-    else assert.ok(g.dom.attributes_ref > 0, `${arm.id}: snapshots write ref attributes`);
+    assert.equal(g.dom.attributes_ref, 0, `${arm.id}: neither snapshots nor direct targets write into the page (runtime #103)`);
   }
   // The same work, step by step: per task, every arm dispatched the same sequence of atomic actions (review r5 §7).
   const attempts = readRows<{ type: string; attempt_id: string; cell: string }>(ledgerPath(shardDir(join(dir, 'run'), 0), 'attempts')).rows.filter(r => r.type === 'attempt_started');

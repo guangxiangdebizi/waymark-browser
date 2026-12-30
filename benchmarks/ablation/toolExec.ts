@@ -67,7 +67,7 @@ function summarize(parsed: ParsedCall | undefined, args: Record<string, unknown>
   if (!parsed) return { keys: Object.keys(args).sort() };
   if ('steps' in parsed) return { steps: parsed.steps.map(stepSummary) };
   if (parsed.tool === 'done') return { status: parsed.status, answer_length: parsed.answer?.length ?? null, answer_sha256: parsed.answer === null ? null : sha256(parsed.answer) };
-  if (parsed.tool === 'replay') return parsed.action === 'run' ? { action: 'run', script: parsed.name } : { action: 'list' };
+  if (parsed.tool === 'replay') return parsed.action === 'run' ? { action: 'run', script: parsed.name, ...(Object.keys(parsed.params).length ? { params: Object.keys(parsed.params).sort() } : {}) } : { action: 'list' };
   if (parsed.tool === 'wait') return { kind: parsed.spec.kind, ...(parsed.spec.kind === 'time' ? { ms: parsed.spec.value } : { text_length: String(parsed.spec.value).length }) };
   return { ...parsed, tool: undefined };
 }
@@ -143,7 +143,7 @@ async function execute(parsed: ParsedCall, ctx: ExecContext): Promise<Omit<ExecR
     case 'act': case 'batch': case 'navigate': return await runCall(parsed, ctx);
     case 'replay': {
       if (parsed.action === 'list') return { ...none, value: { scripts: ctx.library.list() } };
-      const steps = ctx.library.steps(parsed.name, ctx.arm);
+      const steps = ctx.library.steps(parsed.name, ctx.arm, parsed.params);
       if (!steps) throw new WaymarkError('TARGET_NOT_FOUND', `No script named ${JSON.stringify(parsed.name)} in the frozen library; use action "list".`);
       if (ctx.replayed.has(parsed.name)) throw new ProtocolError('REPLAY_ALREADY_RUN', `Script ${JSON.stringify(parsed.name)} already ran in this attempt; the steps it dispatched stay done. Go on from where it stopped with act or batch.`);
       ctx.replayed.add(parsed.name);

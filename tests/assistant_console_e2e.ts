@@ -13,7 +13,7 @@ mkdirSync(out, { recursive: true });
 const problems: string[] = [], look = consoleLook(out, problems);
 const h = await waymarkHarness({ '/': '<title>shop</title>' });
 const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutable('auto') });
-const reasons = ['NO_CONNECTION', 'KEY_REFUSED', 'NO_CREDIT', 'TOO_FAST', 'MODEL_GONE', 'NO_TOOLS', 'TOO_LONG', 'NOT_REACHED', 'PROVIDER_DOWN', 'ANSWER_BROKEN', 'DECLINED', 'WENT_ROUND', 'RESTARTED', 'WRONG_ADDRESS', 'NOT_SERVED_HERE', 'NOT_TAKEN'];
+const reasons = ['NO_CONNECTION', 'CONNECTION_GONE', 'KEY_REFUSED', 'NO_CREDIT', 'TOO_FAST', 'MODEL_GONE', 'NO_TOOLS', 'TOO_LONG', 'TOO_SMALL', 'NOT_REACHED', 'PROVIDER_DOWN', 'ANSWER_BROKEN', 'DECLINED', 'WENT_ROUND', 'RESTARTED', 'WRONG_ADDRESS', 'NOT_SERVED_HERE', 'NOT_TAKEN'];
 const stories: [RegExp, Story][] = [
   [/^Check|^查/, async tell => {
     const zh = tell.words.startsWith('查');

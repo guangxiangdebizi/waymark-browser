@@ -167,12 +167,14 @@ export class SavedSignIns {
 
   // ----- using one -----
 
-  /** Signs in, if this click is on the button of an offer. Undefined: it is an ordinary click. */
-  async use(pageId: number, page: Page, ref: string, hands: SignInHands): Promise<SignInOutcome | undefined> {
+  /** Signs in, if this click is on the button of an offer. Undefined: it is an ordinary click. `asked`: the person had the question about it. */
+  async use(pageId: number, page: Page, ref: string, hands: SignInHands, asked: boolean): Promise<SignInOutcome | undefined> {
     const offer = this.offers.get(page);
     if (!offer || offer.ref !== ref) return undefined;
     if (offer.owner !== this.s.keyOf(currentActor())) throw new WaymarkError('TARGET_DRIFT', 'This saved sign-in was offered to another task. Take a snapshot of your own.', { page: pageId, ref });
     this.offers.delete(page);
+    // A click is judged before it goes out. Since then the page can have got this offer, or the person can have chosen to be asked.
+    if (!asked && this.policy.settings().approval === 'ask') throw new WaymarkError('TARGET_DRIFT', 'The person is asked before a saved sign-in is used, and this one came up only after the click had been judged. Nothing was typed. Take a snapshot and click again.', { page: pageId, ref, reason: 'sign_in_unasked' });
     const work = this.enter(pageId, page, offer, hands), done = work.catch(() => undefined).finally(() => { if (this.entering.get(pageId) === done) this.entering.delete(pageId); });
     this.entering.set(pageId, done);
     return await work;

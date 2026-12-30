@@ -89,7 +89,7 @@
   const sentence = plan => sentenceOf(shapeOf(plan));
 
   // ------------------------------------------------------------------------------------------------ the field
-  const KINDS = () => [['days', t('每天或每周')], ['every', t('每隔一段时间')], ['once', t('只一次')], ['after', t('接在另一个任务后面')], ['files', t('来了新文件')]];
+  const KINDS = () => [['days', t('每天或每周')], ['every', t('每隔一段时间')], ['once', t('到点跑一次')], ['after', t('接在另一个任务后面')], ['files', t('来了新文件')]];
   /** A schedule nobody has said anything about yet. */
   const usual = () => sentenceOf({ kind: 'days', zone: zone(), time: '09:00', days: EVERY_DAY });
   /**

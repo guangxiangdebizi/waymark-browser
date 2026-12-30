@@ -77,6 +77,16 @@ export function gpuFamilyOfRenderer(renderer: string): GpuFamily | undefined {
   return gpuFamilyOf(vendorId, Number.parseInt(match[2], 16));
 }
 
+/** Intel Macs report a model but no PCI id. Only use names unique to one family, and only for diagnostics. */
+export function diagnosticGpuFamily(renderer: string): GpuFamily | undefined {
+  const model = /^ANGLE \(Intel, ANGLE Metal Renderer: ([^,]+), [^,]+\)$/.exec(renderer)?.[1];
+  if (!model) return gpuFamilyOfRenderer(renderer);
+  const matches = Object.entries(FAMILIES).filter(([key, group]) =>
+    key.startsWith('intel/') && group.devices.some(device => device.name === model));
+  if (matches.length !== 1) return undefined;
+  return { vendor: 'intel', architecture: matches[0][0].slice('intel/'.length) };
+}
+
 /** The card in a renderer string of ANGLE as people call it ("NVIDIA GeForce RTX 5060"); undefined where it names none, as software rendering does. */
 export function cardName(renderer: string | undefined): string | undefined {
   const name = /^ANGLE \([^,]+, (?:ANGLE Metal Renderer: )?(.+?)(?: \(| Direct3D|[,/])/.exec(renderer ?? '')?.[1];

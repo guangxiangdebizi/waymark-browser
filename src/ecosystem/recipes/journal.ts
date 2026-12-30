@@ -205,15 +205,20 @@ export class RecipeJournal {
   /**
    * Old finished runs go, because every start reads all the records there are. What stays whatever its age: a run that
    * waits for a look; the newest run of each recipe and schedule, with its rows; and the record of every run that came to
-   * an irreversible phase, which is what keeps the same work from being done twice.
+   * an irreversible phase, which is what keeps the same work from being done twice. Where there are too many, those that
+   * have the most give first: one that runs every five minutes would otherwise take the files of all others within a day.
    */
   async prune(kept = KEPT_RUNS): Promise<void> {
     if (this.frozen) return;
-    const newest = new Set<string>();
-    for (const [index, record] of (await this.list()).entries()) {
-      const work = `${record.recipe.id} ${record.schedule ?? ''}`, last = !newest.has(work);
-      newest.add(work);
-      if (index < kept || last || record.status === 'running' || record.status === 'needs_look') continue;
+    const all = await this.list(), workOf = ({ recipe, schedule }: RunRecord) => `${recipe.id} ${schedule ?? ''}`, counts = new Map<string, number>(), seen = new Map<string, number>();
+    if (all.length <= kept) return;
+    for (const record of all) counts.set(workOf(record), (counts.get(workOf(record)) ?? 0) + 1);
+    let each = kept;
+    while (each > 1 && [...counts.values()].reduce((sum, count) => sum + Math.min(count, each), 0) > kept) each--;
+    for (const record of all) {
+      const work = workOf(record), before = seen.get(work) ?? 0;
+      seen.set(work, before + 1);
+      if (before < each || record.status === 'running' || record.status === 'needs_look') continue;
       // Somebody may have gone on with it since the list was read.
       if (this.asItIs(record.id)?.updatedAt !== record.updatedAt) continue;
       if (!Object.keys(record.intents).length) await rm(this.file(record.id), { force: true });

@@ -68,5 +68,5 @@ ${below('pair')}{
   .lede{font-size:var(--fs-s);margin:4px 0 var(--under)}
   .pg-views{gap:14px}.pg-views a{font-size:var(--fs-m)}.pg-views [aria-current]{font-size:var(--fs-xl)}
 }
-@media(pointer:coarse){.menu-fold{height:44px}.pg-views a{min-height:44px;display:flex;align-items:center}.pg-views{align-items:center}}
+@media(pointer:coarse){.menu-fold{height:44px}.pg-views a{min-height:44px;display:flex;align-items:center;padding-inline:8px;margin-inline:-8px}.pg-views{align-items:center}}
 `;

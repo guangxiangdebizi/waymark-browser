@@ -15,6 +15,7 @@ from . import __version__, update_feed as feed, update_schedule as timer
 from .instance_files import write
 from .verify_release import version_key
 
+NOT_RUNNING = {"absent": "Windows has no task for the updates, or it is switched off", "stale": "the Python that the task of Windows starts was removed"}
 DEFAULT_HOURS = 6  # Four checks per day, shared by every instance, not every open tab.
 
 
@@ -110,6 +111,9 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
             return save("blocked", "The installed CLI is newer than the public stable channel.")
         if held == release.tag and not retry:
             return save("held", "Last activation failed or was interrupted. Inspect the instances before update run --retry.")
+        if retry:
+            # The person has looked, and that counts for later passes too: an instance that is busy just now is to get it as well.
+            status.update(held=None, port=None)
         if stopped():
             return save("disabled")
         rows = backend.targets(home, release.version)
@@ -124,7 +128,10 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
                 if stopped():
                     return save("disabled")
                 save("staging")
-                app = stage.prepare(home, archive, deps)
+                try:
+                    app = stage.prepare(home, archive, deps)
+                except stage.staged_release.Refused as error:  # its own words, which name what to do
+                    return save("blocked", str(error).replace(str(home), home.name))
             for index, row in enumerate(rows):
                 if row["state"] != "ready":
                     continue
@@ -145,8 +152,6 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
         if stopped():
             return save("disabled")
         states = {row["state"] for row in rows}
-        if held == release.tag and status.get("held") and "blocked" not in states and "waiting" not in states:
-            status.update(held=None, port=None)
         if "blocked" in states:
             return save("blocked", "Some installations need attention. See the individual results.")
         if "waiting" in states:
@@ -171,7 +176,9 @@ def _run(args, home: Path) -> dict:
     if (args.retry and (action != "run" or args.scheduled)) or (args.scheduled and action != "run"):
         raise feed.UpdateError("Only a manual update run can retry a held release.")
     if action == "status":
-        return {"cli": __version__, "policy": _read(policy) or {"enabled": False}, "registered": timer.registered(home),
+        kept, entry = _read(policy) or {"enabled": False}, timer.state(home)
+        return {"cli": __version__, "policy": kept, "registered": entry == "present",
+                **({"note": f"No check runs: {NOT_RUNNING[entry]}. Run `waymark update enable` again."} if kept.get("enabled") and entry in NOT_RUNNING else {}),
                 "last": _read(home / "updates/status.json")}
     if action == "check":
         stable = feed.latest()

@@ -15,7 +15,8 @@ import { canonicalJson } from './canonical.js';
  */
 
 type Row = Record<string, unknown>;
-const TYPES = new Set(['lease', 'entry', 'cutoff', 'receipt', 'quarantined', 'sealed', 'released']);
+/** replica, login: real sites only (the copies started for the lease, and the account the environment logged in). */
+const TYPES = new Set(['lease', 'entry', 'replica', 'login', 'cutoff', 'receipt', 'quarantined', 'sealed', 'released']);
 
 export function journalProblems(bytes: Buffer | undefined, envRecords: EnvironmentRecord[], startedAttempts: ReadonlySet<string>, publishable: boolean): { problems: string[]; warnings: string[] } {
   const problems: string[] = [], warnings: string[] = [];

@@ -88,7 +88,7 @@ export function parseStep(arm: ArmSpec, raw: unknown, where: string, kinds: read
 
 export type ParsedCall =
   | { tool: 'act' | 'batch' | 'navigate'; steps: Step[] }
-  | { tool: 'replay'; action: 'list' } | { tool: 'replay'; action: 'run'; name: string }
+  | { tool: 'replay'; action: 'list' } | { tool: 'replay'; action: 'run'; name: string; params: Record<string, string> }
   | { tool: 'snapshot'; since?: string }
   | { tool: 'read'; limit?: number; offset?: number; ifNoneMatch?: string }
   | { tool: 'wait'; spec: WaitSpec }
@@ -108,10 +108,11 @@ export function parseCall(arm: ArmSpec, tool: string, args: unknown): ParsedCall
       return { tool, steps: args.steps.map((step, i) => parseStep(arm, step, `step ${i}`)) };
     }
     case 'replay': {
-      if (args.action === 'list') { if (args.name !== undefined) throw usage('replay list takes no name.'); return { tool, action: 'list' }; }
+      if (args.action === 'list') { if (args.name !== undefined || args.params !== undefined) throw usage('replay list takes no name and no params.'); return { tool, action: 'list' }; }
       if (args.action !== 'run') throw usage('replay needs action: "list" or "run".');
       if (!nonEmpty(args.name)) throw usage('replay run needs name (see replay list).');
-      return { tool, action: 'run', name: args.name as string };
+      if (args.params !== undefined && !(isObject(args.params) && Object.values(args.params).every(v => typeof v === 'string'))) throw usage('replay run: params is an object with a string for each input of the script (see replay list).');
+      return { tool, action: 'run', name: args.name as string, params: (args.params ?? {}) as Record<string, string> };
     }
     case 'snapshot':
       if (args.since !== undefined && args.since !== 'last') throw usage('since must be "last".');

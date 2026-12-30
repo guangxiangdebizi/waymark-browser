@@ -148,6 +148,18 @@ class SmartAppControlShimTests(unittest.TestCase):
             ).strip()
             self.assertEqual(out, f"waymark-browser {__version__}")
 
+    @unittest.skipUnless(os.name == "nt", "cmd.exe")
+    def test_the_shim_finds_a_python_below_a_folder_with_other_letters(self):
+        import _winapi
+        home = self.temp / "Jörg 陈星宇 100%"
+        (home / "Python/Scripts").mkdir(parents=True)
+        _winapi.CreateJunction(str(Path(sys.executable).parent), str(home / "Python/here"))
+        self.addCleanup(os.rmdir, home / "Python/here")
+        shim = win_shim.write_cmd_shim(home / "Python/Scripts", str(home / "Python/here" / Path(sys.executable).name))
+        done = subprocess.run([str(shim), "--version"], env={**os.environ, "PYTHONPATH": str(REPO / "cli" / "src")},
+                              capture_output=True, timeout=60, creationflags=0x08000000)
+        self.assertEqual(done.stdout.decode().strip(), f"waymark-browser {__version__}", done.stderr)
+
     def test_doctor_reports_repaired_shim_and_stays_quiet_when_healthy(self):
         scripts_dir = self.temp / "Scripts"
         scripts_dir.mkdir()
@@ -225,6 +237,27 @@ class RolloutDetachedAndPidAnchorTests(unittest.TestCase):
         self.assertEqual(start().returncode, 0)
         self.assertEqual(first.read_text().split(), ["started", "started"], "the usual name again once it is free")
 
+    @unittest.skipUnless(os.name == "nt", "cmd.exe")
+    def test_what_is_launched_starts_in_any_folder_a_user_can_have(self):
+        from waymark_browser import service
+        ways = {"rollout": lambda script, app: rollout_windows.launch_detached(script, app, rollout_windows.clean_env(), desktop=False, session_id=1),
+                "service": lambda script, app: subprocess.Popen(service.command_of(script), cwd=script.parent, creationflags=0x08000000)}
+        for name in ("Jörg 陈星宇", "R&D", "My (old) & new^", "a,b;c=d 50%"):
+            for way, launch in ways.items():
+                with self.subTest(folder=name, way=way):
+                    app_dir = self.temp / name / way
+                    app_dir.mkdir(parents=True)
+                    (app_dir / "hello.py").write_text("print('started')")
+                    log = app_dir / "startup.log"
+                    process = launch(rollout_windows.write_launch_script(app_dir, sys.executable, app_dir / "hello.py", {}, log, app_dir / "launch.cmd"), app_dir)
+                    for _ in range(100):
+                        if log.is_file() and log.read_text():
+                            break
+                        time.sleep(0.1)
+                    self.assertEqual(log.read_text() if log.is_file() else "no log", "started\n")
+                    if way == "service":
+                        process.wait(10)
+
     def test_launch_detached_session0_desktop_and_breakaway_fallbacks(self):
         script = self.temp / "launch-detached.cmd"
         script.write_text("@echo off\r\n", encoding="utf-8")
@@ -240,7 +273,7 @@ class RolloutDetachedAndPidAnchorTests(unittest.TestCase):
         self.assertEqual(kind, "scheduled_task_interactive")
         self.assertEqual(calls, [("task", True, "TestDesktopTask")])
 
-        # 2) --mode server prefers DETACHED + BREAKAWAY_FROM_JOB + DEVNULL stdio.
+        # 2) --mode server prefers BREAKAWAY_FROM_JOB + DEVNULL stdio, with a console that has no window.
         popen_kwargs: dict = {}
         def fake_popen(cmd, **kw):
             popen_kwargs.update(kw)
@@ -249,7 +282,7 @@ class RolloutDetachedAndPidAnchorTests(unittest.TestCase):
         kind = rollout_windows.launch_detached(script, self.temp, {}, desktop=False, session_id=0, popen=fake_popen)
         self.assertEqual(kind, "breakaway")
         flags = popen_kwargs["creationflags"]
-        self.assertTrue(flags & rollout_windows.DETACHED_PROCESS)
+        self.assertFalse(flags & 0x00000008, "DETACHED_PROCESS: the script would have no console to switch to UTF-8")
         self.assertTrue(flags & rollout_windows.CREATE_NEW_PROCESS_GROUP)
         self.assertTrue(flags & rollout_windows.CREATE_BREAKAWAY_FROM_JOB)
         self.assertTrue(flags & rollout_windows.CREATE_NO_WINDOW)

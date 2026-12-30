@@ -848,7 +848,8 @@
     } else if (event.type === 'status') {
       state.status = { ...state.status, ...event.data };
       scheduleRender();
-    } else if (event.type === 'disconnected') state.live = false;
+    } else if (event.type === 'changed') { if (event.data?.of === 'settings') loadSettings().then(renderAll); }
+    else if (event.type === 'disconnected') state.live = false;
   });
 
   async function init() {

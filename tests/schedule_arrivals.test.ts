@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
@@ -246,6 +246,18 @@ test('one run gets a thousand files at most, and the next one the rest', async t
   await look(10, 10, 10, 10);
   assert.deepEqual(runs.map(files => files.length), [MOST_AT_ONCE, 7]);
   assert.equal(new Set(runs.flat()).size, MOST_AT_ONCE + 7);
+});
+
+test('a folder that is emptied is forgotten in one write, however many files were in it', async t => {
+  const { lab } = watching(t), file = join(lab.dir, 'schedules.sqlite'), id = lab.store.save(plan({ module: 'take', arrives: { folder: lab.dir } } as object), START);
+  // SQLite counts every transaction that wrote something in the header of its file. Each waits for the disk, on the thread that answers everybody.
+  const writes = () => readFileSync(file).readUInt32BE(24), names = (from: number, to: number) => Array.from({ length: to - from }, (_, i): [string, number, number] => [`${String(from + i).padStart(5, '0')} – é汉.csv`, from + i, START + from + i]);
+  const look = (files: ReturnType<typeof names>, more: object = {}) => { const before = writes(), news = lab.store.arrivals.news(id, { place: '1:1', digest: 'x', files, ...more }); return { news: news.length, writes: writes() - before, kept: lab.store.arrivals.names(id).length }; };
+  assert.deepEqual(look(names(0, 1500)), { news: 0, writes: 1, kept: 1500 }, 'the first look takes note of what is there');
+  assert.deepEqual(look(names(0, 1500)), { news: 0, writes: 0, kept: 1500 });
+  assert.deepEqual(look(names(700, 1600), { partly: true }), { news: 100, writes: 0, kept: 1500 }, 'what could not be read may be there');
+  assert.deepEqual(look(names(700, 1600)), { news: 100, writes: 1, kept: 800 });
+  assert.deepEqual(look([]), { news: 0, writes: 1, kept: 0 });
 });
 
 test('a folder that is not there, or is a file, is refused when the schedule is saved; a limited token watches none', async t => {

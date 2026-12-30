@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { assertAccess, assertProfileAccess, profileVisible, restrictedPrincipal } from '../core/auth/access.js';
@@ -118,7 +118,7 @@ export class ScheduleStore {
     this.visits = new VisitLedger(this.db, () => this.pace);
     this.items = new ItemStore(this.db);
     this.chain = new Chain(this.db);
-    this.arrivals = new Arrivals(this.db);
+    this.arrivals = new Arrivals(this.db, work => this.transaction(work));
     this.db.exec(`PRAGMA busy_timeout=${BUSY_MS}`);
     this.files = new RunFiles(file === ':memory:' ? undefined : file.replace(/\.sqlite$/, '') + '-files');
   }
@@ -134,6 +134,14 @@ export class ScheduleStore {
       try { this.db.exec('ROLLBACK'); } catch { /* nothing is open any more */ }
       throw err;
     }
+  }
+
+  private readonly statements = new Map<string, StatementSync>();
+  /** A question the list asks for every schedule: it is taken apart once. */
+  private ask(sql: string): StatementSync {
+    const known = this.statements.get(sql), statement = known ?? this.db.prepare(sql);
+    if (!known) this.statements.set(sql, statement);
+    return statement;
   }
 
   private row(id: string): Row {
@@ -152,15 +160,33 @@ export class ScheduleStore {
     return plan;
   }
 
+  /** Many questions about one state of the store. By itself each would lock the file and look whether it has changed. */
+  private reading<T>(work: () => T): T {
+    if (this.db.isTransaction) return work();
+    this.db.exec('BEGIN');
+    try { return work(); } finally { this.db.exec('COMMIT'); }
+  }
+  private visible(): Row[] { return (this.ask(JOBS + ' WHERE p.id NOT IN (SELECT plan FROM trash) ORDER BY p.rowid DESC').all() as Row[]).filter(row => planVisible(toJob(row))); }
+
   /** `preview`: with the beginning of what the last run returned or read, for whoever shows it to a person. */
-  list({ preview = false } = {}) {
-    return (this.db.prepare(JOBS + ' WHERE p.id NOT IN (SELECT plan FROM trash) ORDER BY p.rowid DESC').all() as Row[]).filter(row => planVisible(toJob(row))).map(row => {
+  list({ preview = false } = {}) { return this.reading(() => this.listed(preview)); }
+  private listed(preview: boolean) {
+    const seen = this.seenAll();
+    return this.visible().map(row => {
       const last = this.history(row.id, 1)[0], before = preview && last && last.status !== 'succeeded' ? this.lastGood(row.id) : undefined, plan = readPlan(row.definition);
       return { ...plan, id: row.id, revision: revision(plan), nextAt: row.due === null ? undefined : iso(row.due),
         ...(plan.after ? { follows: this.chain.predecessor(plan.after, planVisible) } : {}),
-        ...(this.wasSeen(row.id) ? { seen: true } : {}),
+        ...(this.wasSeen(row.id, seen) ? { seen: true } : {}),
         last: last && { ...this.brief(last, preview), ...(before ? { before: this.brief(before, preview) } : {}) } };
     });
+  }
+
+  /** How each schedule stands, for whoever only counts them: a console asks every few seconds, and the results of the last runs can be megabytes. */
+  standing(): Array<{ enabled: boolean; url?: string; seen?: boolean; last?: { status: string; code?: string } }> {
+    return this.reading(() => { const seen = this.seenAll(); return this.visible().map(({ id, definition }) => {
+      const { enabled, url } = readPlan(definition), last = this.ask("SELECT json_extract(report,'$.status') AS status, json_extract(report,'$.code') AS code FROM runs WHERE plan=? ORDER BY started DESC,rowid DESC LIMIT 1").get(id);
+      return { enabled, url, ...(this.wasSeen(id, seen) ? { seen: true } : {}), ...(last ? { last: { status: String(last.status), ...(last.code ? { code: String(last.code) } : {}) } } : {}) };
+    }); });
   }
 
   /** What the list says of a run. With `preview`, also what its card shows: a round has a sentence of its own, and a recipe a page of its own. */
@@ -180,26 +206,29 @@ export class ScheduleStore {
   private noteSeen(id: string, now: number) { this.db.prepare('INSERT INTO seen(plan,at) VALUES(?,?) ON CONFLICT(plan) DO UPDATE SET at=excluded.at').run(id, now); }
 
   /** When a person last looked at what was wrong with it. */
-  seenAt(id: string): number | undefined { return this.db.prepare('SELECT at FROM seen WHERE plan=?').get(id)?.at as number | undefined; }
+  seenAt(id: string): number | undefined { return this.ask('SELECT at FROM seen WHERE plan=?').get(id)?.at as number | undefined; }
 
   /** A plan from before edits were dated cannot be known to have been left alone. */
-  editedAt(id: string): number | undefined { return this.db.prepare('SELECT at FROM touched WHERE plan=?').get(id)?.at as number | undefined; }
+  editedAt(id: string): number | undefined { return this.ask('SELECT at FROM touched WHERE plan=?').get(id)?.at as number | undefined; }
   private edited(id: string, now: number) { this.db.prepare('INSERT INTO touched(plan,at) VALUES(?,?) ON CONFLICT(plan) DO UPDATE SET at=excluded.at').run(id, now); }
 
-  private wasSeen(id: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM seen WHERE plan=? AND at>=COALESCE((SELECT MAX(started) FROM runs WHERE plan=? AND json_extract(report,'$.status')='succeeded'),0)").get(id, id));
+  private seenAll(): ReadonlyMap<string, number> { return new Map(this.ask('SELECT plan,at FROM seen').all().map(({ plan, at }) => [String(plan), Number(at)])); }
+  /** Looked at, and it has not run well since. */
+  private wasSeen(id: string, seen: ReadonlyMap<string, number>): boolean {
+    const at = seen.get(id);
+    return at !== undefined && !this.ask("SELECT 1 FROM runs WHERE plan=? AND started>? AND json_extract(report,'$.status')='succeeded' LIMIT 1").get(id, at);
   }
 
   /** The last run that did its work, for the card of a schedule that is at work again, was left out or has failed since. */
   private lastGood(id: string): Fields | undefined {
-    const row = this.db.prepare("SELECT report FROM runs WHERE plan=? AND json_extract(report,'$.status')='succeeded' ORDER BY started DESC,rowid DESC LIMIT 1").get(id);
+    const row = this.ask("SELECT report FROM runs WHERE plan=? AND json_extract(report,'$.status')='succeeded' ORDER BY started DESC,rowid DESC LIMIT 1").get(id);
     return row && JSON.parse(String(row.report));
   }
 
   history(id: string, limit = 100) {
     if (restrictedPrincipal()) this.get(id);
     let room = LISTED_RESULTS;
-    return this.db.prepare('SELECT report FROM runs WHERE plan=? ORDER BY started DESC,rowid DESC LIMIT ?').all(id, limit).map(row => {
+    return this.ask('SELECT report FROM runs WHERE plan=? ORDER BY started DESC,rowid DESC LIMIT ?').all(id, limit).map(row => {
       const text = String(row.report), report = JSON.parse(text);
       if (report.result === undefined || (room -= text.length) >= 0) return report;
       const { result: _result, ...rest } = report;
@@ -333,10 +362,14 @@ export class ScheduleStore {
     return (this.db.prepare("SELECT * FROM plans WHERE json_type(definition,'$.when.arrives')='object' AND json_extract(definition,'$.enabled')=1 AND id NOT IN (SELECT plan FROM trash)").all() as Row[]).map(toJob);
   }
 
-  /** Files have come for a plan: noted and due in one go, so that none is lost and none starts two runs. Answers how many it took. */
-  arrived({ id, arrives }: Job, files: Seen[], due: number): number {
+  /** Files have come for a plan: noted and due in one go, so that none is lost and none starts two runs. `room`: so many signs their paths may have together (recipePlans.ts). Answers how many it took. */
+  arrived({ id, arrives }: Job, files: Seen[], due: number, room = Infinity): number {
     return this.transaction(() => {
-      const plan = readPlan(this.row(id).definition), before = this.chain.causeOf(id)?.arrived ?? [], taken = files.filter(file => !this.arrivals.knows(id, file)).slice(0, Math.max(0, MOST_AT_ONCE - before.length));
+      const plan = readPlan(this.row(id).definition), before = this.chain.causeOf(id)?.arrived ?? [], news = files.filter(file => !this.arrivals.knows(id, file)).slice(0, Math.max(0, MOST_AT_ONCE - before.length));
+      // One goes in any case: what is too long by itself fails with the reason, and waits for nothing.
+      const signs = (path: string) => path.length + '"" '.length;
+      let left = room - before.reduce((sum, path) => sum + signs(path), 0);
+      const cut = news.findIndex(([name]) => (left -= signs(join(arrives!.folder, name))) < 0), taken = cut < 0 ? news : news.slice(0, before.length ? cut : Math.max(1, cut));
       // The plan may have been changed since somebody looked, and another process may have seen the files first.
       if (!plan.enabled || !plan.arrives || !taken.length || JSON.stringify(plan.arrives) !== JSON.stringify(arrives)) return 0;
       this.arrivals.keep(id, taken);

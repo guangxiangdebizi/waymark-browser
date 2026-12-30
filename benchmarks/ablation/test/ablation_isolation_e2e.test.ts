@@ -45,7 +45,7 @@ async function attempt(task: string, arm: ArmId = 'L0', budgetMs = 60_000) {
   let modelCalls = 0;
   const control = { startClock: (ms: number) => { const d = new Deadline(ms); lease.enforceDeadline(d.at); return d; }, cutoff: (r: string) => { cutoffs.push(r); lease.stopNewActions(r); } };
   const deps: RunnerDeps = {
-    meter: new ProviderMeter(ledger, prices), ledger, library: new LibraryView(undefined),
+    meter: new ProviderMeter(ledger, prices), ledger, library: new LibraryView(),
     providerFor: (c, id) => { modelCalls++; return new ScriptedProvider(new FixturePolicy(armById(c.coords.arm), c.coords.task_id, 'correct'), { idPrefix: `scripted-${id}` }); },
     agent: { limits: { maxTurns: 40, maxToolCalls: 60, maxMicroActions: 80, timeBudgetMs: budgetMs }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} }
   };

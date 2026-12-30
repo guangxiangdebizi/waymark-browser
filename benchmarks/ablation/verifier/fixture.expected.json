@@ -5,7 +5,20 @@
   "task_versions": {
     "form-onboarding": "69fce78cc792cf836c9f41ef213684660d0702cc09fdd5c31d7f22a4c5f0afa3",
     "contact-edit": "f305cd8ce808457ac34e83dbeb4dfccdb9dd90f3e84c316860a3d4006d0ee7bd",
-    "order-lookup": "a519a0ab41b2f35f089039f6de887604230d87722462de7f1d3a7edb80f7bbcf"
+    "order-lookup": "a519a0ab41b2f35f089039f6de887604230d87722462de7f1d3a7edb80f7bbcf",
+    "onboarding-1": "e6656ea6dca1dd3d238f5fbb1915323e4d9c050906221211ee8fa76cf85f961c",
+    "onboarding-2": "e7c3951c5798a931e0d9279c9481c82b673ebfb356a555455a439ed8f07dd34d",
+    "onboarding-3": "c5939bcc44be2d5b13952ad71e65db3ffde4914d854f020401120b32d342bb79",
+    "onboarding-4": "bf0736020cbb56494790c2882b5165bd885f6c451c880eecddbedc578c778626",
+    "onboarding-5": "86be0a2656c0bc9aabc2883a14212f9b5078a22d9dea00034a7cc2db28f2b231",
+    "contact-phone-1": "4b343cbbd9f3a2d9b3121c05b48f913496e46dee908da322bc4ba0a495487cd1",
+    "contact-phone-2": "23b6f426b305cef69c18ab665deea5624a2fca4d4e81412ee2abda2912daec5b",
+    "contact-phone-3": "095fc36f3911c52b15923d9ef8f560ecbd81ddd6340c021ff79640c8b25c23a4",
+    "contact-phone-4": "d3a9e18113567259cb82717bc5ff0b56affed00bd20560ff87320e901d5a724a",
+    "contact-phone-5": "ce8859d48d1459fa121b5ed9eed9780511952743e346595e6a12c75ef70edd61",
+    "order-tracking-1": "a86790907cd2d28bd496632f6a73afdb16ff488c38807adbf965f6967a52a00c",
+    "order-tracking-2": "9200692314ced5a70f5f4a9ff018a3c678b9c08a905e09c6f46baeb3996d702a",
+    "order-tracking-3": "80297a6ed11ce36690f515cd1d5e5ffa37d409228ec69de27d4371f4c237ce77"
   },
   "tasks": {
     "form-onboarding": {
@@ -21,6 +34,19 @@
       "kind": "answer",
       "order_id": "SO-5523",
       "answer": "TRK-7Q2M-5501"
-    }
+    },
+    "onboarding-1": { "kind": "submission", "fields": { "full_name": "Noor Haddad", "email": "noor.haddad@example.test", "department": "Engineering", "start_date": "2027-02-01", "confirm": true } },
+    "onboarding-2": { "kind": "submission", "fields": { "full_name": "Ivo Marchetti", "email": "ivo.marchetti@example.test", "department": "Legal", "start_date": "2027-02-15", "confirm": true } },
+    "onboarding-3": { "kind": "submission", "fields": { "full_name": "Sanna Lind", "email": "sanna.lind@example.test", "department": "Support", "start_date": "2027-03-01", "confirm": true } },
+    "onboarding-4": { "kind": "submission", "fields": { "full_name": "Kofi Mensah", "email": "kofi.mensah@example.test", "department": "Finance", "start_date": "2027-03-08", "confirm": true } },
+    "onboarding-5": { "kind": "submission", "fields": { "full_name": "Yara Costa", "email": "yara.costa@example.test", "department": "Legal", "start_date": "2027-04-05", "confirm": true } },
+    "contact-phone-1": { "kind": "record-edit", "target": { "id": "c-101", "name": "Jonas Weber", "city": "Hamburg" }, "change": { "phone": "+49 40 700 1101" } },
+    "contact-phone-2": { "kind": "record-edit", "target": { "id": "c-103", "name": "Priya Raman", "city": "Leeds" }, "change": { "phone": "+44 113 700 2202" } },
+    "contact-phone-3": { "kind": "record-edit", "target": { "id": "c-105", "name": "Tomás Silva", "city": "Lisbon" }, "change": { "phone": "+351 21 700 3303" } },
+    "contact-phone-4": { "kind": "record-edit", "target": { "id": "c-102", "name": "Lena Ortiz", "city": "Berlin" }, "change": { "phone": "+49 30 700 4404" } },
+    "contact-phone-5": { "kind": "record-edit", "target": { "id": "c-106", "name": "Mei Chen", "city": "Taipei" }, "change": { "phone": "+886 2 700 5505" } },
+    "order-tracking-1": { "kind": "answer", "order_id": "SO-5521", "answer": "TRK-3H8K-2207" },
+    "order-tracking-2": { "kind": "answer", "order_id": "SO-5522", "answer": "TRK-9D1L-4410" },
+    "order-tracking-3": { "kind": "answer", "order_id": "SO-5524", "answer": "TRK-2B6N-7782" }
   }
 }

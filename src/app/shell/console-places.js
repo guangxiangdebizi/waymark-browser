@@ -117,7 +117,7 @@
       const change = mode !== 'never' && shared?.news === '0.42' && news[name];
       if (change && !told.note?.isConnected) {
         const note = document.createElement('p');
-        note.className = 'card';
+        note.className = 'in-line';
         note.textContent = change();
         top.after(note);
         told.note = note;

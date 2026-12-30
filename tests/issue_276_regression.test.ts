@@ -40,7 +40,7 @@ test('#276: the console, the message and the record say the same, in every langu
   for (const locale of languageCodes) {
     const I = createTranslator(locale), page: any = { WaymarkI18n: I, document: { addEventListener: () => undefined }, addEventListener: () => undefined, URL, Intl };
     page.window = page;
-    for (const file of ['labels.js', 'patch.js', 'console-list.js', 'console-when.js', 'console-schedules.js']) vm.runInNewContext(readFileSync(`src/app/shell/${file}`, 'utf8'), page);
+    for (const file of ['labels.js', 'patch.js', 'console-list.js', 'console-drafts.js', 'console-when.js', 'console-schedules.js']) vm.runInNewContext(readFileSync(`src/app/shell/${file}`, 'utf8'), page);
     if (locale !== 'zh-CN') for (const key of [...Object.values(FAILURES), SITE_BROKEN, PAGE_REFUSED]) assert.ok(I.has(key), `${locale}: ${key}`);
     for (const code of [...Object.keys(FAILURES), 'HTTP_502', 'HTTP_404']) {
       const run = { status: 'failed', code, netError: code.startsWith('HTTP') ? undefined : 'ERR_X', message: 'the words of the record' }, said = failureText(I.t, run);

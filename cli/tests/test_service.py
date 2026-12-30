@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from waymark_browser import os_schedules, service
+from waymark_browser import instance_files, instances, os_schedules, service
 from waymark_browser.client import WaymarkError
 
 
@@ -105,6 +105,44 @@ class Service(unittest.TestCase):
         (self.home / "app.json").unlink()
         with self.assertRaisesRegex(WaymarkError, "nothing to start"):
             service.install(None)
+
+    def test_an_entry_whose_python_was_removed_is_noticed(self):
+        """An update of Python, or a virtual environment that was deleted: the task stays, and Windows says nothing."""
+        service.install(None)
+        self.assertEqual((service.status()["notes"], service.problem()), ([], None))
+        gone = str(self.home / "Python312" / "pythonw.exe")
+        entry = service.read()["entry"]
+        service.remember(entry={**entry, "command": [gone, *entry["command"][1:]]})
+        self.assertRegex(service.status()["notes"][0], r"starts .*pythonw\.exe, which is gone\. Run `waymark service install` again")
+        self.assertIn("which is gone", service.problem(), "waymark doctor says so")
+        with patch.object(self.host, "present", lambda entry: True):
+            row = os_schedules.shown({"schedule": "0a1b", "name": "Prices", "label": "x", "system": "test", "minute": 7, "command": [gone]}, self.host)
+        self.assertIn("waymark schedules install 0a1b", row["problem"])
+        service.install(None)
+        self.assertIsNone(service.problem())
+
+    def test_an_instance_that_an_update_has_closed_is_left_to_the_updater(self):
+        """An agent whose call found nobody runs `waymark start`. The release from before then took the data, and the update failed."""
+        own = self.home / "instances" / "7"
+        own.mkdir(parents=True)
+        launch_script = own / service.launch_script(7).name
+        launch_script.touch()
+        looks, launched = [], []
+
+        def probe(url):  # the updater needs three looks to bring it up again
+            looks.append(url)
+            return {"version": "2.0"} if len(looks) >= 3 else None
+        with patch.object(instances.time, "sleep"), patch.object(instances.await_update, "__defaults__", (probe,)), \
+                patch.object(service.subprocess, "Popen", side_effect=lambda command, **_: launched.append(command) or SimpleNamespace(poll=lambda: None)), \
+                patch.object(service, "version_at", return_value="1.0"):
+            with instance_files.switching(own):
+                service.start_one({"port": 7})
+            self.assertEqual((launched, len(looks)), ([], 3))
+            with instance_files.switching(own), patch.object(instances.await_update, "__defaults__", (lambda url: None,)), \
+                    self.assertRaisesRegex(WaymarkError, "An update has closed the Waymark at port 7 and starts it again itself"):
+                service.start_one({"port": 7}, seconds=-1)
+            service.start_one({"port": 7})  # no update any more: as ever
+        self.assertEqual(len(launched), 1)
 
     def test_an_entry_somebody_deleted_is_noticed(self):
         service.install(None)

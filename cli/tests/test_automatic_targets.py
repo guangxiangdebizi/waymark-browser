@@ -44,14 +44,15 @@ class AutomaticTargets(unittest.TestCase):
         self.health = {"ok": True, "mcp": "/mcp", "pid": 123, "startedAt": "start", "version": "1.0.0", "appDir": str(self.old)}
         self.facts = {"owner": "me", "me": "me", "session": 1, "image": "node.exe", "command": str(self.old / "dist/index.js")}
         self.restart = {"ok": True, "ready": True, "canQuit": True, "blockers": [], "strict": True, "userDataDir": str(self.profile)}
-        self.quit_status = 200
-        self.quits, self.stopped = [], False
+        self.quit_status, self.ready, self.processes = 200, 200, []
+        self.quits, self.stopped, self.answer = [], False, None
         self.probe = self.mocked(auto.rollout, "get", return_value=self.health)
         self.calls = self.mocked(auto.upgrade, "call", side_effect=self.call)
         self.mocked(auto.windows_process, "describe", return_value=self.facts)
         self.mocked(auto.windows_process, "environment", return_value={})
-        self.mocked(auto.upgrade, "process_gone", return_value=True)
-        self.mocked(auto.subprocess, "run", side_effect=AssertionError("no external processes"))
+        self.mocked(auto.upgrade.Upgrade.__init__, "__kwdefaults__", new={**auto.upgrade.Upgrade.__init__.__kwdefaults__, "running": lambda: self.processes})
+        self.gone = self.mocked(auto.upgrade, "process_gone", return_value=True)
+        self.commands = self.mocked(auto.subprocess, "run", side_effect=AssertionError("no external processes"))
         self.mocked(auto.upgrade, "snapshot", return_value={"schedules": [], "profiles": [], "refused": []})
         self.state = self.mocked(auto.upgrade.Upgrade, "state", return_value=None)
         self.rehearsal = auto.upgrade.Upgrade.rehearse
@@ -66,6 +67,8 @@ class AutomaticTargets(unittest.TestCase):
         self.assertEqual(port, 9510)
         if path == "/health":
             return (0, {}) if self.stopped else (200, self.health)
+        if path == "/readyz":
+            return (0, {}) if self.stopped else (self.ready, {})
         if path == "/api/settings":
             return 200, {"mode": "server"}
         if path in ("/api/restart", "/api/restart?strict=1"):
@@ -75,7 +78,7 @@ class AutomaticTargets(unittest.TestCase):
             self.stopped = self.quit_status == 200
             if self.stopped:
                 (self.profile / auto.upgrade.DATA_LOCK).unlink()
-            return self.quit_status, {"ok": self.stopped, "pid": self.health["pid"]}
+            return self.answer or (self.quit_status, {"ok": self.stopped, "pid": self.health["pid"]})
         raise AssertionError(path)
 
     def activate(self):
@@ -300,3 +303,118 @@ class AutomaticTargets(unittest.TestCase):
         self.assertEqual(self.activate()["state"], "failed")
         self.assertEqual([call.args[0] for call in self.start.call_args_list], [self.new, self.old])
         self.follow.assert_not_called()
+
+    def answers(self, **health):
+        self.health = self.probe.return_value = {**self.health, **health}
+
+    def replacement(self, **became):
+        """A new release that took the data and then did not get ready; the old one starts as usual."""
+        def start(app, config, version):
+            if app == self.new:
+                self.write(self.profile / auto.upgrade.DATA_LOCK, {"port": 9510, "pid": 456, "role": "control"})
+                self.answers(version=version, pid=456, appDir=str(app), startedAt="replacement")
+                vars(self).update(became)
+                raise RuntimeError("private")
+            self.assertEqual(self.processes, [], "the data has to be free before the old release starts")
+            self.stopped = False
+            self.answers(version=version, pid=789, appDir=str(app), startedAt="again")
+            return {"pid": 789}
+
+        def command(line, **_):
+            self.assertEqual(line[:4], ["taskkill", "/F", "/T", "/PID"])
+            self.processes, self.stopped = [row for row in self.processes if str(row["pid"]) != line[4]], True
+        self.start.side_effect, self.commands.side_effect = start, command
+
+    def test_a_replacement_that_crashed_leaves_a_lock_and_the_old_version_starts_again(self):
+        self.replacement()
+        self.assertEqual(self.activate(), {"port": 9510, "state": "failed", "version": "1.0.0", "reason": "2.0.0 failed; 1.0.0 runs again"})
+        self.assertEqual([call.args[0] for call in self.start.call_args_list], [self.new, self.old])
+
+    def test_a_replacement_that_hangs_in_its_start_is_ended_and_nothing_else_is(self):
+        script = f'C:\\Windows\\system32\\cmd.exe /d /c {self.root / "launch.cmd"}'
+        self.replacement(processes=[{"pid": 4000, "image": "C:\\Windows\\system32\\cmd.exe", "command": script}])
+        self.assertEqual(self.activate()["reason"], "2.0.0 failed; 1.0.0 runs again")
+        self.replacement(processes=[{"pid": 4001, "image": "C:\\Windows\\notepad.exe", "command": f'notepad.exe {self.root / "launch.cmd"}'}])
+        self.commands.reset_mock()
+        self.answers(version="1.0.0", pid=123, startedAt="start", appDir=str(self.old))
+        self.write(self.profile / auto.upgrade.DATA_LOCK, {"port": 9510, "pid": 123, "role": "control"})
+        self.activate()
+        self.commands.assert_not_called()
+
+    def test_a_replacement_that_answers_but_never_gets_ready_is_ended(self):
+        self.replacement(stopped=False, ready=503)
+        self.gone.side_effect = lambda pid: pid != 456 or self.stopped
+        self.assertEqual(self.activate()["reason"], "2.0.0 failed; 1.0.0 runs again")
+        self.assertEqual(len(self.quits), 1, "only the old one was asked")
+
+    def slowly(self, seconds, data=10 ** 9):
+        """The old process ends, and lets go of its data, this long after it was asked, on a clock that only waiting moves."""
+        clock = [0.0]
+        self.mocked(auto.time, "monotonic", side_effect=lambda: clock[0])
+        self.mocked(auto.time, "sleep", side_effect=lambda step: clock.__setitem__(0, clock[0] + step))
+
+        def gone(pid):
+            ended = bool(self.quits) and clock[0] >= seconds
+            if self.quits and not ended and clock[0] < data:
+                (self.profile / auto.upgrade.DATA_LOCK).touch()
+            else:
+                (self.profile / auto.upgrade.DATA_LOCK).unlink(missing_ok=True)
+            return ended
+        self.gone.side_effect = gone
+        return clock
+
+    def test_an_instance_that_closes_slowly_is_waited_for_because_nobody_else_starts_it(self):
+        clock = self.slowly(900)
+        self.assertEqual(self.activate()["state"], "updated")
+        self.assertGreaterEqual(clock[0], 900)
+
+    def test_one_that_closed_its_data_and_hangs_in_its_exit_does_not_hold_the_update_up(self):
+        clock = self.slowly(10 ** 6, data=20)
+        self.assertEqual(self.activate()["state"], "updated")
+        self.assertLess(clock[0], 70)
+
+    def test_an_answer_that_was_lost_does_not_leave_the_instance_down(self):
+        self.answer = (0, {})
+        self.assertEqual(self.activate()["state"], "updated")
+        self.start.assert_called_once()
+
+    def test_a_request_to_close_that_never_arrived_waits_for_another_pass(self):
+        self.slowly(10 ** 6)
+        self.answer, self.quit_status = (0, {}), 0
+        self.assertEqual(self.activate()["state"], "waiting")
+        self.start.assert_not_called()
+
+    def test_a_backup_that_does_not_fit_stops_nothing_and_needs_no_retry(self):
+        (self.data / "settings.json").write_bytes(b"x" * 3 * 1024 ** 2)
+        (self.profile / "Cache").mkdir()
+        (self.profile / "Cache/data").write_bytes(b"x" * 1024 ** 2)
+        with patch.object(auto.upgrade.shutil, "disk_usage", return_value=SimpleNamespace(free=2 * 1024 ** 2)):
+            self.assertEqual(self.activate(), {"port": 9510, "state": "blocked", "reason": "The backup needs 3 MB of disk space, and 2 MB are free"})
+        self.trial.assert_not_called()
+        self.assertFalse(self.quits)
+
+    def test_a_disk_that_fills_up_during_the_backup_does_not_leave_the_instance_down(self):
+        def full(*_, **__):
+            if any((self.root / "backups").glob("*/*")):
+                raise OSError(28, "No space left on device")
+            return named(*_, **__)
+
+        def copy(data, backup):
+            backup.mkdir(parents=True)
+            (backup / "half").touch()
+            full()
+        files = auto.rollout._files.tempfile
+        named = files.NamedTemporaryFile
+        config = (self.root / "config.json").read_bytes()
+        with patch.object(auto.upgrade, "copy_data", copy), patch.object(files, "NamedTemporaryFile", full):
+            self.assertEqual(self.activate()["state"], "failed")
+        self.start.assert_called_once_with(self.old, self.root / "config.json", "1.0.0")
+        self.assertEqual((self.root / "config.json").read_bytes(), config)
+        self.assertEqual(list((self.root / "backups").iterdir()), [], "half a backup is none")
+
+    def test_the_result_says_what_runs_now(self):
+        self.trial.side_effect = RuntimeError("private")
+        self.assertEqual(self.activate()["reason"], "2.0.0 failed its trial; 1.0.0 was not stopped")
+        self.trial.side_effect = None
+        self.start.side_effect = RuntimeError("private")
+        self.assertRegex(self.activate()["reason"], "nothing runs on this port now.*launch.cmd")

@@ -51,7 +51,7 @@ test('fields and scripts stop at the display limits while sizes, matches and opa
   rows.push({ ...post('7', 'v'), body: binary }, { ...post('8', 'v'), body: { size: 3, dropped: 'gone' } });
   const report = await siteReport(root, 'site.test', rows);
   assert.deepEqual(report.receivers, [{
-    to: 'site.test/items/:id', times: 9, sentBytes: 7 * text.length + 16 + 3, form: 'mixed',
+    to: 'site.test/items/:id', times: 9, sentBytes: 7 * text.length + 16 + 3, form: 'mixed', notKept: 1,
     fields: fields.slice(0, 60), by: ['script0', 'script1', 'script2', 'script3', 'script4']
   }]);
   assert.deepEqual(report.shown, fields.map(key => ({ what: 'userAgent', to: 'site.test/items/:id', in: 'body ' + key, times: 7 })));
@@ -68,4 +68,23 @@ test('visits are indexed once even when many requests use the same device', asyn
   const report = await siteReport('', 'site.test', rows);
   assert.equal(report.shown[0].times, 100);
   assert.ok(lookups <= 2 * report.visits, `looked up devices ${lookups} times for ${report.visits} visits`);
+});
+
+test('#440 a body whose bytes were not kept is neither readable nor empty', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'wm-report-'));
+  t.after(() => removeDir(root));
+  const store = new NetStore(root, () => netlogSettings({}));
+  const read = await store.body(Buffer.from('{"a":"b"}'), { text: true }), opaque = await store.body(Buffer.alloc(16), { text: false });
+  await store.flush();
+  const gone = { size: 3, dropped: 'gone' as const }, missingPack = { ...read, seg: 'not-there' } as typeof read;
+  const formOf = async (...bodies: Array<ExchangeRow['body']>) => {
+    const { receivers: [{ form, notKept, sentBytes }], notes } = await siteReport(root, 'site.test', bodies.map((body, at) => ({ ...post(String(at)), sent: {}, body })));
+    return { form, notKept, sentBytes, told: notes.some(note => /was not kept/.test(note)) };
+  };
+  assert.deepEqual(await formOf(gone, gone), { form: 'not_kept', notKept: 2, sentBytes: 6, told: true });
+  assert.deepEqual(await formOf(missingPack), { form: 'not_kept', notKept: 1, sentBytes: 9, told: true });
+  assert.deepEqual(await formOf(undefined, { size: 0, dropped: 'gone' }), { form: 'none', notKept: undefined, sentBytes: 0, told: false });
+  assert.deepEqual(await formOf(read, gone), { form: 'readable', notKept: 1, sentBytes: 12, told: true });
+  assert.deepEqual(await formOf(opaque, gone), { form: 'unreadable', notKept: 1, sentBytes: 19, told: true });
+  assert.deepEqual(await formOf(read, opaque), { form: 'mixed', notKept: undefined, sentBytes: 25, told: false });
 });

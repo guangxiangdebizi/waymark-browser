@@ -6,6 +6,7 @@
 
 export const FAULT_POINTS = [
   'attempt.started',    // attempt_started is durable, nothing else of the attempt exists
+  'env.restored',       // the environment holds the task's initial state (real sites: its copies are running)
   'request.sent',       // a sent row without its completed row (cost unknown)
   'request.completed',  // a completed request whose reply was not acted on
   'atomic.dispatched',  // an atomic action row before the action ran

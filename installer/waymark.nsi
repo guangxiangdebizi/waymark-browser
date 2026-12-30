@@ -240,6 +240,8 @@ askLegacy:
   Pop $0
   StrCmp $0 "0" restartDone
 stopUpdate:
+  ; Nothing points to the new folder and nothing runs from it. Left there, each try while Waymark was busy added a whole copy.
+  RMDir /r "$App"
   SetErrorLevel 4
   Abort
 restartDone:

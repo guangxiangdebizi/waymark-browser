@@ -13,7 +13,7 @@ You can also track changes on public pages without writing code.
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.42.0](docs/releases/v0.42.0.md) · [From 0.10](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
+**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.42.1](docs/releases/v0.42.1.md) · [From 0.10](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
 
 </div>
 
@@ -58,7 +58,7 @@ For non-sensitive feedback, [open an issue](https://github.com/guangxiangdebizi/
 
 ## What you can do
 
-**In the development build:** open the [Assistant](docs/assistant.md) to connect a model or [add a script](docs/mounting.md) directly in Automations. For a daily job, enter “every weekday at 8:30” and check the preview. [Schedules](docs/scheduled-workflows.md) also supports a single run, a previous job finishing, or files arriving in a folder. These features are not in the 0.41.x packages.
+**Run a script with or without a model.** Open the [Assistant](docs/assistant.md) to connect a model or [add a script](docs/mounting.md) directly in Automations. Enter “every weekday at 8:30” and check the preview. You can also [schedule a single run](docs/scheduled-workflows.md), wait for another job to finish or watch a folder for new files.
 
 **Choose how much help to see.** Settings → General → Page guidance is independent of the layout preset. Automatic guidance folds a page's introduction after repeated visits. The information button brings it back. Select always shown or always collapsed to override it. The behavior history stays on this Waymark installation.
 
@@ -245,6 +245,7 @@ Dates are from the version commits. See the [changelog](CHANGELOG.md) for detail
 | 0.41.0 | 2026-12-29 | Connect eleven more AI apps from the console, a clearer Insights page, and thirteen fixes by the same contributor |
 | 0.41.1 | 2026-12-29 | Windows: a page stays open when only its picture in Waymark fails, a failed address can be tried again, and File Explorer shortcuts are left alone |
 | 0.42.0 | 2026-12-29 | Add scripts directly, schedule by event, compare runs, use an in-app assistant and opt into Windows updates between jobs |
+| 0.42.1 | 2026-12-30 | Security: web pages are kept away from the browser's DevTools port. Long forms are finished, tabs work in a minimised window, and faults in scripts, schedules, the assistant, updates and the console are repaired |
 
 </details>
 
@@ -315,7 +316,7 @@ Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep
 
 [CI](.github/workflows/ci.yml) runs the app's unit tests on Linux and Windows and Chrome checks on Linux, macOS and Windows. Linux also runs Electron under a virtual display and replays the demo. macOS includes desktop startup, shutdown, downloads and agent history. On macOS the unit tests run [once a week](.github/workflows/macos-unit.yml). A few still fail there and are [listed openly](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22). The Windows Electron checks cover startup and external protocols.
 
-The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.42.0/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
+The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.42.1/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
 
 With Waymark running and agents idle, run `waymark verify --offline --report-dir ./verify` to replay the handoff and check local access. Profile isolation needs two profiles. Check `not_verified` for skipped checks.
 

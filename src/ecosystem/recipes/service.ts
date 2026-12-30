@@ -6,10 +6,10 @@ import type { BrowserRuntime } from '../../browser/BrowserRuntime.js';
 import type { DeclarativeScript } from '../../browser/scripts/script.js';
 import type { ChallengeBroker } from '../../challenge/ChallengeBroker.js';
 import { atomicWriteFileSync } from '../../core/atomicWrite.js';
-import { currentPrincipal } from '../../core/auth/access.js';
+import { assertAccess, assertProfileAccess, currentPrincipal, profileVisible } from '../../core/auth/access.js';
 import { compareVersions, packageHash, parseManifest, type PackageManifest } from '../../core/plaza/manifest.js';
 import { BUILTIN_RECIPES } from '../../core/plaza/builtinPacks.js';
-import { collectStepOf, effectRank, fillDeep, highestEffect, isFullPath, needsGrant, onlyPrograms, RECIPE_EFFECTS, secretInputs, validateInputs, type CollectStep, type InputValues, type Recipe, type RecipeEffect } from '../../core/plaza/recipe.js';
+import { collectStepOf, effectRank, fillDeep, highestEffect, isFullPath, needsGrant, onlyPrograms, programsOf, RECIPE_EFFECTS, secretInputs, validateInputs, type CollectStep, type InputValues, type Recipe, type RecipeEffect } from '../../core/plaza/recipe.js';
 import { routesFor, siteName, type SitePackRef } from '../../core/plaza/sitePack.js';
 import { InputSecrets } from '../../core/secrets/inputSecrets.js';
 import { secretsOf } from '../../core/secrets/instance.js';
@@ -18,7 +18,7 @@ import { WaymarkError } from '../../errors.js';
 import { createTranslator } from '../../i18n.js';
 import { checkProfile, DEFAULT_PROFILE } from '../../profiles.js';
 import type { Plan, RecipeJob } from '../../schedules/plan.js';
-import { OCCASIONS, ScheduleError } from '../../schedules/plan.js';
+import { OCCASIONS, ScheduleError, ScheduleRefused } from '../../schedules/plan.js';
 import { runsTable, type RunReport } from '../../schedules/export.js';
 import { RecipeFailure, useRecipePlans } from '../../schedules/recipePlans.js';
 import { cut, inBlocks, previewOf, type Block, type Size } from '../../schedules/results.js';
@@ -37,11 +37,12 @@ import { recipeFromScript, type FromScriptOptions } from './fromScript.js';
 import { RecipeJournal, type RunRecord } from './journal.js';
 import { MountedScripts } from './mounted.js';
 import type { RunProgram } from './program.js';
+import { takenForOptions, variableOf } from '../programs/command.js';
 import { logEnd } from '../programs/log.js';
 import { LOG_FILE, runProgram } from '../programs/run.js';
 import { isRecipeManifest, receiptOf, summaryOf, type Receipt, type RecipeSummary } from './receipt.js';
 import { RecipeRunner, type RunCollect, type RunOutcome, type RunRequest } from './runner.js';
-import { checkPlaces, filledInputs, knownInputs } from './triggered.js';
+import { checkPlaces, filledInputs, knownInputs, roomFor } from './triggered.js';
 import { leftOf } from './turns.js';
 import { pluginsOf } from '../PluginRuntime.js';
 import { runtimeDriver, type RecipeGuard } from './runtimeDriver.js';
@@ -80,8 +81,9 @@ export class RecipeService {
   readonly journal: RecipeJournal;
   /** Tests drive an offline back office through their own runner here. */
   runner: RecipeRunner;
-  private manualRuns = 0;
-  runningUnscheduled(): number { return this.manualRuns; }
+  /** The recipes of the runs that somebody started by hand and that go on. */
+  private readonly byHand: string[] = [];
+  runningUnscheduled(): number { return this.byHand.length; }
   /** Reads for the strategies (#330). */
   readonly collecting: Collecting;
   /** Scripts of the person's own. */
@@ -102,7 +104,7 @@ export class RecipeService {
     this.runner = new RecipeRunner(this.journal, runtimeDriver(runtime, guard), id => plaza.packForRun(id), runtime.audit, (...call) => this.collect(...call), (...call) => this.program(...call));
     this.secrets = new InputSecrets(() => secretsOf(runtime.getConfig()));
     this.mounted = new MountedScripts(plaza, root, () => this.schedules);
-    useRecipePlans({ check: (plan, before) => this.checkPlan(plan, before), seal: (plan, others) => ({ ...plan, recipe: { ...plan.recipe, inputs: this.secrets.seal(plan.recipe.inputs, secretInputs(this.installedManifest(plan.recipe.id).automation!.recipe!.inputs), others) } }), run: (...call) => this.runScheduled(...call), placesOf: ({ recipe: { id } }) => { const recipe = this.installedManifest(id).automation!.recipe!; return collectStepOf(recipe) ? 'visitors' : onlyPrograms(recipe) ? 'programs' : 'pages'; },
+    useRecipePlans({ check: (plan, before) => this.checkPlan(plan, before), seal: (plan, others) => ({ ...plan, recipe: { ...plan.recipe, inputs: this.secrets.seal(plan.recipe.inputs, secretInputs(this.installedManifest(plan.recipe.id).automation!.recipe!.inputs), others) } }), run: (...call) => this.runScheduled(...call), placesOf: ({ recipe: { id } }) => { const recipe = this.installedManifest(id).automation!.recipe!; return collectStepOf(recipe) ? 'visitors' : onlyPrograms(recipe) ? 'programs' : 'pages'; }, room: ({ recipe: { id, inputs } }) => roomFor(this.installedManifest(id).automation!.recipe!, inputs), busy: ({ recipe: { id } }) => this.byHand.includes(id) && onlyPrograms(this.installedManifest(id).automation!.recipe!),
       describe: ({ recipe }) => ({ name: this.nameIn(recipe.id), ...this.descriptionOf(this.installedManifest(recipe.id), recipe.inputs) }) });
   }
 
@@ -239,6 +241,7 @@ export class RecipeService {
     let profile: string;
     try { profile = checkProfile(this.runtime.getConfig(), body.profile ?? DEFAULT_PROFILE); }
     catch { throw new WaymarkError('USAGE', `There is no profile "${body.profile}". Choose one that is signed in to ${manifest.automation!.recipe!.signIn?.site ?? 'the site'}.`, { reason: 'PROFILE_UNKNOWN' }); }
+    assertProfileAccess(profile);
     const grant = body.grant === undefined ? undefined : asEffect(body.grant);
     if (body.grant !== undefined && !grant) throw new WaymarkError('USAGE', `"${body.grant}" is no effect. Effects: ${RECIPE_EFFECTS.join(', ')}.`, { reason: 'RECIPE_GRANT' });
     if (grant && needsGrant(grant) && !by.person) throw new WaymarkError('ACTION_DENIED', `Only a person allows a run to ${grant}: in the console, under Automations, or with waymark recipes run --grant ${grant}. Run it without a grant to stop at the draft.`, { reason: 'GRANT_BY_PERSON' });
@@ -266,12 +269,12 @@ export class RecipeService {
     let first: (record: RunRecord) => void = () => undefined;
     const written = new Promise<RunRecord>(resolve => { first = resolve; });
     // A script may run without claiming a page. Keep its restart guard through the last ledger write.
-    this.manualRuns++;
+    this.byHand.push(id);
     const done = this.runner.run({ ...request, attended: true, visits: visits && this.paced(visits), signal: controller.signal, onChange: record => { first(record); this.onChange?.(record); } })
       .then(record => record.programs ? this.receiptIn(record) : receiptOf(record, request.manifest.automation!.recipe))
       .finally(async () => {
         try { await visits?.leave(); }
-        finally { this.manualRuns--; }
+        finally { this.byHand.splice(this.byHand.indexOf(id), 1); }
       });
     done.catch(() => undefined);
     const record = await Promise.race([written, done]);
@@ -288,17 +291,26 @@ export class RecipeService {
 
   /** The run of a schedule is stopped through its schedule, whose record then says that too, and who did it. It is no failure there. */
   stop(runId: string): { run: string; stopped: boolean } {
-    const schedule = this.runner.isRunning(runId) ? this.journal.asItIs(runId)?.schedule : undefined;
+    const record = this.runner.isRunning(runId) ? this.journal.asItIs(runId) : undefined, schedule = record?.schedule;
+    if (record) assertProfileAccess(record.profile);
     return { run: runId, stopped: Boolean(schedule && this.scheduler?.stopRun(schedule)) || this.runner.stop(runId) };
   }
 
-  async runs(filter: { recipe?: string; limit?: number } = {}): Promise<Receipt[]> {
-    return (await this.journal.list({ recipe: filter.recipe, limit: filter.limit ?? 50 })).map(record => this.receiptIn(record));
+  /** The runs in the profiles the caller may use, the newest first. */
+  private async visible(recipe?: string): Promise<RunRecord[]> { return (await this.journal.list({ recipe })).filter(({ profile }) => profileVisible(profile)); }
+
+  /** `byHand`: without those of schedules, which have a record of their own. `language`: what a recipe is called in it. */
+  async runs({ recipe, limit = 50, byHand = false, language }: { recipe?: string; limit?: number; byHand?: boolean; language?: string } = {}): Promise<Receipt[]> {
+    return (await this.visible(recipe)).filter(({ schedule }) => !byHand || !schedule).slice(0, limit).map(record => {
+      const receipt = this.receiptIn(record);
+      if (language) try { receipt.recipe.name = this.nameIn(record.recipe.id, language); } catch { /* it is gone, and keeps the name it had */ }
+      return receipt;
+    });
   }
 
   /** The last runs for the page of automations. What a strategy found by the clock is told with its schedule, and would crowd out what somebody ran by hand. */
   async recent(limit = 20): Promise<Receipt[]> {
-    return (await this.journal.list()).filter(({ status, schedule, report }) => status === 'running' || !schedule || !report).slice(0, limit).map(record => this.receiptIn(record));
+    return (await this.visible()).filter(({ status, schedule, report }) => status === 'running' || !schedule || !report).slice(0, limit).map(record => this.receiptIn(record));
   }
 
   private receiptIn(record: RunRecord): Receipt {
@@ -309,8 +321,15 @@ export class RecipeService {
     return { ...receiptOf(open ? record : { ...record, stands: undefined }, this.recipeOf(record.recipe.id)), ...(about.length ? { about } : {}), ...(record.programs ? { files: this.journal.filesOf(record).list() } : {}) };
   }
 
-  /** A read may use the schedule run id too, also while the run goes on. Stop and resume still require the recipe run id. */
+  /** The record of a run, for whoever may use its profile: its inputs, log and files say what was done there. */
   private recordOf(runId: string): RunRecord {
+    const record = this.found(runId);
+    assertProfileAccess(record.profile);
+    return record;
+  }
+
+  /** A read may use the schedule run id too, also while the run goes on. Stop and resume still require the recipe run id. */
+  private found(runId: string): RunRecord {
     const own = this.journal.asItIs(runId), scheduled = own ? undefined : this.scheduler?.store.scheduledRun(runId);
     if (!scheduled) return own ?? this.journal.get(runId);
     const { plan, status } = scheduled, going = status === 'running', receipt = scheduled.recipeRun ?? (going ? this.atWork.get(plan) : undefined);
@@ -376,21 +395,30 @@ export class RecipeService {
     try { manifest = this.installedManifest(plan.recipe.id); } catch (error) { throw new ScheduleError(`${error instanceof Error ? error.message : error} Install it first, under Automations.`); }
     if (!this.mounted.fits(manifest, plan.recipe.version)) throw new ScheduleError(`The schedule is for ${plan.recipe.id} ${plan.recipe.version}, and ${manifest.version} is installed. Edit the schedule to use ${manifest.version}, or roll the recipe back.`);
     if (manifest.automation!.effects !== plan.recipe.effects) throw new ScheduleError(`${plan.recipe.id} ${manifest.version} goes as far as "${manifest.automation!.effects}", not "${plan.recipe.effects}".`);
-    const { inputs } = manifest.automation!.recipe!;
+    // A scheduled run is Waymark's own work, in which such a program may use every profile, as a module may.
+    if (this.plaza.registry.entry(plan.recipe.id)?.source.own && programsOf(manifest.automation!.recipe!).length) assertAccess({ global: true }, { recipe: plan.recipe.id });
+    const { inputs } = manifest.automation!.recipe!, passwords = secretInputs(inputs);
     checkPlaces(inputs, plan.recipe.inputs, plan);
-    try { validateInputs(...knownInputs(inputs, this.secrets.open(plan.recipe.inputs))); } catch (error) { throw new ScheduleError(error instanceof Error ? error.message : String(error)); }
+    // A password goes to the recipe it was entered for. A plan of another one that names it would hand it to a script nobody meant.
+    const [strange] = this.secrets.strange(plan.recipe.inputs, passwords, [before, ...(this.schedules?.ofRecipe(plan.recipe.id) ?? []).map(({ plan }) => plan)].flatMap(other => other?.recipe?.id === plan.recipe.id ? [other.recipe.inputs] : []));
+    if (strange) throw new ScheduleError(`The password in "${inputs.properties[strange].title ?? strange}" was entered for another automation. Enter it here again.`);
+    try { validateInputs(...knownInputs(inputs, this.secrets.open(plan.recipe.inputs, passwords))); } catch (error) { throw new ScheduleError(error instanceof Error ? error.message : String(error)); }
     const effects = plan.recipe.effects as RecipeEffect, grant = plan.recipe.grant, person = callerIsPerson();
     // Kept turned off, it may wait for a grant; it is on only with one.
     if (needsGrant(effects) && !grant && plan.enabled) throw new ScheduleError(`${plan.recipe.id} can ${effects}. It is scheduled only with a person's grant for this schedule, in the console (Automations) or with waymark recipes schedule --grant ${effects}.`);
     if (grant && effectRank(grant.effect) < effectRank(effects)) throw new ScheduleError(`The grant covers "${grant.effect}", and ${plan.recipe.id} goes as far as "${effects}".`);
     const changed = JSON.stringify(grant ?? null) !== JSON.stringify(before?.recipe?.grant ?? null);
     if (grant && !person && (changed || (plan.enabled && !before?.enabled))) throw new ScheduleError('Only a person grants a schedule more than draft, or turns such a schedule on. An agent can change the rest, turn it off, or remove the grant.');
+    // It was given to what the person had looked at: neither another recipe nor another version of it goes on with that.
+    if (grant && !person && !(before?.recipe?.id === plan.recipe.id && this.mounted.fits(manifest, before.recipe.version))) throw new ScheduleError(`Only a person lets ${plan.recipe.id} ${manifest.version} ${effects}: the grant of this schedule was given to ${before?.recipe?.id} ${before?.recipe?.version}. Nothing was changed.`);
   }
 
   private async runScheduled(plan: RecipeJob, visits: RunVisits, signal: AbortSignal, deadline: number, folder: () => string, trigger: RunTrigger): Promise<{ value: unknown; moduleHash: string }> {
     const { manifest, hash } = this.loaded(plan.recipe.id);
     if (!this.mounted.fits(manifest, plan.recipe.version)) throw new ScheduleError(`The schedule is for ${plan.recipe.id} ${plan.recipe.version}, and ${manifest.version} is installed. Nothing ran; edit the schedule.`);
-    const { inputs, empty } = filledInputs(manifest.automation!.recipe!.inputs, this.secrets.open(plan.recipe.inputs), plan, trigger);
+    const { inputs: rules } = manifest.automation!.recipe!, { inputs, empty } = filledInputs(rules, this.secrets.open(plan.recipe.inputs, secretInputs(rules)), plan, trigger);
+    const option = takenForOptions(programsOf(manifest.automation!.recipe!), Object.fromEntries(Object.entries(inputs).filter(([name, value]) => value !== plan.recipe.inputs[name] && !secretInputs(rules).includes(name))));
+    if (option) throw new ScheduleRefused(`"${option.word.slice(0, 80)}" came for ${rules.properties[option.input].title ?? option.input}, and it begins with a dash, so the script would take it for an option. Nothing ran. Give this input a flag of its own such as --text, or let the script read ${variableOf(option.input)} from its environment.`, 'LOOKS_LIKE_OPTION', { input: option.input });
     if (empty !== undefined) return { value: { summary: createTranslator(this.runtime.getConfig().uiLanguage).t('没有要处理的内容：“{0}”是空的。', [empty]), rows: [] }, moduleHash: hash };
     const record = await this.runner.run({ manifest, hash, inputs, before: trigger.before ?? (trigger.files && { files: trigger.files }), profile: plan.profile ?? DEFAULT_PROFILE, trigger: 'schedule', by: `schedule ${plan.name}`, schedule: plan.id, zone: plan.timezone,
       ...(plan.recipe.grant ? { grant: plan.recipe.grant.effect, grantedBy: plan.recipe.grant.by } : {}), visits: this.paced(visits), attended: visits.manual, signal, deadline, folder, made: visits.made,

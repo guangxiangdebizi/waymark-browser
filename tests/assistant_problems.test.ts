@@ -58,6 +58,8 @@ const REFUSALS: [provider: string, status: number | undefined, body: unknown, re
   ['other', 401, { error: { message: '无效的令牌', type: 'new_api_error' } }, 'KEY_REFUSED'],
   ['other', 403, { error: { message: '用户额度不足, 剩余额度: ＄0.000000' } }, 'NO_CREDIT'],
   ['other', 404, '<!DOCTYPE html><html><body>Not Found</body></html>', 'WRONG_ADDRESS'],
+  ['other', 403, '<!DOCTYPE html><html><title>Just a moment...</title></html>', 'WRONG_ADDRESS'],
+  ['other', 401, '<html><title>Sign in</title></html>', 'WRONG_ADDRESS'],
   ['other', 502, '<html>Bad gateway</html>', 'PROVIDER_DOWN'],
   ['other', 418, '', 'NOT_TAKEN']
 ];

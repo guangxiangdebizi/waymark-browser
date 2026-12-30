@@ -22,6 +22,10 @@ export function shortened(text: string, most: number): string {
   return `${text.slice(0, start)}\n[… ${text.length - most} characters left out here. Ask for a part of it: a filter, a range, one element. …]\n${text.slice(-end)}`;
 }
 
+/** So much of a result is told to whoever sums it up; what was shortened to that once stays as it is. */
+const TOLD_CHARS = 1500;
+const told = (text: string): string => text.length <= TOLD_CHARS + 200 ? text : shortened(text, TOLD_CHARS);
+
 /** The person's words of the part that was summed up, each as it was. */
 const wordsBefore = (entries: readonly Entry[], upTo: number): string[] => entries.slice(0, upTo).flatMap(entry => entry.kind === 'person' && !entry.aside ? [entry.text] : []);
 
@@ -57,15 +61,43 @@ export const FULL = 0.78, CUT_TO = 0.45;
  * when that is not enough and the beginning has to be summed up.
  */
 export function cut(one: Conversation, system: string, tools: readonly ToolSpec[], context: number): boolean {
-  const fits = () => sizeOf(system, tools, messagesOf(one)) * one.weight <= context * CUT_TO;
   one.plainBefore = one.entries.length;
-  for (let i = Math.max(one.shortBefore, one.summary?.upTo ?? 0); i < one.entries.length; i++) {
-    if (fits()) return true;
-    // The last results are what the model works with: without them it would ask for them again.
-    if (one.entries.slice(i + 1).filter(({ kind }) => kind === 'results').length < 1) break;
+  const most = context * CUT_TO / one.weight, lastResults = one.entries.findLastIndex(({ kind }) => kind === 'results');
+  // Weighed once, and each result as it goes: this thread serves everybody, and a conversation has hundreds of them.
+  let size = sizeOf(system, tools, messagesOf(one));
+  // The last results are what the model works with: without them it would ask for them again.
+  for (let i = Math.max(one.shortBefore, one.summary?.upTo ?? 0); i < lastResults && size > most; i++) {
+    const entry = one.entries[i];
     one.shortBefore = i + 1;
+    if (entry.kind !== 'results') continue;
+    for (const result of entry.results) {
+      if (result.text.length > LEFT_OUT.length) size -= weightOf(result.text) - weightOf(LEFT_OUT);
+      // It never goes out again. The whole of it is beside the conversation, and here only what a summary reads is kept.
+      result.text = told(result.text);
+    }
   }
-  return fits();
+  return size <= most;
+}
+
+/** A page of which less than this is left says nothing any more. */
+const LEAST = 100;
+/**
+ * The newest results, when they alone are more than fits: each gets an even share of what is left, and what a short one
+ * does not need goes to the others. Several long pages read at once are no reason to give up.
+ */
+export function squeeze(one: Conversation, system: string, tools: readonly ToolSpec[], context: number): boolean {
+  const at = one.entries.findLastIndex(({ kind }) => kind === 'results'), entry = one.entries[at];
+  if (entry?.kind !== 'results' || at < (one.summary?.upTo ?? 0)) return false;
+  const rows = entry.results.map(result => ({ result, weight: weightOf(result.text) })).sort((a, b) => a.weight - b.weight);
+  let left = context * CUT_TO / one.weight - sizeOf(system, tools, messagesOf(one)) + rows.reduce((sum, { weight }) => sum + weight, 0), others = rows.length;
+  if (left < LEAST * others) return false;
+  for (const { result, weight } of rows) {
+    const share = left / others--;
+    // The line that says how much is missing takes some of it.
+    if (weight > share) result.text = shortened(result.text, Math.floor(result.text.length * Math.max(0, share - 40) / weight));
+    left -= Math.min(weight, share);
+  }
+  return true;
 }
 
 /** Up to where a conversation can be summed up: not through a call and its result, and the last words of the person stay. */
@@ -77,10 +109,11 @@ export function summedUpTo({ entries, summary }: Conversation): number {
   return recent !== undefined && recent > last ? recent : Math.max(last, summary?.upTo ?? 0);
 }
 
-/** What was said and done, as a text for whoever sums it up. */
-export function transcript(entries: readonly Entry[], most: number): string {
+/** What was said and done, as a text of at most so many tokens for whoever sums it up. */
+export function transcript(entries: readonly Entry[], tokens: number): string {
   const lines = entries.map(entry => entry.kind === 'person' ? `${entry.aside ? 'Waymark' : 'Person'}: ${entry.text}`
     : entry.kind === 'answer' ? `Assistant: ${entry.answer.text}${entry.answer.calls.map(call => `\n  calls ${call.name} ${JSON.stringify(call.input).slice(0, 600)}`).join('')}`
-      : entry.results.map(result => `  ${result.failed ? 'failed' : 'answer'} of ${result.name}: ${shortened(result.text, 1500)}`).join('\n'));
-  return shortened(lines.join('\n'), most);
+      : entry.results.map(result => `  ${result.failed ? 'failed' : 'answer'} of ${result.name}: ${told(result.text)}`).join('\n'));
+  const all = lines.join('\n'), weight = weightOf(all);
+  return weight <= tokens ? all : shortened(all, Math.floor(all.length * tokens / weight));
 }

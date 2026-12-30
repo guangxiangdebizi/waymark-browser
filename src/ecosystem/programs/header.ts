@@ -21,9 +21,12 @@ const TYPES: Readonly<Record<string, Partial<Wanted>>> = {
   文字: { type: 'string' }, 数字: { type: 'number' }, 整数: { type: 'integer' }, 是否: { type: 'boolean' }, 列表: { list: true }, 密码: { format: 'secret' }, 文件: { format: 'file' }, 网址: { format: 'url' }, 多行: { format: 'multiline' }, 必填: { required: true }
 };
 
-/** `days (number, --days) = 7: How far to look back`. Without a flag the script reads it from its environment. */
+/**
+ * `days (number, --days) = 7: How far to look back`. Without a flag the script reads it from its environment. The colon of
+ * an address, a path or a time (`= https://shop.example: Address of the shop`) belongs to the value.
+ */
 function inputOf(said: string): Wanted | undefined {
-  const found = /^([A-Za-z]\w*)\s*(?:[(（]([^)）]*)[)）])?\s*(?:=\s*("[^"]*"|[^:：]*?))?\s*(?:[:：]\s*(.*))?$/.exec(said.trim());
+  const found = /^([A-Za-z]\w*)\s*(?:[(（]([^)）]*)[)）])?\s*(?:=\s*("[^"]*"|(?:[^:：]|:(?=[\\/\d]))*?))?\s*(?:(?::(?![\\/\d])|：)\s*(.*))?$/.exec(said.trim());
   if (!found) return undefined;
   const [, name, kinds = '', usual, help] = found, wanted: Wanted = { name, flag: '' };
   for (const kind of kinds.split(/[,，]/).map(word => word.trim()).filter(Boolean)) {

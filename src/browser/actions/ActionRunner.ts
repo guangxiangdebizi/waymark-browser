@@ -4,7 +4,7 @@ import { layoutOf } from '../input/phone.js';
 import { pageInput } from '../input/device.js';
 import { activeScroll } from '../input/scroll.js';
 import { buttonDown, buttonUp, press } from '../../capabilities/execution/CdpExecutor.js';
-import type { ElementHandle, Page } from 'playwright-core';
+import type { ElementHandle, Frame, Page } from 'playwright-core';
 import { currentActor } from '../../audit/Actor.js';
 import { looksLikeCommit } from '../../capabilities/providers/Pacing.js';
 import { abortableSleep, combineSignals } from '../../core/abortRegistry.js';
@@ -61,6 +61,8 @@ interface PreAction extends Pick<GateCheckResult, 'confirmedBy' | 'editedValue' 
   /** What the gate assessed; absent for internal actors, which it does not govern. */
   facts?: ResolvedTargetFacts;
   assessment?: ActionSafetyAssessment;
+  /** The person had the question whether a saved sign-in may be used for this click, and said yes. */
+  signInAsked?: boolean;
 }
 /** What goes on after the input is out: a file picker that may still open, and what the page has asked for. */
 interface Afterwards { sentAt: number; setOff?: SetOff; picker?: PickerWatch; dialogs?: ActDialogs; files?: ReturnType<PageDownloads['during']> }
@@ -87,6 +89,9 @@ interface ActRun {
   entry?: Pick<Parameters<RuntimeState['audit']['record']>[0], 'target' | 'basisSnapshotId' | 'basisSnapshotHash' | 'capabilities'> & { detail: { pacedMs: number } };
 }
 interface Dispatched { button?: 'right'; fileChooserOpen?: true; multiple?: boolean; signIn?: { outcome: SignInOutcome; note: string }; scrolled?: { dx: number; dy: number }; position?: ViewportPoint }
+
+/** The page says nothing more: it hangs, waits for its next document, or has crashed. */
+const isOver = (error: unknown): error is WaymarkError => isNoAnswer(error) || error instanceof WaymarkError && error.data.crashed === true;
 
 /** Typing speed "instant" asks for the text to be there at once: no trajectory, no waits beyond the page's own rendering. */
 const wantsChanges = (input: ActInput) => input.changes ?? currentActor()?.replyChanges ?? true;
@@ -151,7 +156,7 @@ export class ActionRunner {
       recheck: async () => await act?.recheck()
     };
     const pre = await before.within(async () => guarded ? await withCallSignal(before.signal, () => this.runPreActionGuards(page, input, checks)) : {})
-      .catch(async error => { await act?.end(false); throw isNoAnswer(error) ? notSent(error, { dispatched: 'none' }) : error; }).finally(() => before.end());
+      .catch(async error => { await act?.end(false); throw isOver(error) ? notSent(error, { dispatched: 'none' }) : error; }).finally(() => before.end());
     const abortReg = this.guards?.aborts.register({ pageId: input.page, taskId: actor?.taskId, callId: actor?.call });
     const watch = new Answering(page, this.patience(input, combineSignals(callSignal(), abortReg?.signal)));
     try {
@@ -170,7 +175,13 @@ export class ActionRunner {
   private patience(input: ActOn, signal?: AbortSignal): Patience {
     const began = Date.now(), log = dispatchLogs.getStore(), usual = this.s.timeout();
     const sent = input.expect ? NAVIGATION_MS + (input.expect.timeoutMs ?? EXPECT_MS) : usual;
-    return { signal, silentMs: SILENT_TIMES * usual, documentBy: since => log?.started ? since + sent : Math.max(began, since) + usual };
+    return { signal, silentMs: SILENT_TIMES * usual, frames: () => this.framesOf(input), documentBy: since => log?.started ? since + sent : Math.max(began, since) + usual };
+  }
+
+  /** Where the act takes place, when that is not the page itself. */
+  private framesOf(input: ActOn): Array<number | Frame> {
+    const { frame } = mergeTargetQuery(input), known = this.s.refFrames.get(input.page), refs = [input.ref, typeof input.to === 'string' ? input.to : undefined, ...(input.fields ?? []).map(field => field.ref)];
+    return [...new Set([frame, ...refs.map(ref => ref ? known?.get(ref) : undefined)])].filter(item => item !== undefined);
   }
 
   private async runGuideAct(page: Page, input: ActOn, resolved: { id: number; from: any; note?: string }) {
@@ -197,10 +208,10 @@ export class ActionRunner {
     if (loopWarn.warning && actor?.warnings) actor.warnings.push(loopWarn.warning);
     const title = await page.title().catch(() => '');
     const gate = await this.guards.safetyGate.enforceBeforeAction(page, input.page, input, { title, signal: callSignal(), shared });
-    const question = !gate.confirmedBy && input.kind === 'click' && input.button !== 'right' ? this.s.signIns.question(page, input.ref) : undefined;
-    if (question) gate.confirmedBy = await this.guards.safetyGate.askSignIn(input.page, question, gate.facts, callSignal());
+    const question = input.kind === 'click' && input.button !== 'right' ? this.s.signIns.question(page, input.ref) : undefined;
+    if (question && !gate.confirmedBy) gate.confirmedBy = await this.guards.safetyGate.askSignIn(input.page, question, gate.facts, callSignal());
     const progressBefore = this.guards.safetyGate.mode() === 'off' ? undefined : await this.readProgress(page, input);
-    return { confirmedBy: gate.confirmedBy, editedValue: gate.editedValue, draftEdited: gate.draftEdited, progressBefore, facts: gate.facts, assessment: gate.assessment };
+    return { confirmedBy: gate.confirmedBy, signInAsked: Boolean(question), editedValue: gate.editedValue, draftEdited: gate.draftEdited, progressBefore, facts: gate.facts, assessment: gate.assessment };
   }
 
   private async executeCommittedAct(page: Page, asked: ActOn, resolved: ResolvedPage, pre: PreAction, watch: Answering): Promise<unknown> {
@@ -225,7 +236,7 @@ export class ActionRunner {
     if (!answered) {
       // The caller's own deadline says it itself, with what it cut short.
       if (error instanceof WaymarkError && !error.data.deadline) Object.assign(error.data, report);
-      throw isNoAnswer(error) ? notSent(error, report) : error;
+      throw isOver(error) ? notSent(error, report) : error;
     }
     const opened = await bounded(this.openedTabs(input, page, known), OPENED_MS).catch(() => []);
     return { ok: true, ...unanswered(error, report, input.expect && { waitedMs: Date.now() - (afterwards.sentAt || start), context: after }), ...this.s.echo(resolved), traceId: event?.id ?? traceId, before, after, ...(opened.length ? { opened } : {}), ...dialogsHandled(afterwards) };
@@ -292,7 +303,7 @@ export class ActionRunner {
       afterwards.setOff = new SetOff(page);
       afterwards.files = this.s.pageDownloads.during(input.page);
       if (currentActor()?.transport !== 'internal') afterwards.dialogs = this.s.dialogs.during(input.page, input.onDialog && { answer: input.onDialog, text: input.promptText });
-      return await this.dispatchAct(page, input, run.pre.facts, afterwards);
+      return await this.dispatchAct(page, input, run.pre, afterwards);
     }));
     noteSent();
     afterwards.sentAt = Date.now();
@@ -355,7 +366,7 @@ export class ActionRunner {
     return computeEffectiveProgress({ ...before, textHash: before.contentHash }, { ...after, textHash: after.contentHash }, { openedCount, hasSnapshotDelta });
   }
 
-  private async dispatchAct(page: Page, input: ActOn, assessed: ResolvedTargetFacts | undefined, afterwards: Afterwards): Promise<Dispatched> {
+  private async dispatchAct(page: Page, input: ActOn, { facts: assessed, signInAsked = false }: PreAction, afterwards: Afterwards): Promise<Dispatched> {
     let result: Dispatched = {};
     // While this listens the browser hands a file picker over instead of showing it, so only actions that can open one
     // are wrapped. It goes on listening while the page settles, for a late one.
@@ -391,12 +402,14 @@ export class ActionRunner {
     } else if (input.kind === 'click' || input.kind === 'hover') {
       const point: AimedPoint = input.at ? await clearOfKeyboard(page, async () => input.at!) : await this.pointOf(input.page, required(input.ref, 'ref'), { offset: input.offset });
       await recheck();
-      const signIn = input.kind === 'click' && !secondary && input.ref ? await this.signIn(input.page, page, input.ref) : undefined;
+      const signIn = input.kind === 'click' && !secondary && input.ref ? await this.signIn(input.page, page, input.ref, signInAsked) : undefined;
       if (signIn) return { signIn: { outcome: signIn, note: SIGN_IN_NOTES[signIn] } };
       if (input.kind === 'click') await withPicker(() => this.s.pointerInvoke({ page, ...point, ...(secondary ? { button: input.button } : {}) }), !secondary);
       else await this.s.pointerMove({ page, ...point }, 'hover');
     } else if (input.kind === 'fill') {
       if (!input.fields?.length) throw new Error('fields is required for fill: [{ ref, value }]');
+      const meter = meters.getStore();
+      if (meter) meter.toType = input.fields.reduce((sum, field) => sum + [...field.value].length, 0);
       for (const [index, field] of input.fields.entries()) {
         if (index > 0) await this.s.pace({ pageId: input.page, kind: 'field', commit: false, index });
         await afterClick();
@@ -422,7 +435,7 @@ export class ActionRunner {
   }
 
   /** A click on the button of a sign-in form whose account is saved: types it as a person would, then clicks. */
-  private async signIn(pageId: number, page: Page, ref: string): Promise<SignInOutcome | undefined> {
+  private async signIn(pageId: number, page: Page, ref: string, asked: boolean): Promise<SignInOutcome | undefined> {
     const guard = () => {
       this.s.writeGuard(pageId);
       this.s.assertAllowed(pageId);
@@ -435,7 +448,7 @@ export class ActionRunner {
       click: async button => { const point = await this.pointOf(pageId, button); await noteSending(); await this.s.pointerInvoke({ page, ...point }); },
       enter: async () => { await noteSending(); await press(page, 'Enter'); },
       look: async () => { await this.s.ops.capture(pageId, page); }
-    }));
+    }, asked));
   }
 
   private async openedTabs(input: ActOn, source: Page, known: Set<number>): Promise<OpenedTab[]> {

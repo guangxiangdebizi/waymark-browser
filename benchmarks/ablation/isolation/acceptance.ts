@@ -139,7 +139,7 @@ function attemptKit(executor: (backend: Backend) => Launcher) {
     let launcher = executor(backend);
     if (options.leakyDispose) { const inner = launcher; launcher = { kind: inner.kind, launch: async ctx => { const h = await inner.launch(ctx); return { ...h, dispose: async () => { await h.dispose(); return { clean: false, reason: 'injected: destruction not confirmed' }; } }; } }; }
     let killed = false;
-    const runner = new IsolatedAttemptRunner({ meter: new ProviderMeter(ledger, { table: prices.table }), ledger, library: new LibraryView(undefined), providerFor: (c, id) => new ScriptedProvider(new FixturePolicy(armById(c.coords.arm), c.coords.task_id, 'correct'), { idPrefix: `scripted-${id}` }), agent: { limits: { maxTurns: 40, maxToolCalls: 60, maxMicroActions: 80, timeBudgetMs: 120_000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } }, {
+    const runner = new IsolatedAttemptRunner({ meter: new ProviderMeter(ledger, { table: prices.table }), ledger, library: new LibraryView(), providerFor: (c, id) => new ScriptedProvider(new FixturePolicy(armById(c.coords.arm), c.coords.task_id, 'correct'), { idPrefix: `scripted-${id}` }), agent: { limits: { maxTurns: 40, maxToolCalls: 60, maxMicroActions: 80, timeBudgetMs: 120_000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } }, {
       launcher, backend, waitPolicy: { settle_ms: 40, pacing: 'zero', typing_tier: 'instant' }, graceMs: 15_000,
       afterMessage: (m, h) => { if (options.killAfterFirstTurn && m.type === 'model.turn' && !killed) { killed = true; h.kill(); } }
     });

@@ -152,30 +152,24 @@
 
   /* ---------------- data ---------------- */
   class HttpError extends Error { constructor(status, message, data) { super(message); this.status = status; this.reason = data?.reason; this.code = data?.code; this.data = data; } }
+  /** The words for no answer at all. What a browser says of it ("Failed to fetch") is no language of this page, and helps nobody. */
+  async function reach(path, options) {
+    try { return await fetch(path, options); }
+    catch (error) { if (error.name === 'AbortError') throw error; throw new HttpError(0, t('没有收到 Waymark 的回答。确认它还在运行，再试一次。')); }
+  }
+  const sent = method => async (path, body) => {
+    const response = await reach(path, { method, headers: { 'content-type': 'application/json', accept: 'application/json', 'x-waymark-local-settings': 'console' }, body: JSON.stringify(body ?? {}) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
+    return data;
+  };
   const realApi = {
     async get(path, options) {
-      const response = await fetch(path, { headers: { accept: 'application/json' }, ...options });
+      const response = await reach(path, { headers: { accept: 'application/json' }, ...options });
       if (!response.ok) { const data = await response.json().catch(() => ({})); throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data); }
       return response.json();
     },
-    async post(path, body) {
-      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': 'console' }, body: JSON.stringify(body ?? {}) });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
-      return data;
-    },
-    async patch(path, body) {
-      const response = await fetch(path, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': 'console' }, body: JSON.stringify(body ?? {}) });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
-      return data;
-    },
-    async del(path) {
-      const response = await fetch(path, { method: 'DELETE', headers: { 'content-type': 'application/json', accept: 'application/json', 'x-waymark-local-settings': 'console' }, body: '{}' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new HttpError(response.status, data.error || 'HTTP ' + response.status, data);
-      return data;
-    },
+    post: sent('POST'), patch: sent('PATCH'), del: sent('DELETE'), file: path => reach(path),
     /**
      * Live changes. A browser keeps six connections to one address, for all its tabs together, so a stream in every
      * console tab left none for the seventh. One tab holds the stream and passes on what comes; when it closes, the
@@ -207,7 +201,7 @@
           retry = Math.min(retry * 2, 30000);
         };
         const forward = type => event => { try { handler({ type, data: JSON.parse(event.data || '{}') }); } catch { /* not JSON */ } };
-        for (const type of ['task', 'task-removed', 'help', 'status', 'summary', 'ui-config', 'sync', 'downloads', 'assistant', 'safety.confirm_required', 'safety.confirm_resolved']) source.addEventListener(type, forward(type));
+        for (const type of ['task', 'task-removed', 'help', 'status', 'summary', 'ui-config', 'sync', 'downloads', 'assistant', 'changed', 'safety.confirm_required', 'safety.confirm_resolved']) source.addEventListener(type, forward(type));
         source.onmessage = event => { try { const message = JSON.parse(event.data); if (message && message.type) handler(message); } catch { /* keep-alive */ } };
       };
       // Without /api/events (an older backend, or the stream dropped) the current page is re-read every 5 s instead.
@@ -392,7 +386,7 @@
   /* ---------------- shared pieces ---------------- */
   const HELP_ICON = { login: 'key', captcha: 'shield', approval: 'check', other: 'hand' };
   const empty = (icon, title, text, action = '') => `<div class="empty"><div class="ill">${ic(icon)}</div><b>${esc(title)}</b><p>${esc(text)}</p>${action}</div>`;
-  const errorBox = error => `<div class="card">${empty('alert', t("读取失败"), t("Waymark 内核没有回应（{0}）。确认 App 仍在运行后刷新这个页面。", [error?.message || error]), `<button class="btn" data-act="reload">${th("重新读取")}</button>`)}</div>`;
+  const errorBox = error => `<div class="card">${empty('alert', t("读取失败"), error?.status === 0 ? error.message : t("Waymark 内核没有回应（{0}）。确认 App 仍在运行后刷新这个页面。", [error?.message || error]), `<button class="btn" data-act="reload">${th("重新读取")}</button>`)}</div>`;
 
   /* ---------------- nav ---------------- */
   const instances = window.WaymarkInstances({ api, ic, openMenu, dialog, toast, changed: () => { renderNav(); if (S.route.name === 'home' && S.summary) home.draw(); } });
@@ -495,7 +489,7 @@
     search.open();
   });
   {
-    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'find', innerHTML: `${ic('search')}<span>${th("搜索一切")}</span><kbd>${/^Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>` });
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'find', title: t("搜索一切"), ariaLabel: t("搜索一切"), innerHTML: `${ic('search')}<span>${th("搜索一切")}</span><kbd>${/^Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>` });
     button.addEventListener('click', () => search.open());
     $('#nav-links').before(button);
     window.WaymarkMenu({ ic });
@@ -682,7 +676,7 @@
           <h1>${esc(L.taskName(task.name))}</h1>
           <div class="meta"><span class="who">${C.avatar(task.client, 18)}${esc(C.label(task.client))}${task.client?.version ? ' ' + esc(task.client.version) : ''}</span><span class="sep"></span><span>${esc(dateTime(task.startedAt))}</span><span class="sep"></span>
             ${isLive(task) ? `<span>${th("已进行")} <span data-elapsed="${esc(task.startedAt)}">${esc(elapsed(task.startedAt))}</span></span>` : `<span>${esc(t("用时 {0}", [duration((Date.parse(end) - Date.parse(task.startedAt)) / 1000)]))}</span>`}
-            ${task.profile && task.profile !== 'default' ? `<span class="sep"></span><span>${esc(t("配置 {0}", [task.profile]))}</span>` : ''}</div>
+            ${task.profile && task.profile !== 'default' ? `<span class="sep"></span><a href="#/network?open=${encodeURIComponent(task.profile)}" translate="no">${esc(L.account(task.profile, S.settings?.profiles))}</a>` : ''}</div>
           ${sites.length ? `<div class="chips">${sites.map(site => `<span class="chip">${C.siteAvatar(site, 18)}${esc(site)}</span>`).join('')}</div>` : ''}
           <div class="detail-acts">
             ${isLive(task) ? `<button class="btn" data-act="watch" data-task="${esc(task.id)}">${ic('eye')}${th("查看")}</button><button class="btn ghost danger" data-act="stop" data-task="${esc(task.id)}">${ic('stop')}${th("停止任务")}</button>`
@@ -829,6 +823,8 @@
       ]);
     },
     'home-all'(el) { home.toggle(el.dataset.part); },
+    /** Which clock counts. Every time on every page changes with it. */
+    async zone(el) { try { await api.post('/api/settings', { uiTimezone: el.dataset.zone }); location.reload(); } catch (error) { failed(error); } },
     async 'plans-why'(el) { try { await home.why(el.dataset.plan); renderNav(); } catch (error) { failed(error); } },
     async 'help-done'(el) {
       try { await api.post(`/api/human-help/${encodeURIComponent(el.dataset.help)}/resolve`, {}); toast(t("已告诉 AI：你处理好了")); refresh(); }
@@ -1099,11 +1095,30 @@
       else if (detail) { S.detail = detail; drawTask(); }
     } catch (error) { if (!S.live) heard(error); /* what is shown stays; the next event or poll tries again */ }
   });
+  /** What each page shows of what can be changed elsewhere (src/http/changes.ts): on another screen, by an agent, a program or by itself. */
+  const SHOWS = { schedules: ['schedules', 'automations', 'accounts'], automations: ['automations', 'schedules'], network: ['accounts', 'network', 'settings'], proxies: ['network', 'accounts'], rules: ['network', 'accounts'], 'sign-ins': ['sign-ins', 'accounts'], settings: ['settings', 'automations', 'sign-ins'] };
+  const listAgain = window.WaymarkPace(600, async () => { await S.list?.reload?.(); });
+  function changed(of) {
+    if (of === 'settings') void settingsAgain();
+    if (of === 'schedules' || of === 'automations') { home.invalidate(); refresh(); }
+    if (SHOWS[S.route.name]?.includes(of)) listAgain();
+  }
+  /** Colours follow at once. The language and the zone stand in every word of the page, so it starts anew, as soon as nobody has anything open in it. */
+  async function settingsAgain() {
+    const settings = await api.get('/api/settings').catch(() => undefined);
+    if (!settings) return;
+    S.settings = settings;
+    applyTheme(settings.theme);
+    clearTimeout(settingsAgain.timer);
+    if (MOCK || I.normalize(settings.uiLanguage || I.locale) === I.locale && (settings.uiTimezone || '') === (document.documentElement.dataset.timezone || '')) return;
+    if ($('#layer').hidden && !S.list?.editing && !assistant.isOpen()) location.reload(); else settingsAgain.timer = setTimeout(settingsAgain, 5000);
+  }
   function onEvent(event) { if (event.type === 'sync') { window.WaymarkSync.changed(); return; }
     // What happens while there is no stream nobody tells: it is read again, as long as there is none and when it is back.
     const untold = !S.live && /^(summary|connected)$/.test(event.type);
     if (event.type === 'downloads' || untold) window.WaymarkDownloads.changed();
     if (event.type === 'downloads') return;
+    if (event.type === 'changed') { changed(event.data.of); return; }
     if (event.type === 'assistant' || event.type === 'connected') assistant.heard(event.data);
     if (event.type === 'assistant') return;
     if (untold) window.WaymarkTasks.changed();
@@ -1153,6 +1168,7 @@
     api.get('/api/settings').then(settings => {
       S.settings = settings;
       applyTheme(settings.theme);
+      if (S.route.name === 'home' && S.summary) home.draw();
       if (!MOCK && settings.uiLanguage && I.normalize(settings.uiLanguage) !== I.locale) location.reload();
     }).catch(() => undefined);
     api.get('/api/status').then(({ paused }) => { S.paused = paused; }).catch(() => undefined);

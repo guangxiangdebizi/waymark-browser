@@ -6,6 +6,7 @@ import { createCapabilities } from '../../capabilities/local.js';
 import type { AppConfig } from '../../core/options.js';
 import { LOCAL_PREVIEW, type ConfirmDecision, type ConfirmPort } from '../../core/safetyTypes.js';
 import { withCallSignal } from '../../core/callSignal.js';
+import { withServerLimit } from '../../core/deadline.js';
 import type { Task, TaskStorePort } from '../../core/taskPorts.js';
 import { DEFAULT_PROFILE } from '../../profiles.js';
 import { BrowserRuntime } from '../BrowserRuntime.js';
@@ -112,7 +113,7 @@ export function runShardWorker(): void {
     if (request.type === 'call' && table && port) {
       const controller = new AbortController();
       calls.set(request.id, controller);
-      void rpcId.run(request.id, () => withCallSignal(controller.signal, () => answer(request, table!, port!, send)))
+      void rpcId.run(request.id, () => withServerLimit(request.endsAt ?? Infinity, () => withCallSignal(controller.signal, () => answer(request, table!, port!, send))))
         .finally(() => calls.delete(request.id));
     }
   });

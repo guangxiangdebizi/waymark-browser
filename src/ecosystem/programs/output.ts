@@ -13,7 +13,7 @@ const RESULT_FIELDS = ['ok', 'error', 'summary', 'rows', 'blocks', 'found', 'nex
 /** So much of what it prints is kept to be read as one JSON text at the end. Rows of a year fit; a program that prints its log for days does not fill the memory. */
 const WHOLE_CHARS = 32 * 1024 * 1024;
 /** The last lines, for the reason of a failure and the conclusion of a success. */
-const LAST_LINES = 40;
+const LAST_LINES = 40, LONGEST = 10_000;
 
 const isObject = (value: unknown): value is ProgramResult => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 function objectIn(line: string): ProgramResult | undefined {
@@ -33,16 +33,29 @@ export function legacyEncoding(locale = Intl.DateTimeFormat().resolvedOptions().
   return ({ ja: 'shift_jis', ko: 'euc-kr', ru: 'windows-1251', uk: 'windows-1251', el: 'windows-1253', tr: 'windows-1254', he: 'windows-1255', ar: 'windows-1256', pl: 'windows-1250', cs: 'windows-1250', hu: 'windows-1250', th: 'windows-874', vi: 'windows-1258' } as Record<string, string>)[language] ?? 'windows-1252';
 }
 
+/** Making one takes longer than reading a line with it. */
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
 /** Lines of one stream. UTF-8 is what it is asked for; a line that is none is in the code page of the computer. */
 class Lines {
   private rest: Buffer[] = [];
+  private size = 0;
   constructor(private readonly encoding: string, private readonly on: (line: string) => void) {}
   push(chunk: Buffer): void {
     let from = 0;
     for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, from)) { this.rest.push(chunk.subarray(from, end)); this.flush(); from = end + 1; }
-    if (from < chunk.length) this.rest.push(chunk.subarray(from));
+    if (from < chunk.length) this.begun(chunk.subarray(from));
+  }
+  /** The beginning of a line. What it writes over is gone, as on a terminal: a progress bar has no other end for hours. A line longer than any result goes on in parts. */
+  private begun(part: Buffer): void {
+    const over = part.lastIndexOf(13, -2);
+    if (over >= 0) { this.rest = []; this.size = 0; }
+    const left = over < 0 ? part : part.subarray(over);
+    this.rest.push(left);
+    if ((this.size += left.length) > WHOLE_CHARS) this.flush();
   }
   flush(): void {
+    this.size = 0;
     if (!this.rest.length) { this.on(''); return; }
     const bytes = this.rest.length === 1 ? this.rest[0] : Buffer.concat(this.rest);
     this.rest = [];
@@ -50,14 +63,14 @@ class Lines {
   }
   end(): void { if (this.rest.length) this.flush(); }
   private text(bytes: Buffer): string {
-    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes); }
+    try { return UTF8.decode(bytes); }
     catch { try { return new TextDecoder(this.encoding).decode(bytes); } catch { return new StringDecoder('latin1').write(bytes); } }
   }
 }
 
 /** What stands on a terminal and means nothing in a text: colours and the moves of a cursor. */
 // eslint-disable-next-line no-control-regex
-const plain = (line: string): string => line.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/^.*\r(?=.)/, '');
+const plain = (line: string): string => { const text = line.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''); return text.slice(text.lastIndexOf('\r', text.length - 2) + 1); };
 
 export class ProgramOutput {
   private readonly out: Lines;
@@ -79,10 +92,16 @@ export class ProgramOutput {
   private said(line: string): void {
     const text = line.trim(), object = objectIn(text), progress = object && 'progress' in object ? progressIn(object) : undefined;
     if (progress) { this.on.progress(progress); return; }
-    if (this.whole && (this.room -= line.length + 1) >= 0) this.whole.push(line); else this.whole = undefined;
+    this.gather(line, text);
     if (object && RESULT_FIELDS.some(field => field in object)) { this.result = object; return; }
     keep(this.last, line);
     this.on.line(line, false);
+  }
+
+  /** A text of JSON begins as one. The lines of anything else are not kept for it. */
+  private gather(line: string, text: string): void {
+    if (!this.whole || !this.whole.length && !text) return;
+    if (!this.whole.length && !/^[[{]/.test(text) || (this.room -= line.length + 1) < 0) this.whole = undefined; else this.whole.push(line);
   }
 
   /** All it said is here now. `result`: what it left, in the form of a result; without one, `last` has the end of what it said. */
@@ -105,6 +124,6 @@ export class ProgramOutput {
 
 function keep(lines: string[], line: string): void {
   if (!line.trim()) return;
-  lines.push(line);
+  lines.push(line.length > LONGEST ? line.slice(0, LONGEST) : line);
   if (lines.length > LAST_LINES) lines.shift();
 }

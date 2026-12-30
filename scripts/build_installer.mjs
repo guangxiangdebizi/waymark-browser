@@ -97,20 +97,26 @@ async function compiler() {
   return await getMakeNsisPath('1.2.1');
 }
 
+/** Turns a payload folder into a setup program. `work` is a folder for what the compiler reads beside it. */
+export async function compileSetup({ payload, version, target, work, quick = false }) {
+  await writeFile(join(work, 'texts.nsh'), textTables(JSON.parse(await readFile(join(here, 'installer/texts.json'), 'utf8'))));
+  const { path, env } = await compiler();
+  const defines = { VERSION: version.split('-')[0], PAYLOAD: payload, ICON: join(here, 'src/app/icon.ico'), TEXTS: join(work, 'texts.nsh'), OUT: target, ...(quick ? { QUICK: '1' } : {}) };
+  const flag = process.platform === 'win32' ? '/' : '-';
+  const args = [`${flag}V2`, `${flag}WX`, `${flag}INPUTCHARSET`, 'UTF8', ...Object.entries(defines).map(([name, value]) => `${flag}D${name}=${value}`), join(here, 'installer/waymark.nsi')];
+  const { stdout, stderr } = await promisify(execFile)(path, args, { env: { ...process.env, ...env }, maxBuffer: 1 << 26, shell: path.endsWith('.cmd') }).catch(error => { throw new Error(`makensis: ${error.stdout || error.stderr || error.message}`); });
+  if (stdout.trim() || stderr.trim()) console.log((stdout + stderr).trim());
+}
+
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, quick: { type: 'boolean' } } });
   const release = resolve(positionals[0] ?? here), out = resolve(values.out ?? 'dist-installer'), work = await mkdtemp(join(tmpdir(), 'waymark-installer-'));
   try {
     const payload = join(work, 'app'), { version, files } = await preparePayload(release, payload);
     console.log(`Waymark ${version}: ${files} files`);
-    await writeFile(join(work, 'texts.nsh'), textTables(JSON.parse(await readFile(join(here, 'installer/texts.json'), 'utf8'))));
     await mkdir(out, { recursive: true });
-    const target = join(out, `Waymark-Setup-${version}.exe`), { path, env } = await compiler();
-    const defines = { VERSION: version.split('-')[0], PAYLOAD: payload, ICON: join(here, 'src/app/icon.ico'), TEXTS: join(work, 'texts.nsh'), OUT: target, ...(values.quick ? { QUICK: '1' } : {}) };
-    const flag = process.platform === 'win32' ? '/' : '-';
-    const args = [`${flag}V2`, `${flag}WX`, `${flag}INPUTCHARSET`, 'UTF8', ...Object.entries(defines).map(([name, value]) => `${flag}D${name}=${value}`), join(here, 'installer/waymark.nsi')];
-    const { stdout, stderr } = await promisify(execFile)(path, args, { env: { ...process.env, ...env }, maxBuffer: 1 << 26, shell: path.endsWith('.cmd') }).catch(error => { throw new Error(`makensis: ${error.stdout || error.stderr || error.message}`); });
-    if (stdout.trim() || stderr.trim()) console.log((stdout + stderr).trim());
+    const target = join(out, `Waymark-Setup-${version}.exe`);
+    await compileSetup({ payload, version, target, work, quick: values.quick });
     const { size } = await stat(target);
     console.log(`${target}\n${(size / 1e6).toFixed(1)} MB, sha256 ${createHash('sha256').update(readFileSync(target)).digest('hex')}`);
   } finally { await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }

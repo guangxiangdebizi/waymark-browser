@@ -1,5 +1,5 @@
 import type { Request, RequestHandler, Response } from 'express';
-import { runAs, type Actor } from '../audit/Actor.js';
+import { identify, runAs, underItsName, type Actor } from '../audit/Actor.js';
 import type { AuditLog } from '../audit/AuditLog.js';
 import { withAccess, type AccessContext } from '../core/auth/access.js';
 import { ensureMasterToken } from '../core/auth/masterToken.js';
@@ -107,7 +107,7 @@ export class AccessControl {
     answerRefusals(res, context);
     res.once('finish', () => { if (context.denied) this.report('service', req, { code: 'ACCESS_DENIED', reason: context.denied.message, ...pick(context.denied.data) }, context.principal); });
     this.trackStream(res, context.principal);
-    withAccess(context, () => context.principal.kind === 'token' ? runAs(apiActor(context.principal), () => next()) : next());
+    withAccess(context, () => context.principal.kind === 'token' ? runAs(apiActor(context.principal, req), () => next()) : next());
   };
 
   /** An event stream outlives the check at its start: it ends with the token. */
@@ -158,7 +158,7 @@ export class AccessControl {
     if (this.reported.size >= REPEAT_LIMIT) this.reported.clear();
     this.reported.set(key, { at: now, more: 0 });
     this.audit.record({
-      ...(principal ? { actor: apiActor(principal) } : { actor: { agent: 'unknown', source: 'unknown', transport: 'http-api' } }), action: 'access.denied', status: 'warning',
+      ...(principal ? { actor: apiActor(principal, req) } : { actor: { agent: 'unknown', source: 'unknown', transport: 'http-api' } }), action: 'access.denied', status: 'warning',
       detail: { route, ...Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== undefined)), ...(last?.more ? { repeatedBefore: last.more } : {}) }
     });
   }
@@ -168,9 +168,10 @@ export class AccessControl {
 
 const pick = (data: Record<string, unknown>) => ({ ...(data.profile !== undefined ? { profile: data.profile } : {}), ...(data.page !== undefined ? { page: data.page } : {}) });
 
-/** What a token does over the HTTP API is an agent's work in the ledger, under the token's id. */
-function apiActor(principal: Principal): Actor {
-  return { agent: 'unknown', source: 'declared', session: `token:${principal.tokenId}`, sessionSource: 'declared', transport: 'http-api', auth: actorAuth(principal) };
+/** What a token does over the HTTP API is an agent's work in the ledger, under the token's id and the name its caller gives. */
+function apiActor(principal: Principal, req: Request): Actor {
+  const said = identify({ headers: req.headers });
+  return underItsName({ agent: 'unknown', source: 'declared', session: `token:${principal.tokenId}`, sessionSource: 'declared', transport: said.transport === 'cli' ? 'cli' : 'http-api', auth: actorAuth(principal) }, said);
 }
 
 function endStream(res: Response): void {

@@ -61,11 +61,13 @@ def from_argparse(call):
         choices = list(range(*limits)) if limits and all(isinstance(item, int) for item in limits) and len(range(*limits)) <= 50 else None
     found = {"name": named(flags) if flags else names[0], "type": type_of(kw.get("type")), "help": constant(kw["help"]) if "help" in kw else None}
     if flags:
-        found["flag"] = named(flags)
+        found["flag"], found["also"] = named(flags), [flag for flag in flags if flag != named(flags)]
+    if action is None and found["type"] == "boolean":  # type=bool takes a word, and any word is yes
+        found["type"], default = "string", None
     if action in ("store_true", "store_false", "count") or "BooleanOptionalAction" in ast.dump(kw.get("action", ast.Constant(None))):
         found["type"], default = "boolean", None
-    if action in ("append", "extend"):
-        found["list"], found["each"] = True, action == "append"
+    if action in ("append", "extend"):  # adds to what it has already, so that is not said once more
+        found["list"], found["each"], default = True, action == "append", None
     if nargs in ("+", "*") or isinstance(nargs, int) and nargs > 1:
         found["list"] = True
     if isinstance(choices, (list, tuple, set)):
@@ -90,10 +92,12 @@ def from_click(call, option):
         found["choices"] = [str(item) for item in constant(kind.args[0]) or []] or None
     if option:
         flag = named(flags) if flags else "--" + names[0]
-        found["flag"] = flag.split("/")[0]
+        found["flag"], found["also"] = flag.split("/")[0], [other.split("/")[0] for other in flags if other != flag]
         found["name"] = found["flag"]
         if constant(kw.get("is_flag", ast.Constant(None))) or "/" in flag:
             found["type"] = "boolean"
+        elif found["type"] == "boolean":  # without is_flag it takes a word
+            found["type"], found["choices"] = "string", ["true", "false"]
         if constant(kw.get("multiple", ast.Constant(None))):
             found["list"], found["each"] = True, True
         found["required"] = constant(kw.get("required", ast.Constant(None))) is True
@@ -102,7 +106,7 @@ def from_click(call, option):
         found["required"] = constant(kw.get("required", ast.Constant(True))) is not False and "default" not in kw and not found["list"]
     default = constant(kw["default"]) if "default" in kw else None
     if plain(default) is not None and found["type"] != "boolean":
-        found["default"] = default
+        found["default"] = str(default).lower() if isinstance(default, bool) else default
     return found
 
 
@@ -286,8 +290,8 @@ def about_of(tree):
 
 
 def missing_of(tree, folder):
-    """Packages this Python does not have. A module beside the script counts as there; one that is imported in a try has a way out."""
-    guarded = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.Try) for part in node.body for inner in ast.walk(part)}
+    """Packages this Python does not have. A module beside the script counts as there; one that is imported in a try has a way out, and one for type checkers is never imported."""
+    guarded = {id(inner) for node in ast.walk(tree) if isinstance(node, ast.Try) or isinstance(node, ast.If) and last_name(node.test) == "TYPE_CHECKING" for part in node.body for inner in ast.walk(part)}
     names = set()
     for node in ast.walk(tree):
         if id(node) in guarded:
@@ -320,7 +324,16 @@ def traits_of(tree):
                 found.append("repeats")
         if isinstance(node, ast.Call) and last_name(node.func) in ("run_pending", "BlockingScheduler", "serve_forever", "run_forever", "mainloop"):
             found.append("repeats")
+        # sys.path.insert(0, …), site.addsitedir(…), sys.path[:0] = […]: it finds modules where nobody can tell from here.
+        if isinstance(node, ast.Call) and (last_name(node.func) == "addsitedir" or isinstance(node.func, ast.Attribute) and is_path(node.func.value)):
+            found.append("paths")
+        if isinstance(node, (ast.Assign, ast.AugAssign)) and any(is_path(part) for target in (node.targets if isinstance(node, ast.Assign) else [node.target]) for part in ast.walk(target)):
+            found.append("paths")
     return sorted(set(found))
+
+
+def is_path(node):
+    return isinstance(node, ast.Attribute) and node.attr == "path" and last_name(node.value) == "sys"
 
 
 def main():

@@ -29,7 +29,8 @@ export function knownValues(device: ShownDevice = {}): Known[] {
 }
 
 export interface Match { what: string; to: string; in: string; through?: string[]; times: number }
-export interface Receiver { to: string; times: number; sentBytes: number; form: 'readable' | 'unreadable' | 'mixed' | 'none'; fields?: string[]; by?: string[] }
+/** `form` speaks of the bodies that were looked into. `notKept`: how many more went out whose bytes the record does not have; `not_kept`, when that is all of them. */
+export interface Receiver { to: string; times: number; sentBytes: number; form: 'readable' | 'unreadable' | 'mixed' | 'not_kept' | 'none'; notKept?: number; fields?: string[]; by?: string[] }
 export interface SiteReport {
   site: string; visits: number; requests: number; receivers: Receiver[];
   refused: Array<{ to: string; status?: number; error?: string; times: number; answer?: string }>;
@@ -58,6 +59,7 @@ class ReceiverTotals {
   private sentBytes = 0;
   private bodies = 0;
   private closed = 0;
+  private notKept = 0;
   private readonly fields = new Set<string>();
   private readonly by = new Set<string>();
 
@@ -67,8 +69,9 @@ class ReceiverTotals {
     if (row.by && this.by.size < 5) this.by.add(row.by);
     if (!row.body?.size) return;
     this.sentBytes += row.body.size;
+    if (!bytes) { this.notKept++; return; }
     this.bodies++;
-    if (bytes && !pieces.length || unreadable(item)) this.closed++;
+    if (!pieces.length || unreadable(item)) this.closed++;
     for (const piece of pieces) {
       if (this.fields.size === 60) break;
       if (piece.path) this.fields.add(fieldName(piece.path));
@@ -78,8 +81,8 @@ class ReceiverTotals {
   report(to: string): Receiver {
     return {
       to, times: this.times, sentBytes: this.sentBytes,
-      form: !this.bodies ? 'none' : this.closed === this.bodies ? 'unreadable' : this.closed ? 'mixed' : 'readable',
-      ...(this.fields.size ? { fields: [...this.fields] } : {}), ...(this.by.size ? { by: [...this.by] } : {})
+      form: !this.bodies ? this.notKept ? 'not_kept' : 'none' : this.closed === this.bodies ? 'unreadable' : this.closed ? 'mixed' : 'readable',
+      ...(this.notKept ? { notKept: this.notKept } : {}), ...(this.fields.size ? { fields: [...this.fields] } : {}), ...(this.by.size ? { by: [...this.by] } : {})
     };
   }
 }
@@ -171,11 +174,12 @@ export async function siteReport(root: string, site: string, rows: NetRow[]): Pr
     return { to: endpoint(list[0].url), ...(list[0].status !== undefined ? { status: list[0].status } : {}), ...(list[0].error ? { error: list[0].error } : {}), times: list.length, ...(said ? { answer: said.slice(0, 300) } : {}) };
   }));
   const reads = readsOf(rows.filter((row): row is ReadsRow => row.k === 'r'));
-  const closed = receivers.filter(item => item.form === 'unreadable' || item.form === 'mixed');
+  const closed = receivers.filter(item => item.form === 'unreadable' || item.form === 'mixed'), notKept = receivers.filter(item => item.notKept);
   return {
     site, visits: visits.length, requests: exchanges.length, receivers: receivers.slice(0, 40), refused, shown: shown.slice(0, 80), ...(reads?.length ? { reads } : {}),
     notes: [
       ...(closed.length ? [`${closed.length} of ${receivers.length} addresses got data that cannot be read (${closed.slice(0, 3).map(item => item.to).join(', ')}). What is in it cannot be told from the traffic.`] : []),
+      ...(notKept.length ? [`${notKept.length} of ${receivers.length} addresses got data that was not kept (${notKept.slice(0, 3).map(item => item.to).join(', ')}): what was in it is not known, nor whether it held a value of this device.`] : []),
       ...(!reads?.length ? ['What scripts read from the browser was not recorded for these visits. It can be, in an anonymous profile: audit {action: "keep", profile, reads: true}, then open the page again.'] : []),
       'Not visible from here: the TLS and HTTP/2 fingerprint, the reputation of the exit address, and what the site knows from before.'
     ]

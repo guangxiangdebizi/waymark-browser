@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { Owner, Ref } from './adapters/types.js';
+import type { EnvironmentRecord, Owner, Ref } from './adapters/types.js';
 import type { AttemptEnded, AttemptQuarantined, AttemptStarted } from './attempts.js';
 import { canonicalSha256, sha256 } from './canonical.js';
 import { createOnce } from './claims.js';
@@ -29,6 +29,8 @@ export interface Declaration {
   cell: string;
   answer: string | null;
   browser_witness: Record<string, unknown> | null;
+  /** The page address when the agent loop ended (real sites: where the official evaluation starts). */
+  final_url?: string | null;
 }
 
 export interface AttemptIndex {
@@ -92,6 +94,16 @@ export function recheckIndex(index: AttemptIndex, read: (rel: string) => Buffer 
     if (bytes.length < range.to || sha256(bytes.subarray(range.from, range.to)) !== range.sha256) problems.push(`${range.file} bytes ${range.from}-${range.to} changed after the attempt record`);
   }
   return problems;
+}
+
+/** Files an environment record names besides itself (a recorded official evaluation): evidence like the record. */
+export const filesNamedBy = (env: EnvironmentRecord | null | undefined): Ref[] => (env?.site?.official.trace ? [env.site.official.trace] : []);
+
+export function recheckNamed(env: EnvironmentRecord | null | undefined, read: (rel: string) => Buffer | undefined): string[] {
+  return filesNamedBy(env).flatMap(ref => {
+    const bytes = read(ref.path);
+    return !bytes ? [`${ref.path} is missing`] : bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256 ? [`${ref.path} changed after the environment record`] : [];
+  });
 }
 
 /** The parsed rows of an index's execution ranges. */

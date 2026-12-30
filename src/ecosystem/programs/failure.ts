@@ -12,7 +12,8 @@ const PACKAGES: Readonly<Record<string, string>> = {
 export const packageOf = (module: string): string => PACKAGES[module.split('.')[0]] ?? module.split('.')[0];
 const quoted = (path: string) => /\s/.test(path) ? `"${path}"` : path;
 
-interface Ended { runner: ProgramRunner; /** What it was started with. */ program: string; file: string; exit: number | null; signal?: string | null; errors: string[]; last: string[] }
+/** `own`: modules that lie in the project of the script (project.ts), which no package brings. */
+interface Ended { own?: ReadonlySet<string>; runner: ProgramRunner; /** What it was started with. */ program: string; file: string; exit: number | null; signal?: string | null; errors: string[]; last: string[] }
 
 /** `At C:\a.ps1:3 char:1` in any language, and the lines after it that begin with +. */
 const WHERE = /^\s*\+|^\s*\S.*:\d+\s\S+:\s?\d+\s*$/;
@@ -34,8 +35,11 @@ const WORDS: Partial<Record<ProgramRunner, (lines: string[]) => string | undefin
   node: lines => lines.filter(line => /^(?:Uncaught )?\w*(?:Error|Exception)\b.*:/.test(line)).at(-1) ?? lines.filter(line => !/^(?:\s+at |Node\.js v\d|[\s^]+$)/.test(line)).at(-1)
 };
 
-const HINTS: ReadonlyArray<{ on: RegExp; reason: string; next(found: RegExpExecArray, ended: Ended): string; about?(found: RegExpExecArray, ended: Ended): Record<string, string> }> = [
-  { on: /ModuleNotFoundError: No module named '([^']+)'/, reason: 'PACKAGE_MISSING', about: ([, module], { program }) => ({ package: packageOf(module), python: program }), next: ([, module], { program }) => `The Python that runs this script does not have the package ${packageOf(module)}. Install it with: ${quoted(program)} -m pip install ${packageOf(module)}` },
+const NO_MODULE = /ModuleNotFoundError: No module named '([^']+)'/;
+/** The module a script did not find, by the name it is looked for. */
+export const lackedIn = (errors: string[]): string | undefined => NO_MODULE.exec(errors.slice(-12).join('\n'))?.[1].split('.')[0];
+const HINTS: ReadonlyArray<{ on: RegExp; reason: string; unless?(found: RegExpExecArray, ended: Ended): boolean; next(found: RegExpExecArray, ended: Ended): string; about?(found: RegExpExecArray, ended: Ended): Record<string, string> }> = [
+  { on: NO_MODULE, unless: ([, module], { own }) => Boolean(own?.has(module.split('.')[0])), reason: 'PACKAGE_MISSING', about: ([, module], { program }) => ({ package: packageOf(module), python: program }), next: ([, module], { program }) => `The Python that runs this script does not have the package ${packageOf(module)}. Install it with: ${quoted(program)} -m pip install ${packageOf(module)}` },
   { on: /Cannot find (?:package|module) '([^'./\\][^']*)'/, reason: 'PACKAGE_MISSING', about: ([, module]) => ({ package: module }), next: ([, module], { file }) => `The script needs the package ${module}. Install it in the folder of the script (${file}) with: npm install ${module}` },
   { on: /EOFError|the PowerShell host .*(?:NonInteractive|interactive)|NonInteractive/i, reason: 'ASKED_FOR_INPUT', next: () => 'The script waits for somebody to type something, and nobody is there when it runs by itself. Let it take that as an argument; it is then a field of the form.' },
   { on: /(?:FileNotFoundError|ENOENT)\b.*?['"]([^'"]+)['"]/, reason: 'FILE_MISSING', about: ([, path]) => ({ path }), next: ([, path]) => `${path} was not found. A path that does not begin with a drive or / is looked for in the folder the script starts in.` },
@@ -46,6 +50,6 @@ export function failureOf(ended: Ended): Failure {
   const { runner, file, exit, signal, errors, last } = ended, name = basename(file);
   const words = (WORDS[runner] ?? (lines => lines.at(-1)))(errors) ?? last.at(-1), said = words?.trim().slice(0, 600);
   const how = exit === null ? `was ended from outside${signal ? ` (${signal})` : ''}` : `ended with exit code ${exit}`;
-  const hint = HINTS.map(({ on, reason, next, about }) => { const found = on.exec(errors.slice(-12).join('\n')); return found && { reason, next: next(found, ended), about: about?.(found, ended) }; }).find(Boolean);
+  const hint = HINTS.map(({ on, unless, reason, next, about }) => { const found = on.exec(errors.slice(-12).join('\n')); return found && !unless?.(found, ended) ? { reason, next: next(found, ended), about: about?.(found, ended) } : undefined; }).find(Boolean);
   return { message: `${name} ${how}${said ? `: ${said}` : ' and said nothing.'}`, reason: hint?.reason ?? 'PROGRAM_FAILED', ...(hint ? { next: hint.next } : {}), about: { ...hint?.about, ...(exit === null ? {} : { exit }), ...(said ? { said } : {}) } };
 }

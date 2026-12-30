@@ -117,7 +117,7 @@ test('review r6 §2.5: no request of the attempt reaches another origin: redirec
 async function fullAxWith(name: string, moveOnTakes: number[]) {
   const swap = async (take: number) => {
     if (!moveOnTakes.includes(take)) return;
-    // A re-render: the button is replaced by a copy that carries the same data-agent-ref.
+    // A re-render: the button is replaced by a copy. Its ref stays with the node that is gone (runtime #103).
     await t.page.evaluate(() => { const old = document.getElementById('b')!; old.replaceWith(old.cloneNode(true)); });
   };
   const t = await attemptTab(name, { betweenCaptures: swap });
@@ -127,12 +127,13 @@ async function fullAxWith(name: string, moveOnTakes: number[]) {
   } finally { await t.close(); }
 }
 
-test('review r6 §2.5: R: a ref that moved to another node between the two captures is taken again once, then marked not comparable', async () => {
+test('review r6 §2.5: R: a ref whose node was replaced between the two captures is taken again once, then marked not comparable', async () => {
   const once = await fullAxWith('r-once', [1]);
   assert.deepEqual([once.reachability.same_entity, once.reachability.retaken, once.reachability.comparable], [true, true, true], JSON.stringify(once.reachability));
   const always = await fullAxWith('r-always', [1, 2]);
-  assert.deepEqual([always.reachability.same_entity, always.reachability.retaken, always.reachability.comparable], [false, true, false], JSON.stringify(always.reachability));
-  assert.equal(always.reachability.changed_refs.length, 1);
+  assert.deepEqual([always.reachability.retaken, always.reachability.comparable], [true, false], JSON.stringify(always.reachability));
+  // While refs were attributes the copy carried the old ref (changed_refs); now the ref names nothing and is missing.
+  assert.deepEqual([always.reachability.missing_refs.length, always.reachability.semantic_changed_refs.length, always.reachability.changed_refs.length], [1, 1, 0]);
   const never = await fullAxWith('r-never', []);
   assert.deepEqual([never.reachability.same_entity, never.reachability.retaken, never.reachability.comparable], [true, false, true]);
 });

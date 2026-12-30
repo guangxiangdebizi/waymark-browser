@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import app, installed_apps, os_schedules, run_files
+from . import app, installed_apps, instances, os_schedules, run_files
 from .client import Client, WaymarkError
 
 LABEL = "waymark-start"
@@ -68,7 +68,8 @@ def own_configuration(port: int) -> tuple[Path | None, Path] | None:
 def command_of(script: Path) -> list[str]:
     if not IS_WINDOWS:
         return ["/bin/sh", str(script)]
-    return [os.environ.get("ComSpec", "cmd.exe"), "/d", "/c", str(script)]
+    # To be run in the script's own folder, and named from there: cmd takes a path with & or a bracket apart.
+    return [os.environ.get("ComSpec", "cmd.exe"), "/d", "/c", f".\\{script.name}"]
 
 
 def known() -> list[dict]:
@@ -96,6 +97,8 @@ def version_at(port: int) -> str | None:
 def start_one(target: dict, *, env: dict | None = None, seconds: float = READY_SECONDS) -> None:
     """Returns once it answers; raises with the reason when it does not. `env`: what an instance is given beside its own script."""
     port = target["port"]
+    if instances.await_update(app.home(), port, seconds):
+        return
     if target.get("app_dir"):
         with contextlib.redirect_stdout(io.StringIO()):
             app.start(target["app_dir"], port, False, READY_SECONDS, None, attended=False)
@@ -196,6 +199,8 @@ def status(*, version=version_at) -> dict:
     notes = []
     if entry and not present:
         notes.append(f"The entry in {entry['system']} is gone. Run `waymark service install` again.")
+    if present and (why := os_schedules.broken(entry)):
+        notes.append(f"{why} Run `waymark service install` again.")
     if present and (note := host.note()):
         notes.append(re.sub(r"^It runs while.*", "It runs when you sign in to Windows; stored sign-ins open only for a signed-in user.", note).replace("Timers of a user run", "Entries of a user run"))
     if entry and left_out:
@@ -215,7 +220,10 @@ def remove() -> dict:
 
 
 def problem() -> str | None:
-    """For `waymark doctor`: an instance that the last start left down and that is down still."""
+    """For `waymark doctor`: an entry that starts nothing, or an instance that the last start left down and that is down still."""
+    entry = read().get("entry")
+    if entry and (why := os_schedules.broken(entry)):
+        return f"{why} Run `waymark service install` again"
     down = [item for item in (read().get("last") or {}).get("results", []) if item["state"] in ("held", "failed") and not version_at(item["port"])]
     return "; ".join(f"{item['port']}: {item['reason']}" for item in down) or None
 

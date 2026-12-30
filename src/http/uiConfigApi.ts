@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { LOCAL_UI_ACTOR, runAs } from '../audit/Actor.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { fromRoot } from '../config.js';
+import { currentPrincipal, profileVisible } from '../core/auth/access.js';
 import { runtimeBuildInfo } from '../core/buildInfo.js';
 import type { ServerHooks } from '../core/ports.js';
 import { UiConfigStore, type UiPreset } from '../core/uiConfig.js';
@@ -52,8 +53,10 @@ export function attachUiAndLifecycleApi(
     };
     const shellReady = !hooks.ready || hooks.ready();
     const ok = ready.ok && shellReady;
-    const payload = ok ? ready : {
-      ...ready,
+    // A probe needs no token, and what the accounts are called is not for whoever has none.
+    const { profiles, ...state } = ready, known = config.access?.mode !== 'token' || currentPrincipal() ? { profiles: (profiles as Array<{ profile: string }>).filter(({ profile }) => profileVisible(profile)) } : {};
+    const payload = ok ? { ...state, ...known } : {
+      ...state, ...known,
       ok: false,
       state: !shellReady && ready.state === 'running' ? 'starting' : ready.state,
       reason: ready.reason ?? (!shellReady ? 'shell_starting' : 'not_ready'),

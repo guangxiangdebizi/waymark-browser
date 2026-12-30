@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { host } from '../../platform.js';
 
-const browserPids = new WeakMap<object, number>();
+const owners = new WeakMap<object, { pid: number; disconnected?: () => boolean }>();
 /** The browser process behind a context: the root of the process tree whose memory is the profile's (#100). */
-export function noteBrowserPid(context: object, pid: number | undefined): void { if (pid) browserPids.set(context, pid); }
-export const browserPidOf = (context: object): number | undefined => browserPids.get(context);
+export function noteBrowserPid(context: object, pid: number | undefined, disconnected?: () => boolean): void {
+  if (pid) owners.set(context, { pid, disconnected });
+}
+export const browserPidOf = (context: object): number | undefined => owners.get(context)?.pid;
 
 /**
  * A browser process this Waymark started, or took over from the one before it. Only a process we started tells its exit
@@ -23,8 +25,11 @@ const reported = (proc: OwnedProcess) => proc.exitCode !== null || proc.signalCo
 const stopped = (proc: OwnedProcess) => reported(proc) || !proc.pid || !(proc.runs ? proc.runs() : answers(proc.pid));
 const settled = (proc: OwnedProcess) => reported(proc) || !proc.pid || Boolean(proc.runs) && stopped(proc) && !proc.holds?.();
 
-/** Whether the process of the browser behind a context has ended. False also where Waymark did not start it. */
-export function browserEnded(context: object): boolean { const pid = browserPids.get(context); return pid !== undefined && !answers(pid); }
+/** Loss of our browser session can precede the OS releasing its PID. Never treat that as proof its files are free. */
+export function browserEnded(context: object): boolean {
+  const owner = owners.get(context);
+  return !!owner && (owner.disconnected?.() === true || !answers(owner.pid));
+}
 
 /** How often a running browser is looked at. One look takes a few microseconds. */
 const LOOK_MS = 500;

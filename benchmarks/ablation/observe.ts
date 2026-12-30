@@ -1,4 +1,6 @@
 import type { CDPSession, Frame, Page } from 'playwright-core';
+import { evalInRefWorld } from '../../src/browser/perception/refWorld.js';
+import { REFS } from '../../src/browser/perception/refRegistrySource.js';
 import type { DomCounts } from './types.js';
 
 /**
@@ -8,7 +10,8 @@ import type { DomCounts } from './types.js';
  * evaluate for those already there), reporting each batch of records through a CDP binding. It changes no DOM. It also
  * observes shadow roots: open ones found at install and in added subtrees, and every root created later (it wraps
  * Element.prototype.attachShadow, which page scripts can notice). Records are counted from markStart() to cutoff():
- * all attribute changes, data-agent-ref attribute changes, nodes added and nodes removed. Not counted: text node edits
+ * all attribute changes, attribute changes under Waymark's old ref attribute (0 since the runtime keeps refs outside the
+ * page, #103; counted so that a return of it would show), nodes added and nodes removed. Not counted: text node edits
  * in place, property-only changes (an input's value), closed shadow roots created before install. Frames where it is not
  * running, at the start or at the cutoff, are listed as not covered; frames that went away in between are listed as
  * partially covered (changes after their last report are missing), never counted as zero.
@@ -132,7 +135,7 @@ interface AxNode {
   properties?: Array<{ name: string; value?: { value?: unknown } }>; childIds?: string[]; backendDOMNodeId?: number; parentId?: string;
 }
 
-interface DomNode { backendNodeId: number; nodeName?: string; frameId?: string; attributes?: string[]; children?: DomNode[]; contentDocument?: DomNode; shadowRoots?: DomNode[] }
+interface DomNode { backendNodeId: number; nodeType?: number; nodeName?: string; frameId?: string; attributes?: string[]; children?: DomNode[]; contentDocument?: DomNode; shadowRoots?: DomNode[]; shadowRootType?: string }
 
 const SKIP_ROLES = new Set(['none', 'generic', 'InlineTextBox', 'LineBreak', 'presentation']);
 const STATE_PROPS = ['checked', 'selected', 'expanded', 'disabled', 'required', 'pressed', 'readonly', 'invalid'];
@@ -151,14 +154,13 @@ function domIndex(root: DomNode): { attrs: Map<number, Map<string, string>>; fra
   return { attrs, frames };
 }
 
-function lineOf(node: AxNode, attrs: Map<string, string> | undefined): { line?: string; ref?: string } {
+function lineOf(node: AxNode, attrs: Map<string, string> | undefined, ref: string | undefined): { line?: string; ref?: string } {
   const role = node.role?.value ?? '';
   const name = String(node.name?.value ?? '').replace(/\s+/g, ' ').trim();
   if (node.ignored || (SKIP_ROLES.has(role) && !name) || role === 'InlineTextBox') return {};
   if (role === 'StaticText' && !name) return {};
   const parts = [role === 'StaticText' ? 'text' : role];
   if (name) parts.push(JSON.stringify(name.slice(0, 180)));
-  const ref = attrs?.get(REF_ATTR);
   if (ref) parts.push(`[ref=${ref}]`);
   const secret = attrs?.get('type') === 'password';
   const value = node.value?.value;
@@ -189,66 +191,109 @@ export const sameSemantics = (a: RefSemantics, b: RefSemantics) => a.role === b.
 
 interface Rendered { lines: string[]; refs: string[]; refNodes: Record<string, number>; semantics: Record<string, RefSemantics> }
 
-function renderTree(nodes: AxNode[], attrs: Map<number, Map<string, string>>, depth0: number, out: Rendered): void {
+function renderTree(nodes: AxNode[], attrs: Map<number, Map<string, string>>, refOf: ReadonlyMap<number, string>, depth0: number, out: Rendered): void {
   const byId = new Map(nodes.map(node => [node.nodeId, node]));
   // Every node that carries a ref gets its fingerprint, shown in the tree or not (ignored nodes included).
   for (const node of nodes) {
-    const own = node.backendDOMNodeId === undefined ? undefined : attrs.get(node.backendDOMNodeId), ref = own?.get(REF_ATTR);
-    if (ref && own && (!out.semantics[ref] || out.semantics[ref].ignored)) out.semantics[ref] = semanticsOf(node, own);
+    const ref = node.backendDOMNodeId === undefined ? undefined : refOf.get(node.backendDOMNodeId);
+    if (ref && (!out.semantics[ref] || out.semantics[ref].ignored)) out.semantics[ref] = semanticsOf(node, attrs.get(node.backendDOMNodeId!) ?? new Map());
   }
   const walk = (node: AxNode, depth: number) => {
-    const { line, ref } = lineOf(node, node.backendDOMNodeId === undefined ? undefined : attrs.get(node.backendDOMNodeId));
+    const id = node.backendDOMNodeId, { line, ref } = lineOf(node, id === undefined ? undefined : attrs.get(id), id === undefined ? undefined : refOf.get(id));
     if (line) out.lines.push(`${'  '.repeat(depth)}- ${line}`);
     if (ref) { out.refs.push(ref); out.refNodes[ref] = node.backendDOMNodeId!; }
-    for (const id of node.childIds ?? []) { const child = byId.get(id); if (child) walk(child, line ? depth + 1 : depth); }
+    for (const childId of node.childIds ?? []) { const child = byId.get(childId); if (child) walk(child, line ? depth + 1 : depth); }
   };
   for (const root of nodes.filter(node => !node.parentId)) walk(root, depth0);
 }
 
 export interface AxCapture { tree: string; nodes: number; refs: string[]; ref_nodes: Record<string, number>; ref_semantics: Record<string, RefSemantics>; dom_ref_nodes: Record<string, number>; frames_included: string[]; frames_not_included: string[] }
 
+/** An element's place in its document: element indexes from the root, "s" for the step from a shadow root to its host. */
+const PATH = `(el => {
+  const steps = [];
+  for (let n = el; n !== n.ownerDocument && n.nodeType !== 9;) {
+    if (n.nodeType === 11) { if (!n.host) return null; steps.push('s'); n = n.host; continue; }
+    const up = n.parentNode;
+    if (!up) return null;
+    steps.push(Array.prototype.indexOf.call(up.children, n));
+    n = up;
+  }
+  return steps.reverse().join('/');
+})`;
+const REF_PATHS = `(() => {
+  const registry = ${REFS}, path = ${PATH}, out = {};
+  if (registry) for (const [ref, held] of registry.at) { const el = held.deref(), at = el && el.isConnected ? path(el) : null; if (at !== null) out[ref] = at; }
+  return out;
+})()`;
+
+function nodeAt(document: DomNode, path: string): DomNode | undefined {
+  let node: DomNode | undefined = document;
+  for (const step of path.split('/')) node = step === 's' ? node?.shadowRoots?.find(r => r.shadowRootType !== 'user-agent') : node?.children?.filter(c => c.nodeType === 1)[Number(step)];
+  return node;
+}
+
+/**
+ * Which node of a captured DOM each ref names. The runtime keeps refs in a world of its own in every document (#103:
+ * no attribute, nothing the page can see), so they are asked for there by place and found again in the capture. A frame
+ * that does not answer gives none: its refs are then missing from the tree, and the capture is not comparable.
+ */
+async function refsByNode(page: Page, root: DomNode): Promise<Map<number, string>> {
+  const refOf = new Map<number, string>();
+  const visit = async (frame: Frame, document: DomNode): Promise<void> => {
+    const paths = await evalInRefWorld<Record<string, string>>(frame, REF_PATHS).catch(() => ({}));
+    for (const [ref, path] of Object.entries(paths)) { const node = nodeAt(document, path); if (node) refOf.set(node.backendNodeId, ref); }
+    for (const child of frame.childFrames()) {
+      const owner = await child.frameElement().catch(() => null);
+      const path = await owner?.evaluate((el, source) => (globalThis.eval(source) as (el: unknown) => string | null)(el), PATH).catch(() => null) ?? null;
+      await owner?.dispose().catch(() => undefined);
+      const inner = path === null ? undefined : nodeAt(document, path)?.contentDocument;
+      if (inner) await visit(child, inner);
+    }
+  };
+  await visit(page.mainFrame(), root);
+  return refOf;
+}
+
 /**
  * The cleaned full accessibility tree of the main frame and of every same-process child frame (up to 10, the frames a
- * compact snapshot can reach), with Waymark refs joined on through data-agent-ref. Out-of-process frames are listed as
- * not included. ref_nodes: the DOM node (backend node id) each shown ref sits on; dom_ref_nodes: the node every
- * data-agent-ref of the DOM sits on (shown or not); ref_semantics: each ref's fingerprint (RefSemantics).
+ * compact snapshot can reach), with Waymark refs joined on (refsByNode). Out-of-process frames are listed as not
+ * included. ref_nodes: the DOM node (backend node id) each shown ref sits on; dom_ref_nodes: the node of every ref in
+ * the document (shown or not); ref_semantics: each ref's fingerprint (RefSemantics).
  */
 export async function fullAccessibilityTree(page: Page): Promise<AxCapture> {
   return await withCdp(page, async cdp => {
     const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }) as { root: DomNode };
-    const { attrs, frames } = domIndex(root);
+    const { attrs, frames } = domIndex(root), refOf = await refsByNode(page, root);
     const out: Rendered = { lines: [], refs: [], refNodes: {}, semantics: {} }, included: string[] = [], notIncluded: string[] = [];
     const { nodes } = await cdp.send('Accessibility.getFullAXTree', {}) as { nodes: AxNode[] };
-    renderTree(nodes, attrs, 0, out);
+    renderTree(nodes, attrs, refOf, 0, out);
     for (const [index, frame] of frames.entries()) {
       if (index >= MAX_FRAMES || !frame.inProcess) { notIncluded.push(frame.url); continue; }
       try {
         const sub = await cdp.send('Accessibility.getFullAXTree', { frameId: frame.frameId } as never) as { nodes: AxNode[] };
         out.lines.push(`- frame ${included.length + 1} ${JSON.stringify(frame.url)}`);
-        renderTree(sub.nodes, attrs, 1, out);
+        renderTree(sub.nodes, attrs, refOf, 1, out);
         included.push(frame.url);
       } catch { notIncluded.push(frame.url); }
     }
-    const domRefNodes: Record<string, number> = {};
-    for (const [node, own] of attrs) { const ref = own.get(REF_ATTR); if (ref) domRefNodes[ref] = node; }
+    const domRefNodes = Object.fromEntries([...refOf].map(([node, ref]) => [ref, node]));
     return { tree: out.lines.join('\n'), nodes: out.lines.length, refs: out.refs, ref_nodes: out.refNodes, ref_semantics: out.semantics, dom_ref_nodes: domRefNodes, frames_included: included, frames_not_included: notIncluded };
   });
 }
 
 /**
  * A document version for arm R (review r8 §1): a MutationObserver in every frame of the tab counts attribute, child list
- * and text (characterData) changes, except the data-agent-ref attributes a snapshot writes. Installed before the compact
- * snapshot and read after the full tree: `changed` is true when any counted change happened in between, when a frame
+ * and text (characterData) changes; a snapshot writes none. Installed before the compact snapshot and read after the full tree: `changed` is true when any counted change happened in between, when a frame
  * that had the counter lost it (it navigated), or when the counter could not be installed in the main frame (unknown is
  * never "unchanged"). Observing changes nothing in the page. Page sources are strings (no bundler helper reaches the
  * page).
  */
 export async function documentVersion(page: Page): Promise<{ changed(): Promise<boolean> }> {
   const key = JSON.stringify(`wm.ablation.version.${Math.random().toString(36).slice(2)}`);
-  const counted = `(m => !(m.type === 'attributes' && m.attributeName === ${JSON.stringify(REF_ATTR)}))`;
-  const install = `(() => { let count = 0; const ok = ${counted}; const o = new MutationObserver(list => { for (const m of list) if (ok(m)) count++; });
+  const install = `(() => { let count = 0; const o = new MutationObserver(list => { count += list.length; });
     o.observe(document, { attributes: true, childList: true, characterData: true, subtree: true });
-    Object.defineProperty(window, Symbol.for(${key}), { value: { read: () => { for (const m of o.takeRecords()) if (ok(m)) count++; o.disconnect(); return count; } }, configurable: true });
+    Object.defineProperty(window, Symbol.for(${key}), { value: { read: () => { count += o.takeRecords().length; o.disconnect(); return count; } }, configurable: true });
     return true; })()`;
   const read = `(() => { const h = window[Symbol.for(${key})]; return h ? h.read() : null; })()`;
   const main = page.mainFrame();

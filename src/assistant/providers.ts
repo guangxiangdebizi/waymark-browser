@@ -132,6 +132,9 @@ export function providersOfKey(key: string): Provider[] {
   return certain.length ? certain : PROVIDERS.filter(one => one.mayBe?.test(key));
 }
 
+/** Whether it is a key to its last letter, where a provider gives them in one length: with one letter less it would be none. */
+export const wholeKey = (key: string): boolean => PROVIDERS.some(({ keys, mayBe }) => [keys, mayBe].some(form => form?.test(key) && !form.test(key.slice(0, -1))));
+
 /** The address for a key: that of its subscription, if it belongs to one. */
 export function addressFor(one: Provider, api: ModelApi, key?: string): string | undefined {
   const plan = key ? one.plans?.find(({ keys }) => keys.test(key)) : undefined;

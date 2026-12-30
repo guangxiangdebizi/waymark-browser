@@ -17,7 +17,9 @@ function messagesOf(ask: Ask): Node[] {
     if (message.role === 'person') person([{ type: 'text', text: message.text || '…' }]);
     else if (message.role === 'assistant') {
       const raw = rawFor(message, ask);
-      const blocks = Array.isArray(raw) && raw.length ? raw as Node[] : [...message.text ? [{ type: 'text', text: message.text }] : [], ...message.calls.map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input }))];
+      // It sends a text without a word in it now and then, and refuses to have it back.
+      const own = Array.isArray(raw) ? (raw as Node[]).filter(({ type, text }) => type !== 'text' || textOf(text).trim()) : [];
+      const blocks = own.length ? own : [...message.text.trim() ? [{ type: 'text', text: message.text }] : [], ...message.calls.map(call => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input }))];
       out.push({ role: 'assistant', content: blocks.length ? blocks : [{ type: 'text', text: '…' }] });
       const next = ask.messages[i + 1];
       const results = resultsFor(message, next?.role === 'results' ? next.results : undefined);

@@ -56,7 +56,8 @@ export async function installerRestart(data: string, options: Options = {}): Pro
   const quit = await ask('/api/restart/quit', { returns, handover, force: options.force === true });
   if (quit.status === 409) return busy(quit.body.blockers);
   if (quit.status !== 200 || !quit.body.ok) return refused;
-  const until = Date.now() + patience();
+  // It closes from here on, and only this setup starts a Waymark again. Giving up early left a computer on which none ran.
+  const until = Date.now() + 10 * patience();
   while (Date.now() < until) {
     const current = readUserDataLock(folder);
     if (!current || !isLockHolderAlive(current)) return clear;

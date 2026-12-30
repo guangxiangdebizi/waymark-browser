@@ -18,11 +18,14 @@ export interface PlazaPackage {
   hash: string;
   source: PackageSource;
 }
-/** `own`: made on this computer (a saved step sequence, or a package in recipes/local), so it may ask for as much as its owner likes (core/plaza/foreignLimits.ts). */
-export interface PackageSource { kind: SourceKind; where: string; own?: true }
+/**
+ * `own`: made on this computer (a saved step sequence, or a package in recipes/local), so it may ask for as much as its owner likes (core/plaza/foreignLimits.ts).
+ * `given`: of a script of one's own, the words of its line that became first answers. They lie beside the manifest, because one with a field that an earlier Waymark does not know would be refused there.
+ */
+export interface PackageSource { kind: SourceKind; where: string; own?: true; given?: string[] }
 export interface SkippedPackage { where: string; reason: string }
 
-export const MANIFEST_FILE = 'waymark-package.json';
+export const MANIFEST_FILE = 'waymark-package.json', LINE_FILE = 'line.json';
 const SIDE_MANIFEST = /\.waymark\.json$/;
 
 /** Packages as they are listed. Each is read again when one of its files has changed; what is installed of it is a copy with a hash of its own (registry.ts). */
@@ -38,7 +41,8 @@ export function readPackage(manifestPath: string, kind: SourceKind, own = false,
     if (!path.startsWith(root + sep)) throw new Error(`${manifestPath}: ${name} is outside the package folder`);
     files[name] = readFileSync(path);
   }
-  return { manifest, files, hash: packageHash(manifest, files), source: { kind, where: manifestPath, ...(own ? { own } : {}) } };
+  const line = own && goesBy(join(root, LINE_FILE)), given = line && existsSync(line) ? JSON.parse(readFileSync(line, 'utf8')) as string[] : undefined;
+  return { manifest, files, hash: packageHash(manifest, files), source: { kind, where: manifestPath, ...(own ? { own } : {}), ...(given ? { given } : {}) } };
 }
 
 /** Packages in one folder: `waymark-package.json` in it or in each subfolder, and `<name>.waymark.json` beside its files. */

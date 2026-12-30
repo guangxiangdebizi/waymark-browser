@@ -93,6 +93,19 @@ class Pure(unittest.TestCase):
             self.assertFalse(up.process_gone(2))
 
 
+    def test_a_computer_that_slept_takes_no_time_from_a_start(self):
+        clock, looks = [0.0], []
+
+        def sleep(seconds):
+            clock[0] += 8 * 3600 if len(looks) == 1 else seconds
+        with patch.object(up.time, "monotonic", lambda: clock[0]), patch.object(up.time, "sleep", sleep):
+            self.assertTrue(up.wait_for(lambda: looks.append(1) or len(looks) > 20, 90, "not ready"))
+            looks.clear()
+            with self.assertRaisesRegex(RuntimeError, "not ready"):
+                up.wait_for(lambda: looks.append(1), 90, "not ready")
+        self.assertGreater(len(looks), 100, "and the wait still ends")
+
+
 class Identity(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -187,6 +200,19 @@ class Failure(Instance7, unittest.TestCase):
             self.assertIn(str(self.new / "dist/index.js"), script)
             self.assertNotIn(str(self.old), script)
 
+    def test_nobody_else_starts_it_while_it_is_closed(self):
+        from waymark_browser import run_files
+        lock, taken = run_files.Lock(self.home / "instances/7" / up.rollout._files.SWITCHING), []
+
+        class Started(list):
+            def append(started, release):
+                taken.append(lock.take())
+        self.started = Started()
+        self.run_upgrade(self.state)
+        self.assertEqual(taken, [False])
+        self.assertTrue(lock.take(), "and it is free afterwards")
+        lock.free()
+
     def test_success_moves_the_data_out_of_the_release_and_keeps_a_backup(self):
         result = self.run_upgrade(self.state)
         instance = self.home / "instances/7"
@@ -276,6 +302,18 @@ class Failure(Instance7, unittest.TestCase):
             self.run_upgrade(self.state)
         self.assertEqual(asked, [("count",), ("undo", "earlier")])
         self.assertEqual(self.started, [("new", "2.0.0"), ("old", "1.0.0")])
+
+    def test_what_could_not_be_undone_is_said_with_the_reason_for_both(self):
+        self.addCleanup(patch.stopall)
+        patch.object(up.Upgrade, "restore", side_effect=RuntimeError("no way back")).start()
+        with self.assertRaisesRegex(RuntimeError, "(?s)daily.*Going back to 1.0.0 failed too: no way back.*backups"):
+            self.run_upgrade({**self.state, "schedules": []})
+
+    def test_a_backup_that_does_not_fit_is_found_before_anything_stops(self):
+        with patch.object(up.shutil, "disk_usage", return_value=SimpleNamespace(free=5)), self.assertRaisesRegex(RuntimeError, "The backup needs.*1.0.0 keeps running"):
+            self.run_upgrade(self.state)
+        self.assertEqual(self.started, [])
+        self.assertFalse((self.home / "instances").exists())
 
     def test_an_older_release_is_refused_unless_asked_for(self):
         (self.new / "package.json").write_text('{"version": "0.9.0"}')
@@ -616,10 +654,10 @@ class ForAnotherUser(unittest.TestCase):
         self.home = Path(folder.name).resolve() / ".waymark"
         self.new = self.home / "releases/new"
         self.new.mkdir(parents=True)
-        self.seen, self.user = [], r"PC\shop"
+        self.seen, self.user, self.processes = [], r"PC\shop", []
 
     def rehearse(self, launcher, answers=True, **facts):
-        upgrade = up.Upgrade(7, self.new, home=self.home, launcher=launcher)
+        upgrade = up.Upgrade(7, self.new, home=self.home, launcher=launcher, running=lambda: self.processes)
         upgrade.desktop, upgrade.version, upgrade.before = True, "0.29.0", "0.28.0"
         upgrade.user = self.user
 
@@ -660,6 +698,26 @@ class ForAnotherUser(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "0.29.0 does not start on this machine.*Task Scheduler did not start it"):
             self.rehearse(refused)
         self.assertEqual([path.name for path in self.home.iterdir()], ["releases"])
+
+    def test_what_a_rehearsal_left_when_the_computer_went_off_is_removed_by_the_next(self):
+        for name in ("rehearsal-7-0123abcd/data/profile", "rehearsal-71-0123abcd"):
+            (self.home / name).mkdir(parents=True)
+        self.rehearse(self.launcher)
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["rehearsal-71-0123abcd", "releases"], "the other one belongs to another port")
+
+    def test_a_trial_that_never_gets_ready_does_not_run_on(self):
+        """Nobody would have ended it: a second Waymark on a port of its own, with its data folder deleted below it."""
+        ended = []
+
+        def launcher(script, cwd, env, **options):
+            shell = "C:\\Windows\\System32\\cmd.exe"
+            self.processes += [{"pid": 41, "image": shell, "command": f'cmd.exe /d /c "{script}"'}, {"pid": 42, "image": shell, "command": "cmd.exe /d /c other.cmd"},
+                               {"pid": 43, "image": None, "command": None}]
+            return "breakaway"
+        with patch.object(up.subprocess, "run", lambda line, **_: ended.append(line)), patch.object(up, "process_gone", lambda pid: True), \
+                self.assertRaisesRegex(RuntimeError, r"0\.28\.0 keeps running"):
+            self.rehearse(launcher, answers=False)
+        self.assertEqual(ended, [["taskkill", "/F", "/T", "/PID", "41"]])
 
     def test_with_a_log_the_error_ends_with_it(self):
         def launcher(script, cwd, env, **options):

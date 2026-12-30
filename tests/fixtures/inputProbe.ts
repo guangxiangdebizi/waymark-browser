@@ -19,7 +19,7 @@ export interface SeenEvent {
 
 /** A page of our own that writes down every input event, and has the controls that depend on them being right. */
 export const PROBE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Input probe</title>
-<style>body{margin:0;height:2400px;font:16px sans-serif}input,textarea,button,#pad,#menu,#editor{display:block;width:240px;height:44px;margin:6px;box-sizing:border-box}#pad{touch-action:none;background:#dde}#menu{height:auto}</style>
+<style>body{margin:0;height:2400px;font:16px sans-serif}:is(input,textarea,button,#pad,#menu,#editor):not([hidden]){display:block;width:240px;height:44px;margin:6px;box-sizing:border-box}#pad{touch-action:none;background:#dde}#menu{height:auto}</style>
 <input id="field" aria-label="Field"><textarea id="area" aria-label="Area"></textarea><div id="editor" contenteditable role="textbox" aria-label="Editor"></div>
 <button id="save">Save</button><button id="more">More</button><div id="menu" hidden>Menu</div><button id="pick">Choose file</button><input id="file" type="file" hidden>
 <div id="pad">Pad</div><output id="keys"></output>

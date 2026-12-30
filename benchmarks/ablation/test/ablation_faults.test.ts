@@ -26,7 +26,7 @@ const prices = join(repo, 'benchmarks', 'ablation', 'prices', 'scripted-test.jso
 
 /** What a crash at this point leaves for the resume to do with the killed attempt. */
 const EXPECTED: Record<FaultPoint, 'quarantine' | 'reverify' | 'seal' | 'nothing'> = {
-  'attempt.started': 'quarantine', 'request.sent': 'quarantine', 'request.completed': 'quarantine', 'atomic.dispatched': 'quarantine', 'tool.done': 'quarantine',
+  'attempt.started': 'quarantine', 'env.restored': 'quarantine', 'request.sent': 'quarantine', 'request.completed': 'quarantine', 'atomic.dispatched': 'quarantine', 'tool.done': 'quarantine',
   'env.accepted': 'quarantine', 'env.committed': 'quarantine', 'env.sealed': 'quarantine', 'env.released': 'quarantine', 'evidence.written': 'quarantine',
   'attempt.ended': 'reverify', 'index.committed': 'reverify', 'verdict.written': 'seal', 'cell.sealed': 'nothing'
 };

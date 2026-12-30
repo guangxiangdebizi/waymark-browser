@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
+import { sentByPage } from '../../core/auth/webOrigin.js';
 import { layer } from '../../core/experiment.js';
 import type { CdpDoor } from '../../core/cdpGovernance.js';
 import type { DevicePersona } from '../persona/PersonaCatalog.js';
@@ -45,6 +46,8 @@ const DEFAULT_CALL_TIMEOUT_MS = 4000;
 const WORKER_DISABLE_FALLBACK_MS = 250;
 
 export interface StealthProxyOptions {
+  /** The owning client's browser socket ended before the client disconnected. */
+  onOwnerTransportLost?: () => void;
   /** Electron shell tabs: window.chrome and outerWidth geometry. Their identity (UA, UA-CH) is set by src/app/personaApplier.ts. */
   stealthShell?: boolean;
   /** The profile's persona, bound to this engine's Chrome version (IdentityResolver); absent in host mode (issue #15). */
@@ -142,13 +145,14 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, given: Stea
   const sockets = new Set<any>();
   const bridges = new Set<Bridge>();
 
+  const ownPort = () => (server.address() as { port: number }).port;
   const server = http.createServer(async (req, res) => {
+    if (sentByPage(req.headers)) { res.writeHead(403).end(); return; }
     try {
       const path = options.door ? behindDoor(options.door, req) : req.url ?? '/';
       if (!path) { res.writeHead(404).end(); return; }
       const up = await fetch(`http://${upstreamHost}${path}`);
-      const addr = server.address() as { port: number };
-      const body = (await up.text()).replaceAll(upstreamHost, `127.0.0.1:${addr.port}${options.door ? `/${options.door.secret}` : ''}`);
+      const body = (await up.text()).replaceAll(upstreamHost, `127.0.0.1:${ownPort()}${options.door ? `/${options.door.secret}` : ''}`);
       res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json' });
       res.end(body);
     } catch (error) {
@@ -158,12 +162,15 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, given: Stea
   });
 
   const wss = new WebSocketServer({ noServer: true });
+  let ownerLost = options.onOwnerTransportLost;
   server.on('connection', sock => { sockets.add(sock); sock.on('close', () => sockets.delete(sock)); });
   server.on('upgrade', (req, socket, head) => {
+    if (sentByPage(req.headers)) { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return; }
     const path = options.door ? behindDoor(options.door, req) : req.url ?? '/';
     if (!path || options.door && bridges.size) { socket.end(`HTTP/1.1 ${path ? '409 Conflict' : '404 Not Found'}\r\nConnection: close\r\n\r\n`); return; }
     wss.handleUpgrade(req, socket, head, (clientWs: any) => {
-      const bridge = bridgeCdpSocket(clientWs, upstreamHost, path, options);
+      const bridge = bridgeCdpSocket(clientWs, upstreamHost, path, options, ownerLost);
+      ownerLost = undefined;
       bridges.add(bridge);
       clientWs.on('close', () => bridges.delete(bridge));
     });
@@ -173,7 +180,7 @@ export async function startStealthCdpProxy(upstreamEndpoint: string, given: Stea
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => resolve());
   });
-  const port = (server.address() as { port: number }).port;
+  const port = ownPort();
   const release = ownLoopbackPort(port);
   return {
     port,
@@ -249,13 +256,11 @@ function endBridge({ pending, sessions, tap, files }: BridgeContext, reason: Err
   tap?.closed();
 }
 
-function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions): Bridge {
+function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, options: StealthProxyOptions, ownerLost?: () => void): Bridge {
   const upWs = new WebSocket(`ws://${upstreamHost}${path}`, { perMessageDeflate: false });
   const sessions = new Map<string, SessionState>();
   const pending = new Map<number, PendingCall>();
-  let nextId = INTERNAL_ID_BASE;
-  let upOpen = false;
-  let closed = false;
+  let nextId = INTERNAL_ID_BASE, upOpen = false, closed = false;
   const queue: string[] = [];
 
   const sendUp = (raw: string) => {
@@ -319,15 +324,22 @@ function bridgeCdpSocket(clientWs: any, upstreamHost: string, path: string, opti
   const closeBoth = (target: any, reason: string) => { cleanupAll(reason); try { target.close(); } catch {} };
   clientWs.on('close', () => closeBoth(upWs, 'Client CDP socket closed'));
   clientWs.on('error', () => closeBoth(upWs, 'Client CDP socket error'));
-  for (const event of ['close', 'error']) upWs.on(event, () => closeBoth(clientWs, 'Upstream CDP socket closed'));
+  for (const event of ['close', 'error']) upWs.on(event, () => {
+    // Playwright announces closed pages before it announces a disconnected browser.
+    if (!closed && upOpen) ownerLost?.();
+    closeBoth(clientWs, 'Upstream CDP socket closed');
+  });
   return {
     underWay: ctx.underWay,
     present: () => presentAgain(options, sessions, upCall),
-    go: () => {
-      ctx.toStart?.forEach(sid => void upCall('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => undefined));
-      ctx.toStart = undefined;
-    }
+    go: () => startHeld(ctx)
   };
+}
+
+/** Lets those run that were held until the persona is in place. */
+function startHeld(ctx: BridgeContext): void {
+  ctx.toStart?.forEach(sid => void ctx.deps.upCall('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => undefined));
+  ctx.toStart = undefined;
 }
 
 function govern(rules: CdpDoor['governance'], clientWs: any, ctx: BridgeContext): GovernedClient {

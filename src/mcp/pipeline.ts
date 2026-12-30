@@ -10,7 +10,7 @@ import { LOCAL_PRINCIPAL, type Principal } from '../core/auth/policy.js';
 import { toolNeed } from '../core/auth/toolPolicy.js';
 import { combineSignals } from '../core/abortRegistry.js';
 import { withCallSignal } from '../core/callSignal.js';
-import { timerMs } from '../core/deadline.js';
+import { timerMs, withServerLimit } from '../core/deadline.js';
 import { DEFAULT_ASSUMPTIONS, type EstimateAssumptions } from '../core/options.js';
 import { SCROLL_MS, doesMoreThanLook } from '../core/readTypes.js';
 import { errorPayload, WaymarkError } from '../errors.js';
@@ -198,9 +198,9 @@ export function createToolWrapper(opts: PipelineOpts): Wrap {
     const budget = budgetFor(profile, actor, args?.detail);
     actor.replyBudget = budget === Infinity ? undefined : budget;
     prepare?.();
-    const deadline = createDeadline(tool, resolveToolDeadlineMs(tool, args, opts.defaultDeadlineMs), extra?.signal);
+    const limitMs = resolveToolDeadlineMs(tool, args, opts.defaultDeadlineMs), deadline = createDeadline(tool, limitMs, extra?.signal);
     const callExtra: RequestExtra = extra ? { ...extra, signal: deadline.signal } : { signal: deadline.signal };
-    return await withCallSignal(deadline.signal, () => runAs(actor, async () => {
+    return await withServerLimit(Date.now() + limitMs, () => withCallSignal(deadline.signal, () => runAs(actor, async () => {
       const started = Date.now();
       let output: ReturnType<typeof mcpResult> & { isError?: boolean };
       let error: string | undefined, code: string | undefined, outcome: string | undefined, m: string | undefined, binaryChars = 0, endCall: (() => void) | undefined;
@@ -245,6 +245,6 @@ export function createToolWrapper(opts: PipelineOpts): Wrap {
         if (access?.denied) runtime.audit.record({ actor: owner, action: 'access.denied', status: 'warning', pageId: page, detail: { tool, ...(m ? { action: m } : {}), code: 'ACCESS_DENIED', reason: access.denied.message } });
       } catch { /* accounting never fails a call */ }
       return output;
-    }));
+    })));
   });
 }

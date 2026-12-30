@@ -19,7 +19,8 @@ const examples = new Map<string, string>([
 
 test('tracked English Markdown contains no stray CJK text', () => {
   // Git supplies slash-separated paths even on Windows. No shell globbing or quoted filenames.
-  const files = execFileSync('git', ['ls-files', '-z', '--', '*.md'], { encoding: 'utf8' })
+  // A folder whose notes are written in any language says so in its .gitattributes: `*.md any-language`.
+  const files = execFileSync('git', ['ls-files', '-z', '--', '*.md', ':(exclude,attr:any-language)'], { encoding: 'utf8' })
     .split('\0').filter(file => file && !file.includes('zh'));
   assert.ok(files.includes('README.md'), 'expected the repository Markdown files');
   const problems: string[] = [];

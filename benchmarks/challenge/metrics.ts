@@ -1,3 +1,5 @@
+import { random } from './seed.js';
+
 /** Wilson's interval for a share, 95%. */
 export function wilson(hits: number, n: number): [low: number, high: number] | undefined {
   if (!n) return undefined;
@@ -23,4 +25,18 @@ export function scores(rows: ReadonlyArray<{ truth: string; said: string }>, cla
     return [name, { precision, recall, f1: precision && recall ? 2 * precision * recall / (precision + recall) : 0 }];
   }));
   return { classes: each, macroF1: classes.reduce((sum, name) => sum + each[name].f1, 0) / classes.length };
+}
+
+/** The upper bound at 95% for a share of which nothing was seen in `n` independent tries. */
+export const none = (n: number): number => 1 - 0.05 ** (1 / n);
+
+/**
+ * An interval for a share whose cases come in clusters: the four languages of a template stand and fall together. Whole
+ * templates are drawn again, 4,000 times, from a seed.
+ */
+export function inClusters(cases: ReadonlyArray<{ cluster: string | number; hit: boolean }>, seed: string, draws = 4000): [low: number, high: number] {
+  const groups = [...new Set(cases.map(item => item.cluster))].map(name => { const own = cases.filter(item => item.cluster === name); return { hits: own.filter(item => item.hit).length, n: own.length }; });
+  if (!groups.length) return [0, 0];
+  const r = random(`${seed}/clusters`), rates = Array.from({ length: draws }, () => { let hits = 0, n = 0; for (let i = 0; i < groups.length; i++) { const group = groups[r.int(0, groups.length - 1)]; hits += group.hits; n += group.n; } return hits / n; }).sort((a, b) => a - b);
+  return [rates[Math.floor(draws * 0.025)], rates[Math.ceil(draws * 0.975) - 1]];
 }

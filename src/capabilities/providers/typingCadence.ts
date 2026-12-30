@@ -221,6 +221,16 @@ export function wordsPerMinute(cadence: ResolvedTypingCadence): number {
 }
 const speeds = new Map<string, number>();
 
+/** What someone in a hurry does, one after the other: types faster, then puts the text in by parts, then at once. */
+const HURRY: TypingSpeedTier[] = ['normal', 'fast', 'burst-paste', 'instant'];
+
+/** The first pace, from `own` on, at which `characters` take no longer than `ms`. Nothing when `own` will do. */
+export function paceInTime(own: ResolvedTypingCadence, characters: number, ms: number, base?: Partial<TypingCadenceOptions>): TypingSpeedTier | undefined {
+  const takes = (cadence: ResolvedTypingCadence) => characters * 12_000 / wordsPerMinute(cadence), usual = takes(own);
+  if (usual <= ms) return undefined;
+  return HURRY.find(tier => { const time = takes(resolveCadenceOptions(base, tier)); return time <= ms && time < usual; }) ?? 'instant';
+}
+
 const solved = new Map<string, Partial<ResolvedTypingCadence>>();
 
 /**

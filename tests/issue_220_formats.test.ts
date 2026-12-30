@@ -238,5 +238,24 @@ test('#220: old recipe runs go, but no schedule loses its newest rows and no irr
   assert.deepEqual([journal.get(published).key, journal.rows(published)], ['k2', []], 'what it published is still known, its rows are gone');
   assert.throws(() => journal.get(old), /no recipe run/);
   assert.equal(existsSync(join(journal.dir, old)), false);
-  assert.deepEqual(fresh.map(id => { try { return journal.get(id).key; } catch { return '-'; } }).filter(key => key === '-').length, 2, 'ten of them stay');
+  assert.deepEqual(fresh.map(id => { try { return journal.get(id).key; } catch { return '-'; } }).filter(key => key === '-').length, 3, 'ten runs stay, and nine of them are of the one that runs the most');
+});
+
+test('an automation that runs every five minutes takes nothing away from the others', async t => {
+  const journal = new RecipeJournal(join(folder(t), 'runs'));
+  const add = (n: number, id: string, more: Partial<Parameters<typeof newRecord>[0]> = {}) => {
+    const record = newRecord({ key: `${id} ${n}`, recipe: { id, version: '1.0.0', hash: 'h', effects: 'draft' }, profile: 'p', inputs: {}, grant: 'draft', trigger: 'console', by: 's', startedAt: new Date(Date.parse('2026-01-01') + n * 1000).toISOString(), status: 'succeeded', ...more });
+    writeFileSync(join(journal.filesOf(record).folder(), 'report.xlsx'), `${n}`);
+    return journal.save(record).id;
+  };
+  const byHand = many(3, n => add(n, 'mine.report')), often = many(40, n => add(100 + n, 'mine.look', { schedule: 'often' })), daily = many(6, n => add(50 + n, 'mine.daily', { schedule: 'daily' }));
+  const left = (ids: string[]) => ids.filter(id => existsSync(join(journal.dir, id, 'files', 'report.xlsx')) && journal.asItIs(id)).length;
+  await journal.prune(20);
+  assert.deepEqual([left(byHand), left(daily), left(often)], [3, 6, 11]);
+  // Where all of them have much, each keeps as much as the others.
+  await journal.prune(9);
+  assert.deepEqual([left(byHand), left(daily), left(often)], [3, 3, 3]);
+  assert.ok(journal.asItIs(often.at(-1)!) && journal.asItIs(daily.at(-1)!), 'the newest ones');
+  await journal.prune(1);
+  assert.deepEqual([left(byHand), left(daily), left(often)], [1, 1, 1], 'the newest run of each stays in any case');
 });

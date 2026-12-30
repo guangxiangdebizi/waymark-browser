@@ -148,6 +148,8 @@ The built-in `action.keyboard.human` presses each key for a log-normal hold time
 { "browser": { "typing": { "dwellMedianMs": 105, "gapMedianMs": 120, "overlap": 0.25, "typoChance": 0.02 } } }
 ```
 
+A `fill` or `type` that names no `speed` keeps this pace as long as the text fits into half of the time its call has left (the server gives a tool call 120 seconds, or longer when `deadlineMs` asks for it). A longer text goes in at the first faster tier that fits: `normal`, `fast`, `burst-paste`, then `instant`. The ledger names the tier that was used (`typingTier`). A `speed` or `typing` in the call always holds.
+
 `overlap` is the share of key pairs, 0 to 1, in which the next key goes down before the last one is up; 0 turns it off. A typing model that returns steps can plan it too: a `key` step with a negative `gapMs` has the next key go down that long before this one is up. Only two different letters, or a letter and a space, overlap; for anything else the gap counts as 0.
 
 `action.keyboard.fast` is the pre-0.4 behaviour (instant key presses 8 ms apart). It is quicker, and much easier to tell apart from a person; see [the AgentShield benchmark](benchmark-agentshield.md).

@@ -4,21 +4,14 @@ import { WaymarkError } from '../../errors.js';
 import { framePool } from '../protocol/framePool.js';
 import { AIM_IN_VIEW_SOURCE, checkOffset, WHEEL_SOURCE, type Aim, type AimSpec } from './aimPoint.js';
 import { DEEP_DOM_SOURCE } from './deepDom.js';
+import { foundElsewhere } from './elsewhere.js';
 import { FIELD_SOURCE, type FieldFacts } from './fieldKind.js';
 import { pointInPage, reachPoint } from './framePoint.js';
 import { evalInRefWorld } from './refWorld.js';
+import type { TargetQuery } from './targetQuery.js';
 import { TARGET_POOL_SOURCE } from './targetPool.js';
 import { BOX_SOURCE } from './visibility.js';
-
-export interface TargetQuery {
-  selector?: string;
-  text?: string;
-  role?: string;
-  name?: string;
-  exact?: boolean;
-  frame?: number;
-  nth?: number;
-}
+export { askedQuery, hasTargetQuery, mergeTargetQuery, type TargetQuery } from './targetQuery.js';
 
 export interface IsolatedTargetMatch {
   x: number;
@@ -50,24 +43,6 @@ interface RawMatch {
   label: string;
   exactHit: boolean;
   point?: Aim;
-}
-
-export function hasTargetQuery(input: Partial<TargetQuery> & { find?: TargetQuery; target?: TargetQuery }): boolean {
-  const q = input.find ?? input.target ?? input;
-  return Boolean(q.selector || q.text || q.role || q.name);
-}
-
-/** Every field of a query, in one place for whoever carries it out, writes it down or repeats it: the compiler wants a new one here (#277). */
-const QUERY_FIELDS = Object.keys({ selector: 0, text: 0, role: 0, name: 0, exact: 0, frame: 0, nth: 0 } satisfies Record<keyof TargetQuery, 0>) as Array<keyof TargetQuery>;
-
-export function mergeTargetQuery(input: Partial<TargetQuery> & { find?: TargetQuery; target?: TargetQuery }): TargetQuery {
-  const f = input.find ?? input.target ?? {};
-  return Object.fromEntries(QUERY_FIELDS.map(field => [field, f[field] ?? input[field]])) as TargetQuery;
-}
-
-/** The query as it was asked, with nothing in it that was not: what the ledger keeps, and what a script made of it repeats. */
-export function askedQuery(input: Parameters<typeof mergeTargetQuery>[0]): TargetQuery {
-  return Object.fromEntries(Object.entries(mergeTargetQuery(input)).filter(([, value]) => value !== undefined));
 }
 
 /**
@@ -174,7 +149,8 @@ export async function resolveIsolatedTarget(page: Page, query: TargetQuery, _tim
   const spec: AimSpec = given.at || given.wheel ? given : { ...given, centre: true }, held = ++aimedAt;
   const { result: matches, frame } = await evalQuery<RawMatch[]>(page, query, buildProbeExpression(query, spec, held), found => found.length === 1 || found.length > 1 && query.nth !== undefined);
   if (!matches.length) {
-    throw new WaymarkError('TARGET_NOT_FOUND', `No visible element matched ${JSON.stringify(query)}.`, { query });
+    const { places, note } = await foundElsewhere(page, query, frame);
+    throw new WaymarkError('TARGET_NOT_FOUND', `No visible element matched ${JSON.stringify(query)}${query.frame ? '' : note ? ' in the page itself' : ''}.${note ? ` ${note}` : ''}`, { query, ...(places.length ? { elsewhere: places } : {}) });
   }
   const index = query.nth ?? 0;
   if (query.nth === undefined && matches.length > 1) {

@@ -1,6 +1,7 @@
 """Install, start and stop the Waymark desktop app (an Electron + Node project)."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -14,15 +15,17 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import __version__, endpoints, registrations
+from . import __version__, endpoints, instances, registrations, stopping
 from .app_log import open_log
 from .app_source import SOURCE_MARKER, app_version, check_ref, download, read_archive, release_source, safe_extract
 from .client import Client, WaymarkError
 from .doctor_fingerprint import doctor_engines_row, print_doctor_rows, version_sync_rows
 from .doctor_settings import secret_store_rows, settings_rows, sign_in_rows
+from .instance_files import beside
 from .stopping import stop_app
 from .verify_release import REPO, TAG, VerificationError, refuse_downgrade
 from .win_shim import doctor_shim_row, ensure_waymark_command
@@ -198,6 +201,22 @@ def _replace_files(source: Path, target: Path, keep: set[str]) -> None:
             shutil.move(str(item), str(target / item.name))
 
 
+def refuse_running(target: Path) -> None:
+    """Setup replaces the files a running Waymark loads from. On Windows it then stopped in the middle, at the Electron that was
+    in use, and neither the old nor the new one started again. Closing its window leaves Waymark running, so this is easily missed."""
+    port = next((port for port, info in instances.answering(instances.recorded(home())).items() if stopping.same_folder(info.get("appDir"), str(target))), None)
+    for file in target.glob("data/*/waymark-userdata.lock"):  # src/core/userDataLock.ts: also one that nobody noted, or that still starts
+        if port:
+            break
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            lock = json.loads(file.read_text(encoding="utf-8"))
+            noted = datetime.fromisoformat(lock["startedAt"].replace("Z", "+00:00")).timestamp()
+            if stopping.alive(lock["pid"]) and not stopping.another_program(lock["pid"], {"started": noted}):
+                port = lock["port"]
+    if port:
+        raise SystemExit(f"Waymark is running from {target}, at port {port}, so nothing was changed. Close it first: waymark stop --port {port}")
+
+
 def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, archive_path: str | None = None,
           allow_unverified: bool = False, allow_downgrade: bool = False) -> Path:
     target = (Path(app_dir).expanduser() if app_dir else home() / "app").resolve()
@@ -208,13 +227,14 @@ def setup(app_dir: str | None, ref: str | None, skip_install: bool = False, arch
                             (any(target.iterdir()) and not is_app_dir(target)) or
                             (target / ".git").exists()):
         raise SystemExit(f"Refusing to replace {target}: choose an empty directory or a Waymark installation without .git.")
+    refuse_running(target)
     installed = app_version(target)
     if ref and TAG.fullmatch(ref):
         refuse_downgrade(installed, ref[1:], allow_downgrade)  # before downloading anything
     archive, source = setup_source(ref, archive_path, allow_unverified)
     source["sha256"] = hashlib.sha256(archive).hexdigest()
-    with tempfile.TemporaryDirectory() as temp:
-        staging = Path(temp) / "src"
+    with beside(Path(tempfile.gettempdir()), "waymark-setup-") as temp:
+        staging = temp / "src"
         staging.mkdir()
         safe_extract(archive, staging)
         if not is_app_dir(staging):
@@ -468,6 +488,9 @@ def start(app_dir: str | None, port: int | None, foreground: bool, timeout: floa
         # A person who starts it again looks for its window. An agent or a script only wants to know that it runs.
         shown = terminal and show_window(client)
         print("\n".join([f"Waymark is already running at {client.url}" + (". Its window is in front now." if shown else ""), *endpoints.notice(client.url)]))
+        return 0
+    if not script and instances.await_update(home(), urlsplit(client.url).port or instances.DEFAULT_PORT, timeout):
+        print(f"Waymark is running. MCP endpoint: {client.url}/mcp")
         return 0
     if script:
         # The default app on this port would be another Waymark: an empty one, in the way of the one that was meant (#360).

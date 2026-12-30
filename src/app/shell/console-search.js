@@ -52,9 +52,9 @@
     const known = new Map();
 
     const entry = (kind, icon, row, { label, text, hint = '', href, run }) => ({ key: `${kind}:${row}`, kind, icon, label, name: label.toLowerCase(), text: `${label} ${text}`.toLowerCase(), hint, href, run });
-    function ofList({ icon, more, page }, kind, rows) {
+    function ofList({ icon, more, page, address = row => `#/${kind.route}?open=${encodeURIComponent(row.id)}` }, kind, rows) {
       const second = kind.columns.find(({ slot }) => slot === 'second'), side = kind.columns.find(({ slot }) => slot === 'side');
-      const items = (list, href = row => `#/${kind.route}?open=${encodeURIComponent(row.id)}`) => list.map(row => ({
+      const items = (list, href = address) => list.map(row => ({
         ...entry(kind.route, icon, row.id, { label: kind.name(row), text: kind.text(row), href: href(row) }),
         // Only drawn rows say this, so only they are asked.
         get hint() { return [side, second].filter(Boolean).map(({ cell }) => plain(cell(row))).filter(word => word && word !== '–').join(' · '); }
@@ -144,7 +144,7 @@
       layer.className = 'fd';
       layer.hidden = true;
       layer.innerHTML = `<div class="fd-box" role="dialog" aria-modal="true" aria-label="${th('搜索一切')}">
-        <div class="fd-top"><label class="search">${ic('search')}<input class="input" type="text" role="combobox" aria-expanded="true" aria-controls="fd-list" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="${th('账号、任务、标签、设置…')}" aria-label="${th('搜索一切')}"></label><button type="button" class="icon-btn" data-shut aria-label="${th('关闭窗口')}">${ic('x')}</button></div>
+        <div class="fd-top"><label class="search">${ic('search')}<input class="input" type="text" role="combobox" aria-expanded="true" aria-controls="fd-list" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="${th('账号、任务、脚本、设置…')}" aria-label="${th('搜索一切')}"></label><button type="button" class="icon-btn" data-shut aria-label="${th('关闭窗口')}">${ic('x')}</button></div>
         <div class="fd-list" id="fd-list" role="listbox" aria-label="${th('搜索结果')}"></div></div>`;
       document.body.append(layer);
       box = layer.querySelector('input');

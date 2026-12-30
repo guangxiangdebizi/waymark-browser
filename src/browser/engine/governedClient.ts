@@ -5,10 +5,8 @@ import { WaymarkError } from '../../errors.js';
 
 /** A program's own connection to a browser that Waymark governs (#106): the door to the endpoint, and every message through it. */
 
-/** The browser's path behind the secret, or undefined: a wrong secret, a web page, or an address of one tab that would go round the rules. */
+/** The browser's path behind the secret, or undefined: a wrong secret, or an address of one tab that would go round the rules. */
 export function behindDoor(door: CdpDoor, req: IncomingMessage): string | undefined {
-  // Browsers name the page a socket comes from, programs do not.
-  if (req.headers.origin !== undefined) return undefined;
   const [, given = '', ...rest] = (req.url ?? '').split('/'), a = Buffer.from(given), b = Buffer.from(door.secret), path = '/' + rest.join('/');
   if (a.length !== b.length || !timingSafeEqual(a, b)) return undefined;
   return /^\/json\/version\/?$/.test(path) || path.startsWith('/devtools/browser/') ? path : undefined;

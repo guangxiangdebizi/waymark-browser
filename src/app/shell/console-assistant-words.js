@@ -90,13 +90,22 @@
 
   /** Why an answer could not be finished, or a connection does not work. {0} is the provider. */
   const TROUBLE = {
-    NO_CONNECTION: '还没有接上模型。', KEY_REFUSED: '{0} 不认这个密钥。可能复制时少了几位，也可能它已经停用了。', NO_CREDIT: '{0} 那边余额不足，所以没有回答。',
+    NO_CONNECTION: '还没有接上模型。', CONNECTION_GONE: '这个对话用的连接已经移除了。选另一个模型，就接着往下做。', KEY_REFUSED: '{0} 不认这个密钥。可能复制时少了几位，也可能它已经停用了。', NO_CREDIT: '{0} 那边余额不足，所以没有回答。',
     TOO_FAST: '{0} 嫌请求太密，要等一会儿。', MODEL_GONE: '{0} 那边没有这个模型，或者这个密钥不能用它。', NO_TOOLS: '这个模型只会聊天，不会操作 Waymark。换一个就好。',
-    TOO_LONG: '这个对话太长，模型装不下了。', NOT_REACHED: '连不上 {0}。检查一下网络和地址；如果是这台电脑上的模型，先把它启动。', PROVIDER_DOWN: '{0} 那边出了问题，不是你的设置不对。过一会儿再试。',
+    TOO_LONG: '这个对话太长，模型装不下了。', TOO_SMALL: '这个模型一次能读的内容太少，装不下 Waymark 的工具。换一个大的；本机的模型，把上下文长度调到 32000 以上，再加载一次。', NOT_REACHED: '连不上 {0}。检查一下网络和地址；如果是这台电脑上的模型，先把它启动。', PROVIDER_DOWN: '{0} 那边出了问题，不是你的设置不对。过一会儿再试。',
     ANSWER_BROKEN: '{0} 的回答没有传完。', DECLINED: '{0} 不愿意回答这个。换个说法，或者开一个新对话。', WENT_ROUND: '它一直在重复同一步，所以停下了。', RESTARTED: 'Waymark 中途重启过。做完的都还在。',
     WRONG_ADDRESS: '这个地址有回应，但那里没有模型。去服务商的说明里找“Base URL”，换成它。', NOT_SERVED_HERE: '{0} 不给你所在的地区提供服务。换一家就好。', NOT_TAKEN: '{0} 没有接受这次请求。'
   };
   const trouble = (reason, who, message = '') => Object.hasOwn(TROUBLE, reason) ? t(TROUBLE[reason], [who || t('服务商')]) : message || t('回答没有完成。');
+  /** What this Waymark itself did not do, and what a person does then (AssistantError in src/assistant/connections.ts). */
+  const REFUSED = {
+    ADDRESS: '这不像一个地址。它通常以 https:// 开头，例如 https://api.example.com/v1。', ADDRESS_NOT_SAFE: '地址要以 https:// 开头，里面不带账号、密码和问号。只有这台电脑上的模型可以用 http://。',
+    KEY_AGAIN: '换了地址，要把密钥再填一次。原来的密钥不会发到别的地方。', KEY_SHORT: '这个密钥不完整，或者里面混进了空格和别的文字。回到服务商的页面，点复制按钮再粘贴。', KEY_MISSING: '还差密钥。',
+    EXPIRED: '刚才粘贴的内容过期了，再粘贴一次。', WHOSE_KEY: '先选这个密钥是哪家的。', HEADERS: '这段配置里有不能用的请求头。去掉它们再粘贴一次。', KEY_IN_NAME: '名字、模型和地址里不能有密钥。',
+    IN_USE: '有一个对话正在用这个连接。先停下它，再改。', MODEL_MISSING: '还差模型的名字。服务商的说明里有，要写得一字不差。', BUSY: '它还在做事。先停下它，再换模型。', QUESTION_OPEN: '它在等你决定上面的问题。先选一个，再接着说。',
+    SECRET_IN_MESSAGE: '里面好像有密码或密钥，发出去模型和它的服务商都会看到。登录在网页的标签里做，模型的密钥在“接一个模型”里填。'
+  };
+  const refused = ({ reason, message }) => Object.hasOwn(REFUSED, reason ?? '') ? t(REFUSED[reason]) : message;
   /** While it waits by itself, and nobody has to do anything. */
   const pause = (reason, who) => t(reason === 'TOO_FAST' ? '{0} 嫌请求太密，等一下会自己再试' : '{0} 没有回答，等一下会自己再试', [who || t('服务商')]);
   /** What helps, as the word on a button. */
@@ -105,12 +114,12 @@
   const help = ({ do: act, what }, who, reason) => act === 'again' && reason === 'RESTARTED' ? t('接着做') : act === 'open' ? t(OPENS[what] || '打开 {0}', [who || t('服务商')]) : t(HELPS[act] || '再试一次');
 
   const NOTES = { stopped: '已停下，做完的都还在', 'summed-up': '前面的内容压缩成了摘要，好让模型记得住', 'model-changed': '换成了 {0}', resumed: '接着往下做', 'allowed-elsewhere': '已经在别处决定了' };
-  const note = ({ code, values = {} }) => t(NOTES[code] || code, [values.name ?? values.model ?? '']);
+  const note = ({ code, values = {} }) => t(NOTES[code] || code, [values.to ?? values.name ?? values.model ?? '']);
 
   /** What the person looks at, for the line above the field and below their words. */
   const PLACES = { account: '账号“{0}”', tab: '标签“{0}”', task: '任务“{0}”', schedule: '定时任务“{0}”', automation: '自动化“{0}”', run: '运行记录“{0}”' };
   const PLACE_ICON = { account: 'globe', tab: 'tabs', task: 'steps', schedule: 'calendar', automation: 'play', run: 'history' };
   const place = ({ kind, title } = {}) => title && Object.hasOwn(PLACES, kind) ? { icon: PLACE_ICON[kind], text: t(PLACES[kind], [title]) } : undefined;
 
-  window.WaymarkAssistantWords = { STEPS, KINDS, step, leads, trouble, pause, help, note, place };
+  window.WaymarkAssistantWords = { STEPS, KINDS, step, leads, trouble, refused, pause, help, note, place };
 })();

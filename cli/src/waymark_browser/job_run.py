@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import app, os_schedules, processes, run_files, stopping
+from . import app, instances, os_schedules, processes, run_files, stopping
 from .client import Client, WaymarkError
 
 DONE, FAILED, USAGE, MORE = 0, 1, 2, 8
@@ -153,6 +153,8 @@ class Run:
             self.step("waiting for another run on the same data")
             return False
         self.wait("waiting for another run on the same data", usable)
+        if config := self.facts.get("config"):  # a Waymark of its own on this data would be in the way of the updater
+            self.wait("waiting for an update of Waymark to end", lambda: not instances.being_switched(Path(config).parent))
         # Whoever holds the folder now is a Waymark somebody opened, not one of a run: those hold the lock just taken.
         running = ask_files(self.directory, "" if self.recipe else self.args.target, False, self.args.data).get("running")
         if running:

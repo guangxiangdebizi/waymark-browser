@@ -196,14 +196,17 @@
     return `<section class="sc-block" data-block="${esc(block.type)}">${html !== undefined && typeof block.title === 'string' && block.title ? `<h3 translate="no">${esc(block.title)}</h3>` : ''}${html ?? json(block)}</section>`;
   }
 
-  /** What a recipe's result says to Waymark itself: which run it was, and what goes into a message. */
-  const withoutNotes = result => { if (!isRow(result)) return result; const { recipeRun: _run, found: _found, ...rest } = result; return rest; };
+  /** What a recipe's result says to Waymark itself: which run it was, what goes into a message, and how many findings its health is judged by (schedules/facts.ts). */
+  const withoutNotes = result => { if (!isRow(result)) return result; const { recipeRun: _run, found: _found, hits: _hits, ...rest } = result; return rest; };
   const isContract = result => isRow(result) && Array.isArray(result.blocks) && result.blocks.length > 0 && result.blocks.every(block => isRow(block) && typeof block.type === 'string');
   /** A result as blocks. Rows alone, as modules have always returned them, are one table; what has no form of its own is shown as JSON. */
   function blocksOf(run) {
     const result = run.mode === 'recipe' ? withoutNotes(run.result) : run.result;
     if (result === undefined || result === null) return [];
-    const { rows, summary, blocks, done, more, next, ...others } = isRow(result) ? result : { rows: result };
+    const { rows, summary, blocks: parts, done, more, next, ...others } = isRow(result) ? result : { rows: result };
+    // No parts say nothing, as no rows do: a script that only leaves a file has none.
+    const blocks = Array.isArray(parts) && !parts.length ? undefined : parts;
+    if (parts && !blocks && rows === undefined && summary === undefined && !Object.keys(others).length) return [];
     const made = isContract(result), told = typeof summary === 'string', tabular = Array.isArray(rows) && rows.length > 0 && rows.every(isRow);
     if (!made && !told && !tabular) return [{ type: 'json', value: result }];
     const left = { ...(rows !== undefined && !tabular && !(Array.isArray(rows) && !rows.length) ? { rows } : {}), ...(made || blocks === undefined ? {} : { blocks }), ...(told || summary === undefined ? {} : { summary }),

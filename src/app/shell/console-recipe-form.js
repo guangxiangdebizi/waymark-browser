@@ -4,8 +4,8 @@
   'use strict';
 
   const { t, th } = window.WaymarkI18n;
-  const { esc } = window.AgentLabels;
-  const When = window.WaymarkWhen;
+  const { esc, account } = window.AgentLabels;
+  const When = window.WaymarkWhen, Drafts = window.WaymarkDrafts;
   const EFFECTS = ['read', 'draft', 'publish', 'delete', 'pay'];
   const needsGrant = effect => EFFECTS.indexOf(effect) > 1;
   const grantText = effect => ({ publish: t('发布'), delete: t('删除'), pay: t('付款') }[effect] ?? effect);
@@ -53,7 +53,7 @@
     const { properties, required = [], order = [] } = recipe.inputs;
     const names = [...order, ...Object.keys(properties).filter(name => !order.includes(name))];
     // A strategy reads with visitors of its own, so there is no account to choose.
-    const profile = profiles.length > 1 && !recipe.strategy ? `<label class="rc-field"><span>${th('用哪个账号（需要已登录 {0}）', [recipe.signIn || recipe.sites[0] || ''])}</span><select class="select" data-profile>${profiles.map(item => `<option value="${esc(item.name)}"${item.name === values.__profile ? ' selected' : ''}>${esc(item.label || item.name)}</option>`).join('')}</select></label>` : '';
+    const profile = profiles.length > 1 && !recipe.strategy ? `<label class="rc-field"><span>${th('用哪个账号（需要已登录 {0}）', [recipe.signIn || recipe.sites[0] || ''])}</span><select class="select" data-profile>${profiles.map(item => `<option value="${esc(item.name)}"${item.name === values.__profile ? ' selected' : ''}>${esc(account(item.name, profiles))}</option>`).join('')}</select></label>` : '';
     return `<form class="rc-form" onsubmit="return false">${names.map(name => fieldHtml(name, properties[name], values[name], required.includes(name))).join('')}${profile}${extra}</form>`;
   }
 
@@ -134,32 +134,44 @@
    */
   async function ask(ctx, recipe, { mode, values: given = {}, plan, profiles = [], often }) {
     const { api, dialog, toast } = ctx, clocked = mode !== 'run', titles = { run: t('运行“{0}”', [recipe.name]), schedule: t('定时运行“{0}”', [recipe.name]), setup: recipe.name, edit: t('编辑“{0}”', [plan?.name ?? recipe.name]) };
+    // One that begins with the answers of an earlier run is about that run, and nothing half filled in belongs to it.
+    const draft = mode === 'edit' ? `edit:${plan.id}:${plan.revision}` : Object.keys(given).length ? '' : `${mode}:${recipe.id}`;
     // All that stands in the form. After a mistake it is drawn again with it, so that nothing has to be typed twice.
-    let typed = { values: given, profile: plan?.profile, often: { mode: often, ...(plan ? { text: When.sentence(plan) } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant) }, error = '';
+    const begin = { values: given, profile: plan?.profile, often: { mode: often, ...(plan ? { text: When.sentence(plan) } : {}) }, name: plan?.name, allowed: Boolean(plan?.recipe?.grant) };
+    let typed = draft && Drafts.of(draft) || begin, error = '';
     for (;;) {
       const grant = needsGrant(recipe.effects) ? `<label class="rc-check rc-grant"><input type="checkbox" data-grant${typed.allowed ? ' checked' : ''}> ${clocked ? th('允许这个定时任务{0}（错过的不会补跑）', [grantText(recipe.effects)]) : th('这次允许它{0}', [grantText(recipe.effects)])}</label>
         <p class="muted">${clocked ? th('不勾也能保存，但这个任务会是关着的，到点不会运行。') : th('不勾就停在草稿，读回检查做完后等你看。')}</p>` : '';
       const named = mode === 'edit' ? `<label class="rc-field"><span>${th('任务名称')}</span><input class="input" data-name maxlength="80" value="${esc(typed.name)}"></label>` : '';
       const extra = (clocked ? When.html({ ...typed.often, once: mode === 'setup' ? t('只看这一次') : undefined, ...(recipe.strategy ? { legend: t('多久看一次') } : {}) }) : '') + named + grant;
       wireForm();
+      const before = draft && Drafts.of(draft) === typed;
       const shown = dialog({ title: titles[mode], wide: true,
-        body: `${mode === 'setup' ? `<p>${esc(recipe.description)}</p>` : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}${formHtml(recipe, { ...typed.values, __profile: typed.profile }, profiles, extra)}`,
-        actions: [{ label: t('取消') }, { label: mode === 'setup' ? t('开始盯') : mode === 'run' ? t('运行') : mode === 'edit' ? t('保存') : t('保存定时'), primary: true, value: true }] });
+        body: `${before ? Drafts.notice() : ''}${mode === 'setup' ? `<p>${esc(recipe.description)}</p>` : ''}${error ? `<p class="pz-fail" role="alert">${esc(error)}</p>` : ''}${formHtml(recipe, { ...typed.values, __profile: typed.profile }, profiles, extra)}`,
+        actions: [{ label: t('取消'), value: false }, { label: mode === 'setup' ? t('开始盯') : mode === 'run' ? t('运行') : mode === 'edit' ? t('保存') : t('保存定时'), primary: true, value: true }] });
       const place = document.querySelector('#layer .dialog');
       void sayWhere(ctx, place);
       When.wire(place, { api, plan });
       // On a phone the first field would bring up the keyboard over a form nobody has read yet.
       if (!matchMedia('(pointer:coarse)').matches) place.querySelector('.rc-form :is(textarea,input:not([type=checkbox],[type=radio]))')?.focus();
       place.querySelector('h3').scrollIntoView({ block: 'nearest' });
+      const now = (box = place) => ({ ...readForm(box, recipe), often: clocked ? When.typed(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked) });
+      // A password is typed anew, and so is a yes to what cannot be taken back.
+      const lasting = () => { const all = now(); return { ...all, allowed: begin.allowed, values: Object.fromEntries(Object.entries(all.values).filter(([name]) => recipe.inputs.properties[name].format !== 'secret')) }; };
+      const closed = draft ? Drafts.follow(place, draft, () => { const value = lasting(); return { value, lasting: value }; }) : () => undefined;
+      if (before) place.querySelector('[data-afresh]').onclick = () => ctx.closeLayer('afresh');
       const { value, box } = await shown;
-      if (!value) return false;
-      typed = { ...readForm(box, recipe), often: clocked ? When.typed(box) : typed.often, name: box.querySelector('[data-name]')?.value, allowed: Boolean(box.querySelector('[data-grant]')?.checked) };
+      if (value === 'afresh') { closed(true); typed = begin; continue; }
+      if (!value) { closed(value === false); return false; }
+      typed = now(box);
+      closed(false);
       try {
         const gap = gapIn(box, recipe, typed.values);
         if (gap) throw new Error(gap);
         const when = clocked ? await When.read(box) : undefined, name = typed.name?.trim() || plan?.name;
         const { said, run } = await send(api, recipe, { mode, plan, name, when, inputs: typed.values, profile: typed.profile, allowed: typed.allowed });
         toast(said);
+        if (draft) Drafts.drop(draft);
         return run ?? true;
       } catch (failure) { error = When.reason({ ...failure.data, message: failure.message }); }
     }

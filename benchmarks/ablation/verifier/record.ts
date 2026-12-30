@@ -1,6 +1,6 @@
 import type { EnvironmentRecord } from '../adapters/types.js';
 import { canonicalJson, canonicalSha256, sha256 } from '../canonical.js';
-import { ATTEMPT_ID, indexRelPath, planRow, recheckIndex, rowsInRanges, type AttemptIndex, type Declaration, type ExecutionFile } from '../evidence.js';
+import { ATTEMPT_ID, filesNamedBy, indexRelPath, planRow, recheckIndex, recheckNamed, rowsInRanges, type AttemptIndex, type Declaration, type ExecutionFile } from '../evidence.js';
 import type { Evidence, PlanCell, VerdictCheck } from '../types.js';
 
 /**
@@ -41,13 +41,17 @@ export function loadRecord(read: (rel: string) => Buffer | undefined, attemptId:
     if (slice && sha256(slice) === env.journal.sha256) journal = slice.toString('utf8').split('\n').filter(Boolean).map(line => parse<Row>(Buffer.from(line)) ?? { torn: true });
     else changed.push(`environment journal ${env.journal.path} bytes ${env.journal.from}-${env.journal.to} changed after the environment record`);
   }
-  const digests = [indexSha, ...[declBytes, envBytes, slice].map(b => (b ? sha256(b) : '-')), ...Object.values(index.execution).map(range => { const all = read(range.file); return all ? sha256(all.subarray(range.from, range.to)) : '-'; })];
+  // Files the environment record itself names for its judge (a recorded official evaluation): inputs like the rest.
+  const attached = filesNamedBy(env).map(ref => read(ref.path));
+  changed.push(...recheckNamed(env, read));
+  const digests = [indexSha, ...attached.map(b => (b ? sha256(b) : '-')), ...[declBytes, envBytes, slice].map(b => (b ? sha256(b) : '-')), ...Object.values(index.execution).map(range => { const all = read(range.file); return all ? sha256(all.subarray(range.from, range.to)) : '-'; })];
   return { index, declaration: parse<Declaration>(declBytes), env, rows: rowsInRanges(index, read), journal, changed, inputs_sha256: sha256(digests.join('\n')) };
 }
 
 const within = (t: unknown, from: unknown, to: unknown) => typeof t === 'string' && typeof from === 'string' && typeof to === 'string' && from <= t && t <= to;
 
-export interface RecordContext { runId: string; worker: number; workers: number; cell: PlanCell | undefined; taskVersion: string | undefined }
+/** receiptObjects: the benchmark's own rule for what a committed receipt must name. */
+export interface RecordContext { runId: string; worker: number; workers: number; cell: PlanCell | undefined; taskVersion: string | undefined; receiptObjects: (env: EnvironmentRecord) => boolean }
 
 export function integrityChecks(x: RecordInputs, ctx: RecordContext): VerdictCheck[] {
   const { index, env, declaration } = x, started = index.started, ended = index.ended, id = started.attempt_id;
@@ -77,6 +81,8 @@ export function integrityChecks(x: RecordInputs, ctx: RecordContext): VerdictChe
   check('time.requests_in_window', sent.every(r => within(r.sent_at, started.at, ended.at)));
   if (ended.outcome === 'harness_error' && !env) return checks;
   const t = env?.timeline;
+  // The page address the official evaluation starts from is the one the executor declared, not one put in later.
+  if (env?.site) check('declaration.final_url', (declaration?.final_url ?? null) === env.site.final_url);
   check('env.present', Boolean(env));
   if (!env || !t) return checks;
   check('env.owner', canonicalJson(env.owner) === canonicalJson(owner) && env.task_id === ctx.cell?.coords.task_id && env.seed_position === ctx.cell?.coords.seed_position && env.benchmark === ctx.cell?.coords.benchmark && env.release === ctx.cell?.coords.release);
@@ -87,7 +93,7 @@ export function integrityChecks(x: RecordInputs, ctx: RecordContext): VerdictChe
   const committed = env.receipts.filter(r => r.status === 'committed');
   check('receipts.this_lease', env.receipts.every((r, i) => r.seq === i + 1 && r.lease_id === env.lease_id && r.attempt_id === id && r.epoch === owner.epoch));
   check('receipts.times', committed.every(r => within(r.accepted_at, t.leased_at, t.cutoff_at) && within(r.committed_at, r.accepted_at, r.booked_at) && within(r.booked_at, r.accepted_at, t.sealed_at)));
-  check('receipts.object', committed.every(r => r.effect !== undefined && (r.path === '/api/onboarding' ? r.effect.kind === 'submission' : r.effect.kind === 'contact_write' && r.path === `/api/contacts/${r.effect.contact_id}` && r.effect.version === r.effect.version_before + 1)));
+  check('receipts.object', ctx.receiptObjects(env));
   check('receipts.issued_by_a_dispatch', committed.every(r => r.op_id !== null && ops.has(r.op_id)));
   const journalReceipts = (x.journal ?? []).filter(r => r.type === 'receipt' && r.lease_id === env.lease_id);
   check('env.journal', x.journal !== null && canonicalJson(journalReceipts.map(({ type: _t, ...r }) => r)) === canonicalJson(env.receipts) && x.journal.some(r => r.type === 'lease' && r.lease_id === env.lease_id) && x.journal.some(r => r.type === 'sealed' && r.lease_id === env.lease_id));
@@ -107,7 +113,7 @@ export function evidenceOf(x: RecordInputs): Evidence | null {
     lease_id: env.lease_id, epoch: env.owner.epoch, outcome: index.ended.outcome, stop_reason: index.ended.stop_reason, done_status: index.ended.done_status, answer: declaration?.answer ?? null,
     witness: { initial_sha256: env.witness.initial_sha256, task_version: env.witness.task_version, seed: env.witness.seed, browser: declaration?.browser_witness ?? null },
     initial_state: env.initial_state, final_state: env.final_state, final_sha256: env.final_sha256, receipts: env.receipts, pending_writes: env.pending, quarantined_requests: env.quarantined.length,
-    cutoff_at: env.timeline.cutoff_at, env_record: index.env_record ?? undefined
+    cutoff_at: env.timeline.cutoff_at, env_record: index.env_record ?? undefined, ...(env.site ? { site: env.site } : {})
   };
 }
 

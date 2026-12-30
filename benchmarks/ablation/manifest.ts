@@ -7,6 +7,7 @@ import { ARMS, armById, armFlags } from './arms.js';
 import { canonicalJson } from './canonical.js';
 import { JsonlAppender, readRows, sha256 } from './ledger.js';
 import type { PlanFile } from './plan.js';
+import type { LibraryRecord } from './library.js';
 import { PROTOCOL_ID, PROTOCOL_SHA256 } from './protocol.js';
 import { promptHashes } from './tools.js';
 import type { TaskSpec } from './types.js';
@@ -33,7 +34,7 @@ export interface ManifestInput {
   models: Array<{ model: string; provider: string; synthetic: boolean; base_url?: string; options?: Record<string, unknown> }>;
   prices: { version: string; sha256: string; synthetic: boolean };
   verifierVersion: string;
-  library: { sha256: string; path: string; validity?: string } | null;
+  library: LibraryRecord | null;
   engine: { kind: string; version: string | null; headless: boolean };
   settings: Record<string, unknown>;
 }

@@ -10,10 +10,10 @@
     return found ? decodeURIComponent(found[1]) : 'waymark-export';
   };
 
-  async function save({ toast, failed }, address, format) {
+  async function save({ api, toast, failed }, address, format) {
     try {
       // Fetched instead of opened: an error is shown here, and not saved as a file.
-      const response = await fetch(`${address}${address.includes('?') ? '&' : '?'}format=${format}`);
+      const response = await api.file(`${address}${address.includes('?') ? '&' : '?'}format=${format}`);
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'HTTP ' + response.status);
       const name = nameOf(response), url = URL.createObjectURL(await response.blob());
       const link = Object.assign(document.createElement('a'), { href: url, download: name });

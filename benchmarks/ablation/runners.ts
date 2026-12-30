@@ -15,6 +15,7 @@ import { ATTEMPT_HEADER, OP_HEADER } from './adapters/types.js';
 import { guardAttempt } from './navGuard.js';
 import { SYSTEM_PROMPT } from './tools.js';
 import { sha256 } from './canonical.js';
+import { simulatePilot } from './webarena/simPilot.js';
 import type { AttemptCounts, PlanCell, TaskIssue } from './types.js';
 
 export interface AgentSettings { limits: AgentLimits; retry: RetryPolicy; sampling: Sampling }
@@ -60,7 +61,28 @@ export async function clearBrowserState(page: Page, origins: readonly string[]):
   } finally { await cdp.detach().catch(() => undefined); }
 }
 
-async function probeBrowserState(page: Page): Promise<Omit<BrowserWitness, 'cleared' | 'tabs_closed_after'>> {
+type BrowserState = Omit<BrowserWitness, 'cleared' | 'tabs_closed_after'>;
+
+/**
+ * What the browser holds for the task's origins, read on empty pages of the environment (one per origin, summed). The
+ * tab's history is cleared afterwards, so the attempt starts as if the start page were the first.
+ */
+async function probeOrigins(page: Page, urls: readonly string[]): Promise<BrowserState> {
+  const sum: BrowserState = { cookies: 0, local_storage: 0, session_storage: 0, indexed_db: 0, cache_storage: 0 };
+  for (const url of urls) {
+    await page.goto(url);
+    const one = await probeBrowserState(page);
+    for (const k of Object.keys(sum) as Array<keyof BrowserState>) sum[k] = one[k] === null || sum[k] === null ? null as never : sum[k]! + one[k]! as never;
+  }
+  return sum;
+}
+
+async function resetHistory(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  try { await cdp.send('Page.resetNavigationHistory'); } finally { await cdp.detach().catch(() => undefined); }
+}
+
+async function probeBrowserState(page: Page): Promise<BrowserState> {
   return await page.evaluate(async () => {
     const idb = typeof indexedDB !== 'undefined' && 'databases' in indexedDB ? (await indexedDB.databases()).length : null;
     const cache = typeof caches !== 'undefined' ? (await caches.keys()).length : null;
@@ -106,9 +128,12 @@ export class BrowserAttemptRunner implements AttemptRunner {
     const guard = await guardAttempt(page, issue.allowedOrigins, { attempt_id: attempt.attempt_id, op: () => op });
     let closed = 0, out: AttemptResult | undefined, cleanup: AttemptResult['cleanup'];
     try {
+      // A real start page may store something by itself (a visit counter): there the state is read before it loads.
+      const early = issue.witnessUrls?.length ? await probeOrigins(page, issue.witnessUrls) : null;
       const observer = await DomObserver.attach(page);
       await this.runtime.navigateAction(tab.id, 'url', issue.startUrl);
-      const seen = await probeBrowserState(page);
+      if (early) await resetHistory(page);
+      const seen = early ?? await probeBrowserState(page);
       // Review r6 §5: a browser state that is not empty stops the attempt before the first request.
       const left = Object.entries(seen).filter(([, n]) => n !== 0 && n !== null);
       if (left.length) throw new Error(`browser state not clean before the attempt (${left.map(([k, n]) => `${k} ${n}`).join(', ')}); nothing was sent`);
@@ -128,13 +153,13 @@ export class BrowserAttemptRunner implements AttemptRunner {
         // Review r6 §2.3/§2.5: business writes stop as soon as the loop ends, before anything is cleaned up.
         control.cutoff('agent loop ended');
       }
-      const wall_ms = Math.round(performance.now() - started);
+      const wall_ms = Math.round(performance.now() - started), final_url = page.isClosed() ? null : page.url();
       const dom = await observer.cutoff();
       closed = await closeOtherPages(page, before);
       out = {
         outcome: result.outcome, stop_reason: result.stop_reason, done_status: result.done_status, answer: result.answer, counts: result.counts,
         timings: { wall_ms, model_wait_ms: Math.round(result.timings.model_wait_ms), backoff_ms: result.timings.backoff_ms, tool_ms: Math.round(result.timings.tool_ms) },
-        setup_ms, dom, blocked_requests: guard.blocked(), opened: { pages: guard.pagesOpened(), downloads: guard.downloads() }, browser_witness: { cleared: [...issue.allowedOrigins], ...seen, tabs_closed_after: closed }, executed: result.executed
+        setup_ms, dom, blocked_requests: guard.blocked(), opened: { pages: guard.pagesOpened(), downloads: guard.downloads() }, browser_witness: { cleared: [...issue.allowedOrigins], ...seen, tabs_closed_after: closed }, executed: result.executed, final_url
       };
     } finally {
       await guard.release();
@@ -178,14 +203,18 @@ export class SimAttemptRunner implements AttemptRunner {
       };
     };
     let answer: string | null;
-    try { answer = await simulateTask(issue, cell.coords.task_id, attempt.attempt_id, record); } finally { control.cutoff('self-test done'); }
+    let final_url: string | null = null;
+    try {
+      const done = await (cell.coords.benchmark === 'webarena' ? simulatePilot(issue, cell.coords.task_id, attempt.attempt_id, record) : simulateTask(issue, cell.coords.task_id, attempt.attempt_id, record).then(a => ({ answer: a, final_url: null })));
+      answer = done.answer; final_url = done.final_url;
+    } finally { control.cutoff('self-test done'); }
     // The self-test's done, recorded as a call row like the agent's, so termination can be checked against the rows.
     this.deps.ledger.write('actions', { type: 'call', ...base, action_id: `${attempt.attempt_id}-sim-done`, turn: this.requestsPerAttempt, request_id: lastRequest, tool_call_id: `${attempt.attempt_id}-sim-done`, index_in_reply: 0, tool: 'done', args: { status: 'completed', answer_length: answer?.length ?? null, answer_sha256: answer === null ? null : sha256(answer) }, refused: false, planned_atomic: 0, dispatched_atomic: 0, ok: true, error_code: null, started_at: new Date().toISOString(), duration_ms: 0 });
     counts.tool_calls++;
     faults.at('tool.done');
     return {
       outcome: 'done', stop_reason: 'done:completed', done_status: 'completed', answer, counts, setup_ms: 0,
-      timings: { wall_ms: Math.round(performance.now() - started), model_wait_ms: modelWait, backoff_ms: 0, tool_ms: 0 }
+      timings: { wall_ms: Math.round(performance.now() - started), model_wait_ms: modelWait, backoff_ms: 0, tool_ms: 0 }, final_url
     };
   }
 }

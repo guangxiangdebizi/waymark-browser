@@ -37,11 +37,11 @@ test('review r7 §2.5 frozen values: a capture whose parameters differ from what
   };
   // The fill value only (the intent text names the same number and stays as it is).
   const digit = variant('digit', text => text.replace('"value":"+351 912 000 431"', '"value":"+351 912 000 432"'));
-  assert.equal(digit.library.file.entries.filter(e => e.task_id === 'contact-edit').length, 0, 'd437292: the library holds 432, a value the attempt never typed');
+  assert.equal(digit.library.file.entries.filter(e => e.sources[0].task_id === 'contact-edit').length, 0, 'd437292: the library holds 432, a value the attempt never typed');
   assert.match(String(digit.checks.find(c => c.cell.includes('contact-edit'))?.reason), /parameters/);
   // Two fills of the onboarding batch swap places: same tools, same values, another order.
   const swap = variant('swap', text => text.replace(/("args":\{"steps":\[)(\{[^{}]*\}),(\{[^{}]*\})/, '$1$3,$2'));
-  assert.equal(swap.library.file.entries.filter(e => e.task_id === 'form-onboarding').length, 0, 'swapped steps were frozen');
+  assert.equal(swap.library.file.entries.filter(e => e.sources[0].task_id === 'form-onboarding').length, 0, 'swapped steps were frozen');
   const task = variant('task', text => text.replace('"task_id":"contact-edit"', '"task_id":"order-lookup"'));
-  assert.equal(task.library.file.entries.filter(e => e.captured_from.cell.includes('contact-edit')).length, 0, 'a capture naming another task was frozen');
+  assert.equal(task.library.file.entries.filter(e => e.sources[0].cell.includes('contact-edit')).length, 0, 'a capture naming another task was frozen');
 });

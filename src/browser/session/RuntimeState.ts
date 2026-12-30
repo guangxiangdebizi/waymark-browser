@@ -1,6 +1,6 @@
 import { CurrentTabs } from './CurrentTabs.js';
 import { typeOnPage } from './typeText.js';
-import { cutOffStep, degradedError } from './browserGone.js';
+import { CRASHED, cutOffStep, degradedError } from './browserGone.js';
 import { trackGraphics } from '../engine/graphics.js';
 import { activeScroll } from '../input/scroll.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -456,7 +456,7 @@ export class RuntimeState {
 
   /** Hold a tab at once, before anything is awaited; it stays held until every call that claimed it has let go. */
   async claim(pageId: number, writing = false): Promise<void> {
-    if (this.pendingClose?.has(pageId)) throw new WaymarkError('PAGE_CLOSED', 'This tab is closing.', { page: pageId });
+    if (this.pendingClose?.has(pageId)) throw new WaymarkError('PAGE_CLOSED', this.crashed.has(pageId) ? CRASHED : 'This tab is closing.', { page: pageId });
     this.dialogs?.enter(pageId);
     this.claims.set(pageId, (this.claims.get(pageId) ?? 0) + 1);
     this.painting?.use(pageId);

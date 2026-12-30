@@ -33,18 +33,23 @@ export function callOf(id: string, name: string, input: unknown): Call {
 export const rawFor = (answer: Answer, ask: Ask): unknown =>
   answer.raw?.api === ask.connection.api && answer.raw.model === ask.model && answer.raw.provider === ask.connection.provider ? answer.raw.body : undefined;
 
-/** A provider that finds a call without its result refuses the whole conversation, so none is ever missing. */
+/** Arguments as they go back. Many servers read them again and refuse the whole conversation for ever when they cannot, so what was unreadable is empty there; its result says what came. */
+export const argumentsOf = ({ input, broken }: Call): string => broken === undefined ? JSON.stringify(input) : '{}';
+
+/** A provider that finds a call without its result refuses the whole conversation, so none is ever missing. By their place first: some servers give two calls of one answer the same id. */
 export function resultsFor(answer: Answer, next: readonly Result[] | undefined): Result[] {
-  return answer.calls.map(call => next?.find(({ id }) => id === call.id) ?? { id: call.id, name: call.name, text: 'This was not run.', failed: true });
+  return answer.calls.map((call, i) => (next?.[i]?.id === call.id ? next[i] : next?.find(({ id }) => id === call.id)) ?? { id: call.id, name: call.name, text: 'This was not run.', failed: true });
 }
 
 /** The stop as it is meant. Servers say `stop` although they call a tool, and the other way round. */
 export const stopOf = (said: Stop, calls: readonly Call[]): Stop => said === 'calls' && !calls.length ? 'done' : said === 'done' && calls.length ? 'calls' : said;
 
-export const answered = (ask: Ask, text: string, calls: Call[], body: unknown, stop: Stop, usage: Usage | undefined): ModelEvent => ({
-  type: 'end', stop: stopOf(stop, calls), ...usage && { usage },
-  answer: { role: 'assistant', text, calls, raw: { api: ask.connection.api, model: ask.model, provider: ask.connection.provider, body } }
-});
+export function answered(ask: Ask, text: string, calls: Call[], body: unknown, stop: Stop, usage: Usage | undefined): ModelEvent {
+  // Cut off before its arguments began, a call looks like one that needs none.
+  const last = calls.at(-1);
+  if (stop === 'length' && last && !Object.keys(last.input).length) last.broken ??= '';
+  return { type: 'end', stop: stopOf(stop, calls), ...usage && { usage }, answer: { role: 'assistant', text, calls, raw: { api: ask.connection.api, model: ask.model, provider: ask.connection.provider, body } } };
+}
 
 /** Some models are given their tools in a dialect without these words, and refuse a schema that has them. */
 const NOT_EVERYWHERE = new Set(['$schema', '$id', '$comment', 'additionalProperties', 'patternProperties', 'unevaluatedProperties', 'exclusiveMinimum', 'exclusiveMaximum', 'propertyNames', 'default', 'examples', 'title']);

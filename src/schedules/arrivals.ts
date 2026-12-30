@@ -8,7 +8,8 @@ export const MOST_AT_ONCE = 1000;
 
 /** What has been seen in the folders that schedules watch, so that a file that comes while Waymark is closed is a new one afterwards. */
 export class Arrivals {
-  constructor(private readonly db: DatabaseSync) {
+  /** `together`: what is written in it is one transaction. By itself each file would be one, and wait for the disk: thousands of files stop everybody for a minute. */
+  constructor(private readonly db: DatabaseSync, private readonly together: (work: () => void) => void) {
     db.exec('CREATE TABLE IF NOT EXISTS watched_folders (plan TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE, place TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS known_files (plan TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE, name TEXT NOT NULL, size INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY(plan,name)) WITHOUT ROWID');
   }
@@ -33,12 +34,12 @@ export class Arrivals {
   /** What has come or has changed since, and forgets what is gone: the same file may come again. The first look of all only takes note of what is there. */
   news(plan: string, look: Look): Seen[] {
     const place = this.placeOf(plan), { files = [] } = look;
-    if (place === undefined) { this.begin(plan, look); return []; }
+    if (place === undefined) { this.together(() => this.begin(plan, look)); return []; }
     const known = new Map(this.db.prepare('SELECT name,size,at FROM known_files WHERE plan=?').all(plan).map(({ name, size, at }) => [String(name), `${size} ${at}`]));
     const news = files.filter(([name, size, at]) => known.get(name) !== `${size} ${at}`);
     if (!look.partly && place === look.place) {
-      const there = new Set(files.map(([name]) => name)), gone = this.db.prepare('DELETE FROM known_files WHERE plan=? AND name=?');
-      for (const name of known.keys()) if (!there.has(name)) gone.run(plan, name);
+      const there = new Set(files.map(([name]) => name)), gone = [...known.keys()].filter(name => !there.has(name));
+      if (gone.length) this.together(() => { const forget = this.db.prepare('DELETE FROM known_files WHERE plan=? AND name=?'); for (const name of gone) forget.run(plan, name); });
     }
     return news;
   }

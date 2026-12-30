@@ -39,7 +39,7 @@ export function isSecret(name: string, value: string, scope: Scope = 'sent'): bo
  * Text that may be good only once: long, with letters and digits, not words with hyphens. The id of a post or a document
  * looks the same, so it counts only in an address that is about signing in, or as a signed token (a JWT) anywhere.
  */
-const looksRandom = (part: string): boolean => part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/^[a-z0-9]+(?:-[a-z]+){2,}$/i.test(part);
+export const looksRandom = (part: string): boolean => part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/^[a-z0-9]+(?:-[a-z]+){2,}$/i.test(part);
 const isSigned = (part: string): boolean => /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/.test(part);
 const SIGN_IN_WORDS = new Set(['login', 'signin', 'logon', 'signup', 'passport', 'oauth', 'sso', 'auth', 'verify', 'magic', 'reset', 'confirm', 'activate', 'activation', 'invite', 'invitation', 'session', 'token', 'password', 'passwordless', 'recover', 'recovery', 'verification', 'validate', 'confirmation', 'onetime']);
 const PAY_WORDS = new Set(['pay', 'payment', 'payments', 'checkout', 'billing', 'cashier', 'wallet']);

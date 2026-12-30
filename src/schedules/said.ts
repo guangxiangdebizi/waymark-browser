@@ -62,6 +62,10 @@ const SENTENCES: ReadonlyArray<[RegExp, Say]> = [
   [/^Local model failed/, says('本机 AI 没有给出分析，读到的内容已经保存。')],
   [/^Browser collection failed/, says('打开或读取网页时出了错，细节在溯源记录里。')],
   [/^The schedule is for (\S+) (\S+), and (\S+) is installed/, ([, id, wanted, there], { t }) => t('这个任务用的是 {0} {1}，而装着的是 {2}。编辑任务，换成新版本。', [id, wanted, there])],
+  // Of a script that ran as an automation (ecosystem/programs). What it said itself stays as it is.
+  [/^Its time was over, so the program was ended/, says('到了时限还没有运行完。可以在“编辑”里延长最长运行时间。')],
+  [/^(\S.*) is not there\. It was moved, renamed or deleted\./, ([, path], { t }) => t('脚本已经不在原来的位置：{0}。放回去，或者从新位置再添加一次。', [path])],
+  [/ ended with exit code (\d+)(?:: ([^]+)| and said nothing\.)$/, ([, exit, words], reader) => [reader.t('脚本没有正常结束（退出码 {0}）。', [exit]), words].filter(Boolean).join(' ')],
   [/^Execution deadline exceeded/, says('到了时限还没有运行完。可以在“编辑”里延长最长运行时间。')],
   [/^(?:Worker stopped|Waymark ended before)/, says('Waymark 中途退出')],
   [/^Miss(?:ed window|ed its time)/, says('发现时已经太晚，所以没有补做。')]

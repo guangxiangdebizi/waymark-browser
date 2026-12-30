@@ -6,7 +6,7 @@
   'use strict';
 
   const { t, th } = window.WaymarkI18n;
-  const { esc } = window.AgentLabels;
+  const { esc, account } = window.AgentLabels;
   const { ago } = window.WaymarkList;
   const { inWords, ask, statusName, grantText, needsGrant, EFFECTS } = window.WaymarkRecipeForm;
   const mounted = window.WaymarkMounted;
@@ -46,7 +46,7 @@
 
   function strategyCard(recipe, plans) {
     const mine = plans.filter(plan => plan.recipe?.id === recipe.id);
-    return `<article class="card rc-card rc-strategy"><div class="rc-head"><h3>${esc(recipe.name)}</h3><button class="btn sm primary" data-rc="setup" data-id="${esc(recipe.id)}">${mine.length ? th('再加一个…') : th('填一下就用…')}</button></div>
+    return `<article class="card rc-card rc-strategy" data-id="${esc(recipe.id)}"><div class="rc-head"><h3>${esc(recipe.name)}</h3><button class="btn sm primary" data-rc="setup" data-id="${esc(recipe.id)}">${mine.length ? th('再加一个…') : th('填一下就用…')}</button></div>
       <p>${esc(recipe.description)}</p>${recipe.places?.length > 1 ? `<p class="rc-places" translate="no">${esc(recipe.places.join(t('、')))}</p>` : ''}
       ${mine.length ? `<div class="rc-setups">${mine.map(setupHtml).join('')}</div>` : ''}</article>`;
   }
@@ -76,14 +76,14 @@
       : [`<button class="btn sm primary" data-rc="run" data-id="${esc(recipe.id)}">${th('运行…')}</button>`, `<button class="btn sm" data-rc="schedule" data-id="${esc(recipe.id)}">${th('定时…')}</button>`,
         recipe.update ? `<button class="btn sm" data-rc="update" data-id="${esc(recipe.id)}">${th('更新到 v{0}…', [recipe.version])}</button>` : '',
         installed.previous ? `<button class="btn sm ghost" data-rc="rollback" data-id="${esc(recipe.id)}">${th('回滚到 v{0}', [installed.previous])}</button>` : ''].join('');
-    return `<article class="card rc-card"><div class="rc-head"><h3>${esc(recipe.name)} <small class="muted">v${esc(installed?.version ?? recipe.version)}</small></h3>${installed && !recipe.ready ? badge(t('已安装'), 'ok') : ''}</div>
+    return `<article class="card rc-card" data-id="${esc(recipe.id)}"><div class="rc-head"><h3>${esc(recipe.name)} <small class="muted">v${esc(installed?.version ?? recipe.version)}</small></h3>${installed && !recipe.ready ? badge(t('已安装'), 'ok') : ''}</div>
       <p>${esc(recipe.description)}</p>
       <div class="pz-badges">${badge(t('最多到：{0}', [effectName(top)]), needsGrant(top) ? 'warn' : 'on')}${recipe.sites.map(site => badge(site)).join('')}${recipe.signIn ? badge(t('要登录 {0}', [recipe.signIn])) : ''}</div>
       ${needsGrant(top) ? `<p class="muted rc-note">${th('默认停在草稿；要{0}，每次运行或每个定时任务都要你允许。', [grantText(top)])}</p>` : ''}
       ${phaseLine(recipe)}<div class="pz-acts">${acts}</div></article>`;
   }
 
-  function runCard(run, { recipes, plans }) {
+  function runCard(run, { recipes, plans, profiles }) {
     const recipe = recipes.find(item => item.id === run.recipe.id), name = recipe?.name ?? run.recipe.name ?? run.recipe.id;
     if (recipe?.strategy) return strategyRun(run, recipe, plans);
     if (recipe?.mounted || run.programs) return mounted.runHtml(run, recipe ?? { name, gone: true }, plans, { badge, duration, when, STATUS_CLASS });
@@ -97,7 +97,7 @@
       `<button class="btn sm ghost" data-rc="receipt" data-run="${esc(run.run)}">${th('验收单')}</button>`].join('');
     return `<div class="rc-run" data-run="${esc(run.run)}"><div class="rc-run-main">
       <b>${esc(name)}</b> ${badge(statusName(run.status), STATUS_CLASS[run.status] ?? '')}
-      <small class="muted">${esc(when(run.startedAt))}${run.durationMs !== undefined ? ' · ' + esc(duration(run.durationMs)) : ''} · ${esc(run.profile)}</small>
+      <small class="muted">${esc(when(run.startedAt))}${run.durationMs !== undefined ? ' · ' + esc(duration(run.durationMs)) : ''} · ${esc(account(run.profile, profiles))}</small>
       <div class="rc-steps">${run.phases.map(phase => `<span class="rc-step ${esc(phase.status)}" title="${esc(effectName(phase.effect))}">${MARK[phase.status] ?? '·'} ${esc(phase.title || phase.name)}</span>`).join('')}</div>
       ${run.status === 'running' && run.phase ? `<p class="rc-now" role="status">${th('正在：{0}', [run.phases.find(phase => phase.name === run.phase)?.title || run.phase])}</p>` : ''}
       ${failed.length ? `<p class="pz-fail" role="alert">${failed.map(check => esc(t('{0}：页面上是 {1}，应为 {2}', [check.field, JSON.stringify(check.actual), JSON.stringify(check.expected)]))).join('<br>')}</p>` : ''}
@@ -155,10 +155,27 @@
     await shown;
   }
 
+  window.WaymarkList.findable.push({ route: 'automations', icon: 'play', daily: true, load: async ctx => ({
+    kind: { route: 'automations', title: t('自动化'), name: recipe => recipe.name, text: recipe => [recipe.description, recipe.mounted?.file, ...recipe.sites, ...(recipe.places ?? [])].filter(Boolean).join(' '), columns: [{ slot: 'second', cell: recipe => esc(recipe.description) }] },
+    rows: (await ctx.api.get(`/api/recipes?lang=${encodeURIComponent(document.documentElement.lang)}`)).recipes.map(inWords)
+  }) });
+
+  /** The one that was looked for: in the middle of the page, and marked. */
+  function pointAt(id) {
+    const card = id && document.querySelector(`.rc-card[data-id="${CSS.escape(id)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: 'center' });
+    card.classList.add('set-found');
+    // The card and not its button: Enter was pressed a moment ago, and once more must not run it.
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+  }
+
   window.WaymarkRecipes = async ctx => {
     const { api, active, paint, dialog, toast, ic, showTab, openMenu } = ctx;
     let data, timer, parts, revision = 0;
-    const filter = { site: '', effect: '', mine: new Set() };
+    // A run that somebody came for, from Home, stands on top like one they have just started.
+    const filter = { site: '', effect: '', mine: new Set([ctx.query.get('run')].filter(Boolean)) };
     const recipeOf = id => data.recipes.find(item => item.id === id), runOf = id => data.runs.find(item => item.run === id);
     async function load() {
       const ticket = ++revision, latest = () => active() && ticket === revision;
@@ -208,8 +225,9 @@
 
     /** What a script's card offers besides running it. What cannot be done by mistake stands last. */
     function moreOf(recipe, button) {
-      const last = data.runs.find(run => run.recipe.id === recipe.id && run.programs);
-      openMenu(button, [{ label: t('让它自己定时跑…'), icon: 'calendar', run: () => begin(() => ask(ctx, recipe, { mode: 'schedule', profiles: [] })) }, { label: t('修改…'), icon: 'sliders', run: () => begin(() => mounted.edit(ctx, recipe.id)) },
+      const last = data.runs.find(run => run.recipe.id === recipe.id && run.programs), clocks = data.plans.filter(plan => plan.recipe.id === recipe.id);
+      const turn = plan => ({ label: `${plan.enabled ? t('暂停定时') : t('恢复定时')}${clocks.length > 1 ? ': ' + plan.name : ''}`, icon: plan.enabled ? 'pause' : 'play', run: () => begin(async () => { await api.post(`/api/schedules/${encodeURIComponent(plan.id)}/enabled`, { enabled: !plan.enabled }); toast(plan.enabled ? t('已暂停') : t('已恢复')); return true; }) });
+      openMenu(button, [{ label: t('让它自己定时跑…'), icon: 'calendar', run: () => begin(() => ask(ctx, recipe, { mode: 'schedule', profiles: [] })) }, ...clocks.map(turn), { label: t('修改…'), icon: 'sliders', run: () => begin(() => mounted.edit(ctx, recipe.id)) },
         ...(last ? [{ label: t('看上次的过程'), icon: 'list', run: () => begin(async () => { await mounted.showLog(ctx, last.run, recipe.name); return false; }) }] : []), { label: t('移除…'), icon: 'trash', danger: true, run: () => begin(() => mounted.remove(ctx, recipe, data.plans, load)) }]);
     }
     /** With nothing to fill in there is nothing to ask. */
@@ -262,7 +280,7 @@
     paint('<div class="skeleton"></div>');
     // The page is no list, but what changes an automation elsewhere has it read again like one.
     ctx.list({ reload: () => load(false), follow: () => false, escape: () => false, search: () => false });
-    try { await load(); } catch (error) { paint(`<div class="pz"><p role="alert">${esc(error.message)}</p></div>`); }
+    try { await load(); pointAt(ctx.query.get('open')); } catch (error) { paint(`<div class="pz"><p role="alert">${esc(error.message)}</p></div>`); }
   };
   window.WaymarkRecipes.showRun = showRun;
 })();

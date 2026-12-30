@@ -1,4 +1,4 @@
-import type { Ref, WriteReceipt } from './adapters/types.js';
+import type { Ref, SiteRecord, WriteReceipt } from './adapters/types.js';
 
 /**
  * Shared types of the ablation harness (#146). Nothing under src/ may import from benchmarks/; this file only
@@ -41,7 +41,14 @@ export interface TaskSpec {
 }
 
 /** What the executor gets of a task: the public issue of the environment lease (protocol environment.lease). */
-export interface TaskIssue { task_id: string; intent: string; startUrl: string; allowedOrigins: string[] }
+export interface TaskIssue {
+  task_id: string; intent: string; startUrl: string; allowedOrigins: string[];
+  /**
+   * Empty pages of the environment itself, one per allowed origin (real sites): the browser's state is read there
+   * before the start page loads, because a real start page may store something by itself.
+   */
+  witnessUrls?: string[];
+}
 
 export type AttemptOutcome =
   | 'done'               // the model called done
@@ -118,6 +125,23 @@ export interface Evidence {
   cutoff_at: string;
   /** The environment record this evidence was taken from. */
   env_record?: Ref;
+  /** Real sites: the copies, the documents opened and the recorded official evaluation. */
+  site?: SiteRecord;
+}
+
+/** How the official column of a verdict came about (real benchmarks); the score is null unless status is "scored". */
+export interface OfficialDetail {
+  status: 'scored' | 'pending_versioned_rejudge' | 'unavailable';
+  score: number | null;
+  components: Array<{ component: string; status: string; score: number | null; reason: string | null; version: string }>;
+  notes: string[];
+  /** The page failed while the evaluator ran: kept apart from a 0. */
+  infrastructure: boolean;
+  /** Business and official outcome disagree; recorded, never resolved. */
+  disagreement: string | null;
+  termination: { done_status: string | null; raw_answer: string | null; mapping: string } | null;
+  tokenizer: string | null;
+  trace_sha256: string | null;
 }
 
 export interface VerdictCheck { id: string; passed: boolean }
@@ -146,8 +170,9 @@ export interface VerdictRow {
   success: boolean;
   business: BusinessOutcome;
   protocol: ProtocolOutcome;
-  /** Official evaluator score: null until an official evaluator runs in the verifier process. */
+  /** Official evaluator score, computed in the verifier process; null when there is none (official_detail says why). */
   official: number | null;
+  official_detail?: OfficialDetail;
   /** Business and protocol disagree, e.g. "business success without done". */
   conflict: string | null;
   reason: string;

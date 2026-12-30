@@ -10,6 +10,8 @@ export class SeenSecrets {
   private readonly values = new Map<string, string[]>();
   /** Every written form, by its first four characters, so that a text is read once whatever the number of secrets. */
   private readonly byStart = new Map<number, string[]>();
+  /** Those that Waymark uses for as long as it runs. The values of sites come and go, and must not push them out. */
+  private readonly held = new Set<string>();
 
   get size(): number { return this.values.size; }
 
@@ -17,14 +19,20 @@ export class SeenSecrets {
     if (!value || value.length < minLength || value.length > 8192) return;
     const known = this.values.get(value);
     if (known) { this.values.delete(value); this.values.set(value, known); return; }
-    const forms = [...new Set([value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1), Buffer.from(value).toString('base64').replace(/=+$/, ''), Buffer.from(value).toString('base64url')])];
+    const forms = formsOf(value);
     this.values.set(value, forms);
     for (const form of forms) {
       const key = start(form, 0), same = this.byStart.get(key);
       // The longest first: a secret can begin with another one.
       if (same) { same.push(form); same.sort((a, b) => b.length - a.length); } else this.byStart.set(key, [form]);
     }
-    if (this.values.size > MAX_VALUES) this.forget(this.values.keys().next().value!);
+    if (this.values.size - this.held.size > MAX_VALUES) for (const oldest of this.values.keys()) if (!this.held.has(oldest)) { this.forget(oldest); break; }
+  }
+
+  /** The same for a secret of the person's own, such as the key of a provider: it is known until the end. */
+  hold(value: string | undefined | null): void {
+    this.note(value);
+    if (value && this.values.has(value)) this.held.add(value);
   }
 
   private forget(value: string): void {
@@ -35,7 +43,7 @@ export class SeenSecrets {
     this.values.delete(value);
   }
 
-  clear(): void { this.values.clear(); this.byStart.clear(); }
+  clear(): void { this.values.clear(); this.byStart.clear(); this.held.clear(); }
 
   has(text: string): boolean { return this.find(text, 0) !== undefined; }
 
@@ -76,6 +84,17 @@ export class SeenSecrets {
     }
     return result + text.slice(from);
   }
+}
+
+/**
+ * A value in every way it is written: in an address and in a form, which differ in "!" and in a space, in the source of a
+ * page, and each of these inside JSON; and in base64.
+ */
+function formsOf(value: string): string[] {
+  const address = encodeURIComponent(value), form = new URLSearchParams({ v: value }).toString().slice(2);
+  const and = value.replaceAll('&', '&amp;'), text = and.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const written = [value, ...[address, form].flatMap(one => [one, one.replace(/%../g, sign => sign.toLowerCase())]), ...[and, text].flatMap(one => [one, one.replaceAll('"', '&quot;')])];
+  return [...new Set([...written.flatMap(one => [one, JSON.stringify(one).slice(1, -1)]), Buffer.from(value).toString('base64').replace(/=+$/, ''), Buffer.from(value).toString('base64url')])];
 }
 
 function start(text: string, at: number): number {

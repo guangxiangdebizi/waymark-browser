@@ -14,6 +14,7 @@ import { contrastTables, drawsFor, table2, table4, type FamilyInput } from '../a
 import { sha256 } from '../canonical.js';
 import { loadRunConfig } from '../config.js';
 import { loadPublished, publishSnapshot } from '../dataset.js';
+import { freezeLibrary } from '../library.js';
 import { writePlan } from '../plan.js';
 import { PROTOCOL_ID, PROTOCOL_SHA256 } from '../protocol.js';
 import { runWorker } from '../session.js';
@@ -38,7 +39,7 @@ interface Cell { task: string; arm: ArmId; model?: string; rep?: number; attempt
 const pricesFor = (models: string[], currency = 'USD') => Buffer.from(JSON.stringify({ schema: 'wm-ablation-prices/1', version: `syn-${currency}`, models: Object.fromEntries(models.map(m => [m, { provider: 'openai-chat', currency, dimensions: [], rates: { default: { input_plain: 1, output: 1 } } }])) }));
 
 /** A SYNTHETIC verified dataset; the run record names `currency` prices and routes openai-chat:<model>. */
-function dataset(cells: Cell[], opts: { currency?: string; ok?: boolean; witnesses?: Record<string, string>; root?: string; models?: string[] } = {}): VerifiedDataset {
+function dataset(cells: Cell[], opts: { currency?: string; ok?: boolean; witnesses?: Record<string, string>; root?: string; models?: string[]; library?: object | null } = {}): VerifiedDataset {
   const models = opts.models ?? [...new Set(cells.map(c => c.model ?? 'm'))], currency = opts.currency ?? 'USD', prices = pricesFor(models, currency);
   const attempts: unknown[] = [], verdicts: unknown[] = [], transmissions: unknown[] = [], events: unknown[] = [], records = new Map<string, unknown>(), requests: unknown[] = [];
   let n = 0;
@@ -72,9 +73,9 @@ function dataset(cells: Cell[], opts: { currency?: string; ok?: boolean; witness
   });
   return {
     schema: 'wm-ablation-dataset/1', ok: opts.ok ?? true, mode: 'publishable', problems: [], warnings: [], counts: {}, root_sha256: opts.root ?? 'synthetic-root', files: [],
-    run: { protocol: { id: PROTOCOL_ID, sha256: PROTOCOL_SHA256 }, invariant: { price_table: { version: `syn-${currency}`, sha256: sha256(prices) }, models: models.map(model => ({ model, provider: 'openai-chat', options: { provider_model: model } })), witnesses: Object.entries(opts.witnesses ?? {}).map(([task_id, initial_sha256]) => ({ task_id, position: 0, task_version: 'v', initial_sha256 })) } },
+    run: { protocol: { id: PROTOCOL_ID, sha256: PROTOCOL_SHA256 }, invariant: { library: opts.library === undefined ? { validity: 'held-out-transfer', learned_on: [] } : opts.library, price_table: { version: `syn-${currency}`, sha256: sha256(prices) }, models: models.map(model => ({ model, provider: 'openai-chat', options: { provider_model: model } })), witnesses: Object.entries(opts.witnesses ?? {}).map(([task_id, initial_sha256]) => ({ task_id, position: 0, task_version: 'v', initial_sha256 })) } },
     plan: { file: {} as never, cells: planCells }, table: JSON.parse(prices.toString('utf8')), controls: [],
-    shards: [{ name: 'w0', worker: 0, attempts, requests, actions: [], observations: [], resources: [], verdicts, manifests: [], records }], billing: { transmissions, events }
+    shards: [{ name: 'w0', worker: 0, attempts, requests, actions: [], observations: [], resources: [], verdicts, manifests: [], records, dependencies: new Map() }], billing: { transmissions, events }
   } as unknown as VerifiedDataset;
 }
 
@@ -313,6 +314,28 @@ test('review r8 §2.4 Holm: two models × 9 blocks, arms cost 1..6: each p = 2/5
   assert.ok(validateSpec(main).some(p => /exactly 2 model\(s\) × 5 main pairs \(10 members\), has 5/.test(p)));
 });
 
+test('issue #147: figures of the replay arm count only with a library that transfers; the other arms of the run keep theirs', () => {
+  const arms: ArmId[] = ['D', 'L2', 'L3'], tasks = ['t1', 't2', 't3'], contrasts = [pair('L2', 'D'), pair('L3', 'L2')];
+  const spec = registration({ tasks, arms, contrasts, family: contrasts.map(c => [c.id, 'm']), B: 200, P: 200 });
+  const cells = tasks.flatMap(task => arms.map((arm, i) => ({ task, arm, cost: 3 - i, business: 'success' as const })));
+  const read = (library: object | null) => {
+    const facts = buildFacts(dataset(cells, { library }), spec), out = join(mkdtempSync(join(tmpdir(), 'wm-r8-replay-')), 'tables');
+    assert.equal(facts.formal, true, 'the run itself is formal either way');
+    renderTables(facts, spec, out);
+    const rows = (name: string) => { const [h, ...body] = parseCsv(readFileSync(join(out, name), 'utf8')); return body.map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
+    const unit = rows('2.csv').map(r => [r.arm, r.cost_per_business_success !== '', r.unit_cost_note]), diff = rows('2-contrasts.csv').filter(r => r.metric === 'cost_per_block_diff_nano').map(r => [r.contrast, r.formal, r.p !== '']);
+    return { unit: Object.fromEntries(unit.map(([arm, ...x]) => [arm as string, x])), diff: Object.fromEntries(diff.map(([id, ...x]) => [id as string, x])) };
+  };
+  const shown = read({ validity: 'held-out-transfer', learned_on: ['synthetic-site/t1'] });
+  assert.deepEqual([shown.unit.L3[0], shown.diff['L3-L2']], [true, ['true', true]]);
+  for (const [library, why] of [[{ validity: 'connectivity-only', learned_on: [] }, /never shown to transfer/], [null, /does not say/], [{ validity: 'held-out-transfer', learned_on: ['synthetic/t2'] }, /this very task|benchmark it is measured on/]] as const) {
+    const got = read(library);
+    assert.match(String(got.unit.L3[1]), why);
+    assert.deepEqual([got.unit.L3[0], got.diff['L3-L2']], [false, ['false', false]], 'no unit cost, no test');
+    assert.deepEqual([got.unit.L2[0], got.diff['L2-D']], [true, ['true', true]]);
+  }
+});
+
 test('review r8 §2.4 table 3: interaction 7−6−8+10 = 3, single openings −4 and −2, and the four mechanism differences are rendered', () => {
   // Requests per arm in one block: L1 7, L1d 6, L1c 8, L0 10, D 5, L2s 4, L2 2.
   // Interaction L1 − L1d − L1c + L0 = 3; L1d − L0 = −4; L1c − L0 = −2; D − L1 = −2; L2s − D = −1; L2 − L2s = −2; L2 − D = −3.
@@ -429,6 +452,25 @@ function fixtureSpec(tasks: string[], patch: Partial<AnalysisSpec> = {}): Analys
     ...patch
   };
 }
+
+test('issue #147: the independent re-check refuses figures of a replay arm whose library the run record does not call proven', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-r8-replay-'));
+  const library = freezeLibrary([{ name: 'task-x', family: null, description: 'Do x', inputs: [], steps: [{ kind: 'click', role: 'button', name: 'Go' }], sources: [], validity: 'connectivity-only', transfer: [] }], join(dir, 'library.json'));
+  writePlan(join(dir, 'run'), { study: 's', release: 'fixture-1', benchmark: 'fixture', tasks: [{ id: 'order-lookup' }], arms: ['L2', 'L3'], reps: 1, models: ['scripted'], seed: 'r8-replay' });
+  writeFileSync(join(dir, 'run.json'), JSON.stringify({ executor: 'sim', adapter: 'fixture', providers: { scripted: { kind: 'scripted' } }, prices: join(ROOT, 'prices', 'scripted-test.json'), library: library.path }));
+  await runWorker(join(dir, 'run'), loadRunConfig(join(dir, 'run.json')), { worker: 0, workers: 1 });
+  const base = fixtureSpec(['order-lookup']), s = { ...base, expected: { ...base.expected, arms: ['L2', 'L3'] as ArmId[] }, contrasts: [pair('L3', 'L2')], family: { ...base.family, members: [{ contrast: 'L3-L2', model: 'scripted' }] } };
+  const { index, published } = tablesFromRun(join(dir, 'run'), s, join(dir, 't'));
+  assert.equal(index.formal, true, index.reasons.join('; '));
+  assert.match(readFileSync(join(dir, 't', '2.csv'), 'utf8'), /never shown to transfer/);
+  assert.deepEqual(recheckTables(published!, join(dir, 't'), s).problems, []);
+  // Tables made as if the library were proven, from the same rows: the re-check reads the run record itself.
+  const ds = verifySnapshot(loadPublished(published!, index.root_sha256), 'publishable');
+  const lie = { ...ds, run: { ...ds.run!, invariant: { ...ds.run!.invariant, library: { ...(ds.run!.invariant.library as object), validity: 'held-out-transfer' } } } } as VerifiedDataset;
+  renderTables(buildFacts(lie, s), s, join(dir, 'lie'));
+  const { problems } = recheckTables(published!, join(dir, 'lie'), s);
+  assert.ok(problems.some(p => /table 2 scripted\/L3.*rows say none/.test(p)) && problems.some(p => /its replay arm stands on a library not shown to transfer/.test(p)), problems.join('\n'));
+});
 
 test('review r8 §7 item 1: the cross-batch analyser left-joins the registered blocks × arms, refuses a key in two batches, shares one draw table', async () => {
   // Synthetic: the registration expects t1, t2, t3 × L1, L0; batch A ran t1, batch B ran t2; t3 is a visible gap.

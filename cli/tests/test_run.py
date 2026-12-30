@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from waymark_browser import app, cli, job_run, os_schedules, processes, run_files
+from waymark_browser import app, cli, instance_files, job_run, os_schedules, processes, run_files
 from waymark_browser.client import http_error
 
 POSIX = os.name != "nt"
@@ -340,6 +340,23 @@ class PartsTest(unittest.TestCase):
         for text in ("", "soon", "1s", "25h", "m"):
             with self.assertRaises(SystemExit):
                 job_run.duration(text)
+
+    def test_a_run_waits_for_the_update_that_has_closed_its_waymark(self):
+        """With a Waymark of its own on that data, neither the new release nor the one from before could open it."""
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(job_run, "ask_files", side_effect=AssertionError("too early")):
+            root = Path(folder)
+            run = object.__new__(job_run.Run)
+            run.facts, run.data_lock, run.deadline = {"config": str(root / "config.json")}, run_files.Lock(root / "run.lock"), time.monotonic() + 0.3
+            run.directory, run.recipe, run.args = root, None, argparse.Namespace(target="", data=None)
+            run.step = lambda *_, **__: None
+            try:
+                with instance_files.switching(root), self.assertRaisesRegex(job_run.Ended, "waiting for an update of Waymark"):
+                    run.connect()
+                run.data_lock.free()
+                with self.assertRaisesRegex(AssertionError, "too early"):  # it has ended: on to the next question
+                    run.connect()
+            finally:
+                run.data_lock.free()
 
     def test_a_refusal_keeps_its_code_and_the_time_to_wait(self):
         error = http_error(409, b'{"error": "site_paced.", "code": "SITE_PACED", "retryAfterMs": 1500}')

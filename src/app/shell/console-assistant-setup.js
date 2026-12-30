@@ -16,8 +16,8 @@
   const PASTED = 8;
   const item = (key, html) => ({ key, html });
 
-  /** `drawn(next)` draws the panel anew, with the focus on what comes next; `chosen` hears of a connection that works now. */
-  window.WaymarkAssistantSetup = ({ api, ic, toast, failed, openMenu, drawn, chosen, reload }) => {
+  /** `drawn(next)` draws the panel anew, with the focus on what comes next; `chosen` hears of a connection that works now, `mended` of one that was changed. */
+  window.WaymarkAssistantSetup = ({ api, ic, toast, failed, openMenu, drawn, chosen, mended, reload }) => {
     const blank = () => ({ said: '', found: [], waiting: [], pick: 0, ticket: '', asks: null, provider: '', busy: '', trouble: null, dumb: null, editing: null });
     let now = blank(), local = [], looked = 0, asked = 0, all = { providers: [], connections: [] };
     /** What a provider said of its models, by connection. The catalog has none: they change every few weeks. */
@@ -43,8 +43,9 @@
     function foundItems() {
       const one = now.found[now.pick], { reason } = now.trouble ?? {}, wanted = new Set(one.missing);
       // What the provider complains of can be mended where the complaint stands.
-      if (reason === 'WRONG_ADDRESS' || reason === 'NOT_REACHED' && !providerOf(one.provider)) wanted.add('baseUrl');
-      if (reason === 'MODEL_GONE' || reason === 'NO_TOOLS') wanted.add('model');
+      if (['WRONG_ADDRESS', 'ADDRESS', 'ADDRESS_NOT_SAFE'].includes(reason) || reason === 'NOT_REACHED' && !providerOf(one.provider)) wanted.add('baseUrl');
+      if (['MODEL_GONE', 'NO_TOOLS', 'MODEL_MISSING'].includes(reason)) wanted.add('model');
+      if (reason === 'KEY_MISSING') wanted.add('key');
       // A key that was refused is most often one that was not copied whole.
       const again = reason === 'KEY_REFUSED', busy = now.busy === 'test';
       return [
@@ -59,8 +60,8 @@
     }
     function troubleItems(who) {
       if (!now.trouble) return [];
-      const { reason, message, helps = [] } = now.trouble, open = helps.find(help => help.do === 'open');
-      return [item('trouble', `<div class="as-trouble" role="alert"><p>${esc(words.trouble(reason, who, message))}</p>${message ? `<small translate="no">${esc(message)}</small>` : ''}${open && /^https:\/\//.test(open.href) ? `<div class="as-acts"><a class="btn sm" href="${esc(open.href)}" target="_blank" rel="noopener noreferrer">${esc(words.help(open, who))}</a></div>` : ''}</div>`)];
+      const { reason, message, refused: why, helps = [] } = now.trouble, open = helps.find(help => help.do === 'open');
+      return [item('trouble', `<div class="as-trouble" role="alert"><p>${esc(why ?? words.trouble(reason, who, message))}</p>${message ? `<small translate="no">${esc(message)}</small>` : ''}${open && /^https:\/\//.test(open.href) ? `<div class="as-acts"><a class="btn sm" href="${esc(open.href)}" target="_blank" rel="noopener noreferrer">${esc(words.help(open, who))}</a></div>` : ''}</div>`)];
     }
 
     // ---------------------------------------------------------------------------------------------- the first page
@@ -114,7 +115,7 @@
     function connectionItems() {
       const one = now.editing && all.connections.find(({ id }) => id === now.editing), busy = now.busy === 'test';
       if (one) return [item('title', `<h3 translate="no">${esc(one.name)}</h3>`), item('name', field('name', t('名字'), { value: one.name })), item('baseUrl', field('baseUrl', t('地址'), { value: one.baseUrl })), item('model', field('model', t('模型的名字'), { value: one.model })),
-        ...(one.local ? [] : [item('key', field('key', t('换一个密钥'), { type: 'password', placeholder: one.keyEnd ? t('现在这个的结尾是 {0}，不换就空着', [one.keyEnd]) : '' }))]),
+        item('key', field('key', t('换一个密钥'), { type: 'password', placeholder: one.keyEnd ? t('现在这个的结尾是 {0}，不换就空着', [one.keyEnd]) : '' })),
         ...troubleItems(one.name), acts(button('edit-back', t('取消')), button('save-connection', busy ? t('正在试一句话…') : t('保存并试一下'), { cls: 'primary', busy }))];
       return [item('connections', `<ul class="as-connections">${all.connections.map(each => `<li>${sign(each)}<span class="txt"><b translate="no">${esc(each.name)}</b><small translate="no">${esc([each.model, each.keyEnd && `…${each.keyEnd}`].filter(Boolean).join(' · '))}</small></span>${all.current?.connection === each.id ? `<span class="pz-badge on">${th('正在用')}</span>` : button('use', t('用它'), { cls: 'sm', data: ` data-id="${esc(each.id)}"`, of: each.id })}
         <button type="button" class="icon-btn" data-as="connection-menu" data-f="${esc('menu:' + each.id)}" data-id="${esc(each.id)}" aria-haspopup="menu" aria-label="${th('更多操作：{0}', [each.name])}">${ic('more')}</button></li>`).join('')}</ul>`), acts(button('add-connection', t('再接一个模型')))];
@@ -164,7 +165,8 @@
     }
     function refused(error) {
       const test = error.data?.test;
-      now = { ...now, busy: '', trouble: test ? { reason: test.reason, message: test.message, helps: test.helps } : { reason: error.reason ?? '', message: error.message } };
+      if (error.reason === 'EXPIRED') { now = { ...blank(), provider: now.provider, said: words.refused(error) }; drawn(true); return; }
+      now = { ...now, busy: '', trouble: test ? { reason: test.reason, message: test.message, helps: test.helps } : { reason: error.reason ?? '', refused: words.refused(error) } };
       drawn(true);
     }
 
@@ -184,13 +186,14 @@
       async use(el) { const one = all.connections.find(({ id }) => id === el.dataset.id); await api.post('/api/assistant/current', { connection: one.id, model: one.model }); await reload(); toast(t('换成了 {0}', [one.name])); chosen(one, one.model); },
       'edit-back': () => { now = blank(); drawn(true); },
       async 'save-connection'(el, page) {
-        const id = now.editing, given = typed(page);
+        const id = now.editing, given = typed(page), before = all.connections.find(one => one.id === id);
         now = { ...now, busy: 'test', trouble: null }; drawn();
         try {
-          const { test } = await api.post(ROOT, { ...given, id });
+          const { test, connection } = await api.post(ROOT, { ...given, id });
           lists.set(id, test.models);
           await reload();
-          now = blank(); toast(t('已保存')); drawn(true);
+          now = blank(); toast(t('已保存'));
+          if (!mended(connection, before)) drawn(true);
         } catch (error) { refused(error); }
       },
       'connection-menu'(el) {

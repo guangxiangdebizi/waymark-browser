@@ -31,7 +31,8 @@ const HELPERS = ['reddit_get_post_url', 'shopping_get_latest_order_url', 'shoppi
 export const OFFLINE_HELPERS = new Set(['reddit_get_post_url']);
 const PUBLIC_REFERENCE_HOST = /https?:\/\/(www\.)?(reddit|gitlab|onestopmarket|luma|wikipedia|openstreetmap|homepage)\.(com|org)/;
 
-export interface SiteEndpoint { origin: string; deployed: boolean }
+/** base_path: the path that belongs to the site's official address (README: SHOPPING_ADMIN ends in /admin, WIKIPEDIA in its landing page). */
+export interface SiteEndpoint { origin: string; deployed: boolean; base_path?: string }
 export type Endpoints = Record<Site, SiteEndpoint>;
 
 /** What the executor and the model may see of one task. */
@@ -98,6 +99,7 @@ export function checkEndpoints(endpoints: Endpoints): string[] {
     const e = endpoints[site];
     if (!e) { problems.push(`no endpoint for ${site} (a site that is not deployed gets a refusing local endpoint, never a public host)`); continue; }
     if (!LOOPBACK.test(e.origin)) problems.push(`${site}: ${JSON.stringify(e.origin)} is not a loopback http origin without a trailing slash`);
+    if (e.base_path && !/^(\/[\w.:~-]+)+$/.test(e.base_path)) problems.push(`${site}: base path ${JSON.stringify(e.base_path)}`);
   }
   const origins = SITES.map(site => endpoints[site]?.origin).filter(Boolean);
   if (new Set(origins).size !== origins.length) problems.push('two sites share one endpoint');
@@ -131,7 +133,7 @@ export function compileWebArena(rawBytes: Buffer, endpoints: Endpoints, options:
   if (problems.length) throw new Error(`compileWebArena: ${problems.join('; ')}`);
   const raw = parseRawManifest(rawBytes);
   let text = rawBytes.toString('utf8');
-  for (const [placeholder, site] of PLACEHOLDERS) text = text.split(placeholder).join(endpoints[site].origin);
+  for (const [placeholder, site] of PLACEHOLDERS) text = text.split(placeholder).join(endpoints[site].origin + (endpoints[site].base_path ?? ''));
   const resolved = JSON.parse(text) as RawTask[];
   const release = options.release ?? WEBARENA_RELEASE;
   const out: Compiled = { release, endpoints_sha256: canonicalSha256(endpoints), public: [], privateEval: [], dependencies: [] };

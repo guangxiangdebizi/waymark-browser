@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-import tempfile
 
 import rollout_windows as rollout
+import signed_in_access
 import staged_release
 
 
@@ -21,7 +21,19 @@ def _dependencies(app: Path, candidates: list[Path], version: str) -> Path:
     raise staged_release.Refused(f"No running release has matching dependencies for {version}; automatic updates do not install packages")
 
 
+# What the desktop reads and runs when it starts a release, and the record that says it is whole.
+STARTS = ("", "package.json", "dist/index.js", "dist/app/electron-main.js", "node_modules", "node_modules/electron/dist/electron.exe",
+          f"{staged_release.KEPT}/{staged_release.FILES}")
+
+
 def _verify(app: Path, expected: dict) -> None:
+    try:
+        closed = signed_in_access.unreadable(app / name for name in STARTS if not name or (app / name).exists())
+    except PermissionError:
+        closed = app
+    if closed:
+        raise staged_release.Refused(f"The signed-in account cannot read the release {app.name}, which was staged as administrator. "
+                                     "Remove that folder as administrator; the next update stages it again")
     # Without the local inventory, check() would download another copy of the release.
     if app.resolve() != app or not (app / staged_release.KEPT / staged_release.FILES).is_file():
         raise staged_release.Refused(f"{app} is not a complete local stage")
@@ -45,11 +57,9 @@ def prepare(home: Path, archive: Path, deps: list[Path]) -> Path:
     if target.exists():
         _verify(target, expected)
         return target
-    with tempfile.TemporaryDirectory(dir=releases, prefix=".stage-") as temp:
-        app = Path(temp) / "app"
+    with rollout.new_release(target) as app:
         rollout.unpack_source(archive, app, version)
         rollout.build_stage(app, _dependencies(app, deps, version), version)
         staged_release.keep(archive, app)
         _verify(app, expected)
-        app.rename(target)
     return target

@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { runAs, type Actor } from '../src/audit/Actor.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
@@ -87,14 +88,74 @@ test('changing the file needs nothing, changing the form makes a new version, an
   schedules.run(schedule);
   assert.equal((await settled(store, schedule)).message, 'Both orders of day 1');
   // The same file once more is the same automation.
-  assert.deepEqual(await recipes.mounted.add({ ...draft, name: 'Orders', limitMinutes: 5 }, person), { id, version: '1.1.0' });
+  assert.deepEqual(await recipes.mounted.add({ ...draft, name: 'Orders', limitMinutes: 5 }, person), { id, version: '1.1.0', was: '1.0.0' });
   assert.equal(recipes.mounted.draft(id).limitMinutes, 5);
   schedules.run(schedule);
   assert.equal((await settled(store, schedule)).status, 'succeeded');
   // One that goes further asks again.
-  assert.deepEqual(await recipes.mounted.add({ ...recipes.mounted.draft(id), effect: 'publish' }, person), { id, version: '2.0.0' });
+  assert.deepEqual(await recipes.mounted.add({ ...recipes.mounted.draft(id), effect: 'publish' }, person), { id, version: '2.0.0', was: '1.1.0' });
   schedules.run(schedule);
   assert.match((await settled(store, schedule)).message, /is for mine\.my-orders 1\.1\.0, and 2\.0\.0 is installed/);
+});
+
+const KIT = "program.command('trends').option('--day <n>', 'how far', 3);\nprogram.command('post').option('--publish', 'for all to see').option('--api-key <k>', 'of the shop');\nconsole.log(process.argv.slice(2).join(' '));";
+test('#443 each command of one script is an automation of its own, and so is another line with the same command', async t => {
+  const { dir, recipes, store, schedules } = lab(t), file = join(dir, 'card.cjs'), read = (words: string) => recipes.mounted.inspect({ path: `node "${file}" ${words}` }, person);
+  writeFileSync(file, KIT.replace(/^/, 'const program = { command: () => program, option: () => program };\n'));
+  const add = async (words: string, more: object = {}) => await recipes.mounted.add({ ...await read(words), ...more }, person) as { id: string; version: string; was?: string }, said = async (id: string) => (await recipes.run(id, {}, person)).report?.summary;
+  const trends = await add('trends --day 5', { name: 'Trends of the week' }), post = await add('post', { name: 'Post' });
+  assert.deepEqual([trends, post], [{ id: 'mine.card-trends', version: '1.0.0' }, { id: 'mine.card-post', version: '1.0.0' }]);
+  const { id: schedule } = await recipes.schedule(trends.id, { time: '08:00' }, person) as { id: string };
+  // With its flag or another answer the same command is other work: the ones there are stay as they are.
+  const loud = await add('post --publish', { name: 'Post for all', effect: 'publish' }), far = await add('trends --day 30', { name: 'Trends of the month' });
+  assert.deepEqual([loud, far], [{ id: 'mine.card-post-2', version: '1.0.0' }, { id: 'mine.card-trends-2', version: '1.0.0' }]);
+  assert.deepEqual([await said(trends.id), await said(post.id), await said(far.id)], ['trends --day 5', 'post', 'trends --day 30']);
+  assert.deepEqual([recipes.mounted.draft(post.id).effect, recipes.mounted.draft(loud.id).effect], ['draft', 'publish']);
+  // The same line once more is the same automation, and whoever adds it hears that.
+  const again = await read('trends --day 5');
+  assert.deepEqual(again.notes.map(({ code, about }) => [code, about]), [['THERE', { name: 'Trends of the week', id: trends.id }]]);
+  assert.deepEqual(await add('trends --day 5', { name: 'Trends' }), { id: trends.id, version: '1.1.0', was: '1.0.0' });
+  schedules.run(schedule);
+  assert.equal((await settled(store, schedule)).message, 'trends --day 5');
+  // It is told by its line also after its owner has changed the form, and after it was away.
+  await recipes.mounted.add({ ...recipes.mounted.draft(trends.id), limitMinutes: 5 }, person);
+  const gone = recipes.mounted.remove(trends.id, person);
+  recipes.mounted.restore(gone.removed!, gone.schedules, person);
+  assert.deepEqual(await add('trends --day 5'), { id: trends.id, version: '1.3.0', was: '1.2.0' });
+  assert.equal((await recipes.mounted.add(await read('trends'), agent)).id, 'mine.card-trends-3', 'an agent changes none by a slip either');
+  // No password is kept to tell two lines apart.
+  const { id: locked } = await add('post --api-key s3cret-word'), kept = (folder: string): string => readdirSync(folder, { withFileTypes: true }).map(one => one.isDirectory() ? kept(join(folder, one.name)) : readFileSync(join(folder, one.name), 'latin1')).join('');
+  assert.equal(locked, 'mine.card-post-3');
+  assert.ok(!kept(join(dir, 'recipes')).includes('s3cret-word') && !kept(join(dir, 'plaza')).includes('s3cret-word'));
+});
+
+test('#443 what 0.42.0 has hung up is known by the line it runs', async t => {
+  const { dir, recipes } = lab(t), file = join(dir, 'card.cjs'), read = (words: string) => recipes.mounted.inspect({ path: `node "${file}" ${words}` }, person);
+  writeFileSync(file, KIT);
+  await recipes.mounted.add({ ...await read('trends --day 5'), name: 'Old' }, person);
+  // As that release left it.
+  const there = join(dir, 'recipes', 'local', 'mine.card-trends'), registry = join(dir, 'plaza', 'registry.json'), data = JSON.parse(readFileSync(registry, 'utf8'));
+  await rm(join(there, 'line.json'));
+  delete data.installed['mine.card-trends'].source.given;
+  writeFileSync(registry, JSON.stringify(data));
+  assert.equal((await recipes.mounted.add(await read('trends --day 7'), person)).id, 'mine.card-trends-2');
+  assert.deepEqual(await recipes.mounted.add(await read('trends --day 5'), person), { id: 'mine.card-trends', version: '1.1.0', was: '1.0.0' });
+});
+
+test('a schedule waits while somebody runs its script by hand, and then does its work', async t => {
+  const { dir, recipes, store, scheduler } = lab(t), file = join(dir, 'slow.mjs'), go = join(dir, 'go'), told = join(dir, 'told.txt');
+  writeFileSync(file, `import { appendFileSync, existsSync } from 'node:fs';\nappendFileSync(${JSON.stringify(told)}, 'begun ');\nconst wait = setInterval(() => { if (!existsSync(${JSON.stringify(go)})) return; clearInterval(wait); appendFileSync(${JSON.stringify(told)}, 'ended '); }, 20);`);
+  const { id } = await recipes.mounted.add(await recipes.mounted.inspect({ path: file }), person) as { id: string }, { id: schedule } = await recipes.schedule(id, { time: '08:00' }, person) as { id: string };
+  const { done } = await recipes.start(id, {}, person);
+  scheduler.ask(schedule);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual([scheduler.isAsked(schedule), store.history(schedule)], [true, []], 'it was no failure of the schedule');
+  assert.throws(() => scheduler.run(schedule), /runs it by hand/);
+  writeFileSync(go, '');
+  assert.equal((await done).status, 'succeeded');
+  scheduler.tick();
+  assert.equal((await settled(store, schedule)).status, 'succeeded');
+  assert.equal(readFileSync(told, 'utf8'), 'begun ended begun ended ');
 });
 
 test('a script that is pasted is kept, taken away with its schedules, and brought back', async t => {
@@ -178,6 +239,50 @@ test('the password of a schedule is in no list and no file but the sealed one, a
   assert.notEqual(store.get(schedule).recipe!.inputs.api_key, kept);
   schedules.run(schedule);
   assert.match((await settled(store, schedule)).message, /^key of 7 letters/);
+});
+
+const MCP: Actor = { agent: 'codex', source: 'mcp-client', transport: 'mcp-http' };
+test('the password of a schedule goes to the script and the field it was entered for, and nowhere else', async t => {
+  const { recipes, schedules, store } = lab(t), add = async (file: string, content: string) => (await recipes.mounted.add(await recipes.mounted.inspect({ file, content }), person)).id;
+  const send = await add('send.mjs', '// waymark input api_key (secret)\nconsole.log("a key of", process.env.WAYMARK_INPUT_API_KEY.length)');
+  const spell = await add('spell.mjs', '// waymark input word (text)\n// waymark input pin (secret)\nconsole.log([...process.env.WAYMARK_INPUT_WORD ?? "", "|", ...process.env.WAYMARK_INPUT_PIN ?? ""].join(" "))');
+  await recipes.schedule(send, { inputs: { api_key: 'correct-horse' }, time: '08:00' }, person);
+  // An agent sees that there is a password, by a name that is no secret.
+  const { recipe: { inputs: { api_key: name } } } = (await runAs(MCP, () => schedules.list())).items[0] as { recipe: { inputs: Record<string, string> } };
+  const planned = (recipe: string, inputs: Record<string, unknown>) => runAs(MCP, () => recipes.schedule(recipe, { inputs, time: '09:00' }, agent)) as Promise<{ id: string }>;
+  const { id } = await planned(spell, { word: name });
+  schedules.run(id);
+  assert.equal((await settled(store, id)).message, [...name, '|'].join(' '), 'in a text it is text');
+  await assert.rejects(planned(spell, { pin: name }), /password/);
+  // The same script at another time has it too: that is where the person entered it.
+  const { id: evening } = await planned(send, { api_key: name });
+  schedules.run(evening);
+  assert.equal((await settled(store, evening)).message, 'a key of 13');
+});
+
+test('what a page says does not become an option of a script', async t => {
+  const { recipes, schedules, store } = lab(t), add = async (file: string, content: string) => (await recipes.mounted.add(await recipes.mounted.inspect({ file, content }), person)).id;
+  const look = await add('look.mjs', '// waymark input title (text)\nconsole.log(JSON.stringify({ summary: process.env.WAYMARK_INPUT_TITLE }))');
+  const save = await add('save.mjs', "// waymark input title ($)\nimport { parseArgs } from 'node:util';\nconst { values, positionals } = parseArgs({ options: { out: { type: 'string', default: 'usual.txt' } }, allowPositionals: true });\nconsole.log(positionals[0], 'to', values.out)");
+  const came = async (title: string) => {
+    const { id: first } = await recipes.schedule(look, { inputs: { title }, time: '08:00' }, person) as { id: string };
+    const { id: second } = await recipes.schedule(save, { inputs: { title: '{{before.summary}}' }, after: { schedule: first, on: 'success' } }, person) as { id: string };
+    schedules.run(first);
+    return await settled(store, second);
+  };
+  assert.equal((await came('Red shoes')).message, 'Red shoes to usual.txt');
+  const planted = await came('--out=planted.txt');
+  assert.equal(planted.status, 'failed', planted.message);
+  assert.match(planted.message, /begins with a dash/);
+});
+
+test('an agent names scripts of this computer: a share on the network is not even looked for', async t => {
+  const { recipes } = lab(t), { program } = { program: process.execPath };
+  for (const source of [{ path: '\\\\192.0.2.1\\share\\look.py' }, { path: `"\\\\192.0.2.1\\share\\python.exe" "${program}.mjs"` }, { path: '\\\\?\\UNC\\192.0.2.1\\share\\look.py' }]) {
+    const began = performance.now();
+    await assert.rejects(recipes.mounted.inspect(source, agent), (error: { data?: { reason?: string } }) => error.data?.reason === 'NOT_THIS_COMPUTER', source.path);
+    assert.ok(performance.now() - began < 5000, 'nobody waited for it');
+  }
 });
 
 test('a package of somebody else runs only what it brings, and only once a person trusts its hash', () => {

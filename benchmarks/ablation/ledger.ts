@@ -13,8 +13,9 @@ import { EFFECT_FILE, EFFECTS_DIR, SHARD_LOGS } from './sealedSet.js';
 /** Files written by the executor. verdicts.jsonl is written by the verifier process only. */
 export const EXECUTOR_FILES = ['attempts', 'requests', 'actions', 'observations', 'resources'] as const;
 export const LEDGER_FILES = [...EXECUTOR_FILES, 'verdicts'] as const;
-export type ExecutorFile = typeof EXECUTOR_FILES[number];
-export type LedgerFile = typeof LEDGER_FILES[number];
+/** dependencies.jsonl exists only in a shard with tasks that cannot run where it ran (scheduler.DependencyRow). */
+export type ExecutorFile = typeof EXECUTOR_FILES[number] | 'dependencies';
+export type LedgerFile = typeof LEDGER_FILES[number] | 'dependencies';
 
 export const shardDir = (runDir: string, worker: number) => join(runDir, 'shards', `w${worker}`);
 export const ledgerPath = (dir: string, file: LedgerFile) => join(dir, `${file}.jsonl`);
@@ -81,7 +82,7 @@ export class ShardLedger {
   }
 
   /** Current byte size of each execution file (the start of the next attempt's range). */
-  offsets(): Record<Exclude<ExecutorFile, 'attempts'>, number> {
+  offsets(): Record<Exclude<ExecutorFile, 'attempts' | 'dependencies'>, number> {
     const size = (file: ExecutorFile) => existsSync(ledgerPath(this.dir, file)) ? statSync(ledgerPath(this.dir, file)).size : 0;
     return { requests: size('requests'), actions: size('actions'), observations: size('observations'), resources: size('resources') };
   }

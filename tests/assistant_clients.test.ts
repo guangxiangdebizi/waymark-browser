@@ -103,6 +103,10 @@ for (const api of APIS) {
     assert.ok(Date.now() - began >= 110 && pause.until - began >= 100);
     server.next({ error: { status: 429, body: { error: { message: 'Rate limit reached' } }, headers: { 'retry-after': '3600' } } });
     assert.equal((await refusal(asking({ connection: connection(api) }))).waitMs, 3_600_000, 'an hour is for the person to decide');
+    server.next(...[1, 2].map(() => ({ error: { status: 429, body: { error: { message: 'Rate limit reached' } }, headers: { 'retry-after': '0' } } })), { text: 'and now' });
+    const again = Date.now();
+    assert.equal((await hear(asking({ connection: connection(api) }), { ...QUICK, pausesMs: [80, 80] })).text, 'and now');
+    assert.ok(Date.now() - again >= 150, 'no time named by the provider is no reason to use up all tries at once');
   });
 }
 

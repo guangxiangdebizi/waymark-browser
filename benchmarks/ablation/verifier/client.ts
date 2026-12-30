@@ -29,8 +29,8 @@ export class VerifierClient {
   private constructor(private readonly child: ChildProcessWithoutNullStreams, readonly version: string, readonly pid: number) {}
 
   /** entry: test seam only (a stand-in that reports its environment); the verifier is verifier/main.ts. */
-  static async start(shardDir: string, options: { entry?: string } = {}): Promise<VerifierClient> {
-    const child = spawn(process.execPath, ['--import', 'tsx', options.entry ?? join(here, 'main.ts'), '--shard', shardDir], { cwd: repoRoot, env: verifierEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  static async start(shardDir: string, options: { entry?: string; args?: string[] } = {}): Promise<VerifierClient> {
+    const child = spawn(process.execPath, ['--import', 'tsx', options.entry ?? join(here, 'main.ts'), '--shard', shardDir, ...(options.args ?? [])], { cwd: repoRoot, env: verifierEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
     const lines = createInterface({ input: child.stdout });

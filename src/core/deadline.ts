@@ -52,6 +52,12 @@ export function fixDeadline<T extends DeadlineArgs>(args: T): T {
   return { ...rest, deadlineAt: at } as T;
 }
 
+/** When whoever runs the call gives up on it, for a call that set no time itself. It cuts nothing off here: work that can choose its pace looks at it. */
+const served = new AsyncLocalStorage<number>();
+export const withServerLimit = <T>(at: number, work: () => T): T => served.run(at, work);
+/** What is left for the call as a whole, by its own deadline and by the limit it is served under. */
+export const callTimeLeft = (): number => Math.min(timeLeft(), (served.getStore() ?? Infinity) - Date.now());
+
 export const timeLeft = (): number => (storage.getStore()?.at ?? Infinity) - Date.now();
 export const deadlinePassed = (): boolean => timeLeft() <= 0;
 /** Whether something that was cut to the time left (`limitMs`) has used it up. The browser keeps that time with a clock of its own, which can be a few milliseconds ahead. */

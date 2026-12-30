@@ -1,5 +1,5 @@
 import { armById } from '../arms.js';
-import { LibraryView, type ScriptEntry } from '../library.js';
+import { LibraryView, type OfferedScript } from '../library.js';
 import { Deadline } from '../stepRunner.js';
 import type { FrameChannel } from './frames.js';
 import { RemoteLedger, RemoteMeter, remoteProvider, type Forwarder } from './remote.js';
@@ -10,7 +10,7 @@ export interface Issue {
   attempt_id: string; task_id: string; intent: string; start_path: string; entry_prefix: string; arm: string; backend: string;
   limits: { maxTurns: number; maxToolCalls: number; maxMicroActions: number; timeBudgetMs: number };
   wait_policy: { settle_ms: number; pacing: 'zero'; typing_tier: string };
-  library: Array<{ name: string; description: string; steps: unknown }>;
+  library: OfferedScript[];
 }
 
 export interface ExecutorContext { channel: FrameChannel; issue: Issue; forwarder: Forwarder }
@@ -22,11 +22,8 @@ export async function ready(channel: FrameChannel, setupMs: number, witness: Rec
   return new Deadline(ack.deadline_ms);
 }
 
-/** The replay library as issued: names, descriptions and steps for this arm, nothing about outcomes. */
-export function libraryOf(issue: Issue): LibraryView {
-  const entries = issue.library.map(e => ({ name: e.name, task_id: '', description: e.description, steps: e.steps as ScriptEntry['steps'], captured_from: { run: 'issued', cell: '', attempt_id: '', verdict_id: '' } }));
-  return new LibraryView(entries.length ? { path: 'issued', sha256: 'issued', file: { schema: 'wm-ablation-library/1', frozen_at: '', entries } } : undefined);
-}
+/** The replay library as issued: names, descriptions, inputs and steps, nothing about sources or outcomes. */
+export const libraryOf = (issue: Issue): LibraryView => new LibraryView(issue.library);
 
 /** The parts of runAgent's dependencies that go through the coordinator (model, ledger) or come from the issue. */
 export function remoteAgentDeps(x: ExecutorContext) {

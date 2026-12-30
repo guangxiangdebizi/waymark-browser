@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * Requests only a web page can make are refused, whoever the page belongs to and with or without tokens (#112): the
  * console is same-origin, and programs on this computer send neither `Origin` nor `Sec-Fetch-Site`. A page reaches a
@@ -34,4 +36,20 @@ export function refuseWebRequest(facts: WebRequestFacts): WebRefusal | undefined
   // Following a link to the console is a person's step: the page that holds the link neither reads nor frames it.
   if (origin === undefined && facts.method === 'GET' && facts.fetchMode === 'navigate' && facts.fetchDest === 'document' && !isEndpoint(path)) return undefined;
   return { kind: 'origin', error: path === '/mcp' ? 'Cross-origin MCP request refused' : 'Cross-origin cockpit request refused' };
+}
+
+/** Whether an address is a name somebody could point at this computer. Of `localhost` and of numbers nobody can, and a browser always sends one. */
+function pointable(host = 'localhost'): boolean {
+  const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return name.toLowerCase() !== 'localhost' && !isIP(name);
+}
+
+/**
+ * For a port that has nothing for any page, such as DevTools. Chrome itself refuses there an `Origin` and a `Host` that
+ * is a name; whoever stands in front of it and asks it in words of their own has to refuse them in its place. The port in
+ * `Host` may be another one: a program on another computer comes through a tunnel. The port's own address as the origin
+ * is no page's, because no page comes from there: some WebSocket clients, such as Python's websocket-client, send it.
+ */
+export function sentByPage({ host, origin, 'sec-fetch-site': site }: { host?: string; origin?: string; 'sec-fetch-site'?: string | string[] }): boolean {
+  return pointable(host) || origin !== undefined && origin !== `http://${host}` || FOREIGN_SITES.has(String(site));
 }

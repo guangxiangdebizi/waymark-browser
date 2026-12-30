@@ -162,7 +162,18 @@ class Rollout(Case):
             self.resolve(action="admit", tag="v9.1.0")
         self.assertEqual(self.resolve(action="admit", tag="v9.1.0", commit="d" * 12).commit, "d" * 40)
 
-    def staged(self, name: str, new: dict, old: dict) -> rollout.Release:
+    def test_a_stage_that_was_interrupted_is_done_again(self):
+        """It left a folder with the name of the release, and every later try stopped at "inspect before retrying"."""
+        packages = {"": {"version": "1"}}
+        with self.assertRaisesRegex(OSError, "No space left"):
+            self.staged("first", packages, packages, fails=True)
+        self.assertEqual(list(self.app.parent.iterdir()), [])
+        (self.app.parent / ".stage-0123abcd/app").mkdir(parents=True)  # the computer went off
+        release = self.staged("again", packages, packages)
+        self.assertEqual(list(self.app.parent.iterdir()), [release.app])
+        self.assertEqual(staged_release.check(release.app)["files"], 5)
+
+    def staged(self, name: str, new: dict, old: dict, fails=False) -> rollout.Release:
         """The release with the lockfile `new`, staged with the packages of an installation that has `old`."""
         shutil.rmtree(self.app, ignore_errors=True)
         deps = self.temp / name / "deps"
@@ -176,8 +187,11 @@ class Rollout(Case):
 
         def build(command, cwd, **_):
             if "copy-app-assets" in str(command):
-                (release.app / "dist").mkdir()
-                (release.app / "dist" / "index.js").write_text("built")
+                (cwd / "dist").mkdir()
+                (cwd / "dist" / "index.js").write_text("built")
+                self.assertFalse(release.app.exists(), "what has the name of a release is whole")
+                if fails:
+                    raise OSError(28, "No space left on device")
             return "waymark-browser 9.1.0"
         with patch.object(release, "preflight", return_value={"port": 1, "app_dir": str(deps)}), patch.object(rollout, "run", build):
             release.stage(opts.archive, deps)

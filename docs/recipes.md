@@ -188,7 +188,7 @@ other one is pinned to the version it was made for: after an update it says so a
 is for what a person has looked at. A recipe that goes beyond `draft` is turned on only with a person's grant for that
 schedule (`recipe.grant`: effect, who, when), shown on the schedule and taken away with one button (`waymark recipes
 ungrant`), which also turns the schedule off. An agent can change the rest of such a schedule, turn it off or take the
-grant away, but cannot give a grant or turn it on. **A missed run of a recipe that publishes, deletes or pays is never
+grant away, but cannot give a grant, turn it on, or put another recipe or another version under the grant. **A missed run of a recipe that publishes, deletes or pays is never
 made up for**: it runs within five minutes of its time or not at all, and the run record says why. Read and draft
 recipes are made up for within six hours, like other plans.
 

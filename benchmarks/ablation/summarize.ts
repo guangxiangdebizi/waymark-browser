@@ -2,6 +2,9 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AttemptEnded } from './attempts.js';
 import { runAdmission } from './analysis/admission.js';
+import { armById } from './arms.js';
+import type { LibraryRecord } from './library.js';
+import { replayGap } from './replayAdmission.js';
 import { GAP_STATES, type EventState } from './costs.js';
 import { publishSnapshot, readSnapshot } from './dataset.js';
 import { formatNano } from './prices.js';
@@ -35,7 +38,11 @@ export function wilson(k: number, n: number, z = 1.959963984540054): Rate | null
 
 function emptyGroup(model: string, arm: string) {
   return {
-    model, arm, planned: 0, started: 0, sealed: 0, pending: 0, verifiable: 0, not_judgeable: 0,
+    model, arm, planned: 0, started: 0, sealed: 0, pending: 0,
+    /** Planned cells of tasks this environment cannot run (a site not deployed, no business rule): never started, never failures. */
+    missing_dependency: 0, verifiable: 0, not_judgeable: 0,
+    /** Why a replay arm has no formal figure (replayAdmission.ts); null otherwise. */
+    replay_gap: null as string | null,
     business_success: 0, protocol_completed: 0, strict_success: 0, conflicts: 0,
     strict_rate: null as Rate | null, business_rate: null as Rate | null, strict_per_started: null as number | null, strict_per_planned: null as number | null,
     attempts: { total: 0, quarantined: 0, harness_error: 0 },
@@ -80,6 +87,8 @@ export function summarizeDataset(ds: VerifiedDataset) {
   const groupKey = (cell: PlanCell) => `${cell.coords.model}\0${cell.coords.arm}`;
   const groups = new Map<string, GroupSummary>();
   for (const cell of cells) { const key = groupKey(cell); if (!groups.has(key)) groups.set(key, emptyGroup(cell.coords.model, cell.coords.arm)); groups.get(key)!.planned++; }
+  const blocked = new Set(ds.shards.flatMap(s => [...s.dependencies.keys()]));
+  for (const cell of cells) if (blocked.has(cell.coords.task_id)) groups.get(groupKey(cell))!.missing_dependency++;
   const attemptCell = new Map<string, string>(), startedCells = new Set<string>(), sealedCells = new Set<string>();
   const groupOfCell = (key: string) => { const cell = cellOf.get(key); return cell ? groups.get(groupKey(cell)) : undefined; };
   for (const row of rows.attempts) {
@@ -150,8 +159,9 @@ export function summarizeDataset(ds: VerifiedDataset) {
   }
   // Review r8 §2.2: one admission predicate for the summary, the fact layer and the tables' index.
   const gate = runAdmission(ds);
+  for (const c of cells) { const gap = replayGap(ds.run?.invariant, c.coords); if (gap) groups.get(groupKey(c))!.replay_gap ??= gap; }
   for (const g of groups.values()) finish(g, known.get(g) ?? new Map(), sunk.get(g) ?? new Map(), gate.formal);
-  return { source_root_sha256: ds.root_sha256, gate, ledger_problems: ds.problems, labels: runLabels(rows, cells), groups: [...groups.values()], controls: summarizeControls(ds.controls), manifests: rows.manifests.length };
+  return { source_root_sha256: ds.root_sha256, gate, ledger_problems: ds.problems, labels: [...runLabels(rows, cells), ...dependencyLabels(ds)], groups: [...groups.values()], controls: summarizeControls(ds.controls), manifests: rows.manifests.length };
 }
 
 /** The summary of a run directory: one snapshot, verified as publishable, then tabled. */
@@ -168,7 +178,7 @@ function finish(g: GroupSummary, known: Map<string, bigint>, sunk: Map<string, b
   g.wall.other_ms = g.wall.wall_ms - g.wall.model_wait_ms - g.wall.backoff_ms - g.wall.tool_ms;
   g.cost.known_by_currency = fmt(known);
   g.cost.sunk_by_currency = fmt(sunk);
-  g.unit_cost.withheld = !formal ? 'diagnostic summary (see gate)' : g.reachability.not_comparable ? `${g.reachability.not_comparable} observation(s) not comparable (reachability gap)` : null;
+  g.unit_cost.withheld = !formal ? 'diagnostic summary (see gate)' : g.reachability.not_comparable ? `${g.reachability.not_comparable} observation(s) not comparable (reachability gap)` : g.replay_gap;
   if (g.unit_cost.withheld) return;
   for (const [currency, total] of known) {
     for (const [kind, successes] of [['strict', g.strict_success], ['business', g.business_success]] as const) {
@@ -186,12 +196,30 @@ function addTimings(g: GroupSummary, row: AttemptEnded): void {
   g.wall.wall_ms += row.timings.wall_ms; g.wall.model_wait_ms += row.timings.model_wait_ms; g.wall.backoff_ms += row.timings.backoff_ms ?? 0; g.wall.tool_ms += row.timings.tool_ms;
 }
 
+/** What the planned tasks still miss, by reason, so a partial run is never read as a complete one. */
+function dependencyLabels(ds: VerifiedDataset): string[] {
+  const tasks = new Map(ds.shards.flatMap(s => [...s.dependencies])), by = new Map<string, number>();
+  for (const row of tasks.values()) for (const reason of row.reasons) by.set(reason, (by.get(reason) ?? 0) + 1);
+  if (!tasks.size) return [];
+  const cells = (ds.plan?.cells ?? []).filter(c => tasks.has(c.coords.task_id)).length;
+  return [`MISSING DEPENDENCY: ${tasks.size} planned task(s), ${cells} cell(s), did not run here and are not failures: ${[...by].sort((a, b) => b[1] - a[1]).map(([reason, n]) => `${reason} (${n})`).join('; ')}`];
+}
+
+/** What the figures of a replay arm stand on (issue #147). */
+function replayLabel(library: Partial<LibraryRecord> | null | undefined): string {
+  const scripts = Object.entries(library?.scripts ?? {}), passed = scripts.filter(([, v]) => v === 'held-out-transfer').map(([name]) => name);
+  if (library?.validity === 'held-out-transfer') return `L3 HELD-OUT TRANSFER: every script offered (${passed.join(', ')}) was learned on other tasks and passed the verifier on values none of its sources had.`;
+  if (library?.validity === 'no-scripts') return 'L3 WITHOUT SCRIPTS: the library offers none, so the arm shows what looking into it costs, not reuse.';
+  return 'L3 CONNECTIVITY ONLY: the replay library holds a script that was never tried on held-out values; L3 figures show the replay path works, not that scripts transfer (issue #147).';
+}
+
 function runLabels(rows: { requests: Array<{ rows: Array<{ phase: string; synthetic?: boolean }> }>; manifests: Array<Record<string, unknown>> }, cells: PlanCell[]): string[] {
   const labels: string[] = [];
   if (rows.requests.some(s => s.rows.some(row => row.phase === 'sent' && row.synthetic))) labels.push('SYNTHETIC USAGE: requests from the scripted provider; usage numbers are request/reply bytes, not provider tokens.');
   if (rows.manifests.some(m => m.executor === 'sim')) labels.push('SELF-TEST EXECUTOR: no browser and no model actions (executor "sim").');
   if (rows.manifests.some(m => (m.price_table as { synthetic?: boolean } | undefined)?.synthetic)) labels.push('TEST PRICES: currency XTS, not a real price table.');
-  if (cells.some(cell => cell.coords.arm === 'L3')) labels.push('L3 CONNECTIVITY ONLY: the replay library was captured from the same tasks with the same values; L3 figures show the replay path works, not that scripts transfer (issue #147).');
+  if (rows.manifests.some(m => (m.settings as { sites?: { substitute_engine?: boolean } } | undefined)?.sites?.substitute_engine)) labels.push('SUBSTITUTE SITES: the site copies are the test sites of this repository, not the benchmark\'s images.');
+  if (cells.some(cell => armById(cell.coords.arm).replay)) labels.push(replayLabel(rows.manifests.at(-1)?.library as Partial<LibraryRecord> | null | undefined));
   return labels;
 }
 

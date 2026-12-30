@@ -26,7 +26,10 @@ async function shopper(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'wm-410-')), servers: Server[] = [];
   const site = async () => {
     const server = createServer((req, res) => {
-      res.setHeader('content-type', req.url === '/worker.js' ? 'text/javascript' : 'text/html');
+      res.setHeader('content-type', req.url?.endsWith('worker.js') ? 'text/javascript' : 'text/html');
+      if (req.url === '/slow') { setTimeout(() => res.end('<title>slow</title>'), 2500); return; }
+      if (req.url === '/fetches') { res.end(SHOP.replace('/worker.js', '/fetching-worker.js')); return; }
+      if (req.url === '/fetching-worker.js') { res.end("self.addEventListener('fetch', event => event.respondWith(fetch(event.request)))"); return; }
       res.end(req.url === '/worker.js' ? "self.addEventListener('fetch', () => undefined)" : req.url === '/form' ? FORM : SHOP);
     });
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
@@ -73,4 +76,19 @@ test('#410: a profile that does leak is recycled once nobody needs its tabs', { 
   await draft.page.fill('textarea', '');
   assert.equal((await runtime.reconcile('on-demand')).recycled, 'shop');
   assert.ok((await runtime.tabs('list') as PageSummary[]).some(tab => tab.id === draft.id), 'its tab is parked, not lost');
+});
+
+test('#410: a worker that is just fetching the page of a visit is not ended', { timeout: 120_000 }, async t => {
+  const { runtime, site, open } = await shopper(t), home = `${await site()}/form`, shop = await site();
+  await open(home);
+  const visits = await open(`${shop}/fetches`), went = (url: string) => runAs(agent, () => runtime.navigateAction(visits.id, 'url', url));
+  await visits.page.waitForFunction(() => document.title === 'ready', undefined, { timeout: 15_000 });
+  await went(home);
+  assert.deepEqual((await runtime.reconcile('on-demand')).orphans.map(orphan => orphan.kind), ['service_worker'], 'nobody is on the site');
+  const began = Date.now(), visit = went(`${shop}/slow`);
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.deepEqual((await runtime.reconcile('on-demand')).orphans, [], 'the worker has a visit to answer');
+  await visit;
+  assert.equal(await visits.page.title(), 'slow');
+  assert.ok(Date.now() - began < 15_000);
 });

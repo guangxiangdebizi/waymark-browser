@@ -129,5 +129,7 @@ test('without a DevTools session text and shortcuts go the way of Playwright', a
   const page = { keyboard, evaluate: async () => 'MacIntel', context: () => ({ newCDPSession: async () => { throw new Error('CDP session is only available in Chromium'); } }) } as never;
   await enterText(page, '\u4e2d\u6587');
   await pressShortcut(page, 'a');
-  assert.deepEqual(sent, [['insertText', '\u4e2d\u6587'], ['press', `${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`]]);
+  // Key by key: Playwright's own `press` leaves the modifier down when the key in it fails.
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  assert.deepEqual(sent, [['insertText', '\u4e2d\u6587'], ['down', modifier], ['down', 'a'], ['up', 'a'], ['up', modifier]]);
 });

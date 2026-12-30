@@ -16,6 +16,8 @@ export interface MountDraft {
   interpreter?: string;
   inputs: RecipeInputs;
   args: ProgramArg[];
+  /** The words of its line that became first answers, without passwords. With the fixed ones among `args` they tell two automations of one script apart (#443). */
+  given?: string[];
   /** What it can do that cannot be taken back, as its owner says. `draft`: nothing of that kind. */
   effect: 'draft' | 'publish' | 'delete' | 'pay';
   limitMinutes?: number;
@@ -25,11 +27,11 @@ export interface MountDraft {
 }
 /** Something to know before it runs by itself. `code`: what a page says of it in its own words; `about` fills these in. */
 export interface MountNote { code: MountNoteCode; about?: Record<string, string | number>; text: string }
-export type MountNoteCode = 'NO_INTERPRETER' | 'PACKAGES_MISSING' | 'OTHER_PYTHON' | 'ASKS' | 'REPEATS' | 'COMMANDS' | 'MISTAKE' | 'NOT_READ';
+export type MountNoteCode = 'NO_INTERPRETER' | 'PACKAGES_MISSING' | 'OTHER_PYTHON' | 'ASKS' | 'REPEATS' | 'COMMANDS' | 'MISTAKE' | 'NOT_READ' | 'THERE' | 'MODULES_ELSEWHERE';
 
 /** One thing a script wants to be told, as whoever read the script puts it. */
 export interface Wanted {
-  name: string; type?: string; help?: string | null; flag?: string; list?: boolean; each?: boolean;
+  name: string; type?: string; help?: string | null; flag?: string; /** The other names of that flag. */ also?: string[]; list?: boolean; each?: boolean;
   choices?: string[] | null; default?: string | number | boolean | Array<string | number> | null; required?: boolean; format?: 'secret' | 'file' | 'url' | 'multiline';
 }
 
@@ -75,6 +77,7 @@ export function formOf(wanted: Wanted[]): { inputs: RecipeInputs; args: ProgramA
     if (item.required && item.type !== 'boolean') required.push(name);
     if (item.flag !== '') args.push({ input: name, ...(item.flag ? { flag: item.flag } : {}), ...(item.each ? { each: true } : {}) });
   }
-  // Words without a flag are told apart by their order, so an empty one in the middle may not be left out.
-  return { inputs: { type: 'object', properties, required, order: Object.keys(properties) }, args };
+  // An option that takes several words would take those without one that follow, too, so it goes last.
+  const isLong = (arg: ProgramArg) => typeof arg === 'object' && Boolean(arg.flag) && !arg.each && properties[arg.input].type === 'array';
+  return { inputs: { type: 'object', properties, required, order: Object.keys(properties) }, args: [...args.filter(arg => !isLong(arg)), ...args.filter(isLong)] };
 }

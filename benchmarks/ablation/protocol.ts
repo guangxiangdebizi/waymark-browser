@@ -8,8 +8,10 @@ import { canonicalJson, sha256 } from './canonical.js';
  * with a different protocol is refused. Code that enforces a rule names it in a comment; the README explains each.
  */
 
-/** v4 (review r7): one effect authority, labelled and object-bound environment writes, response-stage CSP, latched aborts, billing events by the gateway's event id. */
-export const PROTOCOL_ID = 'wm-ablation-protocol/4';
+/** v4 (review r7): one effect authority, labelled and object-bound environment writes, response-stage CSP, latched aborts, billing events by the gateway's event id.
+ * v5 (issues #146, #147): real site copies as an environment, the official score from a recorded evaluation, replay scripts with inputs and
+ * their proof on held-out values, refs of the full tree from the runtime's own registry (it writes no attribute since #103). */
+export const PROTOCOL_ID = 'wm-ablation-protocol/5';
 
 export const ATOMIC_KINDS = ['click', 'fill', 'select', 'type', 'press', 'hover', 'scroll', 'navigate'] as const;
 export { BATCH_MAX_STEPS };
@@ -45,7 +47,7 @@ export const PROTOCOL = Object.freeze({
     act: 'one atomic action per call; fill takes one field (ref or direct target, and value) in every arm (decision 2)',
     fields: 'not a parameter of any tool or step; several fields are several steps of a batch or replay',
     batch: `1 to ${BATCH_MAX_STEPS} steps, each validated with the same schema as act, plus wait {ms} and navigate {url}; expect only on act kinds`,
-    replay: 'action "list" or "run" (run needs name); library steps validated with the same schema at freeze, load and run; a script runs at most once per attempt (a second run is refused, REPLAY_ALREADY_RUN): the steps it dispatched stay done and are never redone by the replay path',
+    replay: 'action "list" or "run" (run needs name, and params with a string for every input the script lists; missing or unknown inputs are refused before anything is dispatched, a value is put into the steps as it is); library steps validated with the same schema at freeze, load and run; a script runs at most once per attempt (a second run is refused, REPLAY_ALREADY_RUN): the steps it dispatched stay done and are never redone by the replay path',
     normalisation: 'one function turns a validated step into the runtime act input, for act, batch and replay alike'
   },
   budget: {
@@ -81,12 +83,29 @@ export const PROTOCOL = Object.freeze({
     enforcement: 'navigate (tool and step) is refused before dispatch for any other origin; in the browser every request of a page other than the attempt page is aborted (popups, window.open, target=_blank), and every request of the attempt page to another origin is aborted, each redirect hop included (DevTools Fetch at the request stage); allowed requests carry the attempt and operation headers on every hop; every document, script and worker response gets a Content-Security-Policy connect-src of the allowed origins at the response stage, so WebSocket, fetch and EventSource of pages, popups and workers to another origin are refused by the browser (review r7 §2.4); blocked requests, CSP refusals of pages, pages opened and downloads are counted',
     not_covered: 'an already active service worker answering from its cache (registrations are cleared before each attempt), WebRTC, and the count of CSP refusals inside workers (refused, not counted); see README limitations'
   },
+  /**
+   * Issue #147: what a replay library is, and when figures of the replay arm may count. The library is an input of the
+   * run (its digest, validity and the tasks it was learned or tried on are in the run record), never written during one.
+   */
+  replay_library: {
+    learning: 'from three verified L2 successes at different instances of one task family, with the same steps; a field that differs is an input only when the instance\'s public input values explain it; anything else teaches nothing and is reported with its reason',
+    proof: 'one ordinary L3 run on an instance with no value of any source: the script, given the values of the task text, does every browser action, stops nowhere, and the verifier that judged the sources finds a strict success; one failure withdraws the script',
+    offered: 'scripts proven that way, and scripts nobody has tried (connectivity only); a script that failed is kept as evidence and never offered',
+    admission: 'a cell of a replay arm enters formal figures only when every script offered is proven, none was learned or tried on its task, and none was learned on the benchmark it is measured on; other arms are not affected'
+  },
   environment: {
     lease: 'one exclusive lease per attempt: restore, initial-state witness, task issue, stop new actions at cutoff, wait for write receipts, read-only seal, release',
     browser_state: 'cookies, storage and cache of the allowed origins cleared before every attempt and checked empty (witness); tabs opened by the attempt are closed',
     seed_position: 'index of the initial state (decision 7); the adapter maps it to the official seed; the fixture has exactly one (position 0)',
     writes: 'every write carries the attempt and an operation key (unlabelled: refused 428) and the form token of one object inside the task write scope (other object 409, outside the scope 403); one operation key commits at most once (same payload: replayed receipt; different: 409); a replay step reuses the operation key of an identical earlier step of the attempt (review r7 §2.2)',
-    journal: 'the whole environment journal of a shard is a sealed run input: one entry and one clean release per lease, receipts equal to the environment record; a successor closes a dangling lease after probing it (review r7 §2.5)'
+    journal: 'the whole environment journal of a shard is a sealed run input: one entry and one clean release per lease, receipts equal to the environment record; a successor closes a dangling lease after probing it (review r7 §2.5), and probes one that was released unclean again before it starts',
+    real_sites: {
+      copies: 'every attempt gets fresh containers of the locked image ids on loopback ports, never pulled, restarted or shared; all sites of a task or none; removed with the attempt, and by the next session when this one was killed',
+      witness: 'the site lock holds the image ids and the digest of each task\'s initial state from two fresh copies; a copy that differs gets no attempt',
+      entry: 'the environment logs in and keeps the session: labelled requests of the attempt get it, unlabelled ones are anonymous, another attempt\'s are refused; the executor never sees an account',
+      writes: 'admitted, labelled and registered as above, one at a time; committed only when the site\'s own change log shows a row, no_effect when it answered and nothing changed, unconfirmed (not judgeable) when nobody can tell; every change of the end state must belong to a receipt',
+      missing: 'a task whose sites, business rule or locked initial state are missing stays in the plan, unstarted, and is reported as a missing dependency, never as a failure'
+    }
   },
   /** Review r7 §2.1: one authority per shard answers "may this effect happen now" for provider sends and environment writes. */
   effects: {
@@ -99,7 +118,7 @@ export const PROTOCOL = Object.freeze({
   outcomes: {
     business: 'success | failure | not_judgeable, from the sealed end state, the initial-state witness and the write receipts (decision 4)',
     protocol: 'completed when the model called done with status completed',
-    official: 'placeholder: null until an official evaluator runs inside the verifier process',
+    official: 'the pinned official evaluator, run on containers made from the sealed end state after their state read back equal, by a process of its own that writes down every page and site answer; the verifier runs it again on those answers with the attempt\'s final answer, strictly in order; what a rebuilt page cannot show, or a step that failed, is unavailable with its reason, never 0; never part of the business outcome',
     conflict: 'business and protocol disagree (e.g. correct end state without done)',
     strict_success: 'business success and protocol completed',
     denominator: 'every sealed cell; not judgeable stays in the denominator'
@@ -133,7 +152,7 @@ export const PROTOCOL = Object.freeze({
   full_ax: {
     frames: 'main frame and every same-process child frame (up to 10), as the compact snapshot can reach them',
     trimming: 'names to 180 characters, values to 60, password values hidden, generic/none/presentation nodes without a name dropped',
-    refs: 'the compact snapshot taken in the same call allocates the refs; the observation row records the compact ref set, the refs shown, whether the document stayed the same and whether every ref still sits on the DOM node it was given to, whether every ref has the same role, accessible name, state and target in both captures (semantic_changed_refs) and whether the document version moved between them (any DOM change other than the refs the snapshot writes, counted from before the snapshot to after the tree; review r8 §1); a change between the captures re-takes both once, a gap after that marks the observation not comparable'
+    refs: 'the compact snapshot taken in the same call allocates the refs; the observation row records the compact ref set, the refs shown, whether the document stayed the same and whether every ref still sits on the DOM node it was given to, whether every ref has the same role, accessible name, state and target in both captures (semantic_changed_refs) and whether the document version moved between them (any DOM change, counted from before the snapshot to after the tree; review r8 §1); refs are read from the runtime\'s registry in the document\'s isolated world; a change between the captures re-takes both once, a gap after that marks the observation not comparable'
   }
 });
 

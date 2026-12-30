@@ -295,10 +295,18 @@ def let_go(schedule: str) -> bool:
     return True
 
 
+def broken(entry: dict) -> str | None:
+    """Why an entry that is there starts nothing. An update of Python or a virtual environment that was deleted takes away what it
+    starts, and no system says so."""
+    python = Path(entry["command"][0])
+    return f"The entry in {entry['system']} starts {python}, which is gone." if python.is_absolute() and not python.is_file() else None
+
+
 def shown(entry: dict, host) -> dict:
     minute, every = rhythm(entry)
     return {"schedule": entry["schedule"], "name": entry["name"], "system": entry["system"], "entry": entry["label"], "present": host.present(entry),
-            "asks": f"every {f'hour at minute {minute}' if every == 60 else f'{every} minutes'}, and runs it when it is due", "command": entry["command"]}
+            "asks": f"every {f'hour at minute {minute}' if every == 60 else f'{every} minutes'}, and runs it when it is due", "command": entry["command"],
+            **({"problem": f"{problem} Run `waymark schedules install {entry['schedule']}` again."} if (problem := broken(entry)) else {})}
 
 
 def installed() -> list[dict]:

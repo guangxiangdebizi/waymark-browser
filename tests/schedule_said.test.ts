@@ -50,6 +50,15 @@ test('what did its work needs no words, and the words of a module stay its own, 
   assert.equal(said({ message: 'failed: No price list before 2026-12-30T01:00:00Z; the last was of 2026-12-28.' }), 'No price list before Dec 30, 09:00; the last was of 2026-12-28.');
 });
 
+test('what became of a script is said in words, with its own beside them', () => {
+  const zh = (code: string, message: string) => said({ code, message }, 'zh-CN');
+  assert.equal(zh('INTERRUPTED', 'interrupted: Its time was over, so the program was ended before it was done. Give it more minutes, or let it do its work in parts and say `more` in its result.'), '到了时限还没有运行完。可以在“编辑”里延长最长运行时间。');
+  assert.equal(zh('PROGRAM_GONE', 'failed: C:\\kit\\查 库存.py is not there. It was moved, renamed or deleted. Nothing ran. Put it back, or add the script again from where it is now.'), '脚本已经不在原来的位置：C:\\kit\\查 库存.py。放回去，或者从新位置再添加一次。');
+  assert.equal(zh('PROGRAM_FAILED', 'failed: run.py ended with exit code 3: ValueError: no price'), '脚本没有正常结束（退出码 3）。 ValueError: no price');
+  assert.equal(said({ code: 'PROGRAM_FAILED', message: 'failed: run.py ended with exit code 3 and said nothing.' }), 'The script did not end normally (exit code 3).');
+  assert.equal(zh('PROGRAM_SAYS_FAILED', 'failed: 店铺 3 没有登录'), '店铺 3 没有登录');
+});
+
 test('every sentence Waymark itself writes into a record is said in words', () => {
   const own = /'((?:Schedule (?:stopped|requires|could|tab)|Worker stopped|Waymark ended|Missed|Local model|Browser collection)[^']*)'|`((?:Schedule stopped|Execution deadline|Missed its time|Profile "|The schedule is for|The time box)[^`]*)`/g;
   const found = ['scheduler', 'store', 'browser', 'plan'].flatMap(file => [...readFileSync(new URL(`../src/schedules/${file}.ts`, import.meta.url), 'utf8').matchAll(own)].map(([, plain, filled]) => plain ?? filled.replace(/\$\{[^}]*\}/g, '7')));

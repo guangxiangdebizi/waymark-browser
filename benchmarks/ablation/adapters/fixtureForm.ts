@@ -1,14 +1,15 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { EffectAuthority, type Ticket } from '../authority.js';
 import { canonicalSha256, sha256 } from '../canonical.js';
-import { createOnce, StaleEpochError } from '../claims.js';
-import { JsonlAppender } from '../ledger.js';
+import { StaleEpochError } from '../claims.js';
 import type { TaskIssue, TaskSpec } from '../types.js';
-import { ATTEMPT_HEADER, OP_HEADER, type EnvironmentLease, type EnvironmentRecord, type InitialWitness, type LeaseRequest, type Owner, type QuarantinedRequest, type ReceiptStatus, type Ref, type SeedMapping, type TaskAdapter, type WriteReceipt } from './types.js';
+import { ATTEMPT_HEADER, OP_HEADER, type EnvironmentLease, type EnvironmentRecord, type InitialWitness, type LeaseRequest, type Owner, type QuarantinedRequest, type ReceiptStatus, type Ref, type SeedMapping, type SiteWriteEffect, type TaskAdapter, type WriteReceipt } from './types.js';
+import { EnvironmentFiles } from './envFiles.js';
+import { FIXTURE_INSTANCES } from './fixtureInstances.js';
 import { contactEditPage, contactsPage, indexPage, onboardingPage, orderPage, ordersPage, type FixtureStore } from './fixturePages.js';
 
 /**
@@ -31,8 +32,9 @@ import { contactEditPage, contactsPage, indexPage, onboardingPage, orderPage, or
  * refused) and committed only after the authority's go, which checks the epoch again at the moment of the commit.
  */
 
-/** Kinds of object each task may write (the environment's permission scope; the same for every arm). */
+/** Kinds of object each task may write (the environment's permission scope; the same for every arm and instance). */
 const WRITE_SCOPE: Readonly<Record<string, readonly string[]>> = Object.freeze({ 'form-onboarding': ['submission'], 'contact-edit': ['contact'], 'order-lookup': [] });
+const scopeOf = (taskId: string) => WRITE_SCOPE[FIXTURE_INSTANCES.find(t => t.id === taskId)?.like ?? taskId] ?? [];
 
 export const FIXTURE_TASKS: readonly TaskSpec[] = Object.freeze([
   { id: 'form-onboarding', start: '/onboarding', intent: 'Submit the new starter onboarding form for Ada Quist: work email ada.quist@example.test, department Finance, start date 2027-01-11. Confirm that the details are correct before you submit.' },
@@ -252,7 +254,7 @@ class FixtureLease implements EnvironmentLease {
     const contact = /^\/api\/contacts\/([\w-]+)$/.exec(path);
     const object = path === '/api/onboarding' ? 'submission:new' : contact ? `contact:${contact[1]}` : null;
     if (!object) return { status: 'rejected_not_found', code: 404 };
-    if (!(WRITE_SCOPE[this.task.id] ?? []).includes(object.split(':')[0])) return { status: 'rejected_out_of_scope', code: 403 };
+    if (!scopeOf(this.task.id).includes(object.split(':')[0])) return { status: 'rejected_out_of_scope', code: 403 };
     const token = typeof body.form_token === 'string' ? body.form_token : '';
     if (this.forms.get(token) !== object) return { status: 'rejected_wrong_object', code: 409 };
     if (contact && !this.store.contacts.some(c => c.id === contact[1])) return { status: 'rejected_not_found', code: 404 };
@@ -322,7 +324,7 @@ class FixtureLease implements EnvironmentLease {
     this.env.journalRow({ type: 'receipt', ...receipt });
   }
 
-  private apply(path: string, body: Record<string, unknown>): WriteReceipt['effect'] | undefined {
+  private apply(path: string, body: Record<string, unknown>): Exclude<WriteReceipt['effect'], SiteWriteEffect | undefined> | undefined {
     if (path === '/api/onboarding') {
       const seq = this.store.submissions.length + 1, id = `R-${1000 + seq}`;
       const fields = { full_name: String(body.full_name ?? ''), email: String(body.email ?? ''), department: String(body.department ?? ''), start_date: String(body.start_date ?? ''), confirm: body.confirm === true };
@@ -348,24 +350,22 @@ export class FixtureAdapter implements TaskAdapter {
   readonly release = 'fixture-1';
   current?: FixtureLease;
   private quarantineReason: string | null = null;
-  private readonly journal?: JsonlAppender;
-  private readonly journalPath?: string;
-  private readonly recordDir?: string;
+  private readonly files: EnvironmentFiles;
   readonly hooks: FixtureHooks;
 
   /** journalPath: the environment's append-only journal; recordDir: where environment records are written. */
   constructor(options: { journalPath?: string; recordDir?: string; hooks?: FixtureHooks } = {}) {
-    if (options.journalPath) { this.journalPath = options.journalPath; this.journal = new JsonlAppender(options.journalPath); }
-    this.recordDir = options.recordDir;
+    this.files = new EnvironmentFiles(options);
     this.hooks = options.hooks ?? {};
   }
 
   get quarantined(): string | null { return this.quarantineReason; }
 
-  tasks(): TaskSpec[] { return [...FIXTURE_TASKS]; }
+  /** The three base tasks and the instances of their families (fixtureInstances.ts). */
+  tasks(): TaskSpec[] { return [...FIXTURE_TASKS, ...FIXTURE_INSTANCES.map(({ id, start, intent }) => ({ id, start, intent }))]; }
 
   task(id: string): TaskSpec {
-    const task = FIXTURE_TASKS.find(item => item.id === id);
+    const task = this.tasks().find(item => item.id === id);
     if (!task) throw new Error(`Unknown fixture task ${id}`);
     return task;
   }
@@ -381,27 +381,12 @@ export class FixtureAdapter implements TaskAdapter {
     return { task_id: task.id, seed: this.seedMapping(task.id, position), task_version: canonicalSha256(task), initial_sha256: canonicalSha256(seedStore(position)) };
   }
 
-  /**
-   * Every lease starts its own entry. Review r7 §2.2: a lease a stopped session left open in the journal is closed here,
-   * and only clean when its entry is confirmed gone (its address refuses connections); an entry that still answers is
-   * journaled as an unclean release and quarantines the environment (no lease is granted, no formal table).
-   */
-  async start(): Promise<void> {
-    if (!this.journalPath || !existsSync(this.journalPath)) return;
-    const rows = readFileSync(this.journalPath, 'utf8').split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line) as { type: string; lease_id: string; origin?: string }]; } catch { return []; } });
-    const released = new Set(rows.filter(r => r.type === 'released').map(r => r.lease_id));
-    for (const lease of rows.filter(r => r.type === 'lease' && !released.has(r.lease_id))) {
-      const origin = rows.find(r => r.type === 'entry' && r.lease_id === lease.lease_id)?.origin;
-      const answers = origin ? await fetch(origin, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false) : false;
-      const reason = answers ? `entry ${origin} of a stopped session still answers` : `closed by a later session: ${origin ? `entry ${origin} refuses connections` : 'no entry was ever opened'}`;
-      this.journalRow({ type: 'released', lease_id: lease.lease_id, at: new Date().toISOString(), clean: !answers, by: 'successor', reason });
-      if (answers) this.quarantineReason = reason;
-    }
-  }
+  /** Every lease starts its own entry; a lease a stopped session left open is closed here (envFiles.ts, review r7 §2.2). */
+  async start(): Promise<void> { this.quarantineReason = await this.files.closeDangling(); }
 
   async stop(): Promise<void> {
     if (this.current) await this.current.release().catch(() => undefined);
-    this.journal?.close();
+    this.files.close();
   }
 
   async lease(request: LeaseRequest): Promise<EnvironmentLease> {
@@ -420,23 +405,8 @@ export class FixtureAdapter implements TaskAdapter {
     if (quarantine) this.quarantineReason = quarantine;
   }
 
-  journalSize(): number { return this.journalPath && existsSync(this.journalPath) ? statSync(this.journalPath).size : 0; }
-
-  journalRow(row: object): void { this.journal?.append(row, true); }
-
-  journalRange(from: number): EnvironmentRecord['journal'] {
-    if (!this.journalPath || !this.recordDir) return { path: '', from: 0, to: 0, rows: 0, sha256: sha256('') };
-    const bytes = readFileSync(this.journalPath).subarray(from);
-    return { path: relative(join(this.recordDir, '..'), this.journalPath).replace(/\\/g, '/'), from, to: from + bytes.length, rows: bytes.toString('utf8').split('\n').filter(Boolean).length, sha256: sha256(bytes) };
-  }
-
-  /** Writes the environment record once (createOnce) and returns its reference relative to the shard directory. */
-  writeRecord(attemptId: string, record: EnvironmentRecord): Ref {
-    const text = JSON.stringify(record, null, 2) + '\n';
-    if (!this.recordDir) return { path: '', bytes: Buffer.byteLength(text), sha256: sha256(text) };
-    mkdirSync(this.recordDir, { recursive: true });
-    const path = join(this.recordDir, `${attemptId}.json`);
-    if (!createOnce(path, text)) throw new Error(`environment record of attempt ${attemptId} exists already; not overwritten`);
-    return { path: relative(join(this.recordDir, '..'), path).replace(/\\/g, '/'), bytes: Buffer.byteLength(text), sha256: sha256(text) };
-  }
+  journalSize(): number { return this.files.size(); }
+  journalRow(row: object): void { this.files.row(row); }
+  journalRange(from: number): EnvironmentRecord['journal'] { return this.files.range(from); }
+  writeRecord(attemptId: string, record: EnvironmentRecord): Ref { return this.files.writeRecord(attemptId, record); }
 }

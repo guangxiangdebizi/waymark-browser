@@ -3,9 +3,9 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { atomicWriteFile } from '../core/atomicWrite.js';
+import { atomicWriteFile, settleWrites } from '../core/atomicWrite.js';
 import { eachInTurn, removeTree } from '../core/files.js';
-import { rowOf, type Conversation, type NewPart, type Part, type Row } from './parts.js';
+import { rowOf, type Conversation, type NewPart, type Part, type Row, type State } from './parts.js';
 
 /**
  * Conversations as files: a folder for each, with the conversation and, beside it, one file for each call with all that
@@ -32,12 +32,20 @@ export interface StoreOptions {
 /** `whole` of a call: everything, also what the page and the model saw only the beginning of. */
 export interface WholeCall { input: unknown; output: string }
 
-type Listed = Row & { deletedAt?: string };
+/** `begun`: its file may say that it is at work. */
+type Listed = Row & { deletedAt?: string; begun?: true };
+const atWork = ({ state }: { state: State }): boolean => state === 'working' || state === 'waiting';
 
 export class ConversationStore extends EventEmitter<{ change: [Conversation] }> {
   private readonly read = new Map<string, Conversation>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly writes = new Set<Promise<void>>();
+  /** Those that may be at work, each with the writing of the list that says so. */
+  private readonly begun = new Map<string, Promise<void>>();
+  /** How many writes of a conversation are under way: what is on the disk is older than what is here. */
+  private readonly saving = new Map<string, number>();
+  /** Which run of Waymark counts the changes. An end without a goodbye takes back up to two seconds of them, and then a number stands for something else. */
+  readonly epoch = randomBytes(6).toString('hex');
   private rows?: Map<string, Listed>;
   private loading?: Promise<Map<string, Listed>>;
   private readonly now: () => number;
@@ -62,25 +70,31 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
     })());
   }
   private listed(one: Conversation): Listed { return { ...rowOf(one), ...one.deletedAt && { deletedAt: one.deletedAt } }; }
-  private write(path: string, text: string): Promise<void> {
-    const writing = atomicWriteFile(path, text, { mode: 0o600 });
-    this.writes.add(writing);
-    const done = () => this.writes.delete(writing);
-    void writing.then(done, done);
-    return writing;
+  private write(path: string, text: string): Promise<void> { return this.track(atomicWriteFile(path, text, { mode: 0o600 })); }
+  private track(work: Promise<void>): Promise<void> {
+    this.writes.add(work);
+    const done = () => this.writes.delete(work);
+    void work.then(done, done);
+    return work;
   }
-  private saveList(): void { if (this.rows) void this.write(join(this.root, 'index.json'), this.options.scrub(JSON.stringify([...this.rows.values()]))).catch(() => undefined); }
+  private async saveList(): Promise<void> {
+    if (this.rows) await this.write(join(this.root, 'index.json'), this.options.scrub(JSON.stringify([...this.rows.values()].map(row => this.begun.has(row.id) ? { ...row, begun: true } : row)))).catch(() => undefined);
+  }
 
   private async fromDisk(id: string): Promise<Conversation | undefined> {
-    try { return JSON.parse(await readFile(this.file(id), 'utf8')) as Conversation; } catch { return undefined; }
+    const read = async () => JSON.parse(await readFile(this.file(id), 'utf8')) as Conversation;
+    // Ended between the two renames of a write, Waymark leaves the conversation beside its place.
+    return await read().catch(async () => { settleWrites(this.folder(id)); return await read(); }).catch(() => undefined);
   }
 
   /** Those that were in the middle of something when Waymark ended, each changed by `restart`. */
   async recover(middle: (one: Conversation) => boolean, restart: (one: Conversation) => void): Promise<void> {
     const rows = await this.list();
-    for (const { id, state } of [...rows.values()]) if (state === 'working' || state === 'waiting') {
-      const one = await this.open(id);
-      if (one && middle(one)) { restart(one); this.changed(one, true); }
+    for (const row of [...rows.values()]) if (row.begun || atWork(row)) {
+      const one = await this.open(row.id, true);
+      if (!one) { rows.delete(row.id); continue; }
+      this.begun.set(row.id, Promise.resolve());
+      if (!one.deletedAt && middle(one)) { restart(one); this.changed(one, true); } else await this.save(one).catch(() => undefined);
     }
     await this.tidy();
   }
@@ -94,7 +108,7 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
     }
     if (!gone.length) return;
     for (const id of gone) { this.forget(id); this.rows!.delete(id); }
-    this.saveList();
+    void this.saveList();
     await removeTree(gone.map(id => this.folder(id)));
   }
 
@@ -103,7 +117,7 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
     const rows = [...(await this.list()).values()].filter(row => !row.deletedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
     const mark = (row: Row) => `${row.updatedAt} ${row.id}`;
     const words = q?.trim().toLowerCase(), found: Row[] = [];
-    for (const { deletedAt: _deleted, ...row } of rows) {
+    for (const { deletedAt: _deleted, begun: _begun, ...row } of rows) {
       if (before && mark(row) >= before) continue;
       if (words && !row.title.toLowerCase().includes(words) && !await this.says(row.id, words)) continue;
       if (found.length === PAGE) return { conversations: found, nextBefore: mark(found.at(-1)!) };
@@ -116,7 +130,7 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
     return Boolean(one?.parts.some(part => part.kind === 'said' && part.text.toLowerCase().includes(words)));
   }
 
-  active(): Conversation[] { return [...this.read.values()].filter(one => !one.deletedAt && (one.state === 'working' || one.state === 'waiting')); }
+  active(): Conversation[] { return [...this.read.values()].filter(one => !one.deletedAt && atWork(one)); }
   seen(one: Conversation): void {
     if (one.seen === one.seq) return;
     one.seen = one.seq;
@@ -138,7 +152,7 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
   private remember(one: Conversation): void {
     this.read.delete(one.id);
     this.read.set(one.id, one);
-    for (const [id, old] of this.read) if (id !== one.id && this.read.size > READ_AT_ONCE && old.state !== 'working' && old.state !== 'waiting' && !this.timers.has(id)) this.read.delete(id);
+    for (const [id, old] of this.read) if (id !== one.id && this.read.size > READ_AT_ONCE && !atWork(old) && !this.timers.has(id) && !this.saving.has(id)) this.read.delete(id);
   }
   private forget(id: string): void { clearTimeout(this.timers.get(id)); this.timers.delete(id); this.read.delete(id); }
 
@@ -175,19 +189,30 @@ export class ConversationStore extends EventEmitter<{ change: [Conversation] }> 
    * Written with what is a secret taken out. Then the model's own form of its answers is no longer word for word what it
    * sent, and its provider would refuse it, so they go back in the plain form from then on.
    */
-  async save(one: Conversation): Promise<void> {
+  save(one: Conversation): Promise<void> {
     clearTimeout(this.timers.get(one.id));
     this.timers.delete(one.id);
-    const text = JSON.stringify(one), clean = this.options.scrub(text);
+    this.saving.set(one.id, (this.saving.get(one.id) ?? 0) + 1);
+    const settled = () => { const left = this.saving.get(one.id)! - 1; if (left) this.saving.set(one.id, left); else this.saving.delete(one.id); };
+    return this.track(this.put(one).finally(settled));
+  }
+  private async put(one: Conversation): Promise<void> {
+    (await this.list()).set(one.id, this.listed(one));
+    // The list says who may be at work before the file does, and takes it back after it: what an end in between leaves is found.
+    if (atWork(one)) {
+      if (!this.begun.has(one.id)) { this.begun.set(one.id, Promise.resolve()); this.begun.set(one.id, this.saveList()); }
+      await this.begun.get(one.id);
+    }
+    const text = JSON.stringify(one), clean = this.options.scrub(text), { seq } = one, rests = !atWork(one);
     const plain = clean === text ? clean : JSON.stringify({ ...JSON.parse(clean) as Conversation, plainBefore: one.entries.length });
-    this.rows?.set(one.id, this.listed(one));
-    this.saveList();
+    void this.saveList();
     await this.write(this.file(one.id), plain);
+    if (rests && seq === one.seq && this.begun.delete(one.id)) void this.saveList();
   }
   /** At the end of Waymark: nothing waits for its two seconds. */
   async close(): Promise<void> {
     await Promise.all([...this.timers.keys()].map(id => this.save(this.read.get(id)!).catch(() => undefined)));
-    await Promise.allSettled([...this.writes]);
+    while (this.writes.size) await Promise.allSettled([...this.writes]);
   }
 
   async keep(id: string, part: string, call: WholeCall): Promise<void> { await this.write(join(this.folder(id), `${part}.json`), this.options.scrub(JSON.stringify(call))); }

@@ -9,7 +9,7 @@ import { canonicalJson, sha256 } from './canonical.js';
 import { StaleEpochError } from './claims.js';
 import { commitIndex, EXECUTION_FILES, indexRelPath, planRow, rangeOf, refOf, type AttemptIndex, type Declaration, type ExecutionFile, type Range } from './evidence.js';
 import { NO_FAULTS, type Faults } from './faults.js';
-import { JsonlAppender, ledgerPath, sealShard, type ShardLedger } from './ledger.js';
+import { JsonlAppender, ledgerPath, readRows, sealShard, type ShardLedger } from './ledger.js';
 import type { CaptureRow } from './library.js';
 import { pendingCells } from './plan.js';
 import { Deadline } from './stepRunner.js';
@@ -43,6 +43,8 @@ export interface AttemptResult {
   opened?: { pages: number; downloads: number };
   browser_witness?: Record<string, unknown>;
   executed?: CaptureRow['actions'];
+  /** The page address when the agent loop ended. */
+  final_url?: string | null;
   error?: string;
   /**
    * Review r7 §2.2: whether every page of the attempt was confirmed closed (browser runner). Review r8 §4.2: for an
@@ -94,12 +96,19 @@ export interface ShardOptions {
   halted?: () => string | null;
 }
 
-export interface ShardReport { sealed: number; attempts: number; quarantined: number; reverified: number; skipped: number }
+/** blocked: cells whose task this environment cannot run (a site is not deployed, ...): pending, never started. */
+export interface ShardReport { sealed: number; attempts: number; quarantined: number; reverified: number; skipped: number; blocked?: number }
+
+/**
+ * One row per task that cannot run here (dependencies.jsonl, a sealed shard log): what is missing, and how many of this
+ * shard's cells wait for it. Written once per reason; a later session with another reason writes a new row.
+ */
+export interface DependencyRow { type: 'task_blocked'; task_id: string; status: 'missing_dependency' | 'unsupported'; missing_sites: string[]; reasons: string[]; cells: number; at: string; session_id: string }
 
 const zeroTimings = (): AttemptTimings => ({ wall_ms: 0, model_wait_ms: 0, backoff_ms: 0, tool_ms: 0 });
 export const witnessKey = (taskId: string, position: number) => `${taskId}\0${position}`;
 
-interface EnvironmentOutcome { result: AttemptResult; lease?: EnvironmentLease; sealed?: { ref: Ref; record: EnvironmentRecord } }
+interface EnvironmentOutcome { result: AttemptResult; lease?: EnvironmentLease; sealed?: { ref: Ref; record: EnvironmentRecord }; /** The addresses of the lease (what a captured address is relative to). */ origins?: string[] }
 
 /** Bytes [from, size) of a shard file, read without loading the whole file. */
 function tail(path: string, from: number): Buffer {
@@ -130,9 +139,10 @@ export class ShardScheduler {
     const sealed = new Set([...states.values()].filter(s => s.sealed).map(s => s.cell));
     for (const cell of sealedElsewhere) sealed.add(cell);
     this.report.skipped = cells.length - pendingCells(cells, sealed).length;
+    const runnable = this.withoutBlocked(pendingCells(cells, sealed));
     let sealedNow = 0, stale = false;
     try {
-      for (const cell of pendingCells(cells, sealed)) {
+      for (const cell of runnable) {
         if (this.options.limit !== undefined && sealedNow >= this.options.limit) break;
         await this.runCell(cell, states.get(cell.key) ?? { cell: cell.key, attempts: [] });
         sealedNow++;
@@ -148,6 +158,28 @@ export class ShardScheduler {
       }
     }
     return this.report;
+  }
+
+  /**
+   * Cells of tasks this environment cannot run stay in the plan and stay pending: they are not started, not counted as
+   * failures and not dropped; the shard says which task waits for what.
+   */
+  private withoutBlocked(cells: PlanCell[]): PlanCell[] {
+    const dependency = (id: string) => this.env.dependency?.(id) ?? null;
+    const blocked = new Map<string, number>(), ready: PlanCell[] = [];
+    for (const cell of cells) {
+      const d = dependency(cell.coords.task_id);
+      if (!d || d.status === 'ready') ready.push(cell); else blocked.set(cell.coords.task_id, (blocked.get(cell.coords.task_id) ?? 0) + 1);
+    }
+    if (!blocked.size) return ready;
+    this.report.blocked = cells.length - ready.length;
+    const identity = (r: Pick<DependencyRow, 'task_id' | 'status' | 'reasons' | 'cells'>) => canonicalJson([r.task_id, r.status, r.reasons, r.cells]);
+    const said = new Set(readRows<DependencyRow>(ledgerPath(this.ledger.dir, 'dependencies')).rows.map(identity));
+    for (const [task_id, n] of blocked) {
+      const d = dependency(task_id)!, row: DependencyRow = { type: 'task_blocked', task_id, status: d.status as DependencyRow['status'], missing_sites: d.missing_sites, reasons: d.reasons, cells: n, at: new Date().toISOString(), session_id: this.options.sessionId };
+      if (!said.has(identity(row))) this.ledger.write('dependencies', row);
+    }
+    return ready;
   }
 
   /**
@@ -256,12 +288,14 @@ export class ShardScheduler {
 
   /** The environment side of one attempt: lease, restore, prepare, witness gate, run, cutoff, converge, seal, release. */
   private async inEnvironment(cell: PlanCell, attempt: { attempt_id: string; n: number }, owner: Owner): Promise<EnvironmentOutcome> {
-    let lease: EnvironmentLease | undefined, result: AttemptResult;
+    let lease: EnvironmentLease | undefined, result: AttemptResult, origins: string[] = [];
     try {
       lease = await this.env.lease({ owner, task_id: cell.coords.task_id, seed_position: cell.coords.seed_position, fence: this.ledger.fence, authority: this.options.authority });
       await lease.restore();
+      this.faults.at('env.restored');
       const prepared = await lease.prepare();
       this.checkWitness(cell, prepared.witness);
+      origins = prepared.issue.allowedOrigins;
       const held = lease;
       result = await this.runner.run(cell, attempt, prepared.issue, {
         startClock: budgetMs => { const deadline = new Deadline(budgetMs); held.enforceDeadline(deadline.at); return deadline; },
@@ -275,11 +309,12 @@ export class ShardScheduler {
     try {
       lease.stopNewActions('attempt ended');
       await lease.settle();
-      const sealed = await lease.seal();
+      const sealed = await lease.seal({ final_url: result.final_url ?? null });
       this.faults.at('env.sealed');
-      return { result, lease, sealed };
+      return { result, lease, sealed, origins };
     } catch (err) {
-      return { result: { ...result, outcome: 'harness_error', error: `environment seal failed: ${(err as Error).message}`.slice(0, 300) }, lease };
+      // What went wrong first stays first: an environment that never opened cannot be sealed either.
+      return { result: { ...result, outcome: 'harness_error', error: `${result.error ? `${result.error}; then ` : ''}environment seal failed: ${(err as Error).message}`.slice(0, 500) }, lease };
     } finally { await lease.release(); this.faults.at('env.released'); }
   }
 
@@ -298,8 +333,8 @@ export class ShardScheduler {
     this.faults.at('attempt.started');
     await this.options.hooks?.afterAttemptStarted?.(cell);
     const cpu0 = cpuUsage();
-    const { result, sealed } = await this.inEnvironment(cell, { attempt_id, n }, owner);
-    const declaration = this.ledger.writeEvidence(attempt_id, { schema: 'wm-ablation-declaration/1', attempt_id, cell: cell.key, answer: result.answer, browser_witness: result.browser_witness ?? null } satisfies Declaration);
+    const { result, sealed, origins } = await this.inEnvironment(cell, { attempt_id, n }, owner);
+    const declaration = this.ledger.writeEvidence(attempt_id, { schema: 'wm-ablation-declaration/1', attempt_id, cell: cell.key, answer: result.answer, browser_witness: result.browser_witness ?? null, ...(result.final_url !== undefined ? { final_url: result.final_url } : {}) } satisfies Declaration);
     this.faults.at('evidence.written');
     if (result.dom) this.ledger.write('observations', { type: 'dom', attempt_id, cell: cell.key, ...result.dom });
     if (result.blocked_requests?.length || result.opened?.pages || result.opened?.downloads) this.ledger.write('observations', { type: 'navigation_guard', attempt_id, cell: cell.key, blocked: result.blocked_requests?.length ?? 0, origins: [...new Set(result.blocked_requests ?? [])].slice(0, 10), pages_opened: result.opened?.pages ?? 0, downloads: result.opened?.downloads ?? 0 });
@@ -320,7 +355,7 @@ export class ShardScheduler {
     this.faults.at('verdict.written');
     if (this.capture && result.executed && state.verdict?.success) {
       const task = this.env.task(cell.coords.task_id);
-      this.capture.append({ attempt_id, cell: cell.key, verdict_id: state.verdict.verdict_id, index_sha256: state.indexed!.index_sha256, task_id: task.id, intent: task.intent, start: task.start, actions: result.executed });
+      this.capture.append({ attempt_id, cell: cell.key, verdict_id: state.verdict.verdict_id, index_sha256: state.indexed!.index_sha256, task_id: task.id, intent: task.intent, start: task.start, origins, actions: result.executed });
     }
     return state;
   }

@@ -204,6 +204,18 @@ test('#338: only a program of this computer shows the window or takes its place,
   } finally { for (const one of [server, plain.server, unseen.server]) { one.closeAllConnections(); one.close(); } }
 });
 
+test('another one is started from the folder of any account, also one with letters of another alphabet', { skip: process.platform !== 'win32' }, async () => {
+  const home = join(mkdtempSync(join(tmpdir(), 'wm-338-')), 'Jörg 陈星宇 & Co'), port = await freeLoopbackPort(), folder = join(home, 'instances', String(port));
+  mkdirSync(folder, { recursive: true });
+  // As write_launch_script (cli/src/waymark_browser/instance_files.py) begins one.
+  writeFileSync(join(folder, 'launch.cmd'), ['@echo off', 'setlocal DisableDelayedExpansion', 'chcp 65001 >nul', `cd /d "${folder}"`, `echo started> "${join(folder, 'startup.log')}"`, ''].join('\r\n'));
+  try {
+    assert.equal(await openInstance(port, undefined, home), 'starting');
+    for (let left = 100; left && !existsSync(join(folder, 'startup.log')); left--) await new Promise(done => setTimeout(done, 100));
+    assert.match(readFileSync(join(folder, 'startup.log'), 'utf8'), /started/);
+  } finally { await removeDir(join(home, '..')); }
+});
+
 test('#338: opening another one: its window comes, one that does not run is started, one without a window is left to its console', async () => {
   const home = mkdtempSync(join(tmpdir(), 'wm-338-')), started: string[] = [], asked: unknown[] = [];
   const health = { ok: true, access: 'legacy-loopback', version: '0.39.0' };

@@ -5,7 +5,7 @@ import type { Claim, HandoverRecord, RunRecord, ShardHolder } from './claims.js'
 import { effectsFromFiles, sendProofs } from './authority.js';
 import { allocatedTotals, billingFacts, type BillingFacts, type SendProofs } from './costs.js';
 import { readSnapshot, rootOf, snapshotFiles, type Snapshot, type SnapshotFile } from './dataset.js';
-import { EXECUTION_FILES, planRow, recheckIndex, type AttemptIndex, type ExecutionFile } from './evidence.js';
+import { EXECUTION_FILES, planRow, recheckIndex, recheckNamed, type AttemptIndex, type ExecutionFile } from './evidence.js';
 import type { SealEntry } from './ledger.js';
 import { manifestDrift } from './manifest.js';
 import type { CompletedRow, RequestRow, SentRow } from './meter.js';
@@ -15,6 +15,7 @@ import { PROTOCOL_SHA256 } from './protocol.js';
 import { recount } from './recount.js';
 import { EFFECTS_DIR, SHARD_LOGS } from './sealedSet.js';
 import { journalProblems } from './envJournal.js';
+import type { DependencyRow } from './scheduler.js';
 import type { PlanCell, VerdictRow } from './types.js';
 
 /**
@@ -44,6 +45,8 @@ export interface ShardData {
   resources: Row[];
   verdicts: VerdictRow[];
   manifests: Row[];
+  /** Planned tasks this shard could not run where it ran (dependencies.jsonl), by task id. */
+  dependencies: Map<string, DependencyRow>;
   records: Map<string, { index: AttemptIndex; sha256: string; env: EnvironmentRecord | null }>;
 }
 
@@ -183,6 +186,7 @@ function checkShard(name: string, worker: number, x: ShardContext): ShardData {
     for (const problem of recheckIndex(index, file)) p(`attempt ${row.attempt_id}: ${problem}`);
     const env = parseJson<EnvironmentRecord>(index.env_record ? file(index.env_record.path) : undefined);
     if (env?.journal?.path) { const j = file(env.journal.path); if (!j || sha256(j.subarray(env.journal.from, env.journal.to)) !== env.journal.sha256) p(`attempt ${row.attempt_id}: environment journal range changed`); }
+    for (const problem of recheckNamed(env, file)) p(`attempt ${row.attempt_id}: ${problem}`);
     records.set(row.attempt_id, { index, sha256: row.index_sha256, env });
   }
 
@@ -288,7 +292,15 @@ function checkShard(name: string, worker: number, x: ShardContext): ShardData {
     if (!claim || claim.cell !== seal.cell || claim.worker !== worker || !sessions.has(claim.session_id)) p(`cell ${seal.cell} sealed without a claim of this shard by one of its sessions`);
     else if (sessions.get(claim.session_id)!.epoch !== claim.epoch || claimHolder?.session_id !== claim.session_id) p(`cell ${seal.cell}: its claim names epoch ${claim.epoch}, which session ${claim.session_id} did not hold`);
   }
-  return { name, worker, attempts, requests, actions, observations: inRange.observations, resources: inRange.resources, verdicts, manifests, records };
+  // Tasks that could not run here: planned tasks of this shard, none of whose cells was started.
+  const dependencies = new Map<string, DependencyRow>(), touched = new Set([...started.values()].map(r => x.cells.get(r.cell)?.coords.task_id));
+  for (const row of read<DependencyRow>('dependencies.jsonl')) {
+    const mine = [...x.owned].filter(key => x.cells.get(key)?.coords.task_id === row.task_id).length;
+    if (row.type !== 'task_blocked' || !mine || !row.reasons?.length) p(`dependencies.jsonl: a row for task ${String(row.task_id)}, which is not a planned task of this shard, or without a reason`);
+    else if (touched.has(row.task_id)) p(`task ${row.task_id} is listed as blocked (${row.reasons[0]}) and has attempts`);
+    dependencies.set(row.task_id, row);
+  }
+  return { name, worker, dependencies, attempts, requests, actions, observations: inRange.observations, resources: inRange.resources, verdicts, manifests, records };
 }
 
 /**
@@ -384,7 +396,8 @@ function verifySnapshotOnce(snap: Snapshot, mode: LedgerMode): VerifiedDataset {
     for (const [shard, epoch] of tops) if (!snap.files.has(`locks/${shard}/epoch-${String(epoch).padStart(6, '0')}.released`)) problems.push(`a session holds ${shard} epoch ${epoch} (running or crashed): the ledger is not closed`);
     for (const [shard, top] of tops) problems.push(...epochChain(snap, shard, top));
     const unsealed = cells.filter(cell => !sealedBy.has(cell.key)).length;
-    if (unsealed) problems.push(`${unsealed} of ${cells.length} plan cells are not sealed`);
+    const blocked = new Map(shards.flatMap(s => [...s.dependencies])), waiting = cells.filter(cell => !sealedBy.has(cell.key) && blocked.has(cell.coords.task_id)).length;
+    if (unsealed) problems.push(`${unsealed} of ${cells.length} plan cells are not sealed${waiting ? ` (${waiting} of them wait for a missing dependency: ${blocked.size} task(s), e.g. task ${[...blocked.keys()][0]}: ${[...blocked.values()][0].reasons[0]})` : ''}`);
   }
   counts.plan = { cells: cells.length, sealed: sealedBy.size };
   return out({ run, plan: { file, cells }, table, shards, billing, controls: sealedControls });

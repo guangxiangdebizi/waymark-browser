@@ -114,6 +114,7 @@ export interface Settings09 {
  *   safety.confirm_required  PendingConfirm (src/tasks/PendingConfirmStore.ts): an action waits for a person's yes
  *   safety.confirm_resolved  { requestId, decision, decidedBy }: answered somewhere, or its time ran out
  *   summary       {} (something on the home page changed; refetch /api/summary)
+ *   changed       { of } (src/http/changes.ts): schedules, automations, accounts, settings and so on were changed somewhere; read them again
  * An unnamed message { type, data } with one of these types is accepted as well.
  */
 export type ConsoleEvent =
@@ -121,4 +122,5 @@ export type ConsoleEvent =
   | { type: 'task-removed'; data: { id: string } }
   | { type: 'help'; data: HumanHelp }
   | { type: 'status'; data: { paused?: boolean; degraded?: boolean; busy?: number } }
+  | { type: 'changed'; data: { of: import('../http/changes.js').Shown } }
   | { type: 'summary'; data: Record<string, never> };

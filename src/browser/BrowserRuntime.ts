@@ -126,6 +126,7 @@ export class BrowserRuntime {
       getRiskDiscriminator: () => { try { return this.slotProvider<RiskDiscriminator>('discriminator.risk'); } catch { return undefined; } }
     });
     this.lifecycle.guards = this.guards;
+    this.lifecycle.afterCrash = () => { void this.reconciler.prune('crash').catch(() => undefined); };
     this.guards.setShardCancelHook(scope => this.shard.cancel(scope));
     // Safety probes read a ref in the very Frame the executor will act in.
     this.guards.observation.setFrameResolver((pageId, ref) => this.s.refFrames.get(pageId)?.get(ref));

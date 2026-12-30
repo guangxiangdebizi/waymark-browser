@@ -6,7 +6,8 @@ import { below, windowBelow, windowFrom } from './tokensCss.js';
  */
 export const bulkCss = `
 :root{--pick-h:0px}
-.wl-pick{display:grid;place-items:center;overflow:visible}
+.wl-pick{display:grid;place-items:center;overflow:visible;margin-inline:-6px}
+.wl-pick label{display:grid;place-items:center;align-self:stretch;width:100%;min-height:32px;cursor:pointer}
 .wl-pick input{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
 .wl-r:has([data-pick]:checked):not(.on){background:var(--accent-soft)}
 .wl-picked{position:sticky;top:calc(var(--tool) + 2*var(--tool-pad));z-index:3;display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 6px 8px 0;background:var(--bg)}

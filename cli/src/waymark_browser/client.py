@@ -420,7 +420,9 @@ class Client:
 
     # ----- cockpit API -----
     def api(self, path: str, body: Any = None, method: str | None = None) -> Any:
-        status, _, text = self._request(method or ("GET" if body is None else "POST"), "/api/" + path.lstrip("/"), body)
+        method = method or ("GET" if body is None else "POST")
+        # Waymark up to 0.42.0 refuses a write that does not say it is JSON, and without a body nothing says so.
+        status, _, text = self._request(method, "/api/" + path.lstrip("/"), {} if body is None and method != "GET" else body)
         try:
             return json.loads(text) if text else None
         except ValueError:

@@ -2,10 +2,12 @@
   'use strict';
 
   const { locale, t, th } = window.WaymarkI18n;
-  const { esc, starter, stopper } = window.AgentLabels;
+  const { esc, account, starter, stopper } = window.AgentLabels;
   const { ago, clock } = window.WaymarkList;
-  const When = window.WaymarkWhen;
+  const When = window.WaymarkWhen, Drafts = window.WaymarkDrafts;
   const apiRoot = '/api/schedules';
+  /** So long after its time one may still be about to begin. */
+  const TURN_MS = 60_000;
   const path = item => apiRoot + '/' + encodeURIComponent(item.id);
   const status = {
     running: ['working', t('运行中')], failed: ['failed', t('失败')],
@@ -33,7 +35,11 @@
     TLS_FAILED: run => ['failed', t('加密连接失败'), t('和网站的加密连接没有建立，可能是网站的证书有问题（{0}）。', [run.netError || run.code])],
     UNREACHABLE: run => ['failed', t('网站连不上'), t('连不上这个网站（{0}）。', [run.netError || run.code])],
     NOT_OPENED: run => ['failed', t('网页没有打开'), t('网页没有打开（{0}）。', [run.netError || run.code])],
-    NOTHING_READ: () => ['failed', t('一个都没读到'), t('这次一个都没读到。每一个为什么没读到，在运行记录里。')]
+    // The reason of the first one stands in the message already in the reader's language (ecosystem/recipes/runner.ts); all of them are one press away (`missedHtml`).
+    NOTHING_READ: ({ message, run }) => {
+      const [, first] = / First reason: (.+)\. The receipt says why/.exec(message ?? '') ?? [];
+      return ['failed', t('一个都没读到'), first ? t('这次一个都没读到。第一个的原因：{0}。', [first]) : run ? t('这次一个都没读到。') : t('这次一个都没读到。每一个为什么没读到，在运行记录里。')];
+    }
   };
   /** The site did answer, with an error: `HTTP_502`. */
   function answered({ code }) {
@@ -90,6 +96,9 @@
     }).join('')}</div>`;
   }
 
+  /** The receipt of an automation is found by the run of its schedule too. */
+  const missedHtml = ({ code, run }, ic) => code === 'NOTHING_READ' && run ? `<button type="button" class="btn sm" data-do="missed" data-receipt="${esc(run)}">${ic('info')}${th('看每一个为什么没读到')}</button>` : '';
+
   /** What a run returned: a round as the list of its visits, anything else by its kind (console-results.js). */
   function returnedHtml(run, plan, ic, card) {
     if (run.resultOmitted) return `<button type="button" class="btn sm" data-result="omitted" data-load="${esc(run.run)}">${th('显示这次的结果')}</button>`;
@@ -144,6 +153,7 @@
       <time class="sub">${esc(stamp(run.latestAt || run.at, zone))}${run.times > 1 ? ' · ' + th('{0} 次', [run.times]) : ''}</time><span class="sub sc-who">${whoHtml(run).replace(/^ · /, '')}</span></div>
       ${run.summary ? `<p class="sc-summary" translate="no">${esc(run.summary)}</p>` : ''}
       ${said ? `<div class="sc-text">${esc(said)}</div>` : ''}
+      ${missedHtml(run, ic)}
       ${missedText(run, zone) ? `<div class="sub">${esc(missedText(run, zone))}</div>` : ''}
       ${cameText(run) ? `<div class="sub" translate="no">${esc(cameText(run))}</div>` : ''}
       ${excerpt ? `<div class="sc-excerpt" translate="no">${excerpt.title ? `<b>${esc(excerpt.title)}</b>` : ''}<p>${esc(excerpt.text)}</p></div>` : ''}
@@ -200,15 +210,14 @@
   }
 
   const waitText = ({ waiting }) => waiting && Object.hasOwn(waits, waiting.code) ? waits[waiting.code](waiting) : '';
-  const accountOf = (item, data) => {
-    const name = item.profile || 'default', known = (data.profiles || []).find(profile => profile.name === name);
-    return name === 'default' ? t('默认账号') : known?.label || name;
-  };
+  const accountOf = (item, data) => account(item.profile, data.profiles);
   const targetOf = item => item.recipe ? [item.recipeSaid?.name, ...(item.recipeSaid?.about ?? [])].filter(Boolean).join(' ') : item.items ? [...new Set(item.items.map(({ url }) => new URL(url).hostname))].join(', ') : item.module || item.url || '';
   const siteOf = item => { if (item.recipe) return item.recipeSaid?.name || item.recipe.id; try { return new URL(item.items?.[0]?.url || item.url).hostname.replace(/^www\./, ''); } catch { return item.module || ''; } };
-  /** Its next time, or what it waits for. */
-  const nextHtml = ({ enabled, trash, nextAt, timezone, after, arrives, follows }) => !enabled || trash ? '<span class="sub">–</span>' : nextAt ? esc(clock(nextAt, timezone))
-    : after || arrives ? `<span class="sub">${esc(after ? t('等“{0}”', [follows?.name ?? t('另一个定时任务')]) : t('等新文件'))}</span>` : '<span class="sub">–</span>';
+  /** Its time is over and it has not begun: many came due together, after a weekend without Waymark for example, and they take turns. */
+  const overdue = ({ enabled, trash, nextAt, last }) => Boolean(enabled && !trash && nextAt) && Date.parse(nextAt) < Date.now() - TURN_MS && last?.status !== 'running';
+  /** Its next time, or what it waits for: nothing for one that is off. */
+  const nextText = item => !item.enabled || item.trash ? '' : overdue(item) ? t('已到点，排队中') : item.nextAt ? clock(item.nextAt, item.timezone) : item.after ? t('等“{0}”', [item.follows?.name ?? t('另一个定时任务')]) : item.arrives ? t('等新文件') : '';
+  const nextHtml = item => item.nextAt && !overdue(item) && nextText(item) ? esc(nextText(item)) : `<span class="sub">${esc(nextText(item) || '–')}</span>`;
   /** One that ran at its only time is not paused: it is done. */
   const offText = ({ once, last }) => once && Date.parse(once) <= Date.now() && last ? t('已跑完') : t('已暂停');
   const HEALTH = { new: t('样本不足'), steady: t('正常'), thin: t('结果变少'), slow: t('运行变慢'), stale: t('长期无更新'), failing: t('失败'), finished: t('已跑完'), paused: t('已暂停') };
@@ -236,7 +245,7 @@
   };
   const wentWrong = ({ last, health }) => health ? ['thin', 'failing', 'stale'].includes(health.state) : Boolean(last) && ['failed', 'waiting_human'].includes(verdict(last)[0]);
   /** What is about to run. One that watches a folder may wait for days. */
-  const active = item => item.last?.status === 'running' || Boolean(item.asked || waitText(item) && !item.arrives);
+  const active = item => item.last?.status === 'running' || overdue(item) || Boolean(item.asked || waitText(item) && !item.arrives);
 
   /** What the console's list shows of schedules (console-list.js). `data()` is the last answer of the server. */
   function kindOf(ctx, data, run) {
@@ -245,7 +254,7 @@
       route: 'schedules', className: 'sc', title: t('定时任务'), search: t('查找定时任务'), sort: 'next', name: item => item.name,
       lede: t('按计划打开网页、执行脚本，再由本机 AI 分析结果。定时运行需要保持 Waymark 在线，或用 waymark schedules install 交给系统按时启动。'),
       head: `<button class="btn primary" data-do="add" data-sc="add">${ic('plus')}${th('新建定时任务')}</button>`,
-      empty: `<div class="empty"><div class="ill">${ic('calendar')}</div><b>${th('还没有定时任务')}</b><p>${th('添加网址和运行时间即可开始。')}</p></div>`,
+      empty: `<div class="empty"><div class="ill">${ic('calendar')}</div><b>${th('还没有定时任务')}</b><p>${th('选一个网页、脚本或现成的工具，再定个时间。')}</p></div>`,
       columns: [
         { id: 'name', label: t('任务'), p: 0, slot: 'name', min: 190, width: 'minmax(190px,1.5fr)', sort: item => item.name,
           cell: item => `<span class="ellipsis">${esc(item.name)}</span>${item.enabled || item.trash ? '' : `<span class="wl-tag">${esc(offText(item))}</span>`}${item.enabled && item.health && item.health.state !== 'new' ? `<span class="wl-tag" title="${esc(item.health.why)}">${esc(HEALTH[item.health.state])}</span>` : ''}` },
@@ -265,7 +274,7 @@
         { id: 'off', label: t('已暂停'), test: item => !item.enabled && !item.trash },
         { id: 'trash', label: t('回收站'), apart: true, test: item => Boolean(item.trash) }
       ],
-      groups: [{ id: 'site', label: t('网站'), of: siteOf }, { id: 'account', label: t('账号'), of: item => accountOf(item, data()) }, { id: 'cohort', label: t('跟踪分组'), of: item => item.cohort }],
+      groups: [{ id: 'site', label: t('网站'), of: siteOf }, { id: 'account', label: t('账号'), of: item => accountOf(item, data()) }, { id: 'cohort', label: t('跟踪分组'), by: t('按跟踪的分组'), of: item => item.cohort }],
       act: item => item.trash ? undefined : item.last?.status === 'running' ? { id: 'stop', label: t('停止运行'), icon: 'stop' } : { id: 'run', label: t('立即运行'), icon: 'play' },
       bulk: { kind: 'schedules', acts: severalActs, others: [RESTORE], reload: run?.reload },
       detail: item => item.trash ? trashDetail(item, data()) : detail(item, data(), ic),
@@ -300,12 +309,13 @@
     return [
       { key: 'acts', html: `<div class="wl-acts">${busy ? button('stop', t('停止运行'), 'btn primary') : button('run', t('立即运行'), 'btn primary')}${button('edit', t('编辑'), '', busy)}${button('toggle', item.enabled ? t('暂停') : t('恢复'), '', busy)}${button('more', t('更多操作'), 'icon-btn', false, ic('more'))}</div>` },
       waiting && { key: 'wait', html: waiting },
-      item.health && { key: 'health', html: `<section class="sc-health"><h3>${esc(HEALTH[item.health.state])}</h3>${esc(item.health.why)}${item.health.whatChanged ? `<p>${esc(item.health.whatChanged)}</p>` : ''}${item.tidy ? `<p class="sub">${esc(TIDY[item.tidy.reason])} ${item.tidy.twin ? link(data.items.find(p => p.id === item.tidy.twin) || { id: item.tidy.twin, name: item.tidy.twin }) : ''}</p>` : ''}</section>` },
+      // Of one that has never run there is nothing to judge, and the next part says so.
+      item.health && (item.last || item.health.state !== 'new') && { key: 'health', html: `<section class="sc-health"><h3>${esc(HEALTH[item.health.state])}</h3>${esc(item.health.why)}${item.health.whatChanged ? `<p>${esc(item.health.whatChanged)}</p>` : ''}${item.tidy ? `<p class="sub">${esc(TIDY[item.tidy.reason])} ${item.tidy.twin ? link(data.items.find(p => p.id === item.tidy.twin) || { id: item.tidy.twin, name: item.tidy.twin }) : ''}</p>` : ''}</section>` },
       { key: 'last', html: `<section class="sc-item"><h3>${th('上次运行')}</h3><div class="sc-recent">${result(item.last, item.timezone, item.id, { ic, card: true })}</div></section>` },
       item.last?.before && { key: 'before', html: `<section class="sc-item"><h3>${th('上次成功')}</h3><div class="sc-recent sc-before">${result(item.last.before, item.timezone, item.id, { ic, card: true })}</div></section>` },
       { key: 'runs', html: `<section><h3>${th('运行记录')}</h3><div class="sc-runs"><p class="sub">${th('读取中…')}</p></div>${button('runs', t('打开完整记录'), 'btn sm', false, ic('history') + th('打开完整记录'))}</section>` },
       { key: 'plan', html: `<section><h3>${th('安排')}</h3>${cadence(item)}<dl class="wl-dl">
-        ${fact(t('下次运行'), !item.enabled ? esc(offText(item)) : item.nextAt ? `<time class="sc-next" datetime="${esc(item.nextAt)}">${esc(stamp(item.nextAt, item.timezone))}</time>` : '')}
+        ${fact(t('下次运行'), !item.enabled ? esc(offText(item)) : overdue(item) ? esc(nextText(item)) : item.nextAt ? `<time class="sc-next" datetime="${esc(item.nextAt)}">${esc(stamp(item.nextAt, item.timezone))}</time>` : '')}
         ${fact(t('接着运行'), item.followedBy?.map(link).join('<br>'))}
         ${item.recipe && !item.profile ? '' : fact(t('账号'), esc(accountOf(item, data)))}
         ${item.items ? fact(t('页面列表'), listHtml(item) + `<br>${th('每轮 {0} 页', [item.visits])}`) : item.recipe ? fact(t('自动化'), recipeHtml(item)) : item.module ? fact(t('工作流模块'), `<span translate="no">${esc(item.module)}</span><br>${th('最长 {0} 分钟', [item.limitMinutes ?? moduleMinutes])}`) : fact(t('网址'), `<span translate="no">${esc(item.url)}</span>${item.limitMinutes ? `<br>${th('最长 {0} 分钟', [item.limitMinutes])}` : ''}`)}
@@ -347,7 +357,7 @@
   function pageFields(item, data) {
     const known = data.profiles || [{ name: 'default' }];
     const gone = item?.profile && !known.some(p => p.name === item.profile);
-    const profiles = known.map(p => `<option value="${esc(p.name)}"${(item?.profile || 'default') === p.name ? ' selected' : ''}>${p.name === 'default' ? th('默认配置') : esc(p.label && p.label !== p.name ? `${p.label} (${p.name})` : p.name)}</option>`);
+    const profiles = known.map(p => `<option value="${esc(p.name)}"${(item?.profile || 'default') === p.name ? ' selected' : ''}>${esc(account(p.name, known) + (p.name !== 'default' && p.label && p.label !== p.name ? ` (${p.name})` : ''))}</option>`);
     if (gone) profiles.push(`<option selected value="${esc(item.profile)}">${th('不可用：{0}', [item.profile])}</option>`);
     return `<fieldset class="sc-frequency" data-kind="page">
         <label>${th('起始网址')}<input class="input" name="url" required type="url" maxlength="2048" placeholder="https://example.com/" value="${esc(item?.url || '')}"></label>
@@ -410,13 +420,13 @@
         </fieldset>`;
   }
 
-  function editor(item, data) {
-    return `<form class="sc-form" autocomplete="off">
+  function editor(item, data, before) {
+    return `<form class="sc-form" autocomplete="off">${before ? Drafts.notice() : ''}
         <label>${th('任务名称')}<input class="input" name="name" required maxlength="80" value="${esc(item?.name || '')}" placeholder="${th('例如：每日视频数据')}"></label>
         ${moduleFields(item, data)}
         ${listFields(item)}
         ${pageFields(item, data)}
-        ${When.html(item ? { text: When.sentence(item) } : {})}
+        ${When.html(before?.when ? { text: before.when } : item ? { text: When.sentence(item) } : {})}
         ${readingFields(item, data)}
         <label class="sc-check"><input type="checkbox" name="enabled" ${item?.enabled === false ? '' : 'checked'}>${th('启用定时运行')}</label>
         <div role="alert" hidden></div>
@@ -490,18 +500,45 @@
     return page;
   }
 
-  function showEditor({ api, active, toast }, place, item, data, back) {
-    place.innerHTML = editor(item, data);
-    const form = place.querySelector('.sc-form');
+  const AUTOMATION = 'automation:';
+  /** Scripts and ready-made tools run by the clock too, so whoever looks for them here finds them. */
+  async function offerAutomations({ api, active }, form) {
+    const { recipes = [] } = await api.get(`/api/recipes?lang=${encodeURIComponent(locale)}`).catch(() => ({}));
+    if (!active() || !form.isConnected) return;
+    const there = recipes.filter(recipe => recipe.installed).map(window.WaymarkRecipeForm.inWords);
+    for (const [label, own] of [[t('我的自动化'), true], [t('现成的工具'), false]]) {
+      const some = there.filter(recipe => Boolean(recipe.mounted?.own) === own);
+      if (some.length) form.elements.kind.insertAdjacentHTML('beforeend', `<optgroup label="${esc(label)}" translate="no">${some.map(({ id, name }) => `<option value="${AUTOMATION}${esc(id)}">${esc(name)}</option>`).join('')}</optgroup>`);
+    }
+    form.recipes = there;
+  }
+
+  function showEditor(ctx, place, item, data, back) {
+    const { api, active, toast } = ctx, draft = item ? `schedule:${item.id}:${item.revision}` : 'schedule', before = Drafts.of(draft);
+    place.innerHTML = editor(item, data, before);
+    const form = place.querySelector('.sc-form'), fields = () => [...form.elements].filter(field => field.name && !field.name.startsWith('rc-')), shown = () => fields().filter(field => !field.matches(':disabled'));
+    for (const field of before ? fields() : []) if (Object.hasOwn(before.fields, field.name)) { if (field.type === 'checkbox') field.checked = before.fields[field.name]; else field.value = before.fields[field.name]; }
+    const automate = async id => {
+      const recipe = form.recipes.find(one => one.id === id);
+      if (await window.WaymarkRecipeForm.ask(ctx, recipe, { mode: recipe.strategy ? 'setup' : 'schedule', profiles: data.profiles }) && active()) { closed(true); back(); }
+    };
     const sync = () => {
-      const kind = form.elements.kind?.value ?? 'page';
+      const kind = form.elements.kind.value;
       for (const fields of form.querySelectorAll('.sc-frequency')) {
         fields.disabled = fields.hidden = !fields.dataset.kind.split(' ').includes(kind);
       }
       form.querySelector('[role=alert]').hidden = true;
     };
-    if (form.elements.kind) form.elements.kind.onchange = sync;
+    form.elements.kind.onchange = event => {
+      const { value } = event.target;
+      if (!value.startsWith(AUTOMATION)) { sync(); return; }
+      // An automation asks for what it needs in a form of its own. Given up, this one is as it was.
+      event.target.value = 'page';
+      sync();
+      void automate(value.slice(AUTOMATION.length));
+    };
     sync();
+    if (!item) offerAutomations(ctx, form);
     When.wire(form, { api, plan: item });
     // The sentence has its own live feedback. Do not keep a rejected version below a corrected one.
     const clearError = () => { form.querySelector('[role=alert]').hidden = true; };
@@ -509,7 +546,9 @@
     form.querySelector('.wh').addEventListener('click', event => {
       if (event.target.closest('[data-when-say],[data-when-kind]')) clearError();
     });
-    form.querySelector('[data-sc="cancel"]').onclick = () => back();
+    const closed = Drafts.follow(form, draft, () => { const value = { fields: Object.fromEntries(shown().map(field => [field.name, field.type === 'checkbox' ? field.checked : field.value])), when: When.typed(form).text }; return { value, lasting: value }; });
+    if (before) form.querySelector('[data-afresh]').onclick = () => { closed(true); showEditor(ctx, place, item, data, back); };
+    form.querySelector('[data-sc="cancel"]').onclick = () => { closed(true); back(); };
     form.elements.name.focus({ preventScroll: true });
     form.onsubmit = async event => {
       event.preventDefault();
@@ -531,6 +570,7 @@
         lock(false);
         return;
       }
+      closed(true);
       if (active()) { toast(t('已保存')); back(saved?.id); }
     };
   }
@@ -558,6 +598,8 @@
     log.onclick = async event => {
       const wanted = event.target.closest('[data-export]');
       if (wanted) { window.WaymarkExport(ctx, wanted, `${path(item)}/runs/${encodeURIComponent(wanted.dataset.export)}`); return; }
+      const missed = event.target.closest('[data-receipt]');
+      if (missed) { try { await window.WaymarkRecipes.showRun(ctx, missed.dataset.receipt, () => item.name); } catch (error) { ctx.failed(error); } return; }
       const load = event.target.closest('[data-load]');
       // The list holds the newest megabyte of results; an older one is read when somebody wants to see it.
       if (load) {
@@ -625,13 +667,15 @@
       if (item?.recipe) { try { if (await window.WaymarkRecipeForm.edit(ctx, item)) await load(); } catch (error) { list.fail(error, true); } return; }
       showEditor(ctx, list.edit(item ? t('编辑定时任务') : t('新建定时任务'), item?.id), item, data, async id => {
         list.done();
+        const from = location.hash;
         await load();
-        if (id && !item) list.open(id);
+        if (id && !item && shown()) list.arrive(id, from);
       });
     }
     async function run(action, item, button) {
       if (action === 'add') { edit(); return; }
       if (action === 'edit') { await edit(item); return; }
+      if (action === 'missed') { try { await window.WaymarkRecipes.showRun(ctx, button.dataset.receipt, () => item.name); } catch (error) { ctx.failed(error); } return; }
       if (action === 'more') {
         openMenu(button, [
           { label: t('导出'), icon: 'download', run: () => window.WaymarkExport(ctx, button, path(item) + '/runs') },
@@ -658,6 +702,8 @@
   };
   /** Why the last run came to nothing, for the lines on Home. */
   window.WaymarkSchedules.why = run => conclusion(run, verdict(run)[2]);
+  /** Its next time, or what it waits for, in a few words; empty for one that is off. And whether that time is over already. */
+  Object.assign(window.WaymarkSchedules, { nextText, overdue });
   /** When it runs, in a few words. */
   window.WaymarkSchedules.planText = When.said;
 })();

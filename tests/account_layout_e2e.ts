@@ -127,7 +127,8 @@ async function check(mobile:boolean,locale:string){
   await press('[data-do="new"]');
   await page.fill('#prof-new-label','Desktop lab');
   await press('#prof-new-submit');
-  await page.locator('[data-row="desktop-lab"]').waitFor();
+  // On a phone the new account covers the list it now stands in.
+  await page.locator('[data-row="desktop-lab"]').waitFor({state:'attached'});
   assert.equal(patches.length,2);
   assert.equal('device' in patches[1],false);
   await page.locator('#toast').waitFor({state:'hidden'});
@@ -146,7 +147,7 @@ async function check(mobile:boolean,locale:string){
   await page.locator('#prof-new-card').scrollIntoViewIfNeeded();
   await inspect(page,mobile,key+'-card-choice');
   await press('#prof-new-submit');
-  await page.locator('[data-row="card-lab"]').waitFor();
+  await page.locator('[data-row="card-lab"]').waitFor({state:'attached'});
   assert.deepEqual([patches[2].device,config.profiles['card-lab'].device],[{gpu:'random'},{gpu:'random'}]);
   assert.deepEqual(errors,[]);
   await page.close();

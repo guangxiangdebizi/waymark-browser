@@ -4,6 +4,8 @@ import { statSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import test from 'node:test';
+import { newRecord } from '../src/ecosystem/recipes/journal.js';
+import { existingRecipes } from '../src/ecosystem/recipes/service.js';
 import { accessServer, type Reply } from './fixtures/accessServer.js';
 
 // #112: the local control plane told no caller from another. This file uses the server from outside only, so it also
@@ -54,6 +56,12 @@ test('token mode: nothing without a token but liveness, and /health proves which
   assert.notEqual(health.body.proof, proof(s.master(), '127.0.0.1:1'));
   assert.equal((await s.send('/health')).body.proof, undefined);
   assert.equal((await s.send('/health?challenge=short')).body.proof, undefined);
+
+  // The probe of a supervisor works without one, and does not say which accounts there are.
+  const named = async (token?: string) => { const { status, body } = await s.send('/readyz', { token }); return [status, body.profiles?.map((item: { profile: string }) => item.profile)]; };
+  assert.deepEqual(await named(), [200, undefined]);
+  assert.deepEqual(await named(s.master()), [200, ['default', 'work']]);
+  assert.deepEqual(await named((await make(s, { scopes: ['read'], profiles: ['work'] })).token), [200, ['work']]);
 
   if (process.platform !== 'win32') assert.equal(statSync(`${s.home}/access/${s.config.server.port}.token`).mode & 0o777, 0o600);
   assert.equal((await s.send('/api/settings', { token: s.master() })).status, 200);
@@ -161,6 +169,87 @@ test('schedules are made, listed and run only for the profiles of the token', ()
   assert.equal((await s.send(`/api/schedules/${mine.body.id}/remove`, { token, body: {} })).status, 200);
 }));
 
+test('what an automation did in another profile stays out of sight of a limited token, and out of its hands', () => serving('token', async s => {
+  const { token } = await make(s, { scopes: ['read', 'act'], profiles: ['work'] }), { journal } = existingRecipes(s.runtime)!;
+  const ran = (profile: string) => {
+    const record = journal.save(newRecord({ key: profile, recipe: { id: 'watch.accounts', version: '1.0.0', hash: 'x', effects: 'read' }, profile, inputs: { links: `https://${profile}.test/` }, grant: 'read', trigger: 'console', by: 'console', status: 'succeeded', report: { summary: `summary of ${profile}`, hits: 0 } }));
+    journal.writeReport(record.id, { summary: `summary of ${profile}`, blocks: [] });
+    return record.id;
+  };
+  const mine = ran('work'), other = ran('default');
+  for (const [tool, args] of [['automations', { action: 'result', run: other }], ['automations', { action: 'log', run: other }], ['schedules', { action: 'run_result', run: other }], ['schedules', { action: 'run_result', run: other, format: 'json' }],
+    ['automations', { action: 'run', id: 'watch.accounts', inputs: {} }], ['automations', { action: 'run', id: 'watch.accounts', inputs: {}, profile: 'default' }]] as const) {
+    const reply = await s.call(token, tool, args);
+    assert.equal(reply.value.code, 'ACCESS_DENIED', `${tool} ${JSON.stringify(args)}: ${JSON.stringify(reply.value)}`);
+    assert.doesNotMatch(JSON.stringify(reply.value), /summary of|default\.test/);
+  }
+  assert.deepEqual((await s.call(token, 'automations', { action: 'show', id: 'watch.accounts' })).value.runs.map((run: { run: string }) => run.run), [mine]);
+  assert.match(JSON.stringify((await s.call(token, 'automations', { action: 'result', run: mine })).value), /summary of work/);
+  assert.equal((await s.call(s.master(), 'automations', { action: 'show', id: 'watch.accounts' })).value.runs.length, 2);
+}));
+
+test('a limited token is nobody\'s person over HTTP either: what an agent may not do, it may not, and the ledger says who it was', () => serving('token', async s => {
+  const { token, id } = await make(s, { scopes: ['read', 'act', 'profiles'] }), extension = 'a'.repeat(32);
+  assert.equal((await s.call(token, 'profiles', { action: 'configure', profile: 'work', extensions: extension })).value.code, 'ACTION_DENIED');
+  const given = await s.send('/api/profiles/work', { token, method: 'PATCH', body: { extensions: extension } });
+  assert.equal(given.body.code, 'ACTION_DENIED', given.text);
+  assert.equal((await s.send('/api/profiles/work', { token, method: 'PATCH', body: { label: 'Mine' } })).status, 200);
+  const change = s.audit.all().filter(event => event.action.startsWith('profile')).at(-1);
+  assert.deepEqual([change?.actor?.agent, change?.actor?.auth?.tokenId], ['unknown', id], JSON.stringify(change));
+  // An automation it starts still runs, and its tabs are the token's.
+  assert.equal((await s.call(s.master(), 'scripts', { action: 'save', name: 'look', steps: [{ kind: 'navigate', url: 'https://w.test/' }, { kind: 'read' }] })).error, false);
+  assert.equal((await s.send('/api/recipes/from-script', { token: s.master(), body: { script: 'look', id: 'mine.look', name: 'Look' } })).status, 200);
+  const { run } = (await s.send('/api/recipes/mine.look/run', { token, body: { profile: 'work' } })).body;
+  for (let status = 'running'; status !== 'succeeded'; { status } = (await s.send(`/api/recipes/runs/${run}`, { token })).body) assert.equal(status, 'running'), await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(s.audit.all().filter(event => event.action === 'tabs.new').map(event => event.actor?.agent), ['unknown']);
+}));
+
+test('what a program starts with a limited token is in the ledger under the name it gives, and never as a person\'s', () => serving('token', async s => {
+  const { token, id } = await make(s, { scopes: ['read', 'act', 'profiles'], name: 'nightly' });
+  const plan = { name: 'daily', url: 'https://a.test/', time: '08:00', days: [1], timezone: 'Asia/Singapore', enabled: false, profile: 'work' };
+  const does = async (headers: Record<string, string>) => {
+    const before = s.audit.all().length, ask = async (path: string, body?: object, method?: string) => { const reply = await s.send(path, { token, headers, body, method }); assert.equal(reply.status, 200, reply.text); return reply.body; };
+    await ask('/api/profiles/work', { label: JSON.stringify(headers) }, 'PATCH');
+    await ask(`/api/schedules/${(await ask('/api/schedules', plan)).id}/run`, {});
+    const events = s.audit.all().slice(before).filter(event => event.actor?.auth?.tokenId === id);
+    assert.deepEqual(events.map(event => event.action), ['profile.configure', 'schedule.save', 'schedule.run']);
+    const { by, name } = events.find(event => event.action === 'schedule.run')!.detail!.startedBy as { by: string; name?: string };
+    return [...new Set(events.map(({ actor }) => `${actor?.agent} ${actor?.transport}`)), `${by} ${name}`];
+  };
+  assert.deepEqual(await does({ 'x-waymark-agent': 'codex' }), ['codex http-api', 'agent Codex']);
+  await s.call(s.master(), 'scripts', { action: 'save', name: 'look', steps: [{ kind: 'navigate', url: 'https://w.test/' }, { kind: 'read' }] });
+  await s.send('/api/recipes/from-script', { token: s.master(), body: { script: 'look', id: 'mine.look', name: 'Look' } });
+  assert.equal((await s.send('/api/recipes/mine.look/run', { token, headers: { 'x-waymark-agent': 'codex' }, body: { profile: 'work' } })).status, 200);
+  const ran = () => s.audit.all().filter(event => event.action === 'recipe.run' && event.actor?.auth?.tokenId === id);
+  while (!ran().length) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual([...new Set(s.audit.all().filter(event => ['tabs.new', 'recipe.run'].includes(event.action) && event.actor?.auth?.tokenId === id).map(event => event.actor?.agent))], ['codex']);
+  assert.deepEqual(await does({ 'x-waymark-client': 'cli/1', 'x-waymark-agent': 'claude-code', 'x-waymark-agent-source': 'env' }), ['claude-code cli', 'agent Claude Code']);
+  // Who says nothing, or claims to be the person, is the token.
+  assert.deepEqual(await does({}), ['unknown http-api', 'trigger nightly']);
+  assert.deepEqual(await does({ 'x-waymark-agent': 'human', 'x-waymark-agent-source': 'tty' }), ['unknown http-api', 'trigger nightly']);
+}));
+
+test('a script that a limited token starts reaches no further than that token', async () => {
+  // It may ask for any account by its inputs, and those come from whoever starts it.
+  const content = `// waymark input account (text): Whose tabs
+const { WAYMARK_URL: url, WAYMARK_TOKEN: token = '', WAYMARK_INPUT_ACCOUNT: account } = process.env, headers = { authorization: 'Bearer ' + token };
+const ask = async path => (await fetch(url + path, { headers })).status;
+console.log(JSON.stringify({ summary: [await ask('/api/profiles?profile=' + account), await ask('/api/status')].join(' ') }));`;
+  for (const access of ['token', 'legacy-loopback'] as const) await serving(access, async s => {
+    const by = access === 'token' ? s.master() : undefined, { token } = (await s.send('/api/tokens', { token: by, body: { scopes: ['read', 'act'], profiles: ['work'] } })).body;
+    const draft = (await s.send('/api/recipes/inspect', { token: by, body: { file: 'tabs.mjs', content } })).body, added = await s.send('/api/recipes/add', { token: by, body: { draft } });
+    assert.equal(added.status, 200, added.text);
+    const run = async (caller: string | undefined, account: string) => (await s.call(caller, 'automations', { action: 'run', id: added.body.id, profile: 'work', inputs: { account } })).value;
+    assert.equal((await run(token, 'work')).summary, '200 403', access);
+    assert.equal((await run(token, 'default')).summary, '403 403', access);
+    assert.equal((await run(by, 'default')).summary, '200 200', access);
+    // By the clock it would run with the rights of its owner.
+    const planned = (caller: string | undefined) => s.call(caller, 'automations', { action: 'schedule', id: added.body.id, profile: 'work', inputs: { account: 'default' }, when: 'every day at 8:00' });
+    assert.equal((await planned(token)).value.code, 'ACCESS_DENIED', access);
+    assert.equal((await planned(by)).error, false, access);
+  });
+});
+
 test('a revoked or expired token is told so, and its open session ends', () => serving('token', async s => {
   const revoked = await make(s, { scopes: ['read'] }), short = await make(s, { scopes: ['read'], ttlSeconds: 0.2 });
   const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'codex', version: '1' } } };
@@ -209,6 +298,26 @@ test('a page of another origin is refused in both modes: fetch, image, frame, fo
     assert.equal((await raw(s, '/healthz', { host: `localhost:${s.config.server.port}` })).status !== 403, true, 'a supervisor may use the name');
   });
 });
+
+test('no route answers a page of another site, however it asks, and none takes a write that a form can send', () => serving('legacy-loopback', async s => {
+  type Layer = { route?: { path: string | string[]; methods: Record<string, boolean> } };
+  const own = `127.0.0.1:${s.config.server.port}`, routes = (s.app as unknown as { router: { stack: Layer[] } }).router.stack.flatMap(({ route }) => route ? [route.path].flat().flatMap(path => Object.keys(route.methods).map(method => [method.toUpperCase(), path.replace(/:\w+/g, 'x')])) : []);
+  assert.ok(routes.length > 250, `${routes.length} routes`);
+  const pages: Record<string, Record<string, string>> = {
+    'a name that points here': { host: `evil.test:${s.config.server.port}` }, 'a request with an origin': { host: own, origin: 'https://evil.test' }, 'a sandboxed frame': { host: own, origin: 'null' }, 'an extension': { host: own, origin: 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    'a tag': { host: own, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'script' }, 'a frame': { host: own, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }
+  };
+  const open: string[] = [];
+  for (const [method, path] of routes) {
+    for (const [who, headers] of Object.entries(pages)) {
+      const reply = await raw(s, path, headers, method);
+      if (reply.status !== 403 || reply.headers['access-control-allow-origin']) open.push(`${method} ${path}: ${who} got ${reply.status}`);
+    }
+    // Old browsers say nothing of themselves. Without a preflight they send only these, and never a DELETE (#442).
+    if (method !== 'GET' && method !== 'DELETE' && path !== '/mcp') for (const type of ['text/plain', 'application/x-www-form-urlencoded']) if ((await raw(s, path, { host: own, 'content-type': type }, method)).status !== 415) open.push(`${method} ${path}: takes ${type}`);
+  }
+  assert.deepEqual(open, []);
+}));
 
 test('an upgrade without new settings changes nothing for programs, and leaves no file behind', () => serving(undefined, async s => {
   const opened = await s.call(undefined, 'tabs', { action: 'new', url: 'https://a.test/' });

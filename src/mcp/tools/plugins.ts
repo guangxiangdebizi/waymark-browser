@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CAPABILITY_SLOTS, type CapabilitySlot } from '../../capabilities/slots.js';
 import { channelsOf } from '../../channels/Channels.js';
+import { onNetwork } from '../../core/paths.js';
 import { WaymarkError } from '../../errors.js';
 
 const USER_OWNED_SLOTS = new Set<string>(['policy.safety', 'discriminator.risk', 'notifier']);
@@ -56,6 +57,7 @@ export function registerPluginsTools({ server, runtime, wrap }: ToolContext, cha
       return skipped.length ? { plugins, skipped } : { plugins };
     }
     if (!args.name) throw new Error(`${args.action} requires name (plugin id or file path)`);
+    if (onNetwork(args.name)) throw new WaymarkError('ACTION_DENIED', `${args.name} is on another computer. Nothing was looked at. Name the id of a plugin, or a file of this computer.`, { reason: 'NOT_THIS_COMPUTER' });
     const recipes = recipesOf(runtime, challenges);
     if (recipes.list().some(item => item.id === args.name)) {
       // A recipe: its form and phases, or a run without inputs; with inputs it runs through schedules (agentRunHint).

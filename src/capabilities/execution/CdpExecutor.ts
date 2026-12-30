@@ -6,16 +6,29 @@ import { guardComposition } from '../../core/composition.js';
 import { assertInput, pageInput } from '../../core/pageInput.js';
 import { WaymarkError } from '../../errors.js';
 import { primaryModifier } from '../../platform.js';
+import { answered } from './answered.js';
 
 /**
  * Mouse and keys of a page through DevTools (#202). A page that takes a finger refuses the mouse here, once for every
  * caller: fingers go through src/browser/input/TouchExecutor.ts, a person's own input through ReplayExecutor.ts beside it.
  */
-export const buttonDown = async (page: Page) => { assertInput(page, 'mouse'); await page.mouse.down(); };
+export const buttonDown = async (page: Page) => { assertInput(page, 'mouse'); await answered(page, page.mouse.down()); };
 /** Lets go. Where there is no mouse no button is down, and a release would be the page's first mouse event. */
-export const buttonUp = async (page: Page) => { if (pageInput(page) === 'mouse') await page.mouse.up(); };
-export const keyDown = (page: Page, key: string) => page.keyboard.down(key);
-export const keyUp = (page: Page, key: string) => page.keyboard.up(key);
+export const buttonUp = async (page: Page) => { if (pageInput(page) === 'mouse') await answered(page, page.mouse.up()); };
+export const keyDown = (page: Page, key: string) => answered(page, page.keyboard.down(key));
+export const keyUp = (page: Page, key: string) => answered(page, page.keyboard.up(key));
+
+/**
+ * One key, or several that are held together: "Control+Shift+K". Not Playwright's own press: when a key is not answered or
+ * there is no key of that name, that one leaves the others down, and every later click and key has them held.
+ */
+export async function press(page: Page, keys: string, { delay = 0 }: { delay?: number } = {}): Promise<void> {
+  const down: string[] = [];
+  try {
+    for (const key of keys.split(/\+(?!$)/)) { await keyDown(page, key); down.push(key); }
+    if (delay > 0) await page.waitForTimeout(delay);
+  } finally { for (const key of down.reverse()) await keyUp(page, key).catch(() => undefined); }
+}
 
 /**
  * Text as an input method enters it: composed, then committed. Both go out together, as whatever happens in the page in
@@ -47,16 +60,16 @@ async function shownModifier(page: Page): Promise<'Meta' | 'Control'> {
  */
 export async function pressShortcut(page: Page, keys: string): Promise<void> {
   const own = primaryModifier(), shown = await shownModifier(page), command = EDITING[keys.toLowerCase()];
-  if (shown === own || !command) return await page.keyboard.press(`${shown}+${keys}`);
+  if (shown === own || !command) return await press(page, `${shown}+${keys}`);
   const cdp = await sessionOf(page);
-  if (!cdp) return await page.keyboard.press(`${own}+${keys}`);
+  if (!cdp) return await press(page, `${own}+${keys}`);
   const letter = keys.toUpperCase(), key = { key: keys, code: `Key${letter}`, windowsVirtualKeyCode: letter.charCodeAt(0), modifiers: shown === 'Meta' ? 4 : 2 };
-  await page.keyboard.down(shown);
+  await keyDown(page, shown);
   try {
-    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: [command] });
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    await answered(page, cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, commands: [command] }));
+    await answered(page, cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key }));
   } finally {
-    await page.keyboard.up(shown);
+    await keyUp(page, shown);
     await cdp.detach().catch(() => undefined);
   }
 }
@@ -75,18 +88,18 @@ export async function enterText(page: Page, text: string, { session, composed = 
   if (!text) return;
   const cdp = session ?? await sessionOf(page);
   if (!cdp) return await insertText(page, text); // Firefox
-  const key = (type: 'rawKeyDown' | 'keyUp') => cdp.send('Input.dispatchKeyEvent', { type, key: pageInput(page) === 'touch' ? 'Unidentified' : 'Process', code: '', windowsVirtualKeyCode: 229 });
+  const key = (type: 'rawKeyDown' | 'keyUp') => answered(page, cdp.send('Input.dispatchKeyEvent', { type, key: pageInput(page) === 'touch' ? 'Unidentified' : 'Process', code: '', windowsVirtualKeyCode: 229 }));
   try {
     if (composed) await guardComposition(page, text);
     await key('rawKeyDown');
-    try { await (composed ? composeText(cdp, text) : cdp.send('Input.insertText', { text })); }
+    try { await answered<unknown>(page, composed ? composeText(cdp, text) : cdp.send('Input.insertText', { text })); }
     finally { await key('keyUp').catch(() => undefined); }
   } finally { if (!session) await cdp.detach().catch(() => undefined); }
 }
-export const wheel = async (page: Page, dx: number, dy: number) => { assertInput(page, 'mouse'); await page.mouse.wheel(dx, dy); };
-export const press = (page: Page, key: string, options?: { delay: number }) => page.keyboard.press(key, options);
-export const insertText = (page: Page, text: string) => page.keyboard.insertText(text);
-export const typeKey = (page: Page, key: string, delay: number) => page.keyboard.type(key, { delay });
+export const wheel = async (page: Page, dx: number, dy: number) => { assertInput(page, 'mouse'); await answered(page, page.mouse.wheel(dx, dy)); };
+export const insertText = async (page: Page, text: string): Promise<void> => { await answered(page, page.keyboard.insertText(text)); };
+/** A character with its key, held for `delay` ms, where an American keyboard has one. */
+export const typeKey = (page: Page, char: string, delay: number): Promise<void> => /^[\x20-\x7e\r\n]$/.test(char) ? press(page, char, { delay }) : insertText(page, char);
 
 /**
  * How long a mouse move may take to be answered. A tab that is not on screen paints about once a second, and Chromium
@@ -106,8 +119,8 @@ export async function movePointer(page: Page, x: number, y: number): Promise<voi
 /** Click at (x, y). Not page.mouse.click: that waits for the answer to a move of its own. */
 export async function clickPointer(page: Page, x: number, y: number, holdMs: number, button: PointerButton = 'left'): Promise<void> {
   await movePointer(page, x, y);
-  await page.mouse.down({ button });
-  try { if (holdMs > 0) await page.waitForTimeout(holdMs); } finally { await page.mouse.up({ button }); }
+  await answered(page, page.mouse.down({ button }));
+  try { if (holdMs > 0) await page.waitForTimeout(holdMs); } finally { await answered(page, page.mouse.up({ button })); }
 }
 
 export async function executePlan(page: Page, plan: PointerPlan | KeysPlan | WaitPlan, context?: KeyboardContext, place?: (point: Point) => void): Promise<void> {
@@ -122,7 +135,7 @@ export async function executePlan(page: Page, plan: PointerPlan | KeysPlan | Wai
       if (signal.reason instanceof WaymarkError) throw signal.reason;
       return;
     }
-    if (plan.mode === 'drag' || plan.mode === 'nudge') await page.mouse.move(x, y);
+    if (plan.mode === 'drag' || plan.mode === 'nudge') await answered(page, page.mouse.move(x, y));
     else await movePointer(page, x, y);
     place?.({ x, y });
     if (plan.mode === 'plugin' || plan.mode === 'nudge') {
@@ -187,10 +200,10 @@ async function pressOverlapping(page: Page, roll: KeyStep[], signal?: AbortSigna
     for (const event of events) {
       await sleep(event.at - now, signal);
       now = event.at;
-      if (event.down) { throwIfUserAborted(signal); held.add(event.char); await page.keyboard.down(event.char); }
-      else { held.delete(event.char); await page.keyboard.up(event.char).catch(() => undefined); }
+      if (event.down) { throwIfUserAborted(signal); held.add(event.char); await keyDown(page, event.char); }
+      else { held.delete(event.char); await keyUp(page, event.char).catch(() => undefined); }
     }
-  } finally { for (const char of held) await page.keyboard.up(char).catch(() => undefined); }
+  } finally { for (const char of held) await keyUp(page, char).catch(() => undefined); }
   const last = Math.max(0, roll.at(-1)!.gapMs);
   await sleep(last, signal);
   return last;
@@ -225,17 +238,14 @@ async function runOneStep(page: Page, step: TypingStep, context: KeyboardContext
 
 async function pressKey(page: Page, key: string, dwellMs: number, signal?: AbortSignal): Promise<void> {
   throwIfUserAborted(signal);
-  if (key.includes('+') && typeof page.keyboard.press === 'function') {
-    await page.keyboard.press(key, { delay: Math.max(4, Math.round(dwellMs)) });
-    return;
-  }
-  await page.keyboard.down(key);
+  if (key.length > 1 && key.includes('+')) return await press(page, key, { delay: Math.max(4, Math.round(dwellMs)) });
+  await keyDown(page, key);
   try {
     // Touch-typing rollover: sub-12ms holds yield once without paying a full 15.6ms Windows timer tick before keyUp.
     if (dwellMs <= 12) await new Promise<void>(resolve => setImmediate(resolve));
     else await sleep(dwellMs, signal);
   } finally {
-    await page.keyboard.up(key).catch(() => undefined);
+    await keyUp(page, key).catch(() => undefined);
   }
 }
 

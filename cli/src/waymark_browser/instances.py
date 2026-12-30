@@ -4,12 +4,14 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .client import DEFAULT_URL
+from . import instance_files, run_files
+from .client import DEFAULT_URL, WaymarkError
 
 DEFAULT_PORT = urllib.parse.urlsplit(DEFAULT_URL).port or 9510
 
@@ -63,6 +65,29 @@ def health(url: str) -> dict | None:
         return None
     finally:
         connection.close()
+
+
+def being_switched(root: Path) -> bool:
+    """Whether an updater has the instance of this folder closed just now and starts it again (`switching` in instance_files.py)."""
+    lock = run_files.Lock(root / instance_files.SWITCHING)
+    if not lock.path.is_file():
+        return False
+    held = not lock.take()
+    lock.free()
+    return held
+
+
+def await_update(home: Path, port: int, seconds: float, probe: Callable[[str], dict | None] = health) -> bool:
+    """Whether an updater brought the instance at this port up while we waited for it. False: no update has it closed, or that one ended without a Waymark."""
+    deadline, waited = time.monotonic() + seconds, False
+    while being_switched(home / "instances" / str(port)):
+        if waited and probe(f"http://127.0.0.1:{port}"):
+            return True
+        if time.monotonic() > deadline:
+            raise WaymarkError(f"An update has closed the Waymark at port {port} and starts it again itself. That takes longer than {seconds:g} s; `waymark update status` says how it went.", code="BUSY")
+        waited = True
+        time.sleep(0.5)
+    return waited and bool(probe(f"http://127.0.0.1:{port}"))
 
 
 def is_waymark(info: dict | None) -> bool:

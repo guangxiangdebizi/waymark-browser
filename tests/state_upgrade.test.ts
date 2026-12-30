@@ -217,6 +217,7 @@ const ELSEWHERE: Record<string, string> = {
   'messages.json': 'inside an extension package', '.waymark.json': 'inside extensions, which has one entry as a whole',
   '.waymark-skill.json': "beside the skill in an AI client's folder", 'install-targets.json': 'the release',
   'waymark-package.json': 'inside a plaza package, whose copies are in plaza/packages',
+  'line.json': 'beside the manifest of a script of one\'s own in recipes/local, which has one entry as a whole (#443)',
   'instanceEnvironment.json': 'a list in the source', 'geo.json': 'the end of an address on the web, which says where a line leaves (#334)',
   'places.json': 'inside sync, which has one entry as a whole', 'computer.json': 'inside sync, which has one entry as a whole', 'sync.enc': 'inside secrets, which has one entry as a whole', 'inputs.enc': 'inside secrets, which has one entry as a whole', 'cookies.json': 'inside a version of a synced profile, which is encrypted and never a file of its own',
   'inputs.json': 'what the script of a run is told, removed when it ends', 'before.json': 'what the script of a run is told, removed when it ends',

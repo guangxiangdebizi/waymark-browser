@@ -2,11 +2,13 @@ import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fromRoot } from '../../core/paths.js';
+import { isFullPath } from '../../core/plaza/recipe.js';
 import { interpreterFor, onPath, readerFor, THIS_COMPUTER, type Computer } from './interpreter.js';
+import { ownModules } from './project.js';
 import type { Commanded } from './draft.js';
 
 /** What python/describe_script.py says of a script. */
-export interface PythonSays extends Partial<Commanded> { python: string; wrong?: { line: number | null; message: string }; missing?: string[]; traits?: Array<'asks' | 'repeats'> }
+export interface PythonSays extends Partial<Commanded> { python: string; wrong?: { line: number | null; message: string }; missing?: string[]; traits?: Array<'asks' | 'repeats' | 'paths'> }
 /** To read a script takes a tenth of a second; a Python that has not answered by then is none that works. */
 const ANSWER_MS = 20_000;
 
@@ -42,13 +44,15 @@ export async function pythonsOf(computer: Computer = THIS_COMPUTER): Promise<str
  * the one that has them all is most likely the one the script was written with.
  */
 export async function pythonSays(text: Buffer, script: string, trusted: boolean, chosen?: string): Promise<{ says?: PythonSays; interpreter?: string; usual: string }> {
-  const { program, before } = interpreterFor('python', script, chosen), folder = dirname(script), reader = readerFor('python', before[0] === 'run' ? '' : program, trusted);
-  const says = reader ? await ask(reader, [], text, folder) : undefined;
+  // A pasted text lies nowhere yet.
+  const lies = isFullPath(script), { program, before } = interpreterFor('python', script, chosen), folder = lies ? dirname(script) : '', reader = readerFor('python', before[0] === 'run' ? '' : program, trusted);
+  const asked = async (python: string) => { const said = await ask(python, [], text, folder), own = lies && said?.missing?.length ? await ownModules(script, said.missing) : undefined; return own ? { ...said!, missing: said!.missing!.filter(name => !own.has(name)) } : said; };
+  const says = reader ? await asked(reader) : undefined;
   // Only the one that will run it knows what it lacks. uv brings what the script names, so nothing of that is missing.
   if (reader !== program) return { says: says && { ...says, missing: [] }, usual: program };
   if (chosen || !says?.missing?.length) return { says, usual: program };
   const others = (await pythonsOf()).filter(path => path.toLowerCase() !== program.toLowerCase());
-  const answers = await Promise.all(others.map(async path => ({ path, says: await ask(path, [], text, folder) })));
+  const answers = await Promise.all(others.map(async path => ({ path, says: await asked(path) })));
   const complete = answers.find(answer => answer.says && !answer.says.wrong && !answer.says.missing?.length);
   return complete ? { says: complete.says, interpreter: complete.path, usual: program } : { says, usual: program };
 }

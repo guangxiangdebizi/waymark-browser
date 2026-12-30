@@ -110,8 +110,9 @@ const CATALOGUE: ToolDef[] = [
   {
     name: 'replay',
     when: arm => arm.replay,
-    sentences: [{ text: 'Use the frozen script library. action "list" shows the scripts and what they do; action "run" with name runs one step by step with its built-in post-conditions and stops at the first failed check, after which you continue with the other tools.' }],
-    params: [{ name: 'action', schema: { type: 'string', enum: ['list', 'run'] }, required: true }, { name: 'name', schema: { type: 'string' } }]
+    sentences: [{ text: 'Use the frozen script library. action "list" shows the scripts and what they do; action "run" with name runs one step by step with its built-in post-conditions and stops at the first failed check, after which you continue with the other tools.' },
+      { text: 'A script that lists inputs needs params with a value for each of them, taken from the task.' }],
+    params: [{ name: 'action', schema: { type: 'string', enum: ['list', 'run'] }, required: true }, { name: 'name', schema: { type: 'string' } }, { name: 'params', schema: { type: 'object', additionalProperties: { type: 'string' } } }]
   },
   {
     name: 'wait',

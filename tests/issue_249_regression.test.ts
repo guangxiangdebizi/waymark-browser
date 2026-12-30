@@ -37,6 +37,9 @@ after(async () => { await h.close(); });
 
 async function open(path: string, profile?: string) {
   const { id } = await h.runtime.tabs('new', undefined, h.base + path, profile ? { profile } : undefined) as { id: number }, tab = await h.runtime.getPage(id);
+  // Initial layout can queue viewport resize events after navigation. Sample the baseline
+  // after the first paint so a later tell() observes only events caused by the action.
+  await tab.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   return { id, tab, act: (input: Record<string, unknown>) => h.runtime.act({ page: id, ...input } as never) as Promise<any>, tell: () => tab.evaluate('tell()') as Promise<Record<string, unknown>> };
 }
 const sent = (type: string) => h.posts.filter(post => post.url === `/${type}`).map(post => JSON.parse(post.body));

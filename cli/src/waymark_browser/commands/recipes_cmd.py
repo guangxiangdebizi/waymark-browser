@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime
@@ -71,6 +72,7 @@ def add_recipes_parser(sub: Any) -> None:
     ungrant.add_argument("schedule")
     adding = ops.add_parser("add", help="make an automation of a script: a .py, .js, .ps1, .sh or .bat file, or the whole command line that starts it")
     adding.add_argument("script", nargs="+", help="the file, or in quotes the command line, e.g. \"python D:\\\\kit\\\\run.py trends --day 3\"")
+    adding.add_argument("--id", help="change this automation. Without it the same line changes the one that has it, and another command or other words of a script make one of their own")
     adding.add_argument("--name", help="what it is called (default: what the script says of itself, or the name of the file)")
     adding.add_argument("--about", help="what it does, in a sentence or two")
     adding.add_argument("--input", action="append", default=[], metavar="NAME=VALUE", help="what a field of its form begins with")
@@ -368,11 +370,15 @@ def every(value: str, start: str) -> dict[str, Any]:
 
 
 def script_line(words: list[str]) -> str:
-    """One file becomes its full path, as Waymark may have started in another folder. A command line stays as it is."""
+    """The script becomes its full path, as Waymark may have started in another folder. The rest of a command line stays as it is."""
     if len(words) == 1 and Path(words[0]).expanduser().is_file():
         return str(Path(words[0]).expanduser().resolve())
-    at = next((i for i, word in enumerate(words) if Path(word).expanduser().is_file() and Path(word).suffix.lower() != ".exe"), None)
-    return words[0] if len(words) == 1 else " ".join(f'"{Path(word).expanduser().resolve() if i == at else word}"' for i, word in enumerate(words))
+    line = words[0] if len(words) == 1 else " ".join(f'"{word}"' for word in words)
+    for word in re.finditer(r'"([^"]+)"|[^\s"]+', line):
+        path = Path(word[1] or word[0]).expanduser()
+        if path.suffix and path.suffix.lower() != ".exe" and path.is_file():
+            return f'{line[:word.start()]}"{path.resolve()}"{line[word.end():]}'
+    return line
 
 
 def draft_text(draft: dict[str, Any]) -> str:
@@ -389,7 +395,7 @@ def draft_text(draft: dict[str, Any]) -> str:
 
 def add_script(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
     draft = client.api("recipes/inspect", {"path": script_line(args.script)})
-    given = {"name": args.name, "description": args.about, "interpreter": args.python and str(Path(args.python).expanduser().resolve()), "effect": args.effect, "limitMinutes": args.limit_minutes}
+    given = {"id": args.id, "name": args.name, "description": args.about, "interpreter": args.python and str(Path(args.python).expanduser().resolve()), "effect": args.effect, "limitMinutes": args.limit_minutes}
     draft.update({key: value for key, value in given.items() if value})
     values = inputs_of(argparse.Namespace(inputs=None, input=args.input))
     for name, value in values.items():
@@ -407,7 +413,7 @@ def add_script(client: Any, args: argparse.Namespace, as_json: bool) -> Any:
         answer["run"] = wait_for(client, client.api(f"recipes/{quote(added['id'])}/run", {"via": "cli"}))
     if as_json:
         return answer
-    lines = [draft_text(draft), "", f"Added: {added['id']} {added['version']}"]
+    lines = [draft_text(draft), "", f"Changed: {added['id']} {added['version']} (it was {added['was']})" if added.get("was") else f"Added: {added['id']} {added['version']}"]
     if "schedule" in answer:
         lines.append(scheduled_text(answer["schedule"]))
     if "run" in answer:

@@ -87,7 +87,7 @@ test('counts: a five-step batch is one call and five atomic actions; observation
 
 test('replay looks up the frozen library only; an unknown script is TARGET_NOT_FOUND and submits nothing', async () => {
   const rec = recorder();
-  const library = new LibraryView({ path: 'x', sha256: 'y', file: { schema: 'wm-ablation-library/1', frozen_at: 'now', entries: [{ name: 'task-a', task_id: 'a', description: 'Do a', steps: [{ kind: 'click', role: 'button', name: 'Go' }, { kind: 'wait', ms: 10 }], captured_from: { run: 'r', cell: 'c', attempt_id: 'a1', verdict_id: 'v1' } }] } });
+  const library = new LibraryView([{ name: 'task-a', inputs: [], description: 'Do a', steps: [{ kind: 'click', role: 'button', name: 'Go' }, { kind: 'wait', ms: 10 }] }]);
   const l3 = () => ctx(armById('L3'), rec, library);
   const list = await executeTool(l3(), call('replay', { action: 'list' }));
   assert.match(list.content, /"name": "task-a"/);

@@ -83,9 +83,6 @@ export const recipeCss = `
 .rc-row .rc-field{flex:1 1 140px}
 .rc-often,.rc-choices{border:0;margin:0;padding:0;min-width:0;display:grid;gap:6px}
 .rc-often legend,.rc-choices legend{font-weight:600;font-size:var(--fs-s);padding:0;margin-bottom:4px}
-.rc-way{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
-.rc-way>.rc-check{min-width:8.5rem}
-.rc-way>.input{width:8rem}
 .rc-days{flex:1 1 100%}
 .rc-form textarea.input{width:100%;height:auto;min-height:6.4rem;padding:8px 12px;line-height:1.5;resize:vertical}
 .rc-days summary,.rc-older summary,.rc-more summary{width:fit-content;color:var(--text-2);font-size:var(--fs-s);cursor:pointer}
@@ -99,6 +96,9 @@ export const recipeCss = `
 .rc-choices span{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--round);color:var(--text-2);font-size:var(--fs-s)}
 .rc-choices input:checked+span{color:var(--accent-text);background:var(--accent-soft);border-color:var(--accent)}
 .rc-choices input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.rc-kept{margin:0 0 12px;padding:8px 12px;border-radius:var(--r);background:var(--accent-soft);color:var(--text);font-size:var(--fs-s)}
+.rc-kept button{min-height:24px;padding:0 4px;border:0;background:none;color:var(--accent-text);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+@media(pointer:coarse){.rc-kept button{min-height:44px;min-width:44px;margin-block:-10px}}
 .rc-warn{color:var(--warn)}
 .rc-warn a{color:var(--accent-text);text-decoration:underline}
 .rc-dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:6px 0;font-size:var(--fs-s)}

@@ -2,9 +2,10 @@
 // they run in the window itself.
 // Profiles and proxy routing in the desktop app as `waymark start` runs it (issues #23, #24): Electron started
 // directly, runtime in its main process. Two profiles keep separate sign-ins to one site, a page's window.open stays in
-// its profile, session cookies of each profile come back after a restart, proxy rules route by host, a profile's own
+// its profile, cookies and site storage stay separate across a restart, proxy rules route by host, a profile's own
 // proxy (with a user name) carries its tabs and Waymark's own requests, and a dead proxy is named in the error.
 import { desktopEnv } from '../src/app/desktopEnv.js';
+import { resolveDesktopUsesElectron } from '../src/app/profileRouter.js';
 import { loadConfig } from '../src/config.js';
 import { ENGINE_COOKIES, SESSION_COOKIES } from '../src/core/secrets/artifacts.js';
 import assert from 'node:assert/strict';
@@ -30,11 +31,38 @@ const listen = async (handler: (req: IncomingMessage, res: ServerResponse) => vo
 };
 const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }); res.end(`<!doctype html><title>t</title>${body}`); };
 
+function storagePage(who: 'alice' | 'bob' | null): string {
+  return `<p id="result">Loading storage</p><script>
+    const who = ${JSON.stringify(who)};
+    const result = document.getElementById('result');
+    if (who !== null) localStorage.setItem('who', who);
+    const open = indexedDB.open('profile-test', 1);
+    open.onerror = () => { result.textContent = 'storage: ' + open.error; };
+    open.onupgradeneeded = () => open.result.createObjectStore('identity');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('identity', who === null ? 'readonly' : 'readwrite');
+      const store = tx.objectStore('identity');
+      if (who !== null) store.put(who, 'who');
+      const read = store.get('who');
+      tx.onabort = () => { result.textContent = 'storage: ' + tx.error; };
+      tx.oncomplete = () => {
+        result.textContent = 'storage: local=' + (localStorage.getItem('who') ?? 'empty') + ' db=' + (read.result ?? 'empty');
+      };
+      db.close();
+    };
+  </script>`;
+}
+
 // The site both accounts sign in to: /login?who=X sets a session cookie, /me shows it, /open has a target=_blank link.
 const site = await listen((req, res) => {
   const url = new URL(req.url!, 'http://site');
   if (url.pathname === '/login') return html(res, `<p>signed in</p>`, { 'set-cookie': `who=${url.searchParams.get('who')}; Path=/; SameSite=Lax` });
   if (url.pathname === '/open') return html(res, `<a href="/me" target="_blank">open me</a>`);
+  if (url.pathname === '/storage') {
+    const who = url.searchParams.get('who');
+    return html(res, storagePage(who === 'alice' || who === 'bob' ? who : null));
+  }
   return html(res, `<p id="me">me=${/who=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? 'nobody'}</p>`);
 });
 const siteUrl = `http://127.0.0.1:${site.port}`;
@@ -57,7 +85,7 @@ const locked = await listen((req, res) => {
 const deadPort = await freePort();
 
 const port = await freePort();
-const config = loadConfig('desktop', { form: './config/electron.json', quiet: true });
+const config = loadConfig('desktop', { form: './config/electron.json', local: join(directory, 'local.json'), settings: false, quiet: true });
 Object.assign(config.server, { port });
 config.settingsFile = join(directory, 'settings.json');
 config.browser.userDataDir = join(directory, 'profile');
@@ -65,13 +93,14 @@ config.browser.ambientMouse.enabled = false;
 const engine = process.argv[2];
 if (engine) config.browser.engine = engine as typeof config.browser.engine;
 config.audit.directory = join(directory, 'audit');
-config.network = { ...config.network, checkEgress: false };
+assert.ok(config.network);
+config.network.checkEgress = false;
 config.profiles = {
   a: { label: 'Account A' },
   b: { label: 'Account B', color: '#2f9e44' },
   locked: { proxy: `http://agent:pa%3Ass@127.0.0.1:${locked.port}` },
   second: { proxy: `http://second:word@127.0.0.1:${locked.port}` },
-  dead: { proxy: `http://127.0.0.1:${deadPort}` }
+  dead: { proxy: `http://127.0.0.1:${deadPort}`, isolation: { extraArgs: ['--proxy-bypass-list=<-loopback>'] } }
 };
 config.proxy = { default: 'direct', rules: [{ match: ['*.wm-proxied.test'], server: `http://127.0.0.1:${proxy.port}` }] };
 writeFileSync(join(directory, 'config.json'), JSON.stringify(config));
@@ -110,8 +139,22 @@ async function call(name: string, args: unknown = {}): Promise<any> {
   if (reply.result.isError) throw Object.assign(new Error(value.error), { payload: value });
   return value;
 }
-const failure = async (name: string, args: unknown) => { try { await call(name, args); } catch (error) { return (error as { payload: Record<string, unknown> }).payload; } throw new Error(`${name} did not fail`); };
+async function failure(name: string, args: unknown) {
+  let reply;
+  try { reply = await call(name, args); }
+  catch (error) {
+    if (error instanceof Error && 'payload' in error) return error.payload as Record<string, unknown>;
+    throw error;
+  }
+  throw new Error(`${name} did not fail: ok=${reply?.ok} code=${reply?.code} closed=${reply?.closed}`);
+}
 const text = async (page: number) => (await call('read', { page })).text as string;
+async function checkStorage(page: number, expected: 'alice' | 'bob' | 'empty', write = false): Promise<void> {
+  await call('navigate', { page, url: `${siteUrl}/storage${write ? `?who=${expected}` : ''}` });
+  await call('wait', { page, text: 'storage:' });
+  const actual = await text(page);
+  assert.ok(actual.includes(`storage: local=${expected} db=${expected}`), `Expected ${expected} in both stores; got ${actual}`);
+}
 
 try {
   await start();
@@ -130,6 +173,11 @@ try {
   assert.match(await text(plain), /me=nobody/);
   await call('navigate', { page: tabA, action: 'reload' });
   assert.match(await text(tabA), /me=alice/);
+  await checkStorage(tabA, 'alice', true);
+  await checkStorage(tabB, 'empty');
+  await checkStorage(tabB, 'bob', true);
+  await checkStorage(tabA, 'alice');
+  await checkStorage(plain, 'empty');
 
   // A target=_blank link of a's tab opens in a.
   await call('navigate', { page: tabA, url: `${siteUrl}/open` });
@@ -178,11 +226,21 @@ try {
   assert.ok(!log.includes('pa:ss'), 'the proxy password is not logged');
 
   // A proxy that is down: the error names it, the setting that chose it and the profile.
-  const dead = await failure('tabs', { action: 'new', url: 'http://x.wm-dead.test/', profile: 'dead', keepOnError: true });
+  const mappedUrl = `http://x.wm-dead.test:${site.port}/me`;
+  const dead = await failure('tabs', { action: 'new', url: mappedUrl, profile: 'dead', keepOnError: true });
   assert.equal(dead.code, 'NAVIGATION_FAILED');
   assert.equal(dead.profile, 'dead');
   assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);
   assert.equal(dead.via, 'profile proxy');
+
+  // Electron maps the test name in start(). External browsers proxy loopback in this one profile
+  // so the very same local URL must fail before the switch and serve the fixture afterwards.
+  const switchUrl = resolveDesktopUsesElectron(config, 'dead') ? mappedUrl : `${siteUrl}/me`;
+  if (switchUrl !== mappedUrl) {
+    const blocked = await failure('tabs', { action: 'new', url: switchUrl, profile: 'dead', keepOnError: true });
+    assert.equal(blocked.code, 'NAVIGATION_FAILED');
+    assert.equal(blocked.netError, 'ERR_PROXY_CONNECTION_FAILED');
+  }
 
   const settings = () => JSON.parse(readFileSync(config.settingsFile, 'utf8'));
   const invalid = await fetch(base + '/api/profiles/dead', {
@@ -194,10 +252,8 @@ try {
   assert.equal(switched.recycled, true);
   assert.equal(settings().profiles.dead.proxy, 'direct');
   assert.equal(await text(tabA), siblingBefore);
-  const direct = await call('tabs', { action: 'new', url: `http://x.wm-dead.test:${site.port}/me`, profile: 'dead' });
-  // Only the window knows this name (see start). An installed browser looks it up now instead of asking the dead proxy.
-  if (engine !== 'electron' && direct.closed) assert.match(JSON.stringify(direct), /ERR_NAME_NOT_RESOLVED/);
-  else assert.match(await text(direct.id), /me=nobody/);
+  const direct = await call('tabs', { action: 'new', url: switchUrl, profile: 'dead', keepOnError: true });
+  assert.match(await text(direct.id), /me=nobody/);
   const changed = (await call('profiles', { profile: 'dead' })).profiles[0];
   assert.equal(changed.persona.timezone, 'Asia/Shanghai');
   console.log('PROFILE SWITCH PASS: dead proxy to direct, retained sibling and updated timezone');
@@ -217,9 +273,13 @@ try {
   const againB = (await call('tabs', { action: 'new', url: `${siteUrl}/me`, profile: 'b' })).id;
   assert.match(await text(againA), /me=alice/);
   assert.match(await text(againB), /me=bob/);
+  await checkStorage(againA, 'alice');
+  await checkStorage(againB, 'bob');
+  const againPlain = (await call('tabs', { action: 'new', url: `${siteUrl}/me` })).id;
+  await checkStorage(againPlain, 'empty');
   const ledger = readFileSync(join(directory, 'audit', 'events.jsonl'), 'utf8');
   assert.ok(ledger.split('\n').some(line => line.includes('"profile":"b"') && line.includes('"action":"navigate"')), 'the ledger names the profile of a step');
-  console.log(`PROFILES E2E PASS (engine ${engine ?? 'as installed'}): separate sign-ins, popup inherits its profile, proxy rules and profile proxy (with sign-in), dead proxy named, the start page after a restart and session cookies kept apart`);
+  console.log(`PROFILES E2E PASS (engine ${engine ?? 'as installed'}): separate sign-ins, popup inherits its profile, proxy rules and profile proxy (with sign-in), dead proxy named, session cookies, localStorage and IndexedDB kept apart across restart`);
 } finally {
   await stop();
   site.server.close();

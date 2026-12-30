@@ -158,6 +158,27 @@ chrome('nothing an agent can call reads the values', async t => {
   assertUnwritten(w.root, ANNA.secret);
 });
 
+chrome('a click that was judged before the page offered a saved sign-in does not use it unasked', async t => {
+  const w = await withAnna(t), { signIns } = w.runtime, asked: ConfirmRequest[] = [], from = site.attempts.length;
+  w.runtime.setConfirmPort({ isAvailable: () => true, cancelConfirm: () => undefined, requestConfirm: async request => { asked.push(request); return { requestId: request.requestId, decision: 'deny', decidedBy: 'console' }; } });
+  signIns.settings({ approval: 'ask' });
+  const id = await w.open('/classic'), { ref } = (await w.marked(id))!;
+  // Two calls of one agent at the same time: the look takes the offer away, and brings it back once the click has been judged.
+  let judged = () => {};
+  const wait = new Promise<void>(resolve => { judged = resolve; }), { vault } = signIns, has = vault.has.bind(vault), question = signIns.question.bind(signIns);
+  vault.has = async where => { await wait; return await has(where); };
+  signIns.question = (...of) => { try { return question(...of); } finally { judged(); } };
+  const look = w.snapshot(id), page = await w.runtime.getPage(id);
+  await until(async () => !signIns.offered(page) || undefined);
+  const outcome = await w.click(id, ref).catch(error => error);
+  await look;
+  assert.deepEqual([asked.length, site.attempts.length - from], [0, 0], 'a password was typed that nobody had been asked about');
+  assert.equal(outcome.code, 'TARGET_DRIFT', String(outcome));
+  // Clicked again it is a click like any other: the person is asked.
+  await assert.rejects(w.click(id, (await w.marked(id))!.ref), /Nothing was typed/);
+  assert.equal(asked.length, 1);
+});
+
 chrome('a person who wants to be asked is asked, and without a yes nothing is typed', async t => {
   const w = await withAnna(t), asked: ConfirmRequest[] = [];
   let answer: 'allow' | 'deny' | 'timeout' = 'timeout';

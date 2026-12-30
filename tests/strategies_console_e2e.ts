@@ -25,8 +25,8 @@ const browser = await chromium.launch({ headless: true, executablePath: resolveB
 const problems: string[] = [], look = consoleLook(out, problems), started = Date.now();
 let looks = 0;
 const WORDS = {
-  'zh-CN': { first: '第一次看，已记下 2 个商品的价格', changed: '2 个商品里 1 个有变化：Printer', every: '每隔几小时', once: '只看这一次', plan: '每 6 小时', renamed: '打印机的价格', plain: '第一次看，已记下 1 个网页' },
-  en: { first: 'First check done (products: 2)', changed: '1 of 2 changed: Printer', every: 'Every few hours', once: 'Just this once', plan: 'Every 6 hours', renamed: 'Printer prices', plain: 'First check done (pages: 1)' }
+  'zh-CN': { first: '第一次看，已记下 2 个商品的价格', changed: '2 个商品里 1 个有变化：Printer', auto: '自动', once: '只看这一次', plan: '每 6 小时', renamed: '打印机的价格', plain: '第一次看，已记下 1 个网页' },
+  en: { first: 'First check done (products: 2)', changed: '1 of 2 changed: Printer', auto: 'Automatic', once: 'Just this once', plan: 'Every 6 hours', renamed: 'Printer prices', plain: 'First check done (pages: 1)' }
 } as const;
 
 for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, false]) {
@@ -50,11 +50,12 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   // A look at two products, now. Left empty, the form says what is missing and keeps what was chosen.
   await page.locator('[data-rc="setup"][data-id="watch.prices"]').click();
   await page.waitForSelector('.rc-form');
-  await page.locator('.rc-way', { hasText: say.once }).locator('input[type=radio]').check();
+  const way = (text: string) => page.locator('.wh-ways .rc-check', { hasText: text }).locator('input[type=radio]');
+  await way(say.once).check();
   await start.click();
   const missing = await page.locator('.dialog .pz-fail').innerText();
   if (/\p{Script=Han}/u.test(missing) === english) problems.push(`${tag}: what is missing is said in another language: ${missing}`);
-  if (!await page.locator('.rc-way', { hasText: say.once }).locator('input[type=radio]').isChecked()) problems.push(`${tag}: the choice of when is lost after an error`);
+  if (!await way(say.once).isChecked()) problems.push(`${tag}: the choice of when is lost after an error`);
   await look(page, `${tag}-form-empty`, english, phone, false);
   // What to be told about is asked in the person's words, and the value stays the one of the recipe (#386).
   const about = await page.locator('[data-field="when"] option').evaluateAll(options => options.map(option => [(option as HTMLOptionElement).value, option.textContent]));
@@ -88,8 +89,9 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   await page.locator('[data-rc="setup"][data-id="watch.pages"]').click();
   await page.waitForSelector('.rc-form');
   await page.fill('[data-field="links"]', `${web}/terms`);
-  await page.locator('.rc-way', { hasText: say.every }).locator('input[type=number]').fill('6');
-  if (!await page.locator('.rc-way', { hasText: say.every }).locator('input[type=radio]').isChecked()) problems.push(`${tag}: a number of hours does not choose them`);
+  await way(say.auto).check();
+  await page.locator('[data-when-kind=every]').click();
+  await page.locator('.wh-parts [data-part=every]').fill('6');
   await look(page, `${tag}-form-schedule`, english, phone, false);
   await start.click();
   await page.waitForFunction(text => [...document.querySelectorAll('.rc-setup')].some(line => (line as HTMLElement).innerText.includes(text)), say.plain, { timeout: 90_000 });
@@ -111,7 +113,7 @@ for (const language of ['zh-CN', 'en'] as const) for (const phone of [true, fals
   await page.waitForFunction(name => document.querySelector('.wl-pane')?.textContent?.includes(name), say.renamed, { timeout: 15_000 });
   const { body: { items } } = await h.api('/api/schedules'), [plan] = items.filter((item: { recipe?: { id: string } }) => item.recipe?.id === 'watch.pages');
   assert.deepEqual([plan.name, plan.interval.every, plan.interval.unit, plan.recipe.inputs.links], [say.renamed, 6, 'hours', `${web}/terms`]);
-  const next = (Date.parse(plan.interval.anchor) - Date.now()) / 3_600_000;
+  const next = (Date.parse(plan.nextAt) - Date.now()) / 3_600_000;
   assert.ok(next > 5.9 && next < 6.1, `the first look was just made, and the next is in six hours, not in ${next}`);
   assert.equal((await h.api(`/api/schedules/${plan.id}/remove`, {})).status, 200);
   Object.assign(state, { price: state.price === 129 ? 99 : 129 });

@@ -77,7 +77,7 @@ test('review r5 §3: site storage written in one attempt is not visible to the n
       const provider = new ScriptedProvider({ decide: () => ({ calls: [{ name: 'done', args: { status: 'completed' } }] }) });
       const send = provider.send;
       Object.defineProperty(provider, 'send', { value: async (wire: never, signal: never) => { await effect(); return send(wire, signal); } });
-      const runner = new BrowserAttemptRunner(runtime, { ledger, meter: new ProviderMeter(ledger, prices), library: new LibraryView(undefined), providerFor: () => provider, agent: { limits: { maxTurns: 3, maxToolCalls: 3, maxMicroActions: 3, timeBudgetMs: 30_000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } });
+      const runner = new BrowserAttemptRunner(runtime, { ledger, meter: new ProviderMeter(ledger, prices), library: new LibraryView(), providerFor: () => provider, agent: { limits: { maxTurns: 3, maxToolCalls: 3, maxMicroActions: 3, timeBudgetMs: 30_000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } });
       const cell: PlanCell = { key: `c${i}`, order: i, block: 'b', coords: { study: 's', release: 'fixture-1', benchmark: 'fixture', task_id: 'order-lookup', seed_position: 0, rep: 0, model: 'scripted', arm: 'L0' } };
       const lease = await adapter.lease({ owner: owner(`storage-${i}`), task_id: 'order-lookup', seed_position: 0, fence: () => undefined });
       await lease.restore();

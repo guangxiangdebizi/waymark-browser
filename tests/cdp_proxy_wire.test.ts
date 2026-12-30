@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -60,4 +60,31 @@ test('the browser tells of a file only after the page has told of the frame it i
   assert.deepEqual(got, ['Page.frameAttached early', 'Page.downloadWillBegin early', 'Browser.downloadWillBegin early', 'Browser.downloadProgress early',
     'Page.downloadWillBegin late', 'Browser.downloadWillBegin late', 'Browser.downloadProgress late', 'Browser.downloadWillBegin gone']);
   client.close();
+});
+
+test('a page gets nothing of the browser behind the proxy: not by an origin, a tag, or a name that points at this computer', async t => {
+  // Chrome refuses an Origin and a Host that is a name. The proxy asks it with a clean request of its own, so it has to refuse them itself.
+  const asked: string[] = [], browser = createServer((req, res) => { asked.push(req.url!); res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://${req.headers.host}/devtools/browser/key` })); });
+  browser.on('upgrade', (req, socket) => { asked.push(`upgrade ${req.url}`); socket.destroy(); });
+  await new Promise<void>(done => browser.listen(0, '127.0.0.1', done));
+  const proxy = await startStealthCdpProxy(`http://127.0.0.1:${(browser.address() as AddressInfo).port}`), own = `127.0.0.1:${proxy.port}`;
+  t.after(async () => { await proxy.close(); browser.closeAllConnections(); browser.close(); });
+  const ask = (path: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+    const sent = request({ host: '127.0.0.1', port: proxy.port, path, headers, agent: false }, res => { res.resume(); resolve(res.statusCode!); });
+    sent.on('upgrade', (_res, socket) => { socket.destroy(); resolve(101); }).on('error', reject).end();
+  });
+  const socket = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+  for (const headers of [{ host: `evil.test:${proxy.port}` }, { host: own, origin: 'https://evil.test' }, { host: own, origin: 'null' }, { host: own, origin: 'http://127.0.0.1:1' }, { host: `evil.test:${proxy.port}`, origin: `http://evil.test:${proxy.port}` }, { host: own, 'sec-fetch-site': 'cross-site' }, { host: own, 'sec-fetch-site': 'same-site' }]) {
+    assert.equal(await ask('/json/version', headers), 403, JSON.stringify(headers));
+    assert.equal(await ask('/devtools/browser/key', { ...headers, ...socket }), 403, `socket ${JSON.stringify(headers)}`);
+  }
+  assert.deepEqual(asked, [], 'the browser never heard of it');
+  assert.equal(await ask('/json/version', { host: own }), 200);
+  assert.equal(await ask('/json/version', { host: `localhost:${proxy.port}` }), 200, 'a program may use the name');
+  // A program on another computer comes through a tunnel or a forwarded port, and names the end it sees.
+  for (const host of ['127.0.0.1:9333', 'localhost:9333', '192.168.1.20:9333', '[::1]:9333']) assert.equal(await ask('/json/version', { host }), 200, `tunnel ${host}`);
+  for (const host of ['127.0.0.1.evil.test:9333', 'localhost.evil.test', 'evil.test']) assert.equal(await ask('/json/version', { host }), 403, host);
+  assert.equal(await ask('/devtools/browser/key', { host: own, ...socket }), 101);
+  // Python's websocket-client names the address it connects to as its origin. No page comes from there.
+  for (const host of [own, `localhost:${proxy.port}`]) assert.equal(await ask('/devtools/browser/key', { host, origin: `http://${host}`, ...socket }), 101, `origin ${host}`);
 });

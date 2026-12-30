@@ -86,8 +86,8 @@
   /** The state of now of a schedule: what it does, when it comes, and the switch. */
   function scheduleHtml(plan, ic) {
     if (!plan) return goneHtml(t('这个定时任务已经不在了。'));
-    const next = plan.enabled && plan.nextAt ? t('下次 {0}', [clock(plan.nextAt, plan.timezone)]) : t('已暂停'), busy = plan.last?.status === 'running', last = plan.last && !busy ? plan.last.summary || window.WaymarkSchedules.why(plan.last) : '';
-    return cardHtml(`<div class="as-row"><span class="hm-ic">${ic('calendar')}</span><a class="txt" href="#/schedules?open=${encodeURIComponent(plan.id)}"><b translate="no">${esc(plan.name)}</b><small>${esc([window.WaymarkSchedules.planText(plan), next].join(' · '))}</small></a>
+    const { nextText, overdue } = window.WaymarkSchedules, next = !plan.enabled ? t('已暂停') : plan.nextAt && !overdue(plan) ? t('下次 {0}', [clock(plan.nextAt, plan.timezone)]) : nextText(plan), busy = plan.last?.status === 'running', last = plan.last && !busy ? plan.last.summary || window.WaymarkSchedules.why(plan.last) : '';
+    return cardHtml(`<div class="as-row"><span class="hm-ic">${ic('calendar')}</span><a class="txt" href="#/schedules?open=${encodeURIComponent(plan.id)}"><b translate="no">${esc(plan.name)}</b><small>${esc([window.WaymarkSchedules.planText(plan), next].filter(Boolean).join(' · '))}</small></a>
       <label class="switch"><input type="checkbox" role="switch" data-as="switch" data-f="switch" data-id="${esc(plan.id)}"${plan.enabled ? ' checked' : ''} aria-label="${th('启用定时运行')}: ${esc(plan.name)}"><span></span></label></div>
       ${last ? `<p class="as-told" translate="no">${esc(last)}</p>` : ''}<div class="as-acts">${act('run-plan', busy ? t('正在运行…') : t('现在跑一次'), { data: ` data-id="${esc(plan.id)}"${busy ? ' disabled' : ''}` })}</div>`);
   }
@@ -117,7 +117,7 @@
     money: ({ title }) => ({ title: title || t('这个对话用到了你定的上限'), why: t('接着做会继续花模型的钱。'), yes: t('接着做'), no: t('就到这里') })
   };
   // Tool permissions contain the exact MCP arguments. Keep every value visible, including new fields.
-  const ASK_FIELDS = { program: '程序', file: '文件', args: '参数', effect: '权限范围', replaces: '替换', action: '操作', name: '名称', profile: '账号', when: '什么时候跑', inputs: '输入参数' };
+  const ASK_FIELDS = { target: '目标', page: '页面', program: '程序', file: '文件', args: '参数', effect: '权限范围', replaces: '替换', action: '操作', name: '名称', profile: '账号', when: '什么时候跑', inputs: '输入参数' };
   const EFFECT = { read: '只读', draft: '草稿', publish: '发布', pay: '付款', delete: '删除' };
   const permissionFields = part => {
     if (part.what !== 'script' && !(part.what === 'confirm' && part.request === null)) return;
@@ -165,7 +165,7 @@
   }
 
   /** Nobody did anything wrong, and going on is all there is to do. */
-  const CALM = new Set(['RESTARTED', 'TOO_FAST', 'WENT_ROUND', 'NO_CONNECTION']);
+  const CALM = new Set(['RESTARTED', 'TOO_FAST', 'WENT_ROUND', 'NO_CONNECTION', 'CONNECTION_GONE']);
   function troubleHtml(part, { over, whoOf }) {
     const { reason, message, helps = [], until } = part, who = whoOf(part.provider);
     if (over) return `<p class="as-note">${esc(words.trouble(reason, who, message))}</p>`;

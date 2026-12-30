@@ -52,6 +52,17 @@ class PruneTests(unittest.TestCase):
         n = VERSIONS.index(name)
         (self.home / "install.json").write_text(json.dumps({"port": 9600 + n, "commit": name[7:] + "0" * 28, "app_dir": str(self.home / "releases" / name)}))
 
+    def test_a_build_that_was_interrupted_is_no_release(self):
+        """It is always the newest folder, so two of them pushed the two newest releases out."""
+        for name in (".stage-aaaa1111", ".stage-bbbb2222"):
+            (self.home / "releases" / name / "app").mkdir(parents=True)
+            (self.home / "releases" / name / "app/file").write_text("x" * 10)
+        (self.home / "install.json").unlink()
+        self.assertEqual([item["folder"] for item in self.prune(dry_run=True)["removed"]][:2], ["releases/.stage-aaaa1111", "releases/.stage-bbbb2222"])
+        result = self.prune()
+        self.assertEqual(self.left(), VERSIONS[-2:])
+        self.assertEqual(result["failed"], [])
+
     def prune(self, keep=2, processes=lambda: IDLE, answering=lambda port: None, **more):
         return rp.prune(self.home, keep, processes=processes, answering=answering, **more)
 

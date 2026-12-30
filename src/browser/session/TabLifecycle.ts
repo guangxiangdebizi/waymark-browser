@@ -32,6 +32,8 @@ export class TabLifecycle {
   private readonly materializing = new Map<number, Promise<void>>();
   /** What else remembers a tab by its number. */
   guards?: Pick<ActionGuardBundle, 'forgetPage'>;
+  /** Cleans up after a page that crashed. */
+  afterCrash?: () => void;
   constructor(private readonly s: RuntimeState) {
     lifecycleByFitted.set(this.s.fittedPages, this);
   }
@@ -70,6 +72,7 @@ export class TabLifecycle {
     this.s.crashed.add(id);
     this.noteClosing(id, { kind: 'crash' }, { override: false });
     this.notify(id, { type: 'tab_crashed', page: id, at: new Date().toISOString(), lastUrl: this.lastUrlOf(id), title: this.s.titles.get(id) });
+    this.afterCrash?.();
   }
 
   lastUrlOf(id: number): string | undefined {

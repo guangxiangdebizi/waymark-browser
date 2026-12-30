@@ -21,6 +21,7 @@ import type { SseHub } from '../tasks/sseHub.js';
 import type { TaskStore } from '../tasks/TaskStore.js';
 import type { AppConfig } from '../types.js';
 import { AssistantDecisions, assistantSession } from './assistantDecisions.js';
+import { aimed } from './assistantTargets.js';
 import { ASSISTANT_NAME, assistantTools } from './assistantTools.js';
 import { notAPerson, PERSON_HEADER } from './safetyApi.js';
 
@@ -63,14 +64,15 @@ async function since(store: ConversationStore, one: Conversation, req: Request, 
   const from = Math.max(0, end - 200);
   const parts = !until && after > 0 ? one.parts.filter(p => p.seq > after) : one.parts.slice(from, end);
   if (!until && !res.destroyed) store.seen(one);
-  return { conversation: publicOf(one), parts, seq: one.seq, ...(!after || until) && { earlier: from > 0 } };
+  return { conversation: publicOf(one), parts, seq: one.seq, epoch: store.epoch, ...(!after || until) && { earlier: from > 0 } };
 }
 
 export async function attachAssistantApi(app: Express, deps: Dependencies) {
   const { config, runtime, challenges, tasks, mcpOptions, sse } = deps;
   const settingsFile = config.settingsFile ? resolve(config.settingsFile) : join(dirname(runtime.audit.root), 'settings.json');
   const store = new ConversationStore(join(dirname(settingsFile), 'assistant'), { scrub, keepDays: () => 0 });
-  const connections = new Connections(secretsOf({ settingsFile }), fetchModel, id => store.active().some(one => one.connection === id));
+  // One that only waits for the person sends nothing, and may wait for weeks.
+  const connections = new Connections(secretsOf({ settingsFile }), fetchModel, id => store.active().some(one => one.connection === id && assistant.working(one.id)));
   const language = config.uiLanguage ?? 'en', zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const recipes = () => recipesOf(runtime, challenges);
   const registry = plazaOf(runtime, challenges).registry;
@@ -81,7 +83,7 @@ export async function attachAssistantApi(app: Express, deps: Dependencies) {
     ready: (which, model) => connections.ready(which, model),
     system: () => systemPrompt({ language, version: runtimeBuildInfo().version }), around: place => around(new Date(), zone, language, place),
     waiting: (value, one) => decisions.waiting(value, one),
-    decide: (part, answer) => decisions.decide(part, answer),
+    decide: (part, answer, more) => decisions.decide(part, answer, more.values?.text as string | undefined),
     toolbox: async one => {
       const key = assistantSession(one);
       // A token actor, never the local person. Even the admin scope can only propose code; all private reads and actions are gated below.
@@ -89,16 +91,16 @@ export async function attachAssistantApi(app: Express, deps: Dependencies) {
       const server = createMcpServer(runtime, challenges, { ...mcpOptions, principal, actor: () => deps.actor(key, principal), toolProfile: { profile: 'core' } });
       const loaded = new Set(one.loaded ?? ['automations', 'schedules']);
       const box = await assistantTools(server, loaded);
-      const tools = decisions.guard(one, box);
+      const tools = decisions.guard(one, box, (name, input) => aimed(runtime, principal, () => deps.actor(key, principal), name, input));
       return {
         tools: tools.tools,
         call: async (name, input, signal) => { const result = await tools.call(name, input, signal); one.loaded = [...loaded]; return result; },
-        // A turn ended deliberately. There is no broken transport that may reconnect after a grace period.
-        close: async () => { tasks.disconnect(key, 0); mcpOptions.identities?.forgetSession(key); await box.close(); }
+        // The turn is over and the conversation is not: what it opened is there for the next sentence, and for the person to sign in on.
+        close: async () => { tasks.rest(key); mcpOptions.identities?.forgetSession(key); await box.close(); }
       };
     }
   });
-  const decisions = new AssistantDecisions(assistant, tasks, registry, recipes, deps.confirms);
+  const decisions = new AssistantDecisions(assistant, tasks, registry, recipes, deps.confirms, mcpOptions.help);
   await assistant.recover();
   store.on('change', ({ id, seq, state }) => sse.emit('assistant', { id, seq, state }));
   let closing = false;
@@ -162,30 +164,34 @@ function mountConversations(app: Express, assistant: Assistant, connections: Con
   app.post('/api/assistant/conversations', handle(async req => {
     const input = checked(req.body);
     if (!connections.ready(input.connection ?? null, input.model ?? null)) throw noConnection();
+    await connections.renew(input.connection ?? null);
     const one = await assistant.start(input);
     return { conversation: publicOf(one), seq: one.seq };
   }, 201));
   app.get('/api/assistant/conversations/:id', talk((one, req, res) => since(store, one, req, res)));
-  app.post('/api/assistant/conversations/:id/messages', talk((one, req) => {
+  app.post('/api/assistant/conversations/:id/messages', talk(async (one, req) => {
     const { text, place } = checked(req.body);
-    if (one.state === 'waiting') throw new AssistantError(409, 'Answer the open question first.');
+    if (!assistant.working(one.id)) await connections.renew(one.connection);
+    if (one.state === 'waiting' && assistant.asks(one)) throw new AssistantError(409, 'Answer the open question first.', 'QUESTION_OPEN');
     return { seq: assistant.say(one, text, place) };
   }, 202));
   app.post('/api/assistant/conversations/:id/stop', talk(async one => ({ seq: await assistant.stop(one) })));
-  app.post('/api/assistant/conversations/:id/again', talk(one => {
+  app.post('/api/assistant/conversations/:id/again', talk(async one => {
+    await connections.renew(one.connection);
     if (!['stopped', 'trouble'].includes(one.state)) throw new AssistantError(409, 'This turn is not interrupted.');
     return { seq: assistant.again(one) };
   }, 202));
   app.post('/api/assistant/conversations/:id/answer', talk(async (one, req) => {
-    const { part, decision } = z.object({ part: nonempty, decision: z.enum(['allow', 'refuse']) }).parse(req.body);
+    // Strict: a part of the person's answer that is not understood must not be left out of what is then done.
+    const { part, decision, values } = z.strictObject({ part: nonempty, decision: z.enum(['allow', 'refuse']), values: z.strictObject({ text: z.string() }).optional() }).parse(req.body);
     if (!one.parts.some(p => p.kind === 'asks' && p.id === part && p.state === 'open')) throw new AssistantError(409, 'This was decided already.');
-    return { part: await assistant.answer(one, part, decision) };
+    return { part: await assistant.answer(one, part, decision, { values }) };
   }));
   app.patch('/api/assistant/conversations/:id', talk((one, req) => {
     const { title, connection, model } = selection.extend({ title: nonempty.optional() }).parse(req.body);
     if (title && privateText(title)) throw new AssistantError(400, 'A title cannot contain a secret.');
     if (connection || model) {
-      if (assistant.working(one.id) || one.state === 'waiting') throw new AssistantError(409, 'Stop the running turn before switching providers.');
+      if (assistant.working(one.id) || one.state === 'waiting') throw new AssistantError(409, 'Stop the running turn before switching providers.', 'BUSY');
       const ready = connections.ready(connection ?? one.connection, model ?? null);
       if (!ready) throw noConnection();
       assistant.use(one, ready.id, ready.model);

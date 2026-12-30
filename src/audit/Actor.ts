@@ -202,6 +202,8 @@ export function runAs<T>(actor: Actor, work: () => T): T {
   const access = currentAccess();
   // In an engine shard the caller's rights arrive with the actor; in this process they come from the request.
   if (actor.auth && !access) return withAccess({ principal: actor.auth }, () => store.run(actor, work));
+  // Whoever holds a token with limits is not the person here, whichever route they came by: what an agent is refused, they are.
+  if (actor.source === 'local-ui' && access?.principal.kind === 'token' && !access.principal.scopes.includes('admin')) actor = store.getStore() ?? { agent: 'unknown', source: 'declared', transport: 'http-api' };
   return store.run(withAuth(actor), work);
 }
 

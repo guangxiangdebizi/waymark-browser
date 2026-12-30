@@ -1,6 +1,7 @@
 import { inThreadUntil } from '../core/thread.js';
 import { lookInto, MOST_FILES, notReady, type Look, type Seen } from './folderLook.js';
 import { ScheduleRefused, type Job, type Plan } from './plan.js';
+import { recipeRoom } from './recipePlans.js';
 import type { ScheduleStore } from './store.js';
 
 /** Files are complete when nothing has changed for so long. */
@@ -100,7 +101,7 @@ export class FolderWatch {
   private take(job: Job, state: State, files: Seen[], all: number): void {
     if (!files.length) return;
     const now = this.now(), own = this.store.arrivals.ownWork(job.id, files) ? state.own + 1 : 0, rest = own < 2 ? 0 : Math.min(60, 2 ** (own - 1)) * 60_000;
-    const taken = this.store.arrived(job, files, now + rest);
+    const taken = this.store.arrived(job, files, now + rest, recipeRoom(job));
     if (!taken) return;
     state.own = own;
     // A run that writes into the folder it watches would start itself for ever.

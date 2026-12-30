@@ -71,7 +71,8 @@ export class PlazaRegistry {
   onChange?: () => void;
   /** Called when a person did not want what was proposed, so that whoever put it on offer takes it back. */
   onDeclined?: (packageId: string) => void;
-  readonly decisions = new Set<(request: InstallRequest) => void>();
+  /** Hear of every proposal that waits no longer. `replaced`: nobody decided about it, a newer one took its place. */
+  readonly decisions = new Set<(request: InstallRequest, replaced?: true) => void>();
   private write(data: RegistryFile): void {
     mkdirSync(this.root, { recursive: true });
     atomicWriteFileSync(this.file, JSON.stringify(data, null, 2) + '\n');
@@ -109,7 +110,8 @@ export class PlazaRegistry {
     const open = waiting.find(({ hash }) => hash === item.hash), before = waiting.filter(request => request !== open);
     // Only what is on offer now can be allowed, so an earlier proposal of the same package would wait for ever.
     for (const request of before) Object.assign(request, { status: 'declined', decidedBy: by.label, reason: 'a newer proposal took its place' });
-    if (open) { if (before.length) this.write(data); return open; }
+    const told = () => { for (const old of before) for (const notify of this.decisions) notify(old, true); };
+    if (open) { if (before.length) this.write(data); told(); return open; }
     const request: InstallRequest = {
       id: randomUUID(), packageId, version: item.manifest.version, hash: item.hash, permissions: requiredPermissions(item.manifest), code: hasCode(item.manifest),
       ...(item.manifest.capability ? { dataEgress: item.manifest.capability.dataEgress } : {}), ...(item.manifest.name ? { name: item.manifest.name } : {}), ...(item.manifest.automation?.recipe ? { recipe: true as const } : {}),
@@ -118,6 +120,7 @@ export class PlazaRegistry {
     data.requests = [...data.requests.filter(other => other.status === 'pending' || Date.parse(other.at) > Date.now() - 30 * 86_400_000), request];
     this.write(data);
     this.record('proposed', { id: packageId, version: request.version, by: by.label });
+    told();
     return request;
   }
 

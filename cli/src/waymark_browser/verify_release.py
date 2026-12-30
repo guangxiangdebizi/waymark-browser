@@ -9,6 +9,7 @@ the artifact has the size and SHA-256 both of them state. A missing or malformed
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -217,8 +218,8 @@ def fetch(url: str, target: Path, label: str, limit: int | None = None) -> Path:
         raise failure(f"Could not download {label}: {error}") from error
     except urllib.error.URLError as error:
         raise Unreachable(f"Could not download {label}: {error.reason}{certificate_hint(error)}") from error
-    except OSError as error:
-        raise Unreachable(f"Could not download {label}: {error}") from error
+    except (OSError, http.client.HTTPException) as error:  # the second when the connection ends in the middle of a chunked answer
+        raise Unreachable(f"Could not download {label}: {error or type(error).__name__}") from error
     finally:
         part.unlink(missing_ok=True)
 

@@ -29,7 +29,7 @@ test('#293: installer checks ownership, handover blockers and the race at quit',
     if (!body) return { status: 200, body: plan };
     calls.push(body);
     if (racing) return { status: 409, body: { blockers: busy } };
-    lock.release();
+    again.release();
     return { status: 200, body: { ok: true } };
   };
   assert.deepEqual(await installerRestart(data, { ask, returns: false }), { code: 11, count: 2 });
@@ -42,6 +42,13 @@ test('#293: installer checks ownership, handover blockers and the race at quit',
   assert.equal((await installerRestart(data, { ask: async path => path === '/health' ? ask(path) : { status: 404, body: {} } })).code, 10);
   assert.equal((await installerRestart(data, { ask: async () => ({ status: 200, body: { ok: true, pid: -1 } }) })).code, 12);
   racing = false;
+  // It takes the request and then needs longer to close than one waits for an answer.
+  process.env.WAYMARK_START_WAIT_SECONDS = '0.3';
+  t.after(() => { delete process.env.WAYMARK_START_WAIT_SECONDS; });
+  const slow = async (path: string, body?: unknown) => { if (!body) return await ask(path); setTimeout(() => lock.release(), 1200); return { status: 200, body: { ok: true } }; };
+  assert.equal((await installerRestart(data, { ask: slow, force: true })).code, 0);
+  const again = acquireUserDataLock(userDataDir, { port, role: 'control' });
+  t.after(() => again.release());
   assert.equal((await installerRestart(data, { ask, force: true })).code, 0);
   assert.deepEqual(calls.at(-1), { returns: true, handover: true, force: true });
 });

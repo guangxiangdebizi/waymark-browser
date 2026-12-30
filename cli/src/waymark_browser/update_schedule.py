@@ -36,7 +36,9 @@ if ($task) {
         $def.Actions.Item(1).Arguments -ne $env:WM_TIMER_ARGS) { throw 'An unrelated task has this name.' }
 }
 if ($env:WM_TIMER_OP -eq 'status') {
-    if ($task -and $task.Enabled) { 'present' } else { 'absent' }
+    if (!$task -or !$task.Enabled) { 'absent' }
+    elseif (Test-Path -LiteralPath $def.Actions.Item(1).Path -PathType Leaf) { 'present' }
+    else { 'stale' }  # Windows keeps a task whose program is gone, and says nothing when it does not start
 } elseif ($env:WM_TIMER_OP -eq 'remove') {
     if ($task) { $folder.DeleteTask($env:WM_TIMER_NAME, 0) }
     'absent'
@@ -107,11 +109,11 @@ def _xml(name: str, sid: str, python: Path, arguments: str, hours: int, now: dat
 </Task>"""
 
 
-def _task(home: Path, operation: str, hours: int = 0) -> bool:
+def _task(home: Path, operation: str, hours: int = 0) -> str:
     if not WINDOWS:
         if operation == "install":
             raise WaymarkError("Periodic Waymark updates currently require Windows.", code="UNSUPPORTED")
-        return False
+        return "absent"
     root = home.expanduser().resolve()
     sid = os_schedules.own_account()
     key = hashlib.sha256(f"{sid}:{os.path.normcase(str(root))}".encode()).hexdigest()
@@ -124,9 +126,9 @@ def _task(home: Path, operation: str, hours: int = 0) -> bool:
         env["WM_TIMER_XML"] = _xml(name, sid, python, arguments, hours, datetime.now())
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     status = _run([str(shell), "-NoProfile", "-NonInteractive", "-Command", _MANAGE], env=env, cwd=shell.parent)
-    if status not in ("present", "absent") or (operation == "install" and status != "present") or (operation == "remove" and status != "absent"):
+    if status not in ("present", "absent", *(["stale"] if operation == "status" else [])) or (operation == "install" and status != "present") or (operation == "remove" and status != "absent"):
         raise WaymarkError(f"Task Scheduler did not confirm {operation} of the Waymark update task.", code="ERROR")
-    return status == "present"
+    return status
 
 
 def install(home: Path, hours: int) -> None:
@@ -139,5 +141,6 @@ def remove(home: Path) -> None:
     _task(home, "remove")
 
 
-def registered(home: Path) -> bool:
+def state(home: Path) -> str:
+    """present; absent, also when it is switched off; stale when it is there and the Python it starts is not."""
     return _task(home, "status")

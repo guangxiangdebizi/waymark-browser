@@ -3,6 +3,7 @@ import { canonicalSha256 } from '../canonical.js';
 import { GAP_STATES, type EventState } from '../costs.js';
 import type { BusinessOutcome, ProtocolOutcome, VerdictRow } from '../types.js';
 import type { VerifiedDataset } from '../verifyLedger.js';
+import { replayGap } from '../replayAdmission.js';
 import { registrationAdmission, runAdmission, runRoute } from './admission.js';
 import { analysisSha, type AnalysisSpec } from './spec.js';
 
@@ -35,6 +36,10 @@ export interface CellFact {
   batch_root: string;
   /** The initial state the run record froze for this task and seed position (null when the record has none). */
   expected_initial_sha256: string | null;
+  /** Why its task could not run where the run ran (a site not deployed, ...); null when it could. */
+  missing_dependency: string | null;
+  /** A replay arm whose library is not known to transfer (replayAdmission.ts): no formal figure; null for every other cell. */
+  replay_gap: string | null;
   started: boolean; sealed: boolean;
   business: BusinessOutcome | null; protocol: ProtocolOutcome | null; strict: boolean | null; verifiable: boolean | null;
   official: number | null; integrity: boolean | null; infrastructure: boolean | null; conflict: string | null;
@@ -112,7 +117,7 @@ export function buildFacts(ds: VerifiedDataset, spec: AnalysisSpec, options: { r
       study: c.study, release: c.release, benchmark: c.benchmark, task_id: c.task_id, seed_position: c.seed_position, rep: c.rep, model: c.model, arm: c.arm,
       cluster: where?.cluster ?? null, stratum: where?.stratum ?? null, route: routes.get(c.model) ?? null, batch_root: ds.root_sha256,
       expected_initial_sha256: witnesses.get(`${c.task_id}\0${c.seed_position}`) ?? null,
-      started: false, sealed: false, business: null, protocol: null, strict: null, verifiable: null, official: null, integrity: null, infrastructure: null, conflict: null,
+      missing_dependency: null, replay_gap: replayGap(ds.run?.invariant, c), started: false, sealed: false, business: null, protocol: null, strict: null, verifiable: null, official: null, integrity: null, infrastructure: null, conflict: null,
       attempts: [], quarantined: 0, verdict_id: null, index_sha256: null, initial_sha256: [], models_reported: [], models_unexpected: [], request_ids: [],
       cost: {}, cost_currencies: [], zero_proof: null, cost_gaps: 0, cost_gap_states: {},
       counts: { requests: 0, turns: 0, tool_calls: 0, refused_calls: 0, atomic_reserved: 0, atomic_withdrawn: 0, atomic_dispatched: 0, atomic_confirmed: 0, atomic_failed: 0, atomic_unknown: 0, atomic_tail_not_dispatched: 0, waits: 0 },
@@ -124,6 +129,7 @@ export function buildFacts(ds: VerifiedDataset, spec: AnalysisSpec, options: { r
   const unplanned = new Set<string>();
   const verdicts = new Map<string, VerdictRow>(ds.shards.flatMap(s => s.verdicts.map(v => [v.verdict_id, v] as const)));
   const attemptFacts = new Map<string, AttemptFact>(), cellOfAttempt = new Map<string, CellFact>();
+  for (const shard of ds.shards) for (const cell of cells.values()) { const row = shard.dependencies.get(cell.task_id); if (row) cell.missing_dependency = row.reasons.join('; '); }
   for (const shard of ds.shards) {
     shard.attempts.forEach((row: AttemptRow, i) => {
       const cell = cells.get(row.cell);

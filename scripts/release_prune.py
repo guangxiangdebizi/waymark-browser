@@ -13,16 +13,17 @@ import re
 import shutil
 from typing import Iterable
 
+from release_archive import _load as _module
+
 # What a release folder gets from the person or by running. Everything else in it came with the release.
 OWN = ("data", "rollout.json", "startup.log", *(f"startup-{n}.log" for n in range(2, 7)))
 OWN_CONFIG = "config/local.json"
 ASIDE = ".pruning-"
+# A build that has not got its name yet (`new_release` in rollout_windows.py). Only the holder of the deploy lock makes one, so any other is what an interrupted one left.
+STAGING = ".stage-"
 
-
-def long_path(path: Path) -> str:
-    """The path in the form Windows does not cut off at 260 characters: node_modules and browser caches go past that."""
-    full = str(Path(path).resolve())
-    return full if os.name != "nt" or full.startswith("\\\\?\\") else "\\\\?\\" + full
+_files = _module("waymark_instance_files", Path(__file__).resolve().parents[1] / "cli/src/waymark_browser/instance_files.py")
+long_path, remove_tree = _files.extended, _files.remove_tree
 
 
 def _load(path: Path) -> dict:
@@ -78,12 +79,17 @@ def _folders(parent: Path) -> list[Path]:
     if not parent.is_dir():
         return []
     real = parent.resolve()
-    found = [item for item in parent.iterdir() if item.is_dir() and not item.is_symlink() and item.resolve() == real / item.name and not item.name.startswith(ASIDE)]
+    found = [item for item in parent.iterdir() if item.is_dir() and not item.is_symlink() and item.resolve() == real / item.name and not item.name.startswith((ASIDE, STAGING))]
 
     def age(item: Path) -> float:
         record = item / "deployment.json"
         return (record if record.is_file() else item).stat().st_mtime
     return sorted(found, key=age, reverse=True)
+
+
+def interrupted(releases: Path) -> list[Path]:
+    """Builds that never became a release. The caller holds the deploy lock."""
+    return [item for item in sorted(releases.glob(STAGING + "*")) if item.is_dir() and not item.is_symlink()]
 
 
 def _own(folder: Path) -> list[str]:
@@ -129,6 +135,11 @@ def prune(home: Path, keep: int, *, processes, answering, pointers: Iterable[Pat
             needed[f"the Waymark on port {port} runs from it"] = _flat(Path(folder).resolve())
     live = processes()
     result = {"dryRun": dry_run, "removed": [], "kept": [], "failed": [], "freedBytes": 0}
+    for part in interrupted(home / "releases"):
+        size = size_of(part)
+        if dry_run or _attempt(result, f"releases/{part.name}", lambda part=part: shutil.rmtree(long_path(part))):
+            result["removed"].append({"folder": f"releases/{part.name}", "bytes": size})
+            result["freedBytes"] += size
     if not dry_run:
         for aside in sorted((home / "releases").glob(ASIDE + "*")) if (home / "releases").is_dir() else []:
             _attempt(result, aside.name, lambda aside=aside: _finish(aside, aside.with_name(aside.name[len(ASIDE):])))

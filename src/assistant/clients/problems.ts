@@ -81,14 +81,15 @@ export function problemOf(connection: Connection, status: number | undefined, bo
   const isText = typeof body === 'string';
   if (isText) try { read = JSON.parse(body) as unknown; } catch { /* a page, or words alone */ }
   const page = isText && /^\s*<(?:!doctype|html|\?xml|head|body)/i.test(body);
+  const moved = status !== undefined && status >= 300 && status < 400 ? headers?.get('location') : undefined;
   const { codes, text } = page ? { codes: [], text: '' } : saidIn(read);
   const own = Object.entries(whose?.codes ?? {}).find(([, form]) => codes.some(code => form.test(code)))?.[0] as Reason | undefined;
   const all = `${codes.join(' ')} ${text}`;
-  // A page or an empty 404 says nothing about models: nobody answers for them there.
+  // A page or an empty 404 says nothing about models: nobody answers for them there. Nor does a page refuse a key: with 403 it comes from what stands in front of the provider.
   const byWords = page ? undefined : WORDS.find(([, words]) => words.test(all))?.[0];
   const waits = codes.includes('openrouter_in_flight_budget');
-  const reason: Reason = waits ? 'TOO_FAST' : own ?? byWords ?? (status === undefined ? 'PROVIDER_DOWN' : status < 300 && page ? 'WRONG_ADDRESS' : BY_STATUS[status] ?? (status >= 500 ? 'PROVIDER_DOWN' : 'NOT_TAKEN'));
-  const words = withoutKeys(page ? 'a web page came back instead of an answer' : text.replace(/\s+/g, ' ').trim().slice(0, 500), connection) || 'no reason was given';
+  const reason: Reason = waits ? 'TOO_FAST' : own ?? byWords ?? (status === undefined ? 'PROVIDER_DOWN' : page && status < 500 && status !== 429 ? 'WRONG_ADDRESS' : BY_STATUS[status] ?? (status >= 500 ? 'PROVIDER_DOWN' : status < 400 ? 'WRONG_ADDRESS' : 'NOT_TAKEN'));
+  const words = withoutKeys(moved ? `it sends on to ${moved.slice(0, 200)}` : page ? 'a web page came back instead of an answer' : text.replace(/\s+/g, ' ').trim().slice(0, 500), connection) || 'no reason was given';
   const waitMs = headers ? Number(headers.get('retry-after-ms')) || seconds(headers.get('retry-after')) : undefined;
   return new ModelError(reason, `${connection.name}: ${words}${status && status >= 300 ? ` (${status})` : ''}`, {
     provider: connection.provider, status, again: PASSING.has(reason) && headers?.get('x-should-retry') !== 'false', waitMs
@@ -97,7 +98,7 @@ export function problemOf(connection: Connection, status: number | undefined, bo
 
 const NETWORK: readonly [RegExp, string][] = [
   [/ENOTFOUND|EAI_AGAIN/, 'its name could not be found'], [/ECONNREFUSED/, 'nothing answers there'], [/CERT|SELF_SIGNED|UNABLE_TO|ALTNAME/i, 'its certificate is not trusted on this computer'],
-  [/CONNECT with 407/, 'the proxy wants a user name'], [/CONNECT with/, 'the proxy could not reach it'], [/ETIMEDOUT|timed? ?out/i, 'it did not answer in time'], [/ECONNRESET|EPIPE|socket hang up|aborted|terminated/i, 'the connection was cut']
+  [/system proxy cannot be read/, 'the system proxy is set by a script, which only the desktop app can read'], [/CONNECT with 407/, 'the proxy wants a user name'], [/CONNECT with/, 'the proxy could not reach it'], [/ETIMEDOUT|timed? ?out/i, 'it did not answer in time'], [/ECONNRESET|EPIPE|socket hang up|aborted|terminated/i, 'the connection was cut']
 ];
 /** A request that did not even get an answer. */
 export function notReached(connection: Connection, error: unknown): ModelError {
@@ -109,8 +110,8 @@ export function notReached(connection: Connection, error: unknown): ModelError {
 }
 
 const HELPS: Readonly<Record<Reason, readonly (Help['do'] | 'keys' | 'credit')[]>> = {
-  NO_CONNECTION: ['set-up'], KEY_REFUSED: ['keys', 'edit'], NO_CREDIT: ['credit', 'model'], TOO_FAST: ['again', 'model'], MODEL_GONE: ['model'], NO_TOOLS: ['model'], TOO_LONG: ['new', 'model'],
-  NOT_REACHED: ['again', 'edit'], WRONG_ADDRESS: ['edit'], NOT_SERVED_HERE: ['edit', 'model'], PROVIDER_DOWN: ['again', 'model'], ANSWER_BROKEN: ['again', 'model'], NOT_TAKEN: ['again', 'model'], DECLINED: ['new'],
+  NO_CONNECTION: ['set-up'], CONNECTION_GONE: ['model'], KEY_REFUSED: ['keys', 'edit'], NO_CREDIT: ['credit', 'model'], TOO_FAST: ['again', 'model'], MODEL_GONE: ['model'], NO_TOOLS: ['model'], TOO_LONG: ['new', 'model'], TOO_SMALL: ['model'],
+  NOT_REACHED: ['again', 'edit'], WRONG_ADDRESS: ['edit', 'again'], NOT_SERVED_HERE: ['edit', 'model'], PROVIDER_DOWN: ['again', 'model'], ANSWER_BROKEN: ['again', 'model'], NOT_TAKEN: ['again', 'model'], DECLINED: ['new'],
   WENT_ROUND: ['again', 'new'], RESTARTED: ['again']
 };
 /** What a person can do now, with the page of the provider where one is known. */

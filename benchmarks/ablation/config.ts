@@ -9,6 +9,7 @@ import { loadConfig } from '../../src/config.js';
 import { TYPING_SPEED_TIERS, type TypingSpeedTier } from '../../src/core/options.js';
 import { FixtureAdapter } from './adapters/fixtureForm.js';
 import type { TaskAdapter } from './adapters/types.js';
+import { WebArenaAdapter } from './adapters/webarena.js';
 import type { AgentLimits } from './agent.js';
 import { armById } from './arms.js';
 import type { RetryPolicy } from './meter.js';
@@ -25,6 +26,10 @@ import { ScriptedProvider } from './providers/scripted.js';
 import { FixturePolicy, scenarioCutTurns, SCENARIOS, type Scenario } from './providers/scriptedPolicy.js';
 import type { ModelProvider, Sampling } from './providers/types.js';
 import { FAULT_POINTS, type CrashHook } from './faults.js';
+import { DOCKER_ENGINE, isSubstitute, type EngineSpec } from './webarena/engine.js';
+import { parseLock, poolFor, type SiteLock } from './webarena/lock.js';
+import { loadPinnedManifest, pinnedManifestPath } from './webarena/pin.js';
+import { recordInChild } from './webarena/recorder.js';
 import type { PlanCell } from './types.js';
 
 /**
@@ -48,7 +53,7 @@ export type ProviderConfig =
 export interface WaitPolicy { settle_ms: number; pacing: 'zero'; typing_tier: TypingSpeedTier }
 
 export const EXECUTORS = ['browser', 'sim'] as const;
-export const ADAPTERS = ['fixture'] as const;
+export const ADAPTERS = ['fixture', 'webarena'] as const;
 
 export interface RunConfig {
   executor: typeof EXECUTORS[number];
@@ -71,7 +76,50 @@ export interface RunConfig {
    * non-root user, on a fixed Docker context, never pulling; a browser executor needs a Chromium seccomp profile.
    */
   isolation?: { launcher: 'in-process' | 'process' } | ContainerIsolation;
+  /** Required with adapter "webarena", refused otherwise. */
+  webarena?: WebArenaConfig;
   test_hooks?: { crash?: CrashHook };
+}
+
+/** Run config of the WebArena adapter: a closed list. */
+export interface WebArenaConfig {
+  /** The site lock (webarena/lock.ts): images by id and every task's initial state. */
+  lock: string;
+  /** The container engine; default plain docker on the context "desktop-linux". Another command is a substitute (tests). */
+  engine?: { command?: string[]; context?: string };
+  /** "recorded": the official evaluator runs on a frozen copy of every end state; "off": the official column stays empty. */
+  official: 'recorded' | 'off';
+  /** Installed browser for the official evaluator ("chrome", "msedge"); null: Playwright's own Chromium. */
+  official_browser?: 'chrome' | 'msedge' | null;
+  /** Python of the pinned WebArena environment (NLTK, punkt) for one-character references (#27); null: they stay unavailable. */
+  nltk_python?: string | null;
+  nltk_data?: string | null;
+  /** Also run tasks without a business rule (their business outcome is never judgeable). */
+  official_only_tasks?: boolean;
+}
+export const WEBARENA_KEYS = ['lock', 'engine', 'official', 'official_browser', 'nltk_python', 'nltk_data', 'official_only_tasks'] as const;
+
+function checkWebArena(p: Problems, raw: unknown, config: RunConfig): void {
+  if (config.adapter !== 'webarena') { if (raw !== undefined) p.add('webarena is only for adapter "webarena"'); return; }
+  if (!isObject(raw)) { p.add('adapter "webarena" needs webarena: { lock, official }'); return; }
+  p.keys('webarena', raw, WEBARENA_KEYS);
+  if (!nonEmpty(raw.lock)) p.add('webarena.lock must name a site lock file');
+  p.oneOf('webarena.official', raw.official, ['recorded', 'off']);
+  if (raw.official_browser !== undefined) p.oneOf('webarena.official_browser', raw.official_browser, ['chrome', 'msedge', null]);
+  if (raw.official_only_tasks !== undefined && typeof raw.official_only_tasks !== 'boolean') p.add('webarena.official_only_tasks must be true or false');
+  for (const key of ['nltk_python', 'nltk_data'] as const) if (raw[key] !== undefined && raw[key] !== null && !(typeof raw[key] === 'string' && isAbsolute(raw[key] as string))) p.add(`webarena.${key} must be an absolute path or null`);
+  if (raw.engine !== undefined) {
+    if (!isObject(raw.engine)) p.add('webarena.engine must be an object');
+    else {
+      p.keys('webarena.engine', raw.engine, ['command', 'context']);
+      const { command, context } = raw.engine;
+      if (command !== undefined && !(Array.isArray(command) && command.length && command.every(nonEmpty))) p.add('webarena.engine.command must be a non-empty list of strings');
+      if (context !== undefined && !(typeof context === 'string' && /^[A-Za-z0-9._-]+$/.test(context))) p.add('webarena.engine.context must name a Docker context');
+    }
+  }
+  // The isolated executor reaches the site through one tunnel to one /e/<token> entry with a closed header list; a
+  // logged-in site at its own root needs more. Refused here rather than failing in every attempt.
+  if (config.isolation && config.isolation.launcher !== 'in-process') p.add('isolation "process" and "container" do not carry adapter "webarena" yet (the tunnel knows one /e/<token> entry); use "in-process"');
 }
 
 /** Run config of the container launcher (review r8 §4.2): a closed list, nothing else reaches docker run. */
@@ -179,7 +227,7 @@ function checkProvider(p: Problems, where: string, raw: unknown): void {
 export function validateRunConfig(input: unknown): RunConfig {
   const p = new Problems();
   if (!isObject(input)) throw new Error('run config must be a JSON object');
-  p.keys('run config', input, ['executor', 'adapter', 'providers', 'prices', 'limits', 'retry', 'sampling', 'wait_policy', 'max_attempts_per_cell', 'library', 'capture', 'isolation', 'test_hooks']);
+  p.keys('run config', input, ['executor', 'adapter', 'providers', 'prices', 'limits', 'retry', 'sampling', 'wait_policy', 'max_attempts_per_cell', 'library', 'capture', 'isolation', 'webarena', 'test_hooks']);
   const raw = input as Partial<RunConfig>;
   const config = {
     ...DEFAULT_RUN_CONFIG, ...raw,
@@ -209,6 +257,7 @@ export function validateRunConfig(input: unknown): RunConfig {
   if (config.library !== undefined && config.library !== null && !nonEmpty(config.library)) p.add('library must be a file name or null');
   if (config.capture !== undefined && typeof config.capture !== 'boolean') p.add('capture must be true or false');
   if (config.isolation !== undefined) checkIsolation(p, config.isolation, config.executor);
+  checkWebArena(p, config.webarena, config);
   if (config.test_hooks !== undefined) {
     if (!isObject(config.test_hooks)) p.add('test_hooks must be an object');
     else {
@@ -289,9 +338,31 @@ export function preflight(config: RunConfig, plan: PlanFile, table: PriceTable):
   if (problems.length) throw new Error(`Refusing to start (nothing was sent): ${problems.join('; ')}`);
 }
 
-export function createAdapter(name: RunConfig['adapter'], options: ConstructorParameters<typeof FixtureAdapter>[0] = {}): TaskAdapter {
-  if (name === 'fixture') return new FixtureAdapter(options);
-  throw new Error(`Unknown adapter ${String(name)}`);
+export interface AdapterOptions { journalPath?: string; recordDir?: string; hooks?: { beforeCommit?: () => Promise<void> } }
+
+/** The site lock and engine of a webarena run config, read once per session (the bytes read are the bytes frozen). */
+export interface WebArenaSetup { bytes: Buffer; lock: SiteLock; sha256: string; engine: EngineSpec }
+
+export function webarenaSetup(config: RunConfig): WebArenaSetup | null {
+  if (config.adapter !== 'webarena') return null;
+  const w = config.webarena!, bytes = readFileSync(fromRepo(w.lock)), { lock, sha256 } = parseLock(bytes);
+  const engine: EngineSpec = { command: w.engine?.command ?? DOCKER_ENGINE.command, context: w.engine?.context ?? DOCKER_ENGINE.context };
+  if (lock.substitute_engine !== isSubstitute(engine)) throw new Error(lock.substitute_engine ? 'the site lock was made on a substitute engine; it is not for real containers' : 'the site lock is for real containers; the run config names a substitute engine');
+  return { bytes, lock, sha256, engine };
+}
+
+export function createAdapter(config: Pick<RunConfig, 'adapter' | 'webarena'>, options: AdapterOptions = {}, setup: WebArenaSetup | null = null): TaskAdapter {
+  switch (config.adapter) {
+    case 'fixture': return new FixtureAdapter(options);
+    case 'webarena': {
+      const site = setup ?? webarenaSetup(config as RunConfig)!, w = config.webarena!;
+      return new WebArenaAdapter({
+        ...options, lock: site.lock, lockSha256: site.sha256, pool: poolFor(site.lock.sites, site.engine, isSubstitute(site.engine) ? { interval_ms: 100 } : {}),
+        manifest: { bytes: loadPinnedManifest(), path: pinnedManifestPath() }, recorder: w.official === 'recorded' ? { run: recordInChild, channel: w.official_browser ?? null } : null, officialOnly: w.official_only_tasks ?? false
+      });
+    }
+    default: throw new Error(`Unknown adapter ${String(config.adapter)}`);
+  }
 }
 
 /**

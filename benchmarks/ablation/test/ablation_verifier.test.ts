@@ -72,7 +72,7 @@ test('verifier process: judges attempt records only, re-hashes them, writes its 
   writeFileSync(a3.envPath, readFileSync(a3.envPath, 'utf8').replace('Ada Quist', 'Ada Quisd'));
   const client = await VerifierClient.start(run.dir);
   try {
-    assert.match(client.version, /^fixture-verifier@[0-9a-f]{16}$/);
+    assert.match(client.version, /^ablation-verifier@[0-9a-f]{16}$/);
     const ok = await client.verify(a1.attempt_id, a1.index_sha256);
     assert.deepEqual([ok.success, ok.verifiable, ok.business, ok.protocol], [true, true, 'success', 'completed'], ok.error);
     // Review r7 §2.2: the integrity and infrastructure flags travel back too (two booleans the scheduler needs to keep a
@@ -98,13 +98,13 @@ function tsFiles(dir: string): string[] {
 }
 
 test('the executor never sees the verifier configuration', () => {
-  const judgeSide = new Set(['verifier/main.ts', 'verifier/fixture.ts']);
+  const judgeSide = new Set(['verifier/main.ts', 'verifier/fixture.ts', 'verifier/webarena.ts']);
   for (const file of tsFiles(root)) {
     const rel = relative(root, file).replace(/\\/g, '/');
     if (judgeSide.has(rel) || rel.startsWith('test/')) continue;
     const text = readFileSync(file, 'utf8');
     assert.ok(!text.includes('fixture.expected'), `${rel} mentions the expected-state file`);
-    assert.ok(!/(from|import\()\s*['"][^'"]*verifier\/(fixture|main)(\.js)?['"]/.test(text) && !(rel.startsWith('verifier/') && /(from|import\()\s*['"]\.\/(fixture|main)(\.js)?['"]/.test(text)), `${rel} imports the verifier's judging code`);
+    assert.ok(!/(from|import\()\s*['"][^'"]*verifier\/(fixture|main|webarena)(\.js)?['"]/.test(text) && !(rel.startsWith('verifier/') && /(from|import\()\s*['"]\.\/(fixture|main|webarena)(\.js)?['"]/.test(text)), `${rel} imports the verifier's judging code`);
   }
 });
 

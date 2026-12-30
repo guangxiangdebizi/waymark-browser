@@ -1,6 +1,6 @@
 import { provider } from '../providers.js';
 import type { Ask, Stop, Usage } from '../types.js';
-import { answered, bearer, callOf, countOf, isNode, parametersOf, rawFor, resultsFor, textOf, type Node, type Protocol } from './protocol.js';
+import { answered, argumentsOf, bearer, callOf, countOf, isNode, parametersOf, rawFor, resultsFor, textOf, type Node, type Protocol } from './protocol.js';
 
 /**
  * Chat Completions, the protocol nearly everybody speaks and everybody speaks a little differently. As few fields as
@@ -14,8 +14,8 @@ function messagesOf(ask: Ask): Node[] {
     if (message.role === 'person') out.push({ role: 'user', content: message.text });
     else if (message.role === 'assistant') {
       const raw = rawFor(message, ask);
-      if (isNode(raw)) out.push(raw);
-      else out.push({ role: 'assistant', content: message.text || (message.calls.length ? null : '…'), ...message.calls.length && { tool_calls: message.calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.broken ?? JSON.stringify(call.input) } })) } });
+      if (isNode(raw)) out.push(message.calls.some(({ broken }) => broken !== undefined) && Array.isArray(raw.tool_calls) ? { ...raw, tool_calls: raw.tool_calls.map((one: Node, at) => message.calls[at]?.broken === undefined ? one : { ...one, function: { ...one.function as Node, arguments: argumentsOf(message.calls[at]) } }) } : raw);
+      else out.push({ role: 'assistant', content: message.text || (message.calls.length ? null : '…'), ...message.calls.length && { tool_calls: message.calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: argumentsOf(call) } })) } });
       const next = ask.messages[i + 1];
       for (const result of resultsFor(message, next?.role === 'results' ? next.results : undefined)) out.push({ role: 'tool', tool_call_id: result.id, content: result.text || '(nothing)' });
     }

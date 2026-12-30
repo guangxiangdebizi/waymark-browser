@@ -3,13 +3,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserRuntime } from '../../src/browser/BrowserRuntime.js';
 import { createHash } from 'node:crypto';
-import { createAdapter, createRuntime, describeProviders, fromRepo, gatewayRoutes, preflight, providerFactory, validateRunConfig, type ContainerIsolation, type RunConfig } from './config.js';
+import { createAdapter, createRuntime, describeProviders, fromRepo, gatewayRoutes, preflight, providerFactory, validateRunConfig, webarenaSetup, type ContainerIsolation, type RunConfig, type WebArenaSetup } from './config.js';
 import { shardDir, ShardLedger } from './ledger.js';
-import { LibraryView, loadLibrary, type FrozenLibrary } from './library.js';
+import { libraryRecord, LibraryView, loadLibrary, type FrozenLibrary } from './library.js';
 import { buildManifest, invariantOf, recordManifest } from './manifest.js';
 import type { TaskAdapter } from './adapters/types.js';
 import { authorityDir, EffectAuthority, parkOpenEffects, type AuthorityHooks } from './authority.js';
-import { acquireShard, claimCell, freezeRun, readClaim, recordHandover, tryReadRunRecord, type AcquireOptions, type ShardEpoch } from './claims.js';
+import { acquireShard, claimCell, createOnce, freezeRun, readClaim, recordHandover, tryReadRunRecord, type AcquireOptions, type ShardEpoch } from './claims.js';
 import { Faults } from './faults.js';
 import { ProviderMeter } from './meter.js';
 import { cellsForWorker, loadPlan, type PlanFile } from './plan.js';
@@ -21,6 +21,9 @@ import { VerifierClient } from './verifier/client.js';
 import { IsolatedAttemptRunner } from './isolation/coordinator.js';
 import { ContainerLauncher, ProcessLauncher, type DockerExec, type DockerSpawn, type Launcher } from './isolation/launch.js';
 import { armById } from './arms.js';
+import { canonicalSha256, sha256 } from './canonical.js';
+import { isSubstitute } from './webarena/engine.js';
+import { pinnedManifestPath } from './webarena/pin.js';
 import { sealedAnywhere } from './attempts.js';
 
 /** One run/resume session of one worker: wires plan, ledger, verifier process, runtime, meter and scheduler. */
@@ -56,6 +59,20 @@ function isolationSetting(config: RunConfig): unknown {
   return { launcher: 'container', image: iso.image, user: iso.user, code_root: iso.code_root, context: iso.context, seccomp_sha256: seccomp, memory: iso.memory ?? '2g', cpus: iso.cpus ?? '2', pids_limit: iso.pids_limit ?? 512 };
 }
 
+/**
+ * What the run record says about the real sites: the lock and its images, the engine (a substitute one is named), how
+ * the official column is made, and what the planned tasks still miss. A later session that differs in any of it is
+ * refused as drift.
+ */
+function siteSetting(config: RunConfig, setup: WebArenaSetup, blocked: Array<{ task_id: string; status: string; reasons: string[] }>): unknown {
+  const w = config.webarena!;
+  return {
+    lock_sha256: setup.sha256, revision: setup.lock.revision, sites: Object.fromEntries(Object.entries(setup.lock.sites).map(([site, s]) => [site, { image_id: s!.image_id, source: s!.source }])),
+    substitute_engine: isSubstitute(setup.engine), context: setup.engine.context, official: w.official, official_browser: w.official_browser ?? null, nltk: Boolean(w.nltk_python), official_only_tasks: w.official_only_tasks ?? false,
+    blocked_tasks: { count: blocked.length, sha256: canonicalSha256(blocked) }
+  };
+}
+
 async function engineInfo(runtime: BrowserRuntime): Promise<string | null> {
   const tab = await runtime.tabs('new', undefined, 'about:blank') as { id: number };
   try {
@@ -65,6 +82,13 @@ async function engineInfo(runtime: BrowserRuntime): Promise<string | null> {
     await cdp.detach();
     return version.product;
   } catch { return null; } finally { await runtime.tabs('close', tab.id).catch(() => undefined); }
+}
+
+/** frozen/webarena.lock.json: created by the first session; a later session must bring the same bytes. */
+function freezeSiteLock(runDir: string, bytes: Buffer): void {
+  const path = join(runDir, 'frozen', 'webarena.lock.json');
+  mkdirSync(join(runDir, 'frozen'), { recursive: true });
+  if (!createOnce(path, bytes) && sha256(readFileSync(path)) !== sha256(bytes)) throw new Error('this run was started with another site lock (frozen/webarena.lock.json)');
 }
 
 function libraryFor(plan: PlanFile, config: RunConfig): FrozenLibrary | undefined {
@@ -96,6 +120,7 @@ export async function runWorker(runDir: string, input: RunConfig, options: Worke
   preflight(config, plan, source.table);
   checkSources(config, source);
   const library = libraryFor(plan, config);
+  const sites = webarenaSetup(config);
   const sessionId = randomUUID();
   const epoch: ShardEpoch = acquireShard(runDir, options.worker, sessionId, options.registry);
   let ledger: ShardLedger | undefined, verifier: VerifierClient | undefined, adapter: TaskAdapter | undefined, runtime: BrowserRuntime | undefined, runtimeDir: string | undefined;
@@ -108,8 +133,11 @@ export async function runWorker(runDir: string, input: RunConfig, options: Worke
     recordHandover(runDir, epoch, parkOpenEffects(authority.dir, epoch));
     const fence = (where: string) => epoch.fence(where);
     const faults = new Faults(config.test_hooks?.crash);
-    adapter = createAdapter(config.adapter, { journalPath: join(dir, 'env', 'journal.jsonl'), recordDir: join(dir, 'env'), hooks: { beforeCommit: async () => faults.at('env.accepted') } });
-    verifier = await VerifierClient.start(dir);
+    adapter = createAdapter(config, { journalPath: join(dir, 'env', 'journal.jsonl'), recordDir: join(dir, 'env'), hooks: { beforeCommit: async () => faults.at('env.accepted') } }, sites);
+    if (plan.config.benchmark !== adapter.benchmark || plan.config.release !== adapter.release) throw new Error(`the plan is for ${plan.config.benchmark} ${plan.config.release}, the adapter gives ${adapter.benchmark} ${adapter.release}`);
+    // The verifier reads the frozen copy of the site lock and the pinned task list itself; it gets their places only.
+    if (sites) { fence('frozen site lock'); freezeSiteLock(runDir, sites.bytes); }
+    verifier = await VerifierClient.start(dir, sites ? { args: ['--webarena-manifest', pinnedManifestPath(), ...(config.webarena!.nltk_python ? ['--nltk-python', config.webarena!.nltk_python] : []), ...(config.webarena!.nltk_data ? ['--nltk-data', config.webarena!.nltk_data] : [])] } : {});
     await adapter.start();
     let engine = { kind: 'none', version: null as string | null, headless: true };
     // Review r7 §4: with isolation "process" the executor (agent loop and browser) runs in a child process; this
@@ -122,13 +150,15 @@ export async function runWorker(runDir: string, input: RunConfig, options: Worke
       engine = { kind: 'chromium (waymark server mode)', version: await engineInfo(runtime), headless: created.headless };
     }
     const pairs = [...new Map(cells.map(c => [`${c.coords.task_id}\0${c.coords.seed_position}`, c.coords])).values()];
-    const witnesses = pairs.map(c => { const w = adapter!.witnessOf(c.task_id, c.seed_position); return { task_id: c.task_id, position: c.seed_position, task_version: w.task_version, initial_sha256: w.initial_sha256 }; });
+    const planned = [...new Set(cells.map(c => c.coords.task_id))].map(id => adapter!.dependency?.(id)).filter(d => d !== undefined);
+    const blocked = new Set(planned.filter(d => d.status !== 'ready').map(d => d.task_id));
+    const witnesses = pairs.filter(c => !blocked.has(c.task_id)).map(c => { const w = adapter!.witnessOf(c.task_id, c.seed_position); return { task_id: c.task_id, position: c.seed_position, task_version: w.task_version, initial_sha256: w.initial_sha256 }; });
     const manifest = buildManifest({
       sessionId, worker: options.worker, workers: options.workers, executor: config.executor, plan, tasks: adapter.tasks(), witnesses,
       seedMapping: pairs.map(c => ({ task_id: c.task_id, ...adapter!.seedMapping(c.task_id, c.seed_position) })),
       models: describeProviders(config), prices: { version: source.table.version, sha256: source.sha256, synthetic: Boolean(source.table.synthetic) },
-      verifierVersion: verifier.version, library: library ? { sha256: library.sha256, path: library.path, validity: 'connectivity-only' } : null, engine,
-      settings: { limits: config.limits, retry: config.retry, sampling: config.sampling, wait_policy: config.wait_policy, max_attempts_per_cell: config.max_attempts_per_cell, adapter: config.adapter, capture: Boolean(config.capture), safety_mode: runtime?.getConfig().safety?.mode ?? null, isolation: isolationSetting(config) }
+      verifierVersion: verifier.version, library: library ? libraryRecord(library) : null, engine,
+      settings: { limits: config.limits, retry: config.retry, sampling: config.sampling, wait_policy: config.wait_policy, max_attempts_per_cell: config.max_attempts_per_cell, adapter: config.adapter, capture: Boolean(config.capture), safety_mode: runtime?.getConfig().safety?.mode ?? null, isolation: isolationSetting(config), ...(sites ? { sites: siteSetting(config, sites, planned.filter(d => blocked.has(d.task_id))) } : {}) }
     });
     await options.hooks?.beforeFreeze?.();
     const record = freezeRun(runDir, { protocol: { id: PROTOCOL_ID, sha256: PROTOCOL_SHA256 }, plan: planDigests, sharding: { workers: options.workers }, invariant: invariantOf(manifest) });
@@ -146,7 +176,7 @@ export async function runWorker(runDir: string, input: RunConfig, options: Worke
     const routes = gatewayRoutes(config);
     const halted = () => options.halted?.() ?? routes.map(r => r.haltReason()).find(Boolean) ?? null;
     const deps: RunnerDeps = {
-      meter: new ProviderMeter(ledger, prices, undefined, faults, authority), ledger, library: new LibraryView(library), providerFor: providerFactory(config, { shardDir: dir, seals }),
+      meter: new ProviderMeter(ledger, prices, undefined, faults, authority), ledger, library: LibraryView.of(library), providerFor: providerFactory(config, { shardDir: dir, seals }),
       agent: { limits: config.limits, retry: config.retry, sampling: config.sampling }, faults
     };
     const launcher = config.isolation?.launcher === 'container' ? containerLauncher(config.isolation, options.docker) : new ProcessLauncher();

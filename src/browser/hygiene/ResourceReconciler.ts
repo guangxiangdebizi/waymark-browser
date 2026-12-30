@@ -123,8 +123,8 @@ export class ResourceReconciler {
     catch { /* bookkeeping */ }
   }
 
-  /** Entries of tabs that closed or crashed without the runtime hearing of it. */
-  private async prune(trigger: ReconcileTrigger): Promise<number[]> {
+  /** Entries of tabs that closed or crashed without the runtime hearing of it. A crash is followed up at once: nothing can be done in such a tab, and whoever asks for it is to hear what became of it. */
+  async prune(trigger: ReconcileTrigger): Promise<number[]> {
     const pruned: number[] = [];
     for (const [id, page] of [...this.s.pages]) {
       const crashed = this.s.crashed.has(id);

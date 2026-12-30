@@ -160,6 +160,16 @@
       return { items, rest: found.length - limit };
     }
 
+    // The group is part of the address, not a draft. Set its form baseline only when the address changes,
+    // never from whatever the control happens to show during a background row refresh.
+    function syncGroup() {
+      const select = $('.wl-group');
+      if (!select) return;
+      const options = [...select.options], current = options.find(option => option.value === state.group) || options[0];
+      for (const option of options) option.defaultSelected = option === current;
+      select.value = current.value;
+    }
+
     function drawBar(found) {
       const bar = $('.wl-bar'), narrowed = state.q || state.show !== 'all';
       const own = rows.filter(row => !aside(row)).length;
@@ -169,8 +179,6 @@
         .map(({ id, label, count, alarm }) => ({ key: id, html: `<button class="wl-chip${alarm ? ' alarm' : ''}" data-f="chip" data-show="${esc(id)}" aria-pressed="${state.show === id}">${esc(label)} <b>${count}${kind.partial?.() ? '+' : ''}</b></button>` })));
       const box = $('.wl-search input');
       if (box !== document.activeElement && box.value !== state.q) box.value = state.q;
-      const select = $('.wl-group');
-      if (select && select !== document.activeElement) select.value = state.group;
       const total = $('.wl-total');
       const whole = found.length === own || kind.filters.find(({ id }) => id === state.show)?.apart;
       total.textContent = (whole ? String(found.length) : `${found.length} / ${own}`) + (kind.partial?.() ? '+' : '');
@@ -231,7 +239,14 @@
       if (pushed) { pushed = false; history.back(); } else { state.open = ''; ctx.place(address()); draw(); }
       requestAnimationFrame(() => { const link = $(`[data-open="${CSS.escape(id)}"]`); if (document.activeElement === document.body || $('.wl-pane').contains(document.activeElement)) link?.focus({ preventScroll: true }); });
     }
-    function change(patchOf) { Object.assign(state, patchOf); limit = STEP; ctx.place(address()); draw(); if ('q' in patchOf || 'show' in patchOf) kind.sought?.(state); }
+    function change(patchOf) {
+      Object.assign(state, patchOf);
+      limit = STEP;
+      ctx.place(address());
+      if ('group' in patchOf) syncGroup();
+      draw();
+      if ('q' in patchOf || 'show' in patchOf) kind.sought?.(state);
+    }
 
     function arrange(anchor) {
       const sorts = kind.columns.filter(column => column.sort).map(column => ({ label: t('按{0}排', [column.label]), icon: direction(column.id) ? 'check' : null, run: () => change({ sort: direction(column.id) === 'ascending' ? '-' + column.id : column.id }) }));
@@ -285,6 +300,7 @@
             ${bulk ? `<div class="wl-picked" role="group" aria-label="${th('选中的')}" hidden></div>` : ''}<div class="wl-table" role="table" aria-label="${esc(kind.title)}"></div><div class="wl-after"><div class="skeleton" data-key="wait"></div></div></div>
             <aside class="wl-pane" hidden></aside></div></section>`)) return;
         root = document.querySelector('.wl');
+        syncGroup();
         root.addEventListener('click', event => { if (event.target.closest('button,a')) this.fail(null, true); click(event).catch(error => this.fail(error, true)); });
         root.addEventListener('keydown', key);
         $('.wl-search input').addEventListener('input', event => change({ q: event.target.value }));
@@ -300,6 +316,8 @@
       row: rowOf,
       name: row => kind.name(row),
       open,
+      /** Opens what was just made, unless the person has gone on to something else while it was read: `from` is where they were. */
+      arrive(id, from) { if (location.hash === from) open(id); },
       get rows() { return rows; },
       /** The rows that fit the search and the filter, those not drawn yet included. */
       get found() { return rows ? chosen() : []; },
@@ -338,7 +356,7 @@
         if (locked) return true;
         // Back from the pane closes it, and nothing else: what was searched meanwhile stays.
         if (pushed && back) { pushed = false; state.open = ''; ctx.place(address()); }
-        else { pushed = false; limit = STEP; state = read(query); }
+        else { pushed = false; limit = STEP; state = read(query); syncGroup(); }
         $('.wl-search input').value = state.q;
         draw();
         return true;

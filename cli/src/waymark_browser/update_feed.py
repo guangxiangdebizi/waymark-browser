@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.error
 
 from . import verify_release as verify
 
@@ -49,7 +50,11 @@ def latest() -> Stable:
             path = verify.fetch(f"https://api.github.com/repos/{verify.REPO}/releases/latest",
                                 Path(temp) / "release.json", "stable channel", verify.METADATA_LIMIT)
             return parse_release(json.loads(path.read_bytes()))
-        except (OSError, SystemExit, TypeError, ValueError):
+        except (OSError, SystemExit, TypeError, ValueError) as error:
+            if isinstance(error, verify.NotPublished):
+                raise UpdateError("No published stable Waymark release was found.") from None
+            if isinstance(error.__cause__, urllib.error.HTTPError):  # such as 403, when too many asked from this address
+                raise UpdateError(f"GitHub refused the request (HTTP {error.__cause__.code}). Nothing is wrong here; ask again later.") from None
             raise UpdateError("Cannot read the official stable channel. Check the connection and retry.") from None
 
 

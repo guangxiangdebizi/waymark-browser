@@ -1,19 +1,58 @@
 """The instance entry writer, shared by the CLI, rollout and in-place updater."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
+import secrets
+import shutil
 import tempfile
+import time
 
 # Profiles without a proxy of their own leave through these (src/browser/engine/ExternalEngines.ts).
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY")
 CLEAN_ENV_PREFIXES = ("WAYMARK_", "AGENT_BROWSER_", "ELECTRON_", "PYTHONPATH", "NODE_OPTIONS")
 
 
+def extended(path: Path) -> str:
+    """The path in the form Windows does not cut off at 260 characters: node_modules and browser caches go past that."""
+    full = str(Path(path).resolve())
+    return full if os.name != "nt" or full.startswith("\\\\?\\") else "\\\\?\\" + full
+
+
+def remove_tree(folder: Path) -> bool:
+    """False when something of it stays, such as a file that a process holds which is about to end."""
+    for _ in range(10):
+        shutil.rmtree(extended(folder), ignore_errors=True)
+        if not folder.exists():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+@contextlib.contextmanager
+def beside(parent: Path, prefix: str):
+    """An empty folder in `parent` with the permissions `parent` gives, removed at the end.
+
+    The temporary folders of Python let only their maker in, and what is moved out of one keeps that: when the maker was an
+    administrator, the account that is signed in could not read the release that was built there (#460).
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = parent / f"{prefix}{secrets.token_hex(4)}"
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        remove_tree(folder)
+
+
 def write(path, data):
     if not isinstance(data, bytes):
         data = (json.dumps(data, indent=2) + "\n").encode()
+    with contextlib.suppress(OSError):
+        if path.read_bytes() == data:
+            return  # also on a full disk, where an upgrade puts back what was there
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         temporary = Path(f.name)
     try:
@@ -24,6 +63,28 @@ def write(path, data):
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+SWITCHING = "switching.lock"
+
+
+@contextlib.contextmanager
+def switching(root: Path):
+    """While an updater has the instance of this folder closed. Whoever would start it meanwhile waits for the updater instead
+    (`await_update` in instances.py): the release from before would come up in between, and the update fail at its data.
+
+    The system lets go of the lock when the updater ends, however that comes about.
+    """
+    with (root / SWITCHING).open("a+b") as file:
+        with contextlib.suppress(OSError):
+            if os.name == "nt":
+                import msvcrt
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 def _batch_escape(value: str) -> str:

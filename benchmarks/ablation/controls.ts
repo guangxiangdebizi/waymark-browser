@@ -90,7 +90,7 @@ export async function runControls(runDir: string, config: RunConfig): Promise<nu
   })));
   const path = join(runDir, 'controls.jsonl');
   const done = new Set(readRows<{ attempt_id: string; timeline_sha256: string; kind: string; policy_sha256: string }>(path).rows.map(r => keyOf(r.attempt_id, r.timeline_sha256, r.kind, r.policy_sha256)));
-  const adapter = createAdapter(config.adapter);
+  const adapter = createAdapter(config);
   const { runtime, dir } = await createRuntime(config.wait_policy);
   const writer = new JsonlAppender(path);
   const session_id = randomUUID();

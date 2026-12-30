@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 import rollout_windows as rollout
 import upgrade_windows as upgrade
@@ -21,6 +22,10 @@ import windows_process
 
 ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError, subprocess.SubprocessError,
           http.client.HTTPException, rollout.verify_release.VerificationError)
+
+
+# After which it is looked at how far an instance that was asked to close has come.
+CLOSING_SECONDS = 60
 
 
 class Deferred(Exception):
@@ -258,6 +263,8 @@ class AutomaticUpgrade(upgrade.Upgrade):
                  and self.before == self.expected["version"] and self.old == Path(self.expected["appDir"]), "Instance changed")
         if self.blockers or (self.handover and self.lock_file().parent.parent != self.root / "data"):
             raise Deferred("Work in progress", "waiting")
+        if short := self.short_of_room(self.lock_file().parent.parent):
+            raise Deferred(short)
         return plan
 
     def backup_data(self, data, backup):
@@ -280,9 +287,22 @@ class AutomaticUpgrade(upgrade.Upgrade):
         status, answer = upgrade.call(self.port, "POST", "/api/restart/quit", body, timeout=60)
         if status == 409:
             raise Deferred("Work or listener changed during rehearsal", "waiting")
-        upgrade.require(status == 200 and answer.get("pid") == info["pid"] and answer.get("ok") is True, "Unconfirmed quit")
-        upgrade.wait_for(lambda: upgrade.process_gone(info["pid"]), 60, "Instance has not exited")
+        # 0: the answer was lost, and the quit may have been taken.
+        upgrade.require(status == 0 or status == 200 and answer.get("pid") == info["pid"] and answer.get("ok") is True, "Unconfirmed quit")
+        self._wait_until_closed(info["pid"], confirmed=status == 200)
         upgrade.wait_for(lambda: upgrade.call(self.port, "GET", "/health", timeout=2)[0] == 0, 20, "Port is still occupied")
+
+    def _wait_until_closed(self, pid, *, confirmed):
+        """Nobody but this worker starts the instance again, so it does not give up on one that closes slowly: that one would stay down."""
+        asked = time.monotonic()
+        while not upgrade.process_gone(pid):
+            if time.monotonic() - asked > CLOSING_SECONDS:
+                answers = upgrade.call(self.port, "GET", "/health", timeout=2)[0]
+                if not answers and not self.lock_file().exists():
+                    return  # its data and its port are closed; it hangs in its own exit
+                if answers and not confirmed:
+                    raise Deferred("The request to close did not arrive", "waiting")
+            time.sleep(0.5)
 
     def close(self):
         info, app, profile = _owner(self.home, self.port)
@@ -291,9 +311,13 @@ class AutomaticUpgrade(upgrade.Upgrade):
         self._quit(info, profile)
 
     def stop_replacement(self):
+        if upgrade.call(self.port, "GET", "/readyz", timeout=4)[0] != 200:
+            # It has ended or hangs in its start, so it served nobody and cannot be asked. The lock of the data says nothing:
+            # one whose process is gone stays behind, and the next start takes it over.
+            status, health = upgrade.call(self.port, "GET", "/health", timeout=4)
+            upgrade.require(not status or Path(health.get("appDir") or "").resolve() == self.app, "Another program answers on the port")
+            return super().stop_replacement()
         try:
-            if not self.lock_file().exists() and upgrade.call(self.port, "GET", "/health", timeout=2)[0] == 0:
-                return
             info, app, profile = _owner(self.home, self.port, recovering=self.lock_file().parent)
             upgrade.require(app == self.app and info["version"] == self.version, "Replacement changed")
             self._quit(info, profile, rollback=True)
@@ -305,6 +329,10 @@ def activate(home: Path, port: int, app: Path, can_switch=lambda: True) -> dict:
     home = home.resolve()
     try:
         version = _version(rollout.read(app / "package.json")["version"])
+    except (Deferred, *ERRORS):
+        return {"port": port, "state": "blocked", "reason": "The staged release cannot be read"}
+    expected = {}
+    try:
         row, expected = _inspect(home, port, version)
         if row["state"] != "ready":
             if row["state"] == "newer":
@@ -318,4 +346,16 @@ def activate(home: Path, port: int, app: Path, can_switch=lambda: True) -> dict:
     except Deferred as error:
         return {"port": port, "state": error.state, "reason": error.reason}
     except ERRORS:
-        return {"port": port, "state": "failed", "reason": "Activation failed; check recovery before retrying"}
+        return {"port": port, "state": "failed", **_left_running(port, expected, version)}
+
+
+def _left_running(port: int, expected: dict, version: str) -> dict:
+    """What a failed activation left on the port. Asked there, because a failed step does not say what became of the ones before."""
+    health = upgrade.call(port, "GET", "/health", timeout=4)[1]
+    now, before = health.get("version"), expected.get("version")
+    if now and now == before:
+        kept = health.get("pid") == expected["pid"]
+        return {"version": now, "reason": f"{version} failed its trial; {before} was not stopped" if kept else f"{version} failed; {before} runs again"}
+    if now == version:
+        return {"version": now, "reason": f"{version} runs, but a check after its start failed and it could not be stopped safely. Compare its data with the backup"}
+    return {"reason": f"{version} failed and nothing runs on this port now. Look at the newest startup.log beside launch.cmd, then start launch.cmd"}

@@ -27,7 +27,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const freshPage = (): FakePage => ({ document: 'doc-1', pages: 0, downloads: 0, replaced: new Set() });
 
 function library(steps: ScriptStep[], description = 'Do it'): LibraryView {
-  return new LibraryView({ path: 'x', sha256: 'y', file: { schema: 'wm-ablation-library/1', frozen_at: 'now', entries: [{ name: 'task-a', task_id: 'a', description, steps, captured_from: { run: 'r', cell: 'c', attempt_id: 'a1', verdict_id: 'v1' } }] } });
+  return new LibraryView([{ name: 'task-a', inputs: [], description, steps }]);
 }
 
 function agentDeps(arm: ArmSpec, backend: ToolBackend, provider: ModelProvider, opts: { limits?: Partial<AgentDeps['limits']>; library?: LibraryView } = {}) {

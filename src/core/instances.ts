@@ -110,7 +110,9 @@ const FOREIGN = /^(?:WAYMARK_(?!HOME$)|ELECTRON_|NODE_OPTIONS$|PYTHONPATH$)/i;
 function startThere(folder: string): void {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !FOREIGN.test(name)));
   // Named from its own folder: cmd takes a path with & or a bracket apart, and may have been told not to look here by itself.
-  spawn('cmd.exe', ['/d', '/c', '.\\launch.cmd'], { cwd: folder, env: { ...env, WAYMARK_START_WINDOW: 'front' }, detached: true, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined).unref();
+  // Not `detached`, which leaves cmd without a console: the script then cannot switch to UTF-8 and does not find a folder
+  // such as C:\Users\Jörg. What the script starts outlives this process all the same.
+  spawn('cmd.exe', ['/d', '/c', '.\\launch.cmd'], { cwd: folder, env: { ...env, WAYMARK_START_WINDOW: 'front' }, windowsHide: true, stdio: 'ignore' }).on('error', () => undefined).unref();
 }
 
 /** The window of this computer is to show the Waymark at `port` (#338). One that does not run is started, and then shows itself. */

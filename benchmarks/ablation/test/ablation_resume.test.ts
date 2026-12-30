@@ -71,6 +71,10 @@ test('a forced kill mid-attempt is quarantined on resume; no cell is lost or cou
   assert.equal(summary.groups.reduce((n, g) => n + g.sealed, 0), cells.length);
   assert.equal(summary.groups.reduce((n, g) => n + g.attempts.quarantined, 0), 1);
   assert.ok(summary.labels.some(l => l.startsWith('SYNTHETIC USAGE')) && summary.labels.some(l => l.startsWith('SELF-TEST EXECUTOR')));
+  // The command line says the same, with priced requests in the run (it used to stop on their integers).
+  const said = spawnSync(process.execPath, ['--import', 'tsx', join(repo, 'benchmarks', 'ablation', 'run.ts'), 'verify-ledger', '--run', runDir, '--publishable'], { cwd: repo, encoding: 'utf8', timeout: 120_000, windowsHide: true });
+  assert.equal(said.status, 0, said.stderr);
+  assert.deepEqual([JSON.parse(said.stdout).ok, JSON.parse(said.stdout).problems], [true, []]);
   const ledgerReport = verifyLedger(runDir);
   assert.deepEqual(ledgerReport.problems, []);
   assert.equal(ledgerReport.counts.plan.sealed, cells.length);
@@ -87,7 +91,7 @@ test('an attempt that ended but was never judged is verified on resume, not run 
   const adapter = new FixtureAdapter({ journalPath: join(dir, 'env', 'journal.jsonl'), recordDir: join(dir, 'env') });
   await adapter.start();
   try {
-    const deps = (ledger: ShardLedger) => ({ meter: new ProviderMeter(ledger, loadPriceTable(pricesPath)), ledger, library: new LibraryView(undefined), providerFor: () => { throw new Error('unused'); }, agent: { limits: { maxTurns: 1, maxToolCalls: 1, maxMicroActions: 1, timeBudgetMs: 1000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } });
+    const deps = (ledger: ShardLedger) => ({ meter: new ProviderMeter(ledger, loadPriceTable(pricesPath)), ledger, library: new LibraryView(), providerFor: () => { throw new Error('unused'); }, agent: { limits: { maxTurns: 1, maxToolCalls: 1, maxMicroActions: 1, timeBudgetMs: 1000 }, retry: { maxRetries: 0, backoffMs: [0] }, sampling: {} } });
     const first = new ShardLedger(dir);
     const brokenVerifier = { version: 'x', verify: async () => { throw new Error('verifier killed'); } } as unknown as VerifierClient;
     await assert.rejects(new ShardScheduler(first, new SimAttemptRunner(deps(first)), brokenVerifier, adapter, { worker: 0, sessionId: 's1', epoch: 1, runId, timeBudgetMs: 1000, maxAttemptsPerCell: 3 }).run(cellsForWorker(cells, 1, 0)), /verifier killed/);

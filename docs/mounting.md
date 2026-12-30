@@ -11,7 +11,8 @@ started them yourself, with your rights.
 
 **On the page.** Automations → *Add script…*, or drop the file on the page. The box takes the full path of the file, the
 whole command with which you start it today, a line of a crontab, or the text of the script. Waymark reads it and shows a
-form; the script is not run for that. *Save and try* runs it at once and shows what it says.
+form; the script is not run for that. A file you drop is read in what it was written in and kept as UTF-8, in the form its
+interpreter expects. *Save and try* runs it at once and shows what it says.
 
 **On the command line.**
 
@@ -23,7 +24,9 @@ $ waymark recipes add stock.py --check          # only says what was read in it
 
 **By asking an AI.** An agent uses the MCP tool `automations`: `check` reads a script, `add` proposes it. You allow it once,
 in the console; until then nothing runs. A script an agent brought by its path runs only as it was when you allowed it.
-If the file changes, its runs stop with the reason until you have looked at it again.
+If the file changes, its runs stop with the reason until you have looked at it again. An agent names files of this
+computer: a script on a network share is added by you, because to look at an address somebody else has chosen would send
+that computer your Windows sign-in.
 
 ## What is recognised
 
@@ -123,6 +126,10 @@ A script added by its path is followed: change the file, and the next run is the
 file it ran, so that a change can be seen later. The text of a pasted script is changed in the form. Schedules go on with the
 changed automation; only when it goes further than before (say, from a draft to publishing) do they ask again.
 
+Added once more with the same words, a script is the same automation: what you add takes its place, and the answer says so.
+Another command of the script (`card.py trends`, `card.py asin`) or other words behind it (`post`, `post --publish`) make an
+automation of their own, with its own form, times and history. `--id mine.card-trends` says which one is to be changed.
+
 *Remove* takes the automation and its schedules away and offers to undo that. A script file of yours is never deleted. The text
 of a pasted one is kept for 30 days in `recipes/removed`.
 
@@ -136,8 +143,14 @@ have trusted their hash ([plaza.md](plaza.md)).
 
 ## Limits worth knowing
 
+- A password you give a schedule belongs to that automation and that field. A schedule of another one that names it is
+  refused, and in a field that is no password its reference is only text.
+- What a schedule before it hands on (`{{before.summary}}`) may be words of a page. If such a value begins like an option
+  (`--out`) and its input has no `--flag` to be tied to, the run ends before it starts and says so.
 - Passwords are kept out of the log, the result and the record, but a script that wants one as an argument has it on its
   command line, where other programs of the same user can read it. Reading it from `WAYMARK_INPUT_…` avoids that.
 - A batch file cannot be given the characters `& | < > ^ % ! "` as arguments, since Windows would run what follows them. Such a
   run is refused; the script can read the value from its environment.
+- A script that is started when files arrive gets up to a thousand of them, and as many as a command line holds where its form
+  passes them as arguments: some three hundred on Windows, and some sixty for a batch file. The next run gets the others.
 - The log keeps the first 64 MB of what a script says.

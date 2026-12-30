@@ -2,14 +2,17 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { DownloadStore } from '../src/browser/Downloads.js';
 import { uploadPaths } from '../src/browser/media/uploadPaths.js';
 import { loadConfig } from '../src/config.js';
+import { onNetwork } from '../src/core/paths.js';
 import { authorize, type Principal } from '../src/core/auth/policy.js';
 import { toolNeed } from '../src/core/auth/toolPolicy.js';
+import { statePlaces } from '../src/core/state/inventory.js';
+import { STATE_REGISTRY } from '../src/core/state/registry.js';
 import { TOOL_TIERS } from '../src/mcp/toolProfiles.js';
 import { windowUrl } from '../src/mcp/tools/windows.js';
 import { startServer } from '../src/server.js';
@@ -131,6 +134,40 @@ test('uploads come only from the allowed roots, never from secrets or Waymark da
       await assert.rejects(check(file, 0), (error: { code?: string }) => error.code === 'UPLOAD_PATH_DENIED', file);
     }
   } finally { removeDir(dir); }
+});
+
+test('a path on another computer is refused by its words: to look there would send it the sign-in of this one', async () => {
+  for (const path of ['\\\\nas\\a.py', '//nas/a.py', '\\/nas\\a.py', '\\\\?\\UNC\\nas\\a.py', '\\\\.\\pipe\\x']) assert.equal(onNetwork(path, 'win32'), true, path);
+  for (const path of ['C:\\a.py', 'C:/a//b.py', '\\\\?\\C:\\a.py', '/srv/a.py', 'a\\\\b.py']) assert.equal(onNetwork(path, 'win32'), false, path);
+  assert.deepEqual([onNetwork('//srv/a.py', 'linux'), onNetwork('\\\\nas\\a.py', 'linux')], [false, true]);
+  const config = loadConfig('server', { quiet: true }), check = await uploadPaths(Object.assign(config, { uploads: { allowedRoots: [tmpdir()] } })), began = performance.now();
+  await assert.rejects(check('\\\\192.0.2.1\\share\\report.pdf', 0), (error: { code?: string }) => error.code === 'UPLOAD_PATH_DENIED');
+  assert.ok(performance.now() - began < 5000, 'nobody waited for that computer');
+});
+
+test('nothing that Waymark keeps for itself can be uploaded, wherever its folders lie; what people work with can', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wm-posture-kept-')), data = join(dir, 'waymark', 'data'), before = process.env.WAYMARK_HOME;
+  process.env.WAYMARK_HOME = join(dir, '.waymark');
+  try {
+    const config = loadConfig('server', { quiet: true });
+    // As with a copy of Waymark in Documents, or a person who allows the whole home folder.
+    Object.assign(config, { settingsFile: join(data, 'settings.json'), taskDirectory: undefined, downloads: { directory: join(data, 'downloads') }, uploads: { allowedRoots: [dir] }, profiles: { shop: {} } });
+    config.audit.directory = join(data, 'audit');
+    Object.assign(config.browser, { userDataDir: join(data, 'profile'), profilesRoot: join(dir, 'accounts') });
+    const places = statePlaces(config), check = await uploadPaths(config);
+    const allowed = async (path: string) => {
+      mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, 'x');
+      return check(path, 0).then(() => true, (error: { code?: string }) => { assert.equal(error.code, 'UPLOAD_PATH_DENIED', path); return false; });
+    };
+    // A folder stands for all in it.
+    const one = (pattern: string) => { const path = pattern.replaceAll('*', '1'); return /\.\w+$/.test(path) || pattern.includes('Cookies') ? path : `${path}/file.txt`; };
+    const open: string[] = [];
+    for (const { area, files } of STATE_REGISTRY) for (const base of area === 'profile' ? Object.values(places.profiles) : [places[area]]) for (const pattern of files) if (await allowed(join(base, one(pattern)))) open.push(pattern);
+    assert.deepEqual(open, ['recipes/runs/*/files', 'uploads']);
+    assert.equal(await allowed(join(dir, '.waymark', 'access', '9510.token')), false, 'the token of a Waymark');
+    assert.equal(await allowed(join(data, 'downloads', '1', 'file', 'report.pdf')), true, 'what was downloaded');
+    assert.equal(await allowed(join(dir, 'report.pdf')), true);
+  } finally { if (before === undefined) delete process.env.WAYMARK_HOME; else process.env.WAYMARK_HOME = before; removeDir(dir); }
 });
 
 test('a download the owner\'s scanner flags, or cannot check, is quarantined and never read out', async () => {

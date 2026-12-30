@@ -75,7 +75,7 @@ const C2E: Record<string, Record<string, Spec>> = {
     attempt_id: str(36, { pattern: UUID }), task_id: str(128), intent: str(4000), start_path: str(2048), entry_prefix: str(256, { pattern: /^\/e\/[0-9a-f]{8,64}$/ }), arm: oneOf(ARM_IDS), backend: oneOf(BACKENDS),
     limits: obj({ maxTurns: int(1, 10_000), maxToolCalls: int(1, 10_000), maxMicroActions: int(1, 10_000), timeBudgetMs: int(1, 86_400_000) }),
     wait_policy: obj({ settle_ms: int(0, 5000), pacing: oneOf(['zero']), typing_tier: str(32) }),
-    library: arr(obj({ name: str(64), description: str(200), steps: json(64 * 1024) }), 200)
+    library: arr(obj({ name: str(64), description: str(400), inputs: arr(str(40), 40), steps: json(64 * 1024) }), 200)
   },
   ack: { re: int(1), deadline_ms: int(0, 86_400_000, { optional: true }) },
   'model.reply': {

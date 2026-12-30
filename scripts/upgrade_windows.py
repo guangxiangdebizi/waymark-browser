@@ -30,7 +30,7 @@ import hashlib
 import http.client
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import socket
 import subprocess
@@ -88,14 +88,19 @@ def call(port, method, path, body=None, timeout=30):
         return 0, {}
 
 
+# The most that one look counts for in a wait. A computer that slept meanwhile gave nobody the time to start or to close.
+LOOK_SECONDS = 10
+
+
 def wait_for(check, seconds, message):
-    deadline = time.monotonic() + seconds
     while True:
+        began = time.monotonic()
         result = check()
         if result:
             return result
-        require(time.monotonic() < deadline, message)
+        require(seconds > 0, message)
         time.sleep(0.5)
+        seconds -= min(time.monotonic() - began, LOOK_SECONDS)
 
 
 def process_gone(pid):
@@ -176,11 +181,27 @@ def absolute(config: dict, base: Path) -> dict:
     return config
 
 
+NOT_COPIED = shutil.ignore_patterns(*CACHES, *HANDOVER_RECORDS)
+
+
+def copied_bytes(data: Path) -> int:
+    """How much `copy_data` would write."""
+    total = 0
+    for folder, folders, files in os.walk(extended(data)):
+        out = NOT_COPIED(folder, [*folders, *files])
+        folders[:] = [name for name in folders if name not in out]
+        for name in files:
+            if name not in out:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(folder, name)).st_size
+    return total
+
+
 def copy_data(data: Path, backup: Path) -> None:
     """The instance's data without its caches. A browser that stays open holds some of its files; those are left out."""
     held = [extended(record.parent) for record in data.rglob(BROWSER_RECORD)]
     try:
-        shutil.copytree(extended(data), extended(backup), ignore=shutil.ignore_patterns(*CACHES, *HANDOVER_RECORDS))
+        shutil.copytree(extended(data), extended(backup), ignore=NOT_COPIED)
     except shutil.Error as error:
         lost = [row for row in error.args[0] if not any(Path(row[0]).is_relative_to(folder) for folder in held)]
         require(not lost, f"Cannot back up {len(lost)} files, the first one: {lost and lost[0][0]} ({lost and lost[0][2]})")
@@ -236,10 +257,10 @@ def less(before, after):
 
 class Upgrade:
     def __init__(self, port, app, config=None, *, home=None, force=False, allow_downgrade=False, launcher=rollout.launch_detached,
-                 describe=windows_process.describe, environment=windows_process.environment, python_exe=sys.executable,
-                 manage_firewall=True):
+                 describe=windows_process.describe, environment=windows_process.environment, running=windows_process.running,
+                 python_exe=sys.executable, manage_firewall=True):
         self.port, self.app, self.force, self.launcher = port, Path(app).resolve(), force, launcher
-        self.allow_downgrade, self.describe, self.environment = allow_downgrade, describe, environment
+        self.allow_downgrade, self.describe, self.environment, self.running = allow_downgrade, describe, environment, running
         self.home, self.python_exe = home or Path(os.environ.get("WAYMARK_HOME") or Path.home() / ".waymark"), python_exe
         self.root = self.home / "instances" / str(port)
         self.given = Path(config).resolve() if config else None
@@ -373,17 +394,11 @@ class Upgrade:
         The process that uses it may belong to another account than this one. That account can use its own ~/.waymark,
         not our temporary folder, and Python's temporary folders let only their maker in.
         """
-        self.home.mkdir(parents=True, exist_ok=True)
-        folder = self.home / f"rehearsal-{self.port}-{time.time_ns()}"
-        folder.mkdir()
-        try:
+        # One at a time for a port, as an upgrade holds the deploy lock: any other is what a computer that went off left.
+        for left in self.home.glob(f"rehearsal-{self.port}-*"):
+            shutil.rmtree(extended(left), ignore_errors=True)
+        with rollout.beside(self.home, f"rehearsal-{self.port}-") as folder:
             yield folder
-        finally:
-            for _ in range(10):  # a process that just ended may hold its files a moment longer
-                shutil.rmtree(folder, ignore_errors=True)
-                if not folder.exists():
-                    break
-                time.sleep(0.5)
 
     def rehearse(self):
         """Start the new release with empty data on a spare port: one that cannot start never costs the old one a restart."""
@@ -391,7 +406,7 @@ class Upgrade:
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            trial = Upgrade(port, self.app, home=folder, launcher=self.launcher, manage_firewall=self.manage_firewall)
+            trial = Upgrade(port, self.app, home=folder, launcher=self.launcher, running=self.running, manage_firewall=self.manage_firewall)
             trial.desktop, trial.root, trial.user, trial.old = self.desktop, folder, self.user, getattr(self, "old", None)
             config = absolute({"settingsFile": "data/electron-settings.json" if self.desktop else "data/settings.json",
                                "server": {"host": "127.0.0.1", "port": port}, "browser": {"openHomeOnStartup": False, "headless": not self.desktop}}, folder)
@@ -401,7 +416,9 @@ class Upgrade:
             try:
                 trial.pid = trial.start(self.app, folder / "config.json", self.version)["pid"]
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                raise RuntimeError(f"{self.version} does not start on this machine; {self.before} keeps running. {error}\n{trial.evidence()}") from None
+                evidence = trial.evidence()
+                trial.end_launched()
+                raise RuntimeError(f"{self.version} does not start on this machine; {self.before} keeps running. {error}\n{evidence}") from None
             trial.clean = call(port, "GET", "/api/restart")[1].get("canQuit", False)
             trial.force = True
             trial.close()
@@ -436,16 +453,31 @@ class Upgrade:
                 and call(self.port, "GET", "/readyz", timeout=4)[0] == 200 and health
         return wait_for(ready, 90, f"{version} did not become ready; see the newest startup*.log in {self.root}")
 
+    def copies_data(self, data):
+        return bool(self.move) or data == self.root / "data"
+
     def backup_data(self, data, backup):
-        if self.move or data == self.root / "data":
+        if self.copies_data(data):
             copy_data(data, backup)
+
+    def short_of_room(self, data):
+        """Why the backup would not fit, or None. Asked while the instance still runs: found out later, it was closed for nothing."""
+        needed, free = copied_bytes(data) if self.copies_data(data) else 0, shutil.disk_usage(self.home).free
+        return f"The backup needs {needed / 1024 ** 2:,.0f} MB of disk space, and {free / 1024 ** 2:,.0f} MB are free" if needed > free else None
 
     def apply(self):
         plan = self.plan()
         require(self.force or not self.blockers, f"Work in progress on port {self.port}: {self.blockers}")
+        short = self.short_of_room(Path(self.config["browser"]["userDataDir"]).parent)
+        require(not short, f"{short}. {self.before} keeps running")
         self.rehearse()
         before = snapshot(self.port)
         self.root.mkdir(parents=True, exist_ok=True)
+        with rollout.switching(self.root):
+            return self.switch(plan, before)
+
+    def switch(self, plan, before):
+        """From the moment the instance is asked to close until one runs again: the new release, or the one from before."""
         stopped, since = time.monotonic(), round(time.time() * 1000)
         self.close()
         target = self.root / "config.json"
@@ -455,7 +487,12 @@ class Upgrade:
         moved, stored = False, None
         try:
             stored = self.state("count", self.config)
-            self.backup_data(data, backup)
+            try:
+                self.backup_data(data, backup)
+            except BaseException:
+                # Half a backup is none, and it may have taken the room that going back needs.
+                shutil.rmtree(extended(backup), ignore_errors=True)
+                raise
             config = self.config
             if self.move:
                 keep_identity(self.config)
@@ -473,7 +510,10 @@ class Upgrade:
             lost += less(stored, found) if stored else []
             require(not lost, "The new release does not show: " + ", ".join(lost))
         except BaseException as error:
-            self.restore(moved, target, previous, stored)
+            try:
+                self.restore(moved, target, previous, stored)
+            except Exception as second:
+                raise RuntimeError(f"Upgrade failed: {error}\nGoing back to {self.before} failed too: {second}\nThe data is in {self.config['browser']['userDataDir']}, the copy from before in {backup}.") from error
             raise RuntimeError(f"Upgrade failed and {self.before} is running again: {error}\nBrowsers: {json.dumps(self.what_became(), ensure_ascii=False)}") from error
         if self.window:
             self.take_place(since)
@@ -502,9 +542,24 @@ class Upgrade:
         require(done.returncode == 0, f"Cannot {action} what is stored: {done.stderr.decode('utf-8', 'replace')[-600:]}")
         return json.loads(done.stdout)
 
+    def end_launched(self):
+        """End what the last start launched and what answers nobody: the start script, with all that it started.
+
+        Left alone, a release that hangs in its start keeps the data folder, which the release before then cannot open; one
+        from a rehearsal ran on for good. A script that has ended already leaves nothing to do here.
+        """
+        script = str(self.root / "launch.cmd").casefold()
+        with contextlib.suppress(RuntimeError):  # Windows does not list its processes: then the next start says what is wrong
+            for row in self.running():
+                if script in (row.get("command") or "").casefold() and PureWindowsPath(row.get("image") or "").name.casefold() in ("cmd.exe", "conhost.exe"):
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(row["pid"])], capture_output=True)
+                    wait_for(lambda: process_gone(row["pid"]), 20, f"PID {row['pid']} does not exit")
+
     def stop_replacement(self):
         status, health = call(self.port, "GET", "/health", timeout=4)
-        if status and health.get("pid"):
+        if not status:
+            self.end_launched()
+        elif health.get("pid"):
             # It may have taken the browsers over already: then it leaves them to the old release the same way.
             closing = self.handover and self.ask_to_close(True)[0] == 200
             with contextlib.suppress(RuntimeError):

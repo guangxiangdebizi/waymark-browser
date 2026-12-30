@@ -54,7 +54,7 @@ export interface SerializedError { name: string; message: string; code?: ErrorCo
 
 export type ShardRequest =
   | { type: 'boot'; boot: ShardBoot }
-  | { type: 'call'; id: number; method: ShardMethod; args: unknown[]; actor?: Actor; reserve?: number; task?: Task; localPreview?: boolean }
+  | { type: 'call'; id: number; method: ShardMethod; args: unknown[]; actor?: Actor; reserve?: number; task?: Task; localPreview?: boolean; endsAt?: number }
   | { type: 'abort-call'; id: number }
   | { type: 'cancel'; pageId?: number; taskId?: string; all?: boolean; reason: string; by?: ControlCause }
   /** The person's safety settings as they are now, whether a confirmation surface is up, and loop counters to clear. */

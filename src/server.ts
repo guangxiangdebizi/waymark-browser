@@ -68,6 +68,7 @@ import { attachNetlogApi } from './http/netlogApi.js';
 import { attachNetworkApi } from './http/networkApi.js';
 import { attachNotifications } from './http/notificationsApi.js';
 import { attachBulkApi } from './http/bulkApi.js';
+import { tellChanges } from './http/changes.js';
 import { attachInstancesApi } from './http/instancesApi.js';
 import { attachWindowApi } from './http/windowApi.js';
 import { attachSchedules } from './http/schedules.js';
@@ -142,9 +143,10 @@ function refuseFraming(res: Response): void {
  */
 export const KEEP_ALIVE_MS = 60_000;
 
-/** Cross-origin pages already failed the access check. A plain form still must not write to the JSON API. */
+/** Cross-origin pages already failed the access check. A plain form still must not write to the JSON API. It cannot send DELETE, which mostly has no body whose kind could be named. */
 function requireJson(req: Request, res: Response, next: express.NextFunction) {
-  if (req.method !== 'GET' && !req.is('application/json')) { res.status(415).json({ error: 'Use application/json' }); return; }
+  const kind = req.is('application/json'), bare = kind === null && req.method === 'DELETE';
+  if (req.method !== 'GET' && !kind && !bare) { res.status(415).json({ error: 'Use application/json' }); return; }
   next();
 }
 
@@ -168,7 +170,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   app.use(access.enter);
   app.use('/api', requireJson);
   const skills = new SkillStore(skillDirectory(runtime.audit.root, config.taskDirectory), runtime.audit);
-  const sse = attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) });
+  const sse = attachTaskApi(app, { config, tasks, help, runtime, hooks, skills, cleanup: id => taskCleanup.get(id) }); const changes = tellChanges(app, runtime.audit, sse, hooks); hooks = changes.hooks;
   const uiServices = attachUiAndLifecycleApi(app, { config, runtime, hooks, sse });
   const live = attachCopilotApi(app, config, runtime, help, access);
   const identities = new IdentityRegistry();
@@ -275,9 +277,9 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   const schedules = attachSchedules(app, config, runtime, tasks, challenges);
   mountRecipes(app, { runtime, challenges, principalOf: req => access.principalOf(req), scheduler: 'store' in schedules ? schedules : undefined, reach: programReach(config, access, () => config.server.port || bound) });
   const bulk = attachBulkApi(app, { runtime, tasks, schedules: 'store' in schedules ? schedules : undefined, changed: () => sse.emitSummary() }), notifications = attachNotifications(app, { config, runtime, tasks, help, hooks, schedules: 'store' in schedules ? schedules : undefined });
-  attachInstancesApi(app, { audit: runtime.audit, port: req => config.server.port || req.socket.localPort || 0, counted: { tasks, help, plans: () => 'store' in schedules ? schedules.store.list() : [], requests: () => plazaOf(runtime, challenges).registry.requests() }, shown: hooks.windowShown }); let left = false, bound = 0;
+  attachInstancesApi(app, { audit: runtime.audit, port: req => config.server.port || req.socket.localPort || 0, counted: { tasks, help, plans: () => 'store' in schedules ? schedules.store.standing() : [], requests: () => plazaOf(runtime, challenges).registry.requests() }, shown: hooks.windowShown }); let left = false, bound = 0;
   const assistant = await attachAssistantApi(app, { config, runtime, challenges, tasks, sse, mcpOptions, confirms: settings.confirms, clients: () => sessions.size,
-    plans: () => 'store' in schedules ? schedules.store.list() : [], principalOf: req => access.principalOf(req),
+    plans: () => 'store' in schedules ? schedules.store.standing() : [], principalOf: req => access.principalOf(req),
     actor: (key, principal) => actorFor(key, { name: ASSISTANT_NAME, version }, undefined, true, 'per-connection', principal) });
   const lifecycle = { config, runtime, challenges, help, runningSchedules: () => schedules.running(), backgroundWork: () => ({
     automation: existingRecipes(runtime)?.runningUnscheduled() ?? 0, assistant: assistant.running(), bulk: bulk.list().filter(job => !job.endedAt).length
@@ -290,7 +292,7 @@ export async function startServer(config: AppConfig, runtime: BrowserRuntime, ch
   attachLifecycleApi(app, { ...lifecycle, quit: hooks.quit, windowReturns: hooks.windowReturns, leave }); answerFailures(app);
   const dispose = async (started: boolean) => {
     clearInterval(sweeper);
-    notifications.close(); sync?.stop();
+    notifications.close(); changes.close(); sync?.stop();
     try {
       await assistant.close(); await bulk.stop(); await schedules.stop(); await cdpLeases.close();
       if (started) {

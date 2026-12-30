@@ -19,6 +19,44 @@ import { removeDir } from './fixtures/removeDir.js';
 // A reader that paces itself like a person rests longer than idleEndMinutes. With tidyOnIdle off, going idle must not
 // cost it its tabs; by default idle still releases the task (docs/memory.md).
 
+test('a session that rests between two sentences keeps its task, whatever still runs in it', t => {
+  let now = Date.parse('2026-12-09T00:00:00Z');
+  const directory = mkdtempSync(join(tmpdir(), 'waymark-rest-'));
+  t.after(() => removeDir(directory));
+  const store = new TaskStore(directory, () => now), client = identifyTaskClient(undefined, 'chat/1.0');
+  const finished: string[] = [];
+  store.on('finished', task => finished.push(task.status));
+  const begin = () => store.connect('chat:1', client, true);
+  // Where idle tasks are tidied, the end of a sentence is no reason to close its tabs at once.
+  const first = begin();
+  store.rest('chat:1');
+  assert.deepEqual([first.status, finished], ['working', []]);
+  now += TASK_IDLE_MS;
+  store.expire();
+  assert.equal(first.status, 'idle');
+
+  store.keepIdle = () => true;
+  const task = begin();
+  store.record(task.id, 'Reading', { page: 7, url: 'https://a.test/', chars: 10 });
+  store.rest('chat:1');
+  assert.deepEqual([task.status, store.active().length, store.page(task.id)], ['idle', 0, 7]);
+  assert.equal(begin().id, task.id);
+  const over = store.beginCall(task.id);
+  store.rest('chat:1');
+  assert.equal(task.status, 'working', 'a call that was stopped may still be ending');
+  over();
+  assert.equal(task.status, 'idle');
+  begin();
+  const again = store.beginCall(task.id);
+  store.rest('chat:1');
+  begin();
+  again();
+  assert.equal(task.status, 'working', 'the next sentence was there first');
+  store.look(task.id, { kind: 'login', reason: 'Sign in', since: 'now' } as never);
+  store.rest('chat:1');
+  assert.equal(task.status, 'waiting_human');
+});
+
 test('with tidyOnIdle off an idle task resumes for the session that ran it, with its group and last tab', t => {
   let now = Date.parse('2026-12-09T00:00:00Z');
   const directory = mkdtempSync(join(tmpdir(), 'waymark-idle-'));

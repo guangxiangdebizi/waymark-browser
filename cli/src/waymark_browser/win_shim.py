@@ -1,7 +1,7 @@
 """Win11 Smart App Control (WinError 4551) self-healing shim for waymark CLI (#88)."""
 from __future__ import annotations
 
-import os, shutil, subprocess, sys
+import contextlib, os, shutil, subprocess, sys
 from pathlib import Path
 
 from .whole_file import new_beside
@@ -15,7 +15,13 @@ def is_sac_error(error: BaseException) -> bool:
 
 def write_cmd_shim(directory: Path, python_exe: str = sys.executable) -> Path:
     shim = directory / "waymark.cmd"
-    body = f'@echo off\r\n"{python_exe}" -m waymark_browser %*\r\n'.encode("utf-8")
+    python = str(python_exe).replace("%", "%%")
+    if not python.isascii():
+        # cmd reads the file in the code page of the console it runs in. The usual place of Python, below C:\Users\Jörg, is
+        # therefore named from the folder of this file, which cmd knows by itself.
+        with contextlib.suppress(ValueError):  # on another drive
+            python = "%~dp0" + os.path.relpath(python_exe, directory).replace("%", "%%")
+    body = f'@echo off\r\n"{python}" -m waymark_browser %*\r\n'.encode("utf-8")
     directory.mkdir(parents=True, exist_ok=True)
     stream, temporary = new_beside(shim)
     try:

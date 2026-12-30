@@ -95,7 +95,7 @@ test('#106: a lease has one client behind an address nobody can guess, and its p
   await page.goto(`${rig.site}/mine`);
   assert.equal(await knock(lease.webSocketDebuggerUrl), 409, 'a second client');
   for (const url of [`${bare}/json/version`, `${bare}/json/list`, `${bare}/${'x'.repeat(32)}/json/version`, `${lease.cdpUrl}/json/list`, `${lease.cdpUrl}/json/new?file:///etc/passwd`]) assert.equal((await fetch(url)).status, 404, url);
-  assert.equal((await fetch(`${lease.cdpUrl}/json/version`, { headers: { origin: 'https://evil.example' } })).status, 404, 'a web page');
+  assert.equal((await fetch(`${lease.cdpUrl}/json/version`, { headers: { origin: 'https://evil.example' } })).status, 403, 'a web page');
   const target = await stateOf(rig).targetIdOf(stateOf(rig).pages.get(await rig.tab(`${rig.site}/mine`))!);
   assert.equal(await knock(`${lease.cdpUrl.replace('http', 'ws')}/devtools/page/${target}`), 404, 'one tab without the rules');
 

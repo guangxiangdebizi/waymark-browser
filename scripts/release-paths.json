@@ -9,6 +9,7 @@
     "scripts/release_evidence.py",
     "scripts/release_prune.py",
     "scripts/rollout_windows.py",
+    "scripts/signed_in_access.py",
     "scripts/staged_release.py",
     "scripts/start_record.py",
     "scripts/update_fleet.py",

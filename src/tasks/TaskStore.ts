@@ -27,6 +27,11 @@ const taskFile = /^[a-f0-9]{8}\.json$/;
 const strayTemporary = /^\.[a-f0-9]{8}\.json\.(\d+)\.[a-f0-9]{12}\.tmp$/;
 type Stored = { task: Task; named: boolean };
 
+/** Every call of an agent changes the counters of its task twice, and every save waits for the disk. A loss of power may cost this much of them, and never a state or a name. */
+const COUNTERS_MS = 2000;
+/** All of a task but what changes with every call. */
+const lasting = ({ task: { lastActivityAt, currentStep, stats, sites, thumbnails, ...rest }, named }: Stored): string => JSON.stringify([rest, named]);
+
 // A named job or CLI session can come back on another connection, including after a planned restart.
 export const returnsByName = (session: string): boolean => /^(?:job|cli):/.test(session);
 
@@ -61,8 +66,13 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   /** Tasks named after the program that runs them, a terminal or a script without a name of its own: its number (#319). */
   private readonly programs = new Map<string, number>();
   private readonly inFlight = new Map<string, number>();
+  /** Tasks that go quiet as soon as the call that still runs in them has ended (rest). */
+  private readonly resting = new Set<string>();
   private readonly writes = new Set<Promise<void>>();
   private readonly lastWrite = new Map<string, Promise<void>>();
+  /** What was written last of each task at work, and when. */
+  private readonly written = new Map<string, { lasting: string; at: number }>();
+  private readonly later = new Map<string, NodeJS.Timeout>();
   /** Files on their way out: they are read as gone. */
   private readonly removing = new Map<string, Promise<void>>();
   /** Whether an idle task keeps its tabs and resumes for its session (tidyOnIdle off); set by the server. */
@@ -155,6 +165,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
 
   connect(session: string, client: TaskClient, mcp = false, renew = false, stateless = !mcp): Task {
     const old = this.forSession(session);
+    if (old) this.resting.delete(old.id);
     // A task that only went quiet and kept its tabs is picked up again by the session that ran it.
     if (old?.status === 'idle' && this.keepIdle()) {
       if (!stateless) this.statelessTasks.delete(old.id);
@@ -299,6 +310,17 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
     else this.disconnected.set(task.id, this.now() + grace);
   }
 
+  /**
+   * The session has said what it had to say and may come back at any time, as a conversation does between two sentences.
+   * Its task goes quiet at once instead of after the idle time: it keeps its tabs as an idle one does, and `connect` picks
+   * it up again. One that waits for a person goes on waiting, and where idle tasks are tidied it has the usual idle time first.
+   */
+  rest(session: string): void {
+    const task = this.forSession(session);
+    if (!task || !activeTask(task) || task.status === 'waiting_human' || !this.keepIdle()) return;
+    if (this.inFlight.has(task.id)) this.resting.add(task.id); else this.finish(task.id, 'idle');
+  }
+
   beginCall(id: string): () => void {
     this.inFlight.set(id, (this.inFlight.get(id) ?? 0) + 1);
     const startedAt = this.now();
@@ -306,6 +328,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
       const n = (this.inFlight.get(id) ?? 1) - 1;
       if (n) this.inFlight.set(id, n); else this.inFlight.delete(id);
       if (this.now() - startedAt >= 1000) this.touch(id);
+      if (!n && this.resting.delete(id)) this.finish(id, 'idle');
     };
   }
 
@@ -378,6 +401,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   private removeFile(id: string): Promise<void> {
     const path = this.pathOf(`${id}.json`);
     pendingPayloads.delete(path);
+    this.notLater(path);
     // A write still in flight would bring the file back when it lands, so the file goes after it.
     const gone = (async () => { await this.lastWrite.get(path); if (!pendingPayloads.has(path) && !this.tasks.has(id)) await rm(path, { force: true }); })()
       .catch((error: unknown) => { console.warn(`[waymark] could not remove task ${id}: ${error instanceof Error ? error.message : String(error)}`); })
@@ -396,19 +420,37 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
   }
 
   private iso(): string { return new Date(this.now()).toISOString(); }
-  /** Persist a task without blocking the caller; failures are logged, never thrown (see saveAsync, flush). */
-  save(task: Task, named = this.named.has(task.id)): void { void this.saveAsync(task, named).catch(() => undefined); }
+  /** Persist a task without blocking the caller, new counters alone within two seconds; failures are logged, never thrown (see saveAsync, flush). */
+  save(task: Task, named = this.named.has(task.id)): void {
+    const stored = this.stage(task, named), path = this.pathOf(`${task.id}.json`), before = this.written.get(path);
+    if (!activeTask(task) || before?.lasting !== lasting(stored)) this.saveNow(path);
+    else if (!this.later.has(path)) this.later.set(path, setTimeout(() => this.saveNow(path), Math.max(0, before.at + COUNTERS_MS - performance.now())).unref());
+  }
+  private saveNow(path: string): void { void this.write(path).catch(() => undefined); }
+  private notLater(path: string): void { clearTimeout(this.later.get(path)); this.later.delete(path); }
 
   /** Persist a task; resolves once its content (or a newer save of it) is on disk. */
   saveAsync(task: Task, named = this.named.has(task.id)): Promise<void> {
-    const path = this.pathOf(`${task.id}.json`);
+    this.stage(task, named);
+    return this.write(this.pathOf(`${task.id}.json`));
+  }
+
+  private stage(task: Task, named: boolean): Stored {
     const stored: Stored = { task: structuredClone(task), named };
-    pendingPayloads.set(path, stored);
+    pendingPayloads.set(this.pathOf(`${task.id}.json`), stored);
     this.emit('task', task);
+    return stored;
+  }
+
+  private write(path: string): Promise<void> {
+    this.notLater(path);
+    const stored = pendingPayloads.get(path);
+    if (!stored) return Promise.resolve();
+    if (activeTask(stored.task)) this.written.set(path, { lasting: lasting(stored), at: performance.now() }); else this.written.delete(path);
     const write = atomicWriteFile(path, JSON.stringify(stored)).finally(() => {
       if (pendingPayloads.get(path) === stored) pendingPayloads.delete(path);
     });
-    const tracked = write.catch(error => { console.warn(`[waymark] could not save task ${task.id}: ${error instanceof Error ? error.message : String(error)}`); });
+    const tracked = write.catch(error => { this.written.delete(path); console.warn(`[waymark] could not save task ${stored.task.id}: ${error instanceof Error ? error.message : String(error)}`); });
     this.writes.add(tracked);
     this.lastWrite.set(path, tracked);
     void tracked.finally(() => { this.writes.delete(tracked); if (this.lastWrite.get(path) === tracked) this.lastWrite.delete(path); });
@@ -417,6 +459,7 @@ export class TaskStore extends EventEmitter implements TaskStorePort {
 
   /** Wait until every save made so far has reached the disk (or failed and been logged). */
   async flush(): Promise<void> {
+    for (const path of [...this.later.keys()]) this.saveNow(path);
     while (this.writes.size) await Promise.all([...this.writes]);
   }
 }

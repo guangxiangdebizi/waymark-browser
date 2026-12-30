@@ -4,6 +4,9 @@ import { ROOT } from './folder.js';
 
 const PROPFIND = Buffer.from('<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>');
 
+/** A locked file is asked for again this often, each time after twice the wait: about three seconds in all. */
+const LOCKED_TRIES = 5;
+
 /**
  * A WebDAV share (Nextcloud, ownCloud, a NAS). `If-None-Match: *` and `If-Match` (RFC 9110, RFC 4918) make a write
  * conditional on what is there, where the server heeds them; src/sync/storage/probe.ts finds out before relying on it.
@@ -61,8 +64,15 @@ export class WebDavStorage implements SyncStorage {
 
   private async put(key: string, data: Buffer, condition: Record<string, string>): Promise<{ tag?: string } | false> {
     await this.folders(key);
-    const answer = await this.ask('PUT', this.url(key), { ...condition, 'content-type': 'application/octet-stream' }, data);
-    if (answer.status === 412 || answer.status === 423) return false;
+    let answer: Answer;
+    for (let attempt = 0; ; attempt++) {
+      answer = await this.ask('PUT', this.url(key), { ...condition, 'content-type': 'application/octet-stream' }, data);
+      // Locked says nothing about what is there: Nextcloud answers so while another write of that name is under way (#439).
+      if (answer.status !== 423) break;
+      if (attempt === LOCKED_TRIES) throw failed(this.where, 423, 'a write: it keeps that file locked');
+      await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempt));
+    }
+    if (answer.status === 412) return false;
     if (![200, 201, 204].includes(answer.status)) throw failed(this.where, answer.status, 'a write');
     const given = strongTag(answer.headers);
     if (given) return { tag: given };

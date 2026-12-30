@@ -10,10 +10,12 @@ import { NetStore, pruneSegments, segmentsOf } from '../src/audit/netlog/NetStor
 import { findRow, newerSegments, pick, readBody, readRows } from '../src/audit/netlog/read.js';
 import { isSecret, isSignInOrPayment, redactAddress, redactBody, redactHeaders } from '../src/audit/netlog/redact.js';
 import type { ExchangeRow } from '../src/audit/netlog/rows.js';
+import { typedPasswords } from '../src/browser/login/SavedSignIns.js';
 import { netlogSettings } from '../src/core/netlogOptions.js';
 import { seenSecrets } from '../src/core/secrets/seenSecrets.js';
 import { statePlaces, takeInventory } from '../src/core/state/inventory.js';
 import { prepareState } from '../src/core/state/upgrade.js';
+import { mcpResult } from '../src/mcp/pipeline.js';
 import { removeDir } from './fixtures/removeDir.js';
 
 /** No process has this number. */
@@ -120,6 +122,19 @@ test('a value used as a secret is masked wherever it turns up again', () => {
     for (const type of ['text/plain', 'application/x-www-form-urlencoded']) assert.ok(!redactBody(Buffer.from(wrapped), { type }).body.toString().includes(wrapped.slice(0, 24)), `${type} ${wrapped}`);
   }
   seenSecrets.clear();
+});
+
+test('a password is known again however a browser writes it into an address, a form or a page', () => {
+  const password = 'Sommer!24 (ä) & <b>"o"', form = new URLSearchParams({ x: password }).toString().slice(2), text = password.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const written = { address: encodeURIComponent(password), form, lower: form.replace(/%../g, hex => hex.toLowerCase()), text, attribute: password.replaceAll('&', '&amp;').replaceAll('"', '&quot;'), both: text.replaceAll('"', '&quot;') };
+  seenSecrets.clear();
+  typedPasswords.clear();
+  for (const seen of [seenSecrets, typedPasswords]) seen.note(password);
+  for (const [how, form] of Object.entries(written)) {
+    assert.ok(!redactAddress(`https://site.test/next?x=${form}`).includes(form), `an address: ${how}`);
+    assert.ok(!mcpResult({ html: `<p title="${form}">` }).content[0].text.includes(JSON.stringify(form).slice(1, -1)), `a reply: ${how}`);
+  }
+  for (const seen of [seenSecrets, typedPasswords]) seen.clear();
 });
 
 test('sign-in and payment addresses are known by their words', () => {

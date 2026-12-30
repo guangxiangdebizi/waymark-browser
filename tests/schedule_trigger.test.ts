@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -137,4 +137,21 @@ test('a script that waits for files gets the list of them', async t => {
   for (let i = 0; i < 3; i++) { clock.now += 11_000; scheduler.tick(); while (scheduler.arrivals.looking) await new Promise(resolve => setTimeout(resolve, 10)); }
   const end = await settled(id), files = [join(inbox, 'a.csv'), join(inbox, 'b.csv')];
   assert.deepEqual([end.status, end.message, end.result.told, end.arrived], ['succeeded', `links ${files.join('+')}`, { files }, files]);
+});
+
+test('a script that takes its files as words gets as many as a command line holds, and the next run the others', async t => {
+  const { dir, recipes, store, plan, scheduler, clock } = lab(t), inbox = join(dir, 'inbox'), told = join(dir, 'told.txt'), count = 700;
+  mkdirSync(inbox);
+  const file = join(dir, 'each.mjs');
+  writeFileSync(file, `// waymark input files (list, file, $)\nimport { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(told)}, process.argv.slice(2).join('\\n') + '\\n');`);
+  const { id: recipe } = await recipes.mounted.add(await recipes.mounted.inspect({ path: file }), { person: true, label: 'console' });
+  const id = await plan(recipe, { name: 'Each', when: `when a file arrives in "${inbox}"`, inputs: { files: '{{files}}' } }), names = Array.from({ length: count }, (_, n) => join(inbox, `an order of the day ${String(n).padStart(5, '0')}.csv`));
+  for (const name of names) writeFileSync(name, '');
+  const runs = () => store.history(id) as Array<Record<string, any>>;
+  for (let i = 0; i < 60 && runs().filter(run => run.status !== 'running').reduce((sum, run) => sum + run.arrived.length, 0) < count; i++) {
+    clock.now += 11_000; scheduler.tick();
+    do await new Promise(resolve => setTimeout(resolve, 20)); while (scheduler.arrivals.looking || scheduler.running());
+  }
+  assert.deepEqual(runs().map(run => [run.status, run.message]).filter(([status]) => status !== 'succeeded'), []);
+  assert.deepEqual(readFileSync(told, 'utf8').trim().split('\n').sort(), names);
 });

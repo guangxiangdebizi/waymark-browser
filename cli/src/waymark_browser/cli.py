@@ -609,7 +609,9 @@ def main(argv: list[str] | None = None) -> int:
                 stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         code = run(args)
-        sys.stdout.flush()
+        # Task Scheduler runs pythonw.exe without a console or a stdout handle.
+        if sys.stdout is not None:
+            sys.stdout.flush()
         return code
     except WaymarkError as error:
         # Exit codes by error code (client.EXIT_CODES): 2 usage, 4 paused, 5 tab closed or unknown, 6 stale ref, 7 connection lost.
@@ -623,7 +625,8 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as error:
         # `waymark tools | head -1`: whoever read has enough. Windows also says "invalid argument" to that.
         if isinstance(error, BrokenPipeError) or (error.errno == errno.EINVAL and error.filename is None):
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains while it ends
+            if sys.stdout is not None:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains while it ends
             return 1
         print(f"waymark: {error.filename}: {error.strerror}" if error.filename else f"waymark: {error}", file=sys.stderr)
         return 1

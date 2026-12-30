@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +18,7 @@ if not SCRIPTS.is_dir():
 sys.path.insert(0, str(SCRIPTS))
 import automatic_stage  # noqa: E402
 import rollout_windows as rollout  # noqa: E402
+import signed_in_access  # noqa: E402
 import staged_release  # noqa: E402
 
 if __package__:
@@ -81,6 +85,49 @@ class Prepare(unittest.TestCase):
         self.assertEqual(list((self.home / "releases").iterdir()), [])
         with patch.object(rollout, "run", self.build):
             self.assertTrue(self.prepare().is_dir())
+
+    def test_what_an_interrupted_build_left_is_cleared_away(self):
+        left = self.home / "releases/.stage-0123abcd/app/node_modules"
+        left.mkdir(parents=True)
+        with patch.object(rollout, "run", self.build):
+            app = self.prepare()
+        self.assertEqual(list((self.home / "releases").iterdir()), [app])
+
+    @unittest.skipUnless(os.name == "nt", "permissions of Windows")
+    def test_the_release_has_the_permissions_of_its_folder_and_no_others(self):
+        """#460. An owner may read what a protected folder keeps from everybody else, so reading it here proves nothing."""
+        said = subprocess.run(["whoami.exe", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout
+        own = re.search(r"S-1-[0-9-]+", said).group()
+        (self.home / "releases").mkdir(parents=True)  # which its account may use, as everything below its own folder
+        subprocess.run(["icacls", str(self.home / "releases"), "/grant", f"*{own}:(OI)(CI)F"], check=True, capture_output=True)
+        with patch.object(rollout, "run", self.build):
+            app = self.prepare()
+        made = self.home / "releases/made"
+        made.mkdir()
+        (made / "file").touch()
+
+        def rules(path):
+            said = subprocess.run(["icacls", str(path)], capture_output=True, text=True, errors="replace").stdout.replace(str(path), "")
+            return re.findall(r"\S.*:\(.*\)", said)
+        self.assertEqual(rules(app), rules(made))
+        self.assertEqual(rules(app / "package.json"), rules(made / "file"))
+        self.assertIsNone(signed_in_access.unreadable([app, app / "dist/index.js"]))
+        stranger = (signed_in_access.ADMINISTRATORS, own)
+        if signed_in_access.unreadable([self.home], stranger):  # as below a user's own folder
+            self.assertEqual(signed_in_access.unreadable([app], stranger), app, "nobody else was let in")
+
+    @unittest.skipUnless(os.name == "nt", "permissions of Windows")
+    def test_a_release_that_the_signed_in_account_cannot_read_is_refused_also_a_stage_from_before(self):
+        def lock(app):
+            # As an elevated process left it: only the system and administrators get in.
+            subprocess.run(["icacls", str(app), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/remove", "*S-1-3-4"], check=True, capture_output=True)
+            self.addCleanup(subprocess.run, ["icacls", str(app), "/reset", "/T"], capture_output=True)
+        with patch.object(rollout, "run", self.build):
+            app = self.prepare()
+            lock(app)
+            with self.assertRaisesRegex(staged_release.Refused, "signed-in account cannot read"):
+                self.prepare()
+            self.assertTrue(app.is_dir(), "nothing that is there is changed")
 
     def test_another_archive_for_the_same_version_and_commit_cannot_reuse_a_stage(self):
         with patch.object(rollout, "run", self.build):

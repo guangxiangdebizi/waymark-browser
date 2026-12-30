@@ -1,4 +1,5 @@
 import type { BusinessOutcome, ProtocolOutcome, VerdictCheck } from '../types.js';
+import type { LiveHelpers } from './helpers.js';
 import type { RawEval } from './rawManifest.js';
 import { LAST_ACTION_MAPPING_VERSION, scoreOfficial, type ComponentScore, type ComponentStatus, type OfficialPage, type OfficialTrajectory, type Tokenizer } from './official.js';
 
@@ -83,7 +84,7 @@ export function mapToReplica(url: string, originMap: Record<string, string>): st
   return url;
 }
 
-export async function judgeDualTrack(attempt: AttemptFacts, businessJudge: () => BusinessJudgement, official: { eval: RawEval; replica: FrozenReplica | null; tokenizer?: Tokenizer } | null): Promise<DualTrackVerdict> {
+export async function judgeDualTrack(attempt: AttemptFacts, businessJudge: () => BusinessJudgement, official: { eval: RawEval; replica: FrozenReplica | null; tokenizer?: Tokenizer; helpers?: LiveHelpers; last_page?: 'live' | 'rebuilt' } | null): Promise<DualTrackVerdict> {
   const b = businessJudge();
   const protocol: ProtocolOutcome = attempt.done_status === 'completed' ? 'completed' : 'not_completed';
   const verdict: DualTrackVerdict = {
@@ -103,7 +104,7 @@ export async function judgeDualTrack(attempt: AttemptFacts, businessJudge: () =>
   if (finalUrl !== attempt.final_url) verdict.official_notes.push('termination URL mapped from the live copy to the frozen copy');
   const adaptation = protocol === 'completed' ? [] : ['no completed done: the last action is taken as a stop with an empty answer (the official loop would put its own early-stop text there)'];
   const termination = { done_status: attempt.done_status, raw_answer: attempt.answer, mapping: LAST_ACTION_MAPPING_VERSION };
-  const score = await scoreOfficial(official.eval, { answer: protocol === 'completed' ? attempt.answer ?? '' : '', final_url: finalUrl, adaptation, termination }, official.replica!.page, { tokenizer: official.tokenizer });
+  const score = await scoreOfficial(official.eval, { answer: protocol === 'completed' ? attempt.answer ?? '' : '', final_url: finalUrl, adaptation, termination }, official.replica!.page, { tokenizer: official.tokenizer, helpers: official.helpers, last_page: official.last_page });
   verdict.official = score.score; verdict.official_status = score.status; verdict.official_components = score.components; verdict.official_notes.push(...score.notes);
   verdict.official_infrastructure = score.infrastructure; verdict.official_termination = score.termination;
   if (score.status === 'scored' && b.business !== 'not_judgeable' && (score.score === 1) !== (b.business === 'success')) verdict.official_disagreement = `business ${b.business}, official ${score.score}`;

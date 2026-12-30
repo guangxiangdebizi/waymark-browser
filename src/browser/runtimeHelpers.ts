@@ -6,7 +6,7 @@ import { fromRoot } from '../config.js';
 import { usage, WaymarkError } from '../errors.js';
 import type { ResolvedTargetFacts } from '../core/safetyTypes.js';
 import type { RefInfo } from '../types.js';
-import { askedQuery, hasTargetQuery, type TargetQuery } from './perception/isolatedTarget.js';
+import { askedQuery, hasTargetQuery, type TargetQuery } from './perception/targetQuery.js';
 import { engineRegistry } from './engine/EngineProviderRegistry.js';
 export { hasTargetQuery };
 

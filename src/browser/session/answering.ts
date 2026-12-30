@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Page } from 'playwright-core';
+import type { Frame, Page } from 'playwright-core';
 import { combineSignals } from '../../core/abortRegistry.js';
 import { WaymarkError } from '../../errors.js';
 import { browserEnded } from '../engine/ownedProcess.js';
 import { evalInIsolatedWorld } from '../perception/isolatedTarget.js';
+import { CRASHED } from './browserGone.js';
 import { awaitedDocument, waitingFor, waitsFor } from './nextDocument.js';
 
 export interface Patience {
@@ -13,6 +14,8 @@ export interface Patience {
   documentBy?: (since: number) => number;
   /** How long the page may say nothing although no document is on its way. Not asked without it. */
   silentMs?: number;
+  /** The frames the work goes on in. One of another origin runs in a process of its own, and can hang while the page answers. */
+  frames?: () => ReadonlyArray<number | Frame>;
 }
 
 const LOOK_MS = 100;
@@ -36,6 +39,8 @@ export class Answering {
   private readonly timer: NodeJS.Timeout;
   private leaving?: NodeJS.Timeout;
   private asked?: number;
+  /** Who has not answered yet. */
+  private silent = new Set<number | Frame | undefined>();
   private answered = Date.now();
 
   constructor(private readonly page: Page, private readonly patience: Patience) {
@@ -45,6 +50,7 @@ export class Answering {
     this.timer = setInterval(() => this.look(), LOOK_MS);
     this.timer.unref();
     page.once?.('close', this.closed);
+    page.once?.('crash', this.crashed);
     patience.signal?.addEventListener('abort', this.stopped, { once: true });
     if (patience.signal?.aborted) this.stopped();
   }
@@ -70,6 +76,7 @@ export class Answering {
     clearInterval(this.timer);
     clearTimeout(this.leaving);
     this.page.off?.('close', this.closed);
+    this.page.off?.('crash', this.crashed);
     this.patience.signal?.removeEventListener('abort', this.stopped);
   }
 
@@ -85,6 +92,8 @@ export class Answering {
     this.leaving = setTimeout(() => this.lose(reason instanceof WaymarkError ? reason : new WaymarkError('USER_ABORTED', 'Action aborted.')), ENDS_BY_ITSELF_MS);
   };
   private readonly closed = () => { if (browserEnded(this.page.context?.() ?? {})) this.leaving = setTimeout(() => this.lose(new WaymarkError('PAGE_CLOSED', 'The browser of this page ended.')), ENDS_BY_ITSELF_MS); };
+  /** What was asked of it fails in many ways by then, and some of them look as if it had been done. */
+  private readonly crashed = () => this.lose(new WaymarkError('PAGE_CLOSED', CRASHED, { crashed: true }));
 
   private look(): void {
     const now = Date.now(), next = awaitedDocument(this.page), { documentBy, silentMs } = this.patience;
@@ -96,14 +105,17 @@ export class Answering {
       return;
     }
     if (silentMs === undefined) return;
-    if (this.asked !== undefined && now - this.asked >= silentMs) this.lose(noAnswer(`The page has not answered for ${Math.round(silentMs / 1000)} s; it may be busy or hang.`, { silentMs }));
+    if (this.asked !== undefined && now - this.asked >= silentMs) this.lose(noAnswer(`The ${this.silent.has(undefined) ? 'page' : 'frame'} has not answered for ${Math.round(silentMs / 1000)} s; it may be busy or hang.`, { silentMs }));
     else if (this.asked === undefined && now - this.answered >= ASK_MS) this.ask(now);
   }
   private ask(now: number): void {
     this.asked = now;
-    const heard = () => { if (this.asked === now) { this.asked = undefined; this.answered = Date.now(); } };
-    // Any answer will do, also that the document has just gone.
-    void evalInIsolatedWorld(this.page, undefined, '1').then(heard, heard);
+    const silent = this.silent = new Set([undefined, ...this.patience.frames?.() ?? []]);
+    for (const where of silent) {
+      const heard = () => { if (silent.delete(where) && !silent.size && this.asked === now) { this.asked = undefined; this.answered = Date.now(); } };
+      // Any answer will do, also that the document has just gone.
+      void evalInIsolatedWorld(this.page, where, '1').then(heard, heard);
+    }
   }
 }
 

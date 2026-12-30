@@ -1,5 +1,5 @@
 import type { Ask, Stop, Usage } from '../types.js';
-import { answered, bearer, callOf, countOf, isNode, parametersOf, rawFor, resultsFor, textOf, type Node, type Protocol } from './protocol.js';
+import { answered, argumentsOf, bearer, callOf, countOf, isNode, parametersOf, rawFor, resultsFor, textOf, type Node, type Protocol } from './protocol.js';
 
 /** Responses, the protocol with which OpenAI's current models call tools. Nothing is kept at OpenAI: what it reasoned comes back sealed and is sent along. */
 
@@ -9,8 +9,8 @@ function inputOf(ask: Ask): Node[] {
     if (message.role === 'person') out.push({ role: 'user', content: [{ type: 'input_text', text: message.text }] });
     else if (message.role === 'assistant') {
       const raw = rawFor(message, ask);
-      if (Array.isArray(raw)) out.push(...raw as Node[]);
-      else out.push(...message.text ? [{ role: 'assistant', content: [{ type: 'output_text', text: message.text }] }] : [], ...message.calls.map(call => ({ type: 'function_call', call_id: call.id, name: call.name, arguments: call.broken ?? JSON.stringify(call.input) })));
+      if (Array.isArray(raw)) { const calls = message.calls.values(); out.push(...(raw as Node[]).map(item => { const call = item.type === 'function_call' ? calls.next().value : undefined; return call?.broken === undefined ? item : { ...item, arguments: argumentsOf(call) }; })); }
+      else out.push(...message.text ? [{ role: 'assistant', content: [{ type: 'output_text', text: message.text }] }] : [], ...message.calls.map(call => ({ type: 'function_call', call_id: call.id, name: call.name, arguments: argumentsOf(call) })));
       const next = ask.messages[i + 1];
       for (const result of resultsFor(message, next?.role === 'results' ? next.results : undefined)) out.push({ type: 'function_call_output', call_id: result.id, output: result.text || '(nothing)' });
     }

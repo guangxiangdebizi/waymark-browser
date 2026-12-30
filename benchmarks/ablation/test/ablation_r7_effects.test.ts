@@ -193,7 +193,7 @@ test('review r7 §2.5 cross-tool redo: steps a replay script dispatched, sent ag
   const adapter = new FixtureAdapter();
   const a = await opened(adapter, 'att');
   const script: ScriptStep[] = [{ kind: 'fill', role: 'textbox', name: 'Phone', value: PORTO.phone }, { kind: 'click', role: 'button', name: 'Save changes' }];
-  const library = new LibraryView({ path: 'x', sha256: 'y', file: { schema: 'wm-ablation-library/1', frozen_at: 'now', entries: [{ name: 'task-a', task_id: 'a', description: 'Do it', steps: script, captured_from: { run: 'r', cell: 'c', attempt_id: 'a1', verdict_id: 'v1' } }] } });
+  const library = new LibraryView([{ name: 'task-a', inputs: [], description: 'Do it', steps: script }]);
   let op: string | null = null, turn = 0;
   const { backend, writes } = httpSaveBackend(a.entry, await tokenOf(a.entry, 'c-104', 'att'), 'att', () => op);
   const decide = (): ScriptedDecision => (++turn === 1 ? { calls: [{ name: 'replay', args: { action: 'run', name: 'task-a' } }] } : turn === 2 ? { calls: [{ name: 'batch', args: { steps: script } }] } : { calls: [{ name: 'done', args: { status: 'completed' } }] });

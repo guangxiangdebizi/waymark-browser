@@ -23,6 +23,19 @@ export function wordsIn(line: string): string[] {
   return word || inside ? [...words, word] : words;
 }
 
+/** Cuts a line where a sign of the shell stands outside quotes. */
+function parted(line: string, sign: RegExp): string[] {
+  const parts: string[] = [];
+  let quote = '', from = 0;
+  for (let at = 0; at < line.length; at++) {
+    if (quote) { if (line[at] === quote) quote = ''; continue; }
+    if (line[at] === '"' || line[at] === "'") { quote = line[at]; continue; }
+    const [found] = sign.exec(line.slice(at)) ?? [];
+    if (found) { parts.push(line.slice(from, at)); from = at + found.length; at = from - 1; }
+  }
+  return [...parts, line.slice(from)];
+}
+
 const joined = (folder: string | undefined, path: string): string => isFullPath(path) || !folder ? path : `${folder.replace(/[\\/]+$/, '')}${folder.includes('\\') || /^[A-Za-z]:/.test(folder) ? '\\' : '/'}${path.replace(/^\.[\\/]/, '')}`;
 
 /**
@@ -38,8 +51,8 @@ export function commandIn(pasted: string): CommandLine | undefined {
   if (isFullPath(whole) && runnerOf(whole) && !/["']/.test(whole) && !/\.(?:exe|py|js|bat|cmd|sh)\s/i.test(whole)) return { path: whole, words: [] };
   const [, cron, rest = line] = /^((?:[\d*,/-]+\s+){4}[\d*,/\-A-Za-z]+)\s+(.*)$/.exec(line) ?? [];
   let folder: string | undefined;
-  for (const part of rest.split(/\s*(?:&&|;)\s*/)) {
-    const words = wordsIn(part.split(/\s+(?:\d?>>?|\|)/)[0]), go = words[0]?.toLowerCase();
+  for (const part of parted(rest, /^\s*(?:&&|;)\s*/)) {
+    const words = wordsIn(parted(part, /^\s+(?:\d?>>?|\|)/)[0]), go = words[0]?.toLowerCase();
     if (go === 'cd' || go === 'pushd') { folder = words.at(-1); continue; }
     const at = words.findIndex((word, place) => runnerOf(word) && !(runnerOf(word) === 'command' && words.slice(place + 1).some(next => runnerOf(next))));
     if (at < 0) continue;

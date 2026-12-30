@@ -15,6 +15,7 @@ export const plazaCss = `
 .pz-badge{display:inline-flex;align-items:center;font-size:var(--fs-xs);padding:2px 8px;border-radius:var(--round);background:var(--surface-2);color:var(--text-2);border:1px solid var(--line)}
 .pz-badge.on{background:var(--accent-soft);color:var(--accent-text);border-color:transparent}
 .pz-badge.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.pz-badge.bad{background:var(--bad-soft);color:var(--bad);border-color:var(--bad-line)}
 .pz-badge.warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-line)}
 .pz-egress{background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:var(--r);padding:8px 10px;color:var(--text)!important}
 .pz-fail,.pz-alert{background:var(--bad-soft);border:1px solid var(--bad-line);border-radius:var(--r);padding:8px 10px;color:var(--text)!important;font-size:var(--fs-s)}

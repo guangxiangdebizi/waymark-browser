@@ -4,12 +4,19 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { parseManifest } from '../src/core/plaza/manifest.js';
+import { wordsOf } from '../src/ecosystem/programs/command.js';
 import { commandIn, wordsIn } from '../src/ecosystem/programs/commandLine.js';
-import { describeScript, guessRunner, prefilled } from '../src/ecosystem/programs/describe.js';
+import { describeScript, guessRunner } from '../src/ecosystem/programs/describe.js';
 import { formOf } from '../src/ecosystem/programs/draft.js';
 import { headerOf } from '../src/ecosystem/programs/header.js';
 import { onPath, THIS_COMPUTER } from '../src/ecosystem/programs/interpreter.js';
 import { callsOf } from '../src/ecosystem/programs/literals.js';
+import { ownModules } from '../src/ecosystem/programs/project.js';
+import { runProgram } from '../src/ecosystem/programs/run.js';
+import { asFile } from '../src/ecosystem/programs/text.js';
+import { prefilled } from '../src/ecosystem/programs/words.js';
+import { draftOf, mountDraftSchema, recipeFromDraft } from '../src/ecosystem/recipes/fromProgram.js';
 
 // A script becomes a form without being run: its header, its own way to name options, and the line somebody starts it with.
 
@@ -32,6 +39,34 @@ test('a script is found in whatever somebody pastes', () => {
   assert.deepEqual(at('C:\\tools\\sync.exe --fast'), { path: 'C:\\tools\\sync.exe', words: ['--fast'] });
   assert.equal(at('look at the shop every day'), undefined);
   assert.deepEqual(wordsIn(`a "b c" 'd e' ""`), ['a', 'b c', 'd e', '']);
+});
+
+test('a script is found under any name its folders may have, and quotes hold a line together', async t => {
+  const { dir, file } = folder(t), there = ["Bob's kit/it.mjs", 'old.js files/it.mjs', 'a; b && c/it.mjs', '库存 表/查 库存.mjs'].map(name => file(name, 'console.log(1)'));
+  for (const path of there) for (const said of [path, `"${path}"`]) assert.deepEqual((await describeScript({ content: said })).source, { path }, said);
+  assert.deepEqual(commandIn(`node "${there[2]}" "x | y" "p && q" 'r; s' > out.log`), { path: there[2], words: ['x | y', 'p && q', 'r; s'] });
+  await assert.rejects(describeScript({ path: join(dir, 'gone', "Bob's.mjs") }), /is not there/);
+});
+
+test('a file that is dropped is read in what it was written in, and a text is kept as its interpreter reads it', async t => {
+  const { file } = folder(t), latin = (text: string) => Buffer.from(text, 'latin1').toString('base64'), wide = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]).toString('base64');
+  const textOf = (draft: { source: object }) => (draft.source as { content: string }).content;
+  assert.equal(textOf(await describeScript({ file: 'a.js', bytes: wide('// waymark name: 库存\nconsole.log(1)') })), '// waymark name: 库存\nconsole.log(1)');
+  // What the test computer takes for its code page is its own affair; no sign is lost at least.
+  assert.doesNotMatch(textOf(await describeScript({ file: 'a.js', bytes: latin('console.log("caf\xe9 \xfc")') })), /\ufffd/);
+  assert.equal(asFile('a.ps1', 'Write-Output "中"'), '\ufeffWrite-Output "中"');
+  assert.deepEqual([asFile('a.ps1', 'x'), asFile('a.ps1', '\ufeff中'), asFile('a.bat', 'a\nb\r\nc'), asFile('a.sh', '#!/bin/sh\r\nls\r\n'), asFile('a.js', 'a\r\nb')], ['x', '\ufeff中', 'a\r\nb\r\nc', '#!/bin/sh\nls\n', 'a\r\nb']);
+  assert.equal(asFile('a.py', '#!/usr/bin/python\n# -*- coding: gbk -*-\nprint("中")'), '#!/usr/bin/python\n# -*- coding: utf-8 -*-\nprint("中")');
+  assert.equal(asFile('a.py', 'a = 1\nb = 2\n# coding: gbk'), 'a = 1\nb = 2\n# coding: gbk', 'only the first two lines count');
+  // The form shows the text and not the mark, and saving it again adds none.
+  const { manifest, files } = recipeFromDraft(mountDraftSchema.parse(await describeScript({ file: 'a.ps1', content: '# 中文\nGet-Date' })), { id: 'mine.a', version: '1.0.0' }), back = draftOf({ manifest: parseManifest(manifest, 'a', { own: true }), files: { 'a.ps1': Buffer.from(files['a.ps1']) }, source: { kind: 'folder', where: '' } });
+  assert.deepEqual(back?.source, { file: 'a.ps1', content: '# 中文\nGet-Date' });
+  if (windows) assert.deepEqual((await describeScript({ path: file('wide.ps1', Buffer.from(wide('param([string]$Shop = "中")'), 'base64')) })).inputs.properties, { Shop: { type: 'string', default: '中' } });
+});
+
+test('the colon of an address, a path or a time belongs to what a field begins with', () => {
+  const { inputs } = headerOf(['# waymark input shop (url, --shop) = https://shop.example:8080/de: Address of the shop', '# waymark input folder = D:\\kit\\in：收件的文件夹', '# waymark input at = 08:30: When it opens', '# waymark input days = 7:How far'].join('\n'));
+  assert.deepEqual(inputs.map(({ name, default: usual, help }) => [name, usual, help]), [['shop', 'https://shop.example:8080/de', 'Address of the shop'], ['folder', 'D:\\kit\\in', '收件的文件夹'], ['at', '08:30', 'When it opens'], ['days', '7', 'How far']]);
 });
 
 test('what stands in the header is taken at its word, in English or Chinese', () => {
@@ -85,7 +120,7 @@ test('Python: argparse becomes the form, the words of a command line its first a
   assert.equal(draft.name, 'Stock of the shops');
   assert.equal(draft.description, 'Stock of the shops.\n\nTells of what runs out.');
   assert.deepEqual(draft.source, { path: script });
-  assert.deepEqual(draft.args, ['--unknown', { input: 'site' }, { input: 'days', flag: '--days' }, { input: 'dry_run', flag: '--dry-run' }, { input: 'mode', flag: '--mode' }, { input: 'tag', flag: '--tag', each: true }, { input: 'ids', flag: '--ids' }, { input: 'api_key', flag: '--api-key' }]);
+  assert.deepEqual(draft.args, ['--unknown', { input: 'site' }, { input: 'days', flag: '--days' }, { input: 'dry_run', flag: '--dry-run' }, { input: 'mode', flag: '--mode' }, { input: 'tag', flag: '--tag', each: true }, { input: 'api_key', flag: '--api-key' }, { input: 'ids', flag: '--ids' }]);
   assert.deepEqual(draft.inputs.properties, {
     site: { title: 'the shop', type: 'string', default: 'https://shop.example' }, days: { title: 'how far back', type: 'integer', default: 3 }, dry_run: { title: 'dry run', type: 'boolean' },
     mode: { type: 'string', enum: ['fast', 'slow'], default: 'fast' }, tag: { type: 'array', items: { type: 'string' }, default: ['a', 'b'] }, ids: { type: 'array', items: { type: 'integer' }, default: [1, 2] }, api_key: { title: 'api key', type: 'string', format: 'secret' }
@@ -101,6 +136,64 @@ test('Python: argparse becomes the form, the words of a command line its first a
   await assert.rejects(describeScript({ path: join(dir, 'shop') }), (error: any) => error.data.reason === 'SCRIPT_FOLDER' && error.data.scripts.length === 2);
   await assert.rejects(describeScript({ path: join(dir, 'gone.py') }), /is not there/);
   await assert.rejects(describeScript({ content: 'every day look at the shop' }), /no script Waymark knows/);
+});
+
+test('the line that starts a script today starts the same work from its form', { skip: !python && 'no Python here' }, async t => {
+  const { dir, file } = folder(t);
+  const runs = async (line: string) => {
+    const { args, inputs } = await describeScript({ path: line });
+    return wordsOf({ args }, Object.fromEntries(Object.entries(inputs.properties).map(([name, field]) => [name, (field as { default?: unknown }).default])));
+  };
+  const stock = file('stock.py', ['import argparse', 'p = argparse.ArgumentParser()', 'p.add_argument("site")', 'p.add_argument("-d", "--days", "--tage", type=int, default=7)', 'p.add_argument("-v", "--verbose", action="store_true")', 'p.add_argument("-q", action="store_true")',
+    'p.add_argument("--ids", nargs="+", type=int, default=[1, 2])', 'p.add_argument("--tag", action="append", default=["all"])', 'p.add_argument("--shuffle", type=bool, default=True)', 'p.parse_args()'].join('\n')), shop = 'https://shop.example';
+  // A short name is the same option: it was taken for a word of its own, and what followed for the first word without a flag.
+  for (const line of [`-d 3 ${shop}`, `${shop} -d3`, `--tage 3 ${shop}`, `--days=3 ${shop}`]) assert.deepEqual(await runs(`python "${stock}" ${line}`), [shop, '--days', '3', '--ids', '1', '2'], line);
+  assert.deepEqual(await runs(`python "${stock}" -vq ${shop} --ids 5`), [shop, '--days', '7', '--verbose', '-q', '--ids', '5'], 'a list on the line takes the place of the usual one');
+  assert.deepEqual(await runs(`python "${stock}" --tag a --tag b ${shop}`), [shop, '--days', '7', '--tag', 'a', '--tag', 'b', '--ids', '1', '2']);
+  // An option nobody has read keeps its value, and the other words their places.
+  assert.deepEqual(await runs(`python "${stock}" --level 4 ${shop}`), ['--level', '4', shop, '--days', '7', '--ids', '1', '2']);
+  assert.deepEqual(await runs(`python "${stock}" --fast ${shop}`), ['--fast', shop, '--days', '7', '--ids', '1', '2']);
+  const two = file('convert.py', 'import sys\nsource = sys.argv[1]\nothers = sys.argv[2:]\n');
+  assert.deepEqual(await runs(`python "${two}" in.csv out.csv -5`), ['in.csv', 'out.csv', '-5'], 'in and out are not exchanged');
+  const several = file('several.py', 'import argparse\np = argparse.ArgumentParser()\np.add_argument("files", nargs="+")\np.add_argument("folder")\np.parse_args()\n');
+  assert.deepEqual((await describeScript({ path: `python "${several}" a b c out` })).inputs.properties.folder, { type: 'string', default: 'out' });
+  assert.deepEqual(await runs(`python "${several}" a b c out`), ['a', 'b', 'c', 'out']);
+  const click = file('click.py', 'import click\n@click.command()\n@click.option("--size", "-s", default=3, type=int)\n@click.option("--sure", type=bool, default=True)\ndef main(size, sure): pass\n');
+  assert.deepEqual(await runs(`python "${click}" -s 9`), ['--size', '9', '--sure', 'true']);
+  const node = file('a.mjs', "parseArgs({ options: { day: { type: 'string', short: 'd' }, loud: { type: 'boolean', short: 'l' } } })"), commander = file('b.js', "program.option('-s, --site <url>', 'the shop')"), yargs = file('c.js', "yargs.option('size', { alias: 's', type: 'number' })");
+  assert.deepEqual([await runs(`node "${node}" -d 5 -l`), await runs(`node "${commander}" -s x`), await runs(`node "${yargs}" -s 4`)], [['--day', '5', '--loud'], ['--site', 'x'], ['--size', '4']]);
+  // Words without a flag are told apart by their order alone.
+  assert.deepEqual(wordsOf({ args: [{ input: 'a' }, { input: 'b' }, { input: 'c' }] }, { b: 'x' }), ['', 'x']);
+  if (windows) {
+    const ps = file('d.ps1', 'param([string]$ShopName, [switch]$Force, [int]$Days = 2)');
+    assert.deepEqual((await describeScript({ path: `powershell -File "${ps}" -shopname x -F -days:5` })).inputs.properties, { ShopName: { type: 'string', default: 'x' }, Force: { type: 'boolean', default: true }, Days: { type: 'integer', default: 5 } });
+  }
+});
+
+test('#444 a module of the project is no missing package, and one that nobody can place is not called one', { skip: !python && 'no Python here' }, async t => {
+  const { dir, file } = folder(t), notes = async (path: string) => (await describeScript({ path })).notes.map(({ code, text, about }) => ({ code, text, about }));
+  file('kit/proxy/start_services.py', '');
+  file('kit/shared/__init__.py', '');
+  const script = file('kit/collect/run.py', "import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'proxy')); import start_services\nimport shared\nprint('went')\n");
+  assert.deepEqual(await notes(script), []);
+  // It adds a folder of its own, so what is not found may be there; nobody is told to install what a stranger has published under that name.
+  const [unsure, ...none] = await notes(file('kit/collect/other.py', "import sys\nsys.path.append('D:/tools')\nimport no_such_module_here\n"));
+  assert.deepEqual([unsure.code, unsure.about, none], ['MODULES_ELSEWHERE', { modules: 'no_such_module_here' }, []]);
+  assert.doesNotMatch(unsure.text, /install/);
+  // One that is really missing still is, also beside a folder of the home or a drive that only has its name.
+  const [missing] = await notes(file('kit/collect/third.py', 'import no_such_module_here\n'));
+  assert.deepEqual([missing.code, missing.about?.packages], ['PACKAGES_MISSING', 'no_such_module_here']);
+  // Pasted, it lies nowhere, and what stands in the folder Waymark was started in says nothing about it.
+  assert.equal((await describeScript({ file: 'x.py', content: 'import ecosystem\nimport tests\n' })).notes[0]?.about?.packages, 'ecosystem tests');
+  // In a folder with ten thousand others nobody waits for the last of them.
+  const crowd = Array.from({ length: 400 }, (_, n) => join(dir, 'crowd', `n${n}`)), lone = file('crowd/run.py', 'import far_away\n');
+  for (const one of crowd) mkdirSync(one);
+  file('crowd/n399/far_away.py', '');
+  assert.deepEqual([[...await ownModules(lone, ['far_away'], 0)], [...await ownModules(lone, ['far_away'])]], [[], ['far_away']]);
+  // The same when it has run: without its folder on the path the script fails, and no package would help.
+  const lost = file('kit/collect/lost.py', 'import start_services\n'), run = await runProgram({ step: { kind: 'program', run: lost, with: 'python', args: [] }, file: lost, inputs: {}, secret: [], folder: join(dir, 'run'), files: join(dir, 'run', 'files'), tells: {}, signal: new AbortController().signal, onProgress: () => undefined });
+  assert.deepEqual([run.failure?.reason, run.failure?.next], ['PROGRAM_FAILED', undefined]);
+  assert.match(run.failure?.message ?? '', /No module named 'start_services'/);
 });
 
 test('Python: click and typer', { skip: !python && 'no Python here' }, async t => {
@@ -133,7 +226,8 @@ test('what a text is written in is guessed from what stands in it', () => {
   assert.equal(guessRunner('@echo off\ncopy a b')?.file, 'script.bat');
   assert.equal(guessRunner('#!/bin/bash\ncurl x')?.file, 'script.sh');
   assert.equal(guessRunner('look at the shop'), undefined);
-  assert.deepEqual(prefilled(formOf([{ name: 'a' }]), ['x', 'y']).args, ['y', { input: 'a' }]);
+  assert.deepEqual(prefilled(formOf([{ name: 'a' }]), ['x', 'y']).args, [{ input: 'a' }, { input: 'arg2' }]);
+  assert.deepEqual(prefilled(formOf([]), ['x', '--y', 'z']).args, ['x', '--y', 'z']);
 });
 
 test('a script with commands of its own is filled in for the one that is named, and for none without a word', { skip: !python && 'no Python here' }, async t => {

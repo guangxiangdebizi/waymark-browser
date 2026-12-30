@@ -9,9 +9,13 @@ import { ATTEMPT_ID, shardFile } from '../evidence.js';
 import { JsonlAppender, ledgerPath, readRows } from '../ledger.js';
 import { loadPlan } from '../plan.js';
 import type { Evidence, PlanCell, VerdictRow } from '../types.js';
-import { verifyFixture, type FixtureExpected, type Judgement } from './fixture.js';
+import { parseLock } from '../webarena/lock.js';
+import { nltkTokenizer } from '../webarena/nltkBridge.js';
+import type { EnvironmentRecord } from '../adapters/types.js';
+import { fixtureReceiptObjects, verifyFixture, type FixtureExpected, type Judgement } from './fixture.js';
 import type { VerifyReply, VerifyRequest } from './protocol.js';
 import { evidenceOf, integrityChecks, loadRecord } from './record.js';
+import { WebArenaJudge } from './webarena.js';
 
 /**
  * Verifier process (review r6 §2.4, §5: two-phase evidence). Started by the executor (verifier/client.ts) with
@@ -26,15 +30,34 @@ import { evidenceOf, integrityChecks, loadRecord } from './record.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-const SOURCES = [join(here, 'main.ts'), join(here, 'fixture.ts'), join(here, 'record.ts'), join(here, 'fixture.expected.json'), join(here, '..', 'canonical.ts'), join(here, '..', 'evidence.ts')];
-export const VERIFIER_VERSION = `fixture-verifier@${sha256(SOURCES.map(file => readFileSync(file, 'utf8')).join('\0')).slice(0, 16)}`;
+/** Everything a verdict depends on, whichever benchmark it is for: one version for the verifier as a whole. */
+const SOURCES = [
+  ...['main.ts', 'fixture.ts', 'record.ts', 'fixture.expected.json', 'webarena.ts'].map(f => join(here, f)), join(here, '..', 'canonical.ts'), join(here, '..', 'evidence.ts'),
+  ...['compile.ts', 'evidence.ts', 'helpers.ts', 'judge.ts', 'official.ts', 'pin.ts', 'postmill.ts', 'pyCompat.ts', 'rawManifest.ts', 'rules.ts', 'trace.ts'].map(f => join(here, '..', 'webarena', f))
+];
+export const VERIFIER_VERSION = `ablation-verifier@${sha256(SOURCES.map(file => readFileSync(file, 'utf8')).join('\0')).slice(0, 16)}`;
 
-interface Judge { judge(evidence: Evidence): Judgement; taskVersion(taskId: string): string | undefined }
+interface Judge {
+  judge(evidence: Evidence, read: (rel: string) => Buffer | undefined): Judgement | Promise<Judgement>;
+  taskVersion(taskId: string): string | undefined;
+  receiptObjects(env: EnvironmentRecord): boolean;
+}
 
-const JUDGES: Record<string, () => Judge> = {
+/** What the process was started with besides the shard: where the judge's own material is on this machine. */
+export interface VerifierPlaces { manifest?: string; nltkPython?: string; nltkData?: string }
+
+const JUDGES: Record<string, (runDir: string, places: VerifierPlaces) => Judge> = {
   fixture: () => {
     const expected = JSON.parse(readFileSync(join(here, 'fixture.expected.json'), 'utf8')) as FixtureExpected;
-    return { judge: evidence => verifyFixture(expected, evidence), taskVersion: taskId => expected.task_versions[taskId] };
+    return { judge: evidence => verifyFixture(expected, evidence), taskVersion: taskId => expected.task_versions[taskId], receiptObjects: env => fixtureReceiptObjects(env.receipts) };
+  },
+  webarena: (runDir, places) => {
+    if (!places.manifest) throw new Error('the verifier was started without --webarena-manifest');
+    const { lock, sha256: lockSha256 } = parseLock(readFileSync(join(runDir, 'frozen', 'webarena.lock.json')));
+    const settings = readRunRecord(runDir).invariant.settings as { sites?: { lock_sha256?: string } } | undefined;
+    if (settings?.sites?.lock_sha256 !== lockSha256) throw new Error('the frozen site lock is not the one the run record names');
+    const tokenizer = places.nltkPython ? nltkTokenizer(places.nltkPython, places.nltkData) : null;
+    return new WebArenaJudge({ manifestPath: places.manifest, lock, lockSha256, tokenizer, tokenizerVersion: tokenizer ? `nltk ${tokenizer.version()}` : null });
   }
 };
 
@@ -44,7 +67,7 @@ export class Verifier {
   private readonly worker: number;
   private readonly runDir: string;
 
-  constructor(readonly shard: string) {
+  constructor(readonly shard: string, private readonly places: VerifierPlaces = {}) {
     this.runDir = resolve(shard, '..', '..');
     this.worker = Number(/^w(\d+)$/.exec(basename(shard))?.[1] ?? NaN);
     if (!Number.isInteger(this.worker)) throw new Error(`${shard} is not a shard directory (w<i>)`);
@@ -56,7 +79,7 @@ export class Verifier {
 
   private judgeOf(benchmark: string): Judge | undefined {
     const make = JUDGES[benchmark];
-    if (make && !this.judges.has(benchmark)) this.judges.set(benchmark, make());
+    if (make && !this.judges.has(benchmark)) this.judges.set(benchmark, make(this.runDir, this.places));
     return this.judges.get(benchmark);
   }
 
@@ -66,11 +89,10 @@ export class Verifier {
     return sha256([inputs.inputs_sha256, bytes('frozen/run.json'), bytes('plan.json'), bytes('plan.jsonl'), VERIFIER_VERSION].join('\n'));
   }
 
-  judge(attemptId: string, indexSha: string): VerdictRow {
-    const inputs = loadRecord(this.read, attemptId, indexSha);
-    const run = readRunRecord(this.runDir), cell = this.cells.get(inputs.index.started.cell);
-    const judge = cell ? this.judgeOf(cell.coords.benchmark) : undefined;
-    const checks = integrityChecks(inputs, { runId: run.run_id, worker: this.worker, workers: run.sharding.workers, cell, taskVersion: cell ? judge?.taskVersion(cell.coords.task_id) : undefined });
+  async judge(attemptId: string, indexSha: string): Promise<VerdictRow> {
+    const inputs = loadRecord(this.read, attemptId, indexSha), cell = this.cells.get(inputs.index.started.cell), judge = cell ? this.judgeOf(cell.coords.benchmark) : undefined;
+    const run = readRunRecord(this.runDir);
+    const checks = integrityChecks(inputs, { runId: run.run_id, worker: this.worker, workers: run.sharding.workers, cell, taskVersion: cell ? judge?.taskVersion(cell.coords.task_id) : undefined, receiptObjects: env => judge?.receiptObjects(env) ?? false });
     const broken = checks.filter(c => !c.passed).map(c => c.id);
     const ended = inputs.index.ended;
     const protocol = ended?.outcome === 'done' && ended.done_status === 'completed' ? 'completed' as const : 'not_completed' as const;
@@ -82,7 +104,7 @@ export class Verifier {
     const evidence = evidenceOf(inputs);
     if (!evidence) return notJudgeable('attempt left no environment record', { infrastructure: true });
     if (!judge) return notJudgeable(`no verifier for benchmark ${evidence.benchmark}`, { integrity: true });
-    const result = judge.judge(evidence);
+    const result = await judge.judge(evidence, this.read);
     return { ...base, ...result, checks: [...checks, ...result.checks], integrity: false, infrastructure: false };
   }
 
@@ -100,10 +122,10 @@ export class Verifier {
 }
 
 async function main(): Promise<void> {
-  const at = process.argv.indexOf('--shard');
-  if (at < 0 || !process.argv[at + 1]) throw new Error('usage: verifier/main.ts --shard <dir>');
-  const shard = resolve(process.argv[at + 1]);
-  const verifier = new Verifier(shard);
+  const named = (flag: string) => { const at = process.argv.indexOf(flag); return at < 0 ? undefined : process.argv[at + 1]; };
+  if (!named('--shard')) throw new Error('usage: verifier/main.ts --shard <dir> [--webarena-manifest <file>] [--nltk-python <exe>] [--nltk-data <dir>]');
+  const shard = resolve(named('--shard')!);
+  const verifier = new Verifier(shard, { manifest: named('--webarena-manifest'), nltkPython: named('--nltk-python'), nltkData: named('--nltk-data') });
   const known = new Map(readRows<VerdictRow>(ledgerPath(shard, 'verdicts')).rows.map(row => [row.attempt_id, row]));
   const writer = new JsonlAppender(ledgerPath(shard, 'verdicts'));
   const reply = (r: VerifyReply) => process.stdout.write(JSON.stringify(r) + '\n');
@@ -116,7 +138,7 @@ async function main(): Promise<void> {
       if (Object.keys(req).sort().join() !== 'attempt_id,id,index_sha256' || typeof req.attempt_id !== 'string' || !ATTEMPT_ID.test(req.attempt_id) || !/^[0-9a-f]{64}$/.test(String(req.index_sha256))) throw new Error('a request names one attempt (attempt_id, a UUID) and the digest of its record (index_sha256), nothing else');
       let row = known.get(req.attempt_id);
       if (row) verifier.same(row, req.attempt_id, req.index_sha256);
-      else { row = verifier.judge(req.attempt_id, req.index_sha256); writer.append(row, true); known.set(req.attempt_id, row); }
+      else { row = await verifier.judge(req.attempt_id, req.index_sha256); writer.append(row, true); known.set(req.attempt_id, row); }
       reply({ id: req.id, verdict_id: row.verdict_id, success: row.success, verifiable: row.verifiable, business: row.business, protocol: row.protocol, integrity: row.integrity, infrastructure: row.infrastructure });
     } catch (err) {
       reply({ id: req.id, verdict_id: '', success: false, verifiable: false, business: 'not_judgeable', protocol: 'not_completed', error: (err as Error).message });

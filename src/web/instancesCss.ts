@@ -18,6 +18,7 @@ button.brand .badge{min-width:20px;height:20px;padding:0 6px;border-radius:var(-
 .in-dot.stopped{background:none;box-shadow:inset 0 0 0 1.5px var(--text-3)}.in-dot.locked,.in-dot.silent,.in-dot.starting{background:var(--warn)}
 .in-line{display:flex;align-items:center;gap:10px;margin:12px 0;padding:8px 8px 8px 14px;border:1px solid var(--line-2);border-radius:var(--r-l);background:var(--surface);font-size:var(--fs-s)}
 .in-line>svg{flex:none;width:16px;height:16px;color:var(--accent-text)}.in-line span{flex:1 1 auto;min-width:0}.in-line .btn{flex:none}
+.in-ask{flex-wrap:wrap}.in-ask span{flex:1 1 260px}
 .in-names{display:grid;gap:10px;margin:0 0 14px}
 .in-names label{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:10px;color:var(--text-2);font-size:var(--fs-s);font-variant-numeric:tabular-nums}
 .in-names small{color:var(--text-3)}

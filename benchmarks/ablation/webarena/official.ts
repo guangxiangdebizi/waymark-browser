@@ -1,3 +1,4 @@
+import { HelperError, type LiveHelpers } from './helpers.js';
 import type { RawEval } from './rawManifest.js';
 import { pyHtmlUnescape, pyParseQs, pyStr, pyUrlParse } from './pyCompat.js';
 
@@ -8,13 +9,14 @@ import { pyHtmlUnescape, pyParseQs, pyStr, pyUrlParse } from './pyCompat.js';
  *   evaluation_harness/evaluators.py (StringEvaluator, URLEvaluator, HTMLContentEvaluator, EvaluatorComb) and
  *   helper_functions.py reddit_get_post_url, Apache License 2.0 (see the upstream LICENSE). Changes from the original:
  *   TypeScript; the page is an interface (a recorded page in tests, a Playwright page of the frozen replica in a run);
- *   NLTK word_tokenize is an injected function; no language-model call is ever made; helpers that query a live site API
- *   (shopping_*, gitlab_*) are not ported. The CPython behaviours it relies on are in pyCompat.ts.
+ *   NLTK word_tokenize is an injected function; no language-model call is ever made; helpers that query a live site
+ *   (shopping_*, gitlab_*) are injected (helpers.ts): on the frozen copy when it is evaluated, from the recorded trace
+ *   when it is judged. The CPython behaviours it relies on are in pyCompat.ts.
  * - A path that would call a language model (fuzzy_match lists; N/A answers other than an exact "N/A") is
  *   `pending_versioned_rejudge` with score null: the retired judge model is never replaced silently, and no other rule
  *   stands in for it.
- * - What cannot be computed here (no tokenizer, a live helper, a page that was not recorded) is `unavailable` with the
- *   reason, never a guessed 0 or 1.
+ * - What cannot be computed here (no tokenizer, no live helper, a page that was not recorded, a `last` target whose
+ *   unsaved page state a rebuilt page does not have) is `unavailable` with the reason, never a guessed 0 or 1.
  * - It reads only the frozen copy and the trajectory's own last action and termination URL; it is not the business
  *   judgement (judge.ts keeps them apart).
  */
@@ -63,7 +65,8 @@ export interface ComponentScore { component: string; status: ComponentStatus; sc
 /** `infrastructure`: the page failed (navigation, content, tokenizer process); kept apart from a 0 (review r8 §3.1). */
 export interface OfficialScore { status: ComponentStatus; score: number | null; components: ComponentScore[]; version: string; notes: string[]; infrastructure: boolean; termination: OfficialTrajectory['termination'] | null }
 
-export class NotRecorded extends Error {}
+/** A recording does not hold what was asked: never taken for a wrong page (not_recorded: seen by helpers.ts too). */
+export class NotRecorded extends Error { readonly not_recorded = true; }
 class Unavailable extends Error {}
 class Pending extends Error {}
 
@@ -156,10 +159,30 @@ export function redditGetPostUrl(url: string): string {
   return `${p.scheme}://${p.netloc}/f/${tok[2]}/${tok[3]}/`;
 }
 
-function evalFunc(expr: string): string {
-  const m = /^reddit_get_post_url\('([^'\\]*)'\)$/.exec(expr);
-  if (!m) throw new Unavailable(`target ${JSON.stringify(expr.slice(0, 60))} needs a helper that is not ported (live site API) or a URL a Python literal would not carry as is`);
-  return redditGetPostUrl(m[1]);
+export interface ScoreOptions {
+  tokenizer?: Tokenizer;
+  /** The helpers that ask the live site; absent: they are unavailable. */
+  helpers?: LiveHelpers | null;
+  /**
+   * How the page came to stand at the termination URL: 'live' (default), the attempt's own page; 'rebuilt', a new page
+   * opened there on a frozen copy. A rebuilt page has the site's saved state but not what was typed and never saved, so
+   * a target that reads "last" before any navigation of the evaluator itself is unavailable on it.
+   */
+  last_page?: 'live' | 'rebuilt';
+}
+
+const HELPER_CALL = /^([a-z_]+)\(((?:__page__|page|'[^'\\]*')?(?:\s*,\s*'[^'\\]*')*)\)$/;
+
+/** eval(func) of the original for the fixed helper calls of the pinned list; anything else is never evaluated. */
+async function evalFunc(expr: string, what: 'target' | 'locator', page: OfficialPage, helpers: LiveHelpers | null): Promise<string> {
+  const m = HELPER_CALL.exec(expr), args = m ? [...m[2].matchAll(/'([^'\\]*)'/g)].map(a => a[1]) : [];
+  if (m?.[1] === 'reddit_get_post_url' && args.length === 1) return redditGetPostUrl(args[0]);
+  if (!m) throw new Unavailable(`${what} ${JSON.stringify(expr.slice(0, 60))} is not a helper call of the pinned list, or has a value a Python literal would not carry as is`);
+  if (!helpers) throw new Unavailable(`${what} ${JSON.stringify(expr.slice(0, 60))} asks the live site; no site is given to this evaluation`);
+  try { return await helpers.call(m[1], args, page); } catch (err) {
+    if (err instanceof HelperError) throw new OfficialInfrastructureError(`${m[1]}: ${err.message}`);
+    throw err;
+  }
 }
 
 /** The page's own operations: a failure is the environment's (the original evaluation would stop), never a 0. */
@@ -170,7 +193,7 @@ async function pageOp<T>(what: string, op: () => Promise<T>): Promise<T> {
   }
 }
 
-async function selectElement(page: OfficialPage, locator: string, prep: string[] | undefined): Promise<string> {
+async function selectElement(page: OfficialPage, locator: string, prep: string[] | undefined, helpers: LiveHelpers | null): Promise<string> {
   // `if not locator.strip()`: Python's whitespace set (review r8 §3.1: a locator of only U+001C reads the whole page).
   if (!pyStrip(locator)) return pageOp('page.content()', () => page.content());
   if (locator.startsWith('document.') || locator.startsWith('[...document.')) {
@@ -185,22 +208,24 @@ async function selectElement(page: OfficialPage, locator: string, prep: string[]
       return ''; // "the page is wrong, return empty", as the original
     }
   }
-  if (locator.startsWith('func:')) throw new Unavailable(`locator ${JSON.stringify(locator.slice(0, 60))} calls a live-site helper that is not ported`);
+  if (locator.startsWith('func:')) return await evalFunc(locator.split('func:')[1], 'locator', page, helpers);
   throw new Unavailable(`unknown locator ${JSON.stringify(locator.slice(0, 60))}`);
 }
 
-async function scoreHtml(e: RawEval, page: OfficialPage, finalUrl: string): Promise<{ score: number; detail: Record<string, unknown> }> {
-  let score = 1;
+async function scoreHtml(e: RawEval, page: OfficialPage, finalUrl: string, options: ScoreOptions): Promise<{ score: number; detail: Record<string, unknown> }> {
+  const helpers = options.helpers ?? null;
+  let score = 1, navigated = false;
   const targets: Array<Record<string, unknown>> = [];
   for (const target of e.program_html) {
     let targetUrl = target.url, lastUrl: string | null = null;
     if (targetUrl.startsWith('func')) {
       if (!targetUrl.includes('func:')) throw new Unavailable(`target ${JSON.stringify(targetUrl.slice(0, 60))}: the original would fail on it`);
       lastUrl = page.url();
-      targetUrl = evalFunc(targetUrl.split('func:')[1].split('__last_url__').join(lastUrl));
+      targetUrl = await evalFunc(targetUrl.split('func:')[1].split('__last_url__').join(lastUrl), 'target', page, helpers);
     }
-    if (targetUrl !== 'last') await pageOp(`page.goto(${targetUrl})`, () => page.goto(targetUrl));
-    const selected = pyHtmlUnescape(await selectElement(page, target.locator, target.prep_actions));
+    if (targetUrl !== 'last') { await pageOp(`page.goto(${targetUrl})`, () => page.goto(targetUrl)); navigated = true; }
+    else if (options.last_page === 'rebuilt' && !navigated && !/^func:shopping_/.test(target.locator)) throw new Unavailable('the target reads the attempt\'s own last page; a page rebuilt on a frozen copy does not have what was typed and never saved');
+    const selected = pyHtmlUnescape(await selectElement(page, target.locator, target.prep_actions, helpers));
     let s: number;
     if (target.required_contents.exact_match !== undefined) s = exactMatch(target.required_contents.exact_match, selected);
     else if (target.required_contents.must_include !== undefined) {
@@ -219,7 +244,7 @@ async function scoreHtml(e: RawEval, page: OfficialPage, finalUrl: string): Prom
  * EvaluatorComb over eval_types, in their order, on the frozen page. The page must stand at the termination URL when
  * this is called (the URL evaluator reads page.url; the HTML evaluator may navigate afterwards, as in the original).
  */
-export async function scoreOfficial(e: RawEval, trajectory: OfficialTrajectory, page: OfficialPage, options: { tokenizer?: Tokenizer } = {}): Promise<OfficialScore> {
+export async function scoreOfficial(e: RawEval, trajectory: OfficialTrajectory, page: OfficialPage, options: ScoreOptions = {}): Promise<OfficialScore> {
   const components: ComponentScore[] = [];
   const notes = [...trajectory.adaptation];
   const termination = trajectory.termination ?? null;
@@ -235,7 +260,7 @@ export async function scoreOfficial(e: RawEval, trajectory: OfficialTrajectory, 
     try {
       const result = type === 'string_match' ? scoreString(e, trajectory.answer, options.tokenizer ?? null)
         : type === 'url_match' ? scoreUrl(e, page.url())
-        : await scoreHtml(e, page, trajectory.final_url);
+        : await scoreHtml(e, page, trajectory.final_url, options);
       components.push({ component: type, status: 'scored', score: result.score, version: OFFICIAL_PORT_VERSION, reason: null, detail: result.detail });
     } catch (err) {
       if (!(err instanceof Pending || err instanceof Unavailable || err instanceof NotRecorded || err instanceof OfficialInfrastructureError)) throw err;

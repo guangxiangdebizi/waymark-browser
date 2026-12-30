@@ -19,7 +19,7 @@ import { isItems, isModule, isPage, isRecipe, minutesOf, PAGE_MINUTES, ScheduleE
 import { PageFailed } from './failure.js';
 import { visitRound } from './rounds.js';
 import type { Place } from './ledger.js';
-import { recipePlaces } from './recipePlans.js';
+import { recipeBusy, recipePlaces } from './recipePlans.js';
 import { CLOCK, isBySchedule, starterOf, type Starter } from './starter.js';
 import { assertPlanAccess, profileOf, series, type Claim, type ScheduleStore } from './store.js';
 import { triggerOf } from './trigger.js';
@@ -150,6 +150,7 @@ export class Scheduler {
     // Two runs of one script could write the same files.
     const twin = places === 'programs' ? running.find(run => run.recipe === plan.recipe!.id) : undefined;
     if (twin) return `The same automation is running, for the schedule "${twin.name}". Two runs of one script could write the same files. Try again when it has finished.`;
+    if (recipeBusy(plan)) return 'Somebody runs it by hand at the moment. Two runs of one script could write the same files. Try again when that one has finished.';
     const { who, atOnce, setting } = places === 'visitors' ? { who: 'Strategies', atOnce: this.visitorsAtOnce(), setting: 'collecting.atOnce' } : places === 'programs' ? { who: 'Programs', atOnce: this.programsAtOnce(), setting: 'ecosystem.modulesAtOnce' } : { who: 'Schedule workers', atOnce: this.pagesAtOnce(), setting: 'schedules.pagesAtOnce' };
     return busy < atOnce ? undefined : `${who} busy: ${busy} at work, and ${setting} is ${atOnce}. Try again when one has finished, or raise the number in the settings.`;
   }

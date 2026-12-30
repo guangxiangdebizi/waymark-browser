@@ -6,7 +6,8 @@ import { FIXTURE_TASKS } from './adapters/fixtureForm.js';
 import { ARMS } from './arms.js';
 import { loadRunConfig } from './config.js';
 import { runControls } from './controls.js';
-import { libraryFromRun } from './libraryFreeze.js';
+import { libraryFromRun, validateTransfer } from './libraryFreeze.js';
+import type { FrozenLibrary } from './library.js';
 import { writePlan, type PlanConfig } from './plan.js';
 import { runWorker } from './session.js';
 import { writeSummary } from './summarize.js';
@@ -25,7 +26,8 @@ const USAGE = `usage: run.ts <plan|run|resume|summarize|verify-ledger|library|co
   run, resume   --run <dir> --config <run.json> [--worker i] [--workers n] [--limit cells]
   summarize     --run <dir> [--require-formal]
   verify-ledger --run <dir> [--publishable]
-  library       --from <run dir with captures> --out <library.json>
+  library       --from <run dir with captures> --out <candidates.json>
+                --candidates <candidates.json> --validated-by <L3 run dir on held-out instances> --out <library.json>
   controls      --run <dir> --config <run.json>`;
 
 function fixturePlan(values: Record<string, string | boolean | undefined>): PlanConfig {
@@ -40,13 +42,17 @@ function fixturePlan(values: Record<string, string | boolean | undefined>): Plan
 function captureLibrary(from: string, out: string): void {
   const { library, checks } = libraryFromRun(from, out);
   for (const check of checks) if (!check.ok) console.error(`skip ${check.cell} (${check.attempt_id}): ${check.reason}`);
-  console.log(JSON.stringify({ library: out, sha256: library.sha256, scripts: library.file.entries.map(e => e.name) }, null, 2));
+  sayLibrary(library);
+}
+
+function sayLibrary({ path, sha256, file }: FrozenLibrary): void {
+  console.log(JSON.stringify({ library: path, sha256, validity: file.validity, scripts: file.entries.map(e => ({ name: e.name, validity: e.validity, inputs: e.inputs, tried: e.transfer.map(t => ({ task_id: t.task_id, result: t.result, reason: t.reason })) })), refused: file.refused }, null, 2));
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const [command, ...rest] = argv;
   const { values } = parseArgs({ args: rest, strict: true, options: {
-    out: { type: 'string' }, config: { type: 'string' }, run: { type: 'string' }, from: { type: 'string' }, fixture: { type: 'boolean' },
+    out: { type: 'string' }, config: { type: 'string' }, run: { type: 'string' }, from: { type: 'string' }, candidates: { type: 'string' }, 'validated-by': { type: 'string' }, fixture: { type: 'boolean' },
     arms: { type: 'string' }, models: { type: 'string' }, reps: { type: 'string' }, seed: { type: 'string' }, study: { type: 'string' },
     worker: { type: 'string' }, workers: { type: 'string' }, limit: { type: 'string' }, publishable: { type: 'boolean' }, 'require-formal': { type: 'boolean' }
   } });
@@ -69,12 +75,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (values['require-formal'] && !summary.gate.formal) return 1;
   } else if (command === 'verify-ledger') {
     if (!values.run) throw new Error(USAGE);
-    const report = verifyLedger(values.run, values.publishable ? 'publishable' : 'recoverable');
-    console.log(JSON.stringify(report, null, 2));
-    return report.ok ? 0 : 1;
+    // The report, not the whole dataset: its rows are in the run, and its costs are integers JSON has no form for.
+    const { ok, mode, problems, warnings, counts, root_sha256 } = verifyLedger(values.run, values.publishable ? 'publishable' : 'recoverable');
+    console.log(JSON.stringify({ ok, mode, root_sha256, problems, warnings, counts }, null, 2));
+    return ok ? 0 : 1;
   } else if (command === 'library') {
-    if (!values.from || !values.out) throw new Error(USAGE);
-    captureLibrary(values.from, values.out);
+    if (!values.out || Boolean(values.from) === Boolean(values.candidates && values['validated-by'])) throw new Error(USAGE);
+    if (values.from) captureLibrary(values.from, values.out);
+    else sayLibrary(validateTransfer(values.candidates!, values['validated-by']!, values.out));
   } else if (command === 'controls') {
     if (!values.run || !values.config) throw new Error(USAGE);
     console.log(JSON.stringify({ controls: await runControls(values.run, loadRunConfig(values.config)) }));

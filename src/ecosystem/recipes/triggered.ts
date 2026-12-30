@@ -1,4 +1,5 @@
-import { fillDeep, fillTemplate, type InputField, type InputValues, type RecipeInputs } from '../../core/plaza/recipe.js';
+import { fillDeep, fillTemplate, programsOf, type InputField, type InputValues, type Recipe, type RecipeInputs } from '../../core/plaza/recipe.js';
+import { wordRoom } from '../programs/command.js';
 import { ScheduleRefused, type Plan } from '../../schedules/plan.js';
 import type { RunTrigger } from '../../schedules/trigger.js';
 
@@ -39,6 +40,12 @@ export function checkPlaces(rules: RecipeInputs, given: InputValues, { after, ar
     if (after && part !== 'files' && takesFiles(rules.properties[name])) refuse('a file comes from {{before.files}}, which are those that the run before left.');
     try { fillTemplate(`{{${['files', ...filters].join('|')}}}`, { inputs: {}, vars: {}, files: [] }); } catch (error) { refuse((error as Error).message); }
   }
+}
+
+/** The files that came go to a script as words where its form says so, and a command line is only so long. */
+export function roomFor(recipe: Recipe, given: InputValues): number {
+  const named = Object.keys(given).filter(name => isOpen(recipe.inputs.properties[name], given[name]));
+  return Math.min(...programsOf(recipe).filter(({ args }) => args.some(arg => typeof arg === 'object' && named.includes(arg.input))).map(step => wordRoom(step)));
 }
 
 const isNothing = (value: unknown): boolean => value === undefined || value === null || value === '';

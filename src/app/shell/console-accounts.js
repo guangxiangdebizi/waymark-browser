@@ -74,6 +74,13 @@
     ];
   }
 
+  /** So many schedules of an account stand in its pane; the list of schedules has all of them, and room for them. */
+  const FEW = 5;
+  function plansHtml(row) {
+    const { plans } = row, next = plan => plan.enabled && plan.nextAt || '9', first = [...plans].sort((a, b) => next(a).localeCompare(next(b))).slice(0, plans.length > FEW + 1 ? FEW : plans.length);
+    return plans.length ? `<div class="wl-links">${first.map(plan => `<a href="#/schedules?open=${encodeURIComponent(plan.id)}" translate="no">${esc(plan.name)}</a>`).join('')}${first.length < plans.length ? `<a href="#/schedules?q=${encodeURIComponent(labelOf(row))}"><b>${esc(t('全部 {0} 个', [plans.length]))}</b></a>` : ''}</div>` : '';
+  }
+
   /** What the pane says of an account. */
   function detail({ ic, engineLabel }, { labels, sync }, row) {
     const facts = [
@@ -84,7 +91,7 @@
       [t('显卡'), esc(cardText(row))],
       [t('浏览器引擎'), esc(engineLabel(row.effectiveEngine || row.engine))], [t('标识'), `<code translate="no">${esc(row.name)}</code>`],
       [t('分组'), row.group ? `<span translate="no">${esc(row.group)}</span>` : ''], [t('标签'), row.openTabs ? `<a href="#/tabs?q=${encodeURIComponent(labelOf(row))}">${esc(row.openTabs === 1 ? t('1 个标签') : t('{0} 个标签', [row.openTabs]))}</a>` : ''],
-      [t('定时任务'), row.plans.map(plan => `<a href="#/schedules?open=${encodeURIComponent(plan.id)}">${esc(plan.name)}</a>`).join('<br>')]
+      [t('定时任务'), plansHtml(row)]
     ].filter(([, value]) => value);
     const signIns = row.signIns.map(item => `<li><a href="#/sign-ins?open=${encodeURIComponent(item.id)}" translate="no">${esc(window.WaymarkSignIns.hostOf(item.origin))}</a><span>${window.WaymarkSignIns.stateHtml(item)}</span></li>`).join('');
     return [
@@ -321,7 +328,7 @@
       },
       async sync(row) { if (await window.WaymarkSync.open(ctx, row)) await load(); },
       restore: row => life.restore(row.name), purge: row => life.purge(row.name),
-      async new() { const name = await newAccount(ctx, state); if (!name) return; await load(); if (ctx.active()) list.open(name); },
+      async new() { const name = await newAccount(ctx, state); if (!name) return; const from = location.hash; await load(); if (ctx.active()) list.arrive(name, from); },
       files(_row, button) { ctx.openMenu(button, [{ label: t('导入'), icon: 'download', run: () => life.import() }, { label: t('导出'), icon: 'external', run: () => life.export().catch(complain) }]); },
       more(row, button) {
         const act = name => () => ctx.profileAction(name, row.name), named = { dataset: { profile: row.name } }, plans = row.plans.map(({ name }) => name);

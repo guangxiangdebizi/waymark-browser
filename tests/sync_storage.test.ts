@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, type TestContext } from 'node:test';
 import type { SyncStorage } from '../src/core/syncPorts.js';
+import type { Space } from '../src/sync/claims.js';
+import { ContentStore } from '../src/sync/content.js';
+import { contentId } from '../src/sync/keys.js';
 import { LocalFolderStorage, localFolderProvider } from '../src/sync/storage/folder.js';
 import { swapsVersions } from '../src/sync/storage/probe.js';
 import { S3SigV4Storage, s3Provider } from '../src/sync/storage/s3.js';
@@ -105,4 +109,29 @@ test('#123 a password goes over HTTPS or stays in the own network, and is never 
 
 test('#123 WebDAV answers of other servers: any namespace prefix, entities and full addresses', () => {
   assert.deepEqual(hrefs('<multistatus xmlns="DAV:"><response><href>/dav/a%20b/</href></response><lp1:href xmlns:lp1="DAV:"> https://x.example/dav/c&amp;d&#x2e;wmk </lp1:href></multistatus>'), ['/dav/a%20b/', 'https://x.example/dav/c&d.wmk']);
+});
+
+test('#439 a locked file on a WebDAV share is neither written nor taken', async t => {
+  const store = await closed(t, webDavServer()), storage = dav(store);
+  const space: Space = { tag: 'ab'.repeat(16), keys: { seal: randomBytes(32), sign: randomBytes(32), id: 'test', protocol: 'swap' } };
+  const content = new ContentStore(space, storage), piece = Buffer.from('a piece of a profile');
+  store.locks = Infinity;
+  const first = await Promise.allSettled([content.put(piece), content.put(piece)]);
+  assert.deepEqual(first.map(result => result.status === 'rejected' && result.reason.code), ['SYNC_OFFLINE', 'SYNC_OFFLINE'], 'whoever waits for the same piece hears it too');
+  assert.match(String((first[0] as PromiseRejectedResult).reason.message), /locked/);
+  const id = contentId(space.keys, piece);
+  assert.deepEqual(await content.missing([id]), [id], 'the piece is still to be sent');
+  store.locks = 2;
+  assert.equal(await content.put(piece), id, 'a lock that goes away is waited for');
+  assert.deepEqual(await content.get(id), piece);
+  assert.equal(content.sent.pieces, 1);
+  store.locks = 1;
+  assert.ok(await storage.create('p/x.wmk', Buffer.from('one')));
+  const { tag: version } = (await storage.read('p/x.wmk'))!;
+  store.locks = 1;
+  assert.equal(await storage.create('p/x.wmk', Buffer.from('two')), false, 'after the lock the name is taken');
+  store.locks = Infinity;
+  await assert.rejects(storage.replace!('p/x.wmk', Buffer.from('two'), version!), { code: 'SYNC_OFFLINE' });
+  store.locks = 0;
+  assert.equal(await storage.replace!('p/x.wmk', Buffer.from('two'), '"other"'), false, 'another version there is an answer');
 });

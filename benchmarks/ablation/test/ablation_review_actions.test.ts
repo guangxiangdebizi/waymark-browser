@@ -22,7 +22,7 @@ import { call, execContext, recorder, recordingBackend, TEST_ORIGIN, type Record
  */
 
 const prices = loadPriceTable(join(import.meta.dirname, '..', 'prices', 'scripted-test.json'));
-const library = new LibraryView({ path: 'x', sha256: 'y', file: { schema: 'wm-ablation-library/1', frozen_at: 'now', entries: [{ name: 'task-a', task_id: 'a', description: 'Do a', steps: [{ kind: 'click', role: 'button', name: 'Go' }], captured_from: { run: 'r', cell: 'c', attempt_id: 'a1', verdict_id: 'v1' } }] } });
+const library = new LibraryView([{ name: 'task-a', inputs: [], description: 'Do a', steps: [{ kind: 'click', role: 'button', name: 'Go' }] }]);
 const ctx = (arm: ArmSpec, rec: Recorder, opts: Parameters<typeof recordingBackend>[1] = {}) => execContext(arm, recordingBackend(rec, opts), { library });
 
 test('review §2.2: an empty fields list on a click is refused before the browser and costs no action', async () => {

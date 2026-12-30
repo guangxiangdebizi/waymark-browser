@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { originsUnderWay } from '../session/nextDocument.js';
 
 export interface CdpTarget { targetId: string; type: string; url: string }
 
@@ -10,13 +11,13 @@ const WORKERS = new Set(['service_worker', 'shared_worker']);
 
 export const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
 
-/** What is in use in one browser: its tabs, and the origins their documents and frames come from. */
+/** What is in use in one browser: its tabs, and the origins their documents and frames come from, or are about to: a worker that is ended while it fetches the document of a visit leaves that visit hanging (#410). */
 export interface LiveTargets { pages: ReadonlySet<string>; origins: ReadonlySet<string> }
 
 export async function liveTargets(pages: Page[], targetIdOf: (page: Page) => Promise<string | undefined>): Promise<LiveTargets> {
   const ids = await Promise.all(pages.map(targetIdOf));
   const urls = pages.flatMap(page => [page.url(), ...(page.frames?.() ?? []).map(frame => frame.url())]);
-  return { pages: new Set(ids.filter(id => id !== undefined && id !== '') as string[]), origins: new Set(urls.map(originOf).filter(Boolean)) };
+  return { pages: new Set(ids.filter(id => id !== undefined && id !== '') as string[]), origins: new Set([...urls.map(originOf), ...pages.flatMap(originsUnderWay)].filter(Boolean)) };
 }
 
 /**

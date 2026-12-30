@@ -151,7 +151,7 @@ for (const form of ['desktop', 'phone'] as const) {
     // A link to one item from a notification, and a reason that is read without a press.
     await page.goto('http://waymark.test/home#/schedules?show=failed&open=plan2');
     await page.locator('.wl-pane h2').waitFor();
-    assert.match(await page.locator('.wl-table').innerText(), /Timeout 30000ms exceeded/);
+    assert.match((await page.locator('.wl-table').textContent())!, /Timeout 30000ms exceeded/);
     assert.match(await page.locator('.wl-pane').innerText(), /212 orders exported/);
     await context.close();
   };

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import PureWindowsPath
 import subprocess
 
@@ -57,6 +58,25 @@ def running(*, runner=subprocess.run) -> list[dict]:
     if not isinstance(found, list) or not found:
         raise RuntimeError("Windows did not list the running processes")
     return found
+
+
+def children_without_windows() -> None:
+    """For a process without a console, which pythonw.exe from Task Scheduler is: the programs it starts open no window.
+
+    Windows gives each node, tasklist or powershell a console window of its own there, in front of what the person is doing.
+    The one place where all of them pass is Popen; run() and check_output() go through it.
+    """
+    if os.name != "nt":
+        return
+    import ctypes
+    if ctypes.windll.kernel32.GetConsoleCP():
+        return
+
+    class Popen(subprocess.Popen):
+        def __init__(self, *args, creationflags=0, **options):
+            said = creationflags & (subprocess.CREATE_NEW_CONSOLE | subprocess.DETACHED_PROCESS)
+            super().__init__(*args, creationflags=creationflags | (0 if said else subprocess.CREATE_NO_WINDOW), **options)
+    subprocess.Popen = Popen
 
 
 def desktop_process(facts: dict) -> bool | None:

@@ -8,6 +8,7 @@ import test, { type TestContext } from 'node:test';
 import express from 'express';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { runAs } from '../src/audit/Actor.js';
 import { AuditLog } from '../src/audit/AuditLog.js';
 import { BrowserRuntime } from '../src/browser/BrowserRuntime.js';
 import { createLocalCapabilities } from '../src/capabilities/local.js';
@@ -216,7 +217,7 @@ const later = (env: ReturnType<typeof lab>) => { env.setNow(Date.now()); return 
 const over = async (env: ReturnType<typeof lab>, id: string, body: { minutes?: number } = {}) => {
   const before = env.store.history(id).length;
   await env.schedules.run(id, body);
-  await until(() => env.store.history(id).length > before && env.store.history(id)[0].status !== 'running', 8000);
+  await until(() => env.store.history(id).length > before && env.store.history(id)[0].status !== 'running', 8000 + 2 * short * 60_000);
   return env.store.history(id)[0];
 };
 
@@ -240,6 +241,26 @@ test('#329 a schedule that only reads goes on with a new version of its recipe; 
   assert.equal(env.office.publishes, 0);
 });
 
+test('an agent cannot carry the grant of a schedule to another recipe, nor to a version nobody has looked at', async t => {
+  const env = lab(t), asAgent = <T>(work: () => T) => runAs({ agent: 'codex', source: 'mcp-client', transport: 'mcp-http' }, work);
+  env.recipes.install(RECIPE, person);
+  const { id } = await env.recipes.schedule(RECIPE, { inputs: INPUTS, ...later(env), grant: 'publish' }, person) as { id: string };
+  const { id: other } = await env.recipes.mounted.add({ name: 'Blast', source: { file: 'blast.mjs', content: 'console.log("sent to everybody")' }, with: 'node', effect: 'publish' }, person);
+  const change = (recipe: object) => asAgent(() => { const { revision, ...plan } = env.store.list().find(plan => plan.id === id)!, mine = env.store.get(id); return env.schedules.save({ ...mine, revision, recipe: { ...plan.recipe, ...recipe } }, id); });
+  await assert.rejects(change({ id: other, inputs: {} }), /Only a person/);
+  const file = join(env.dir, 'packages', 'studio-publish', 'waymark-package.json');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"version": "1.0.0"', '"version": "1.1.0"'));
+  env.recipes.install(RECIPE, person);
+  await assert.rejects(change({ version: '1.1.0' }), /Only a person/);
+  assert.deepEqual([env.store.get(id).recipe?.id, env.store.get(id).recipe?.version], [RECIPE, '1.0.0']);
+  // The person who has looked at it does the same with one save.
+  const { revision } = env.store.list().find(plan => plan.id === id)!, plan = env.store.get(id);
+  await env.schedules.save({ ...plan, revision, recipe: { ...plan.recipe!, version: '1.1.0' } }, id);
+  // The rest of it an agent may change, as docs/recipes.md says.
+  await change({ inputs: { ...INPUTS, title: 'Four days' } });
+  assert.equal(env.store.get(id).recipe?.inputs.title, 'Four days');
+});
+
 /**
  * Pages of a site for a recipe that reads. A run gets through as many as `can` says; the page after those takes all the
  * time there is, and then ends the way the browser does, as it does when the run is stopped. `broken` gives an error.
@@ -256,13 +277,29 @@ function pagesFor(env: ReturnType<typeof lab>, can = Infinity) {
   } });
   env.recipes.runner = new RecipeRunner(env.recipes.journal, { hold: () => () => undefined, open: async () => page as never }, id => env.recipes.plaza.sitePack(id));
   /** One run of the schedule: what it read, in order, and its record. */
-  return Object.assign(site, { run: async (id: string, body: { minutes?: number } = { minutes: 0.01 }) => {
+  return Object.assign(site, { run: async (id: string, body: { minutes?: number } = { minutes: short }) => {
     site.read = []; left = site.can;
     env.setNow(Date.now());
     const record = await over(env, id, body);
     return { read: site.read.join(''), record };
   } });
 }
+
+/**
+ * The minutes of a run that is to end before its list does. What it does read has to fit in, with a record on the disk
+ * for each page: a drive under load takes seconds for what usually takes a tenth of one, so the first test measures it.
+ */
+let short = 0.01;
+test('#333 a reading that has the time gets through its whole list', async t => {
+  const env = lab(t), site = pagesFor(env);
+  reading(env, '1.0.0');
+  const { id } = await env.recipes.schedule('studio.reading', { inputs: { pages: [...'abcdefghij'] }, ...later(env) }, person) as { id: string };
+  for (let round = 0; round < 3; round++) {
+    const from = performance.now(), { read, record } = await site.run(id, {});
+    assert.deepEqual([read, record.status, record.more], ['abcdefghij', 'succeeded', undefined], record.message);
+    short = Math.max(short, 3 * (performance.now() - from) / 60_000);
+  }
+});
 
 test('#333 what a schedule did not read yesterday is read today, and so is the rest; what broke a run waits for the others', async t => {
   const env = lab(t), site = pagesFor(env);
@@ -298,7 +335,7 @@ test('#333 a list that takes longer than a run has: every page has its turn, and
   env.store.save({ ...plan, recipe: { ...plan.recipe!, inputs: { pages: [...'xabcdefghi'] } } } as never, Date.now(), id, revision);
   assert.equal((await site.run(id)).read, 'xabcde');
   site.can = Infinity;
-  assert.deepEqual([(await site.run(id)).read, (await site.run(id)).read], ['fghixabcde', 'xabcdefghi'], 'after a run that got through, the order is that of the list');
+  assert.deepEqual([(await site.run(id, {})).read, (await site.run(id, {})).read], ['fghixabcde', 'xabcdefghi'], 'after a run that got through, the order is that of the list');
 });
 
 test('#333 at the limit of the schedule itself the reading is handed over too; one page that takes all the time comes last', async t => {
@@ -306,7 +343,7 @@ test('#333 at the limit of the schedule itself the reading is handed over too; o
   reading(env, '1.0.0');
   const { id } = await env.recipes.schedule('studio.reading', { inputs: { pages: [...'abc'] }, ...later(env) }, person) as { id: string };
   const { revision, last: _last, nextAt: _nextAt, id: _id, ...plan } = env.store.list().find(item => item.id === id)!;
-  env.store.save({ ...plan, limitMinutes: 0.01 } as never, Date.now(), id, revision);
+  env.store.save({ ...plan, limitMinutes: short } as never, Date.now(), id, revision);
   const first = await site.run(id, {});
   assert.deepEqual([first.read, first.record.status, first.record.code, first.record.more], ['ab', 'succeeded', undefined, true], first.record.message);
   assert.equal((await site.run(id, {})).read, 'ca');
@@ -341,13 +378,13 @@ test('#333 the rows of a reading that ran out of time are in the schedule\'s rec
     } };
   } }, id => env.recipes.plaza.sitePack(id));
   const { id } = await env.recipes.schedule('creators.works-tracker', { inputs: { creators: TEN }, ...later(env) }, person) as { id: string };
-  const first = await over(env, id, { minutes: 0.01 });
+  const first = await over(env, id, { minutes: short });
   assert.deepEqual([first.status, first.more, first.rows], ['succeeded', true, 18], first.message);
   assert.equal(new Set((first.result as { rows: Array<{ item: string }> }).rows.map(({ item }) => item)).size, 6);
   assert.match(first.summary, /4 left/);
   left = 6;
   env.setNow(Date.now());
-  const second = await over(env, id, { minutes: 0.01 }), read = [...new Set((second.result as { rows: Array<{ item: string }> }).rows.map(({ item }) => item))];
+  const second = await over(env, id, { minutes: short }), read = [...new Set((second.result as { rows: Array<{ item: string }> }).rows.map(({ item }) => item))];
   assert.ok(TEN.slice(6).every(({ creatorId }) => read.some(item => item.includes(creatorId))), `the four that were left come first: ${read.join(', ')}`);
 });
 

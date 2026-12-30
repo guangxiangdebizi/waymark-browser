@@ -71,9 +71,9 @@ function dataset(cells: SynCell[], opts: { ok?: boolean } = {}): VerifiedDataset
   });
   return {
     schema: 'wm-ablation-dataset/1', ok: opts.ok ?? true, mode: 'publishable', problems: [], warnings: [], counts: {}, root_sha256: 'synthetic-root', files: [],
-    run: { protocol: { id: PROTOCOL_ID, sha256: PROTOCOL_SHA256 }, invariant: { price_table: { version: 'synthetic-usd-1', sha256: sha256(SYN_PRICES) }, models: [{ model: 'm', provider: 'openai-chat', options: { provider_model: 'm' } }], witnesses: [] } },
+    run: { protocol: { id: PROTOCOL_ID, sha256: PROTOCOL_SHA256 }, invariant: { library: { validity: 'held-out-transfer', learned_on: [] }, price_table: { version: 'synthetic-usd-1', sha256: sha256(SYN_PRICES) }, models: [{ model: 'm', provider: 'openai-chat', options: { provider_model: 'm' } }], witnesses: [] } },
     plan: { file: {} as never, cells: planCells }, table: JSON.parse(SYN_PRICES.toString('utf8')), controls: [],
-    shards: [{ name: 'w0', worker: 0, attempts, requests, actions: [], observations: [], resources: [], verdicts, manifests: [], records }],
+    shards: [{ name: 'w0', worker: 0, attempts, requests, actions: [], observations: [], resources: [], verdicts, manifests: [], records, dependencies: new Map() }],
     billing: { transmissions, events }
   } as unknown as VerifiedDataset;
 }

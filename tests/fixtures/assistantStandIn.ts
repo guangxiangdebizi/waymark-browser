@@ -26,7 +26,7 @@ export interface Telling {
 export type Story = (tell: Telling) => Promise<void>;
 export interface StandIn { url: string; state: State; stories: [RegExp, Story][]; /** Ends every connection and answers nothing for so long: Waymark is starting again. */ away(ms: number): Promise<void>; close(): Promise<void> }
 interface Talk { conversation: Json; parts: Json[]; seq: number; waiters: Set<() => void>; stopped: boolean; running: boolean; /** Said while it was at work, and taken up after that. */ more: string[]; answers: Map<string, (state: 'allowed' | 'refused' | 'gone') => void>; earlier?: Json[] }
-interface State { connections: Json[]; current: Json | null; talks: Map<string, Talk>; removed: Map<string, unknown>; facts: Json; local: Json[]; said: Json[] }
+interface State { /** Another one after each start of Waymark. */ epoch: string; connections: Json[]; current: Json | null; talks: Map<string, Talk>; removed: Map<string, unknown>; facts: Json; local: Json[]; said: Json[] }
 
 /** As GET /api/assistant gives them: no names of models, and nothing for a page where there is none. */
 export const PROVIDERS: Json[] = providersFor('zh-CN').map((one: Provider) => ({ id: one.id, name: one.name, api: one.api, baseUrl: one.openai ?? one.anthropic, models: [], keyPage: one.keyPage ?? null, creditPage: one.creditPage ?? null, region: one.region, key: one.region !== 'local' }));
@@ -46,7 +46,7 @@ function recognised(found: Found[]): Json {
 export async function assistantStandIn(waymark: string, stories: [RegExp, Story][] = [], language = 'zh-CN'): Promise<StandIn> {
   const providers = providersFor(language).map(({ id }) => PROVIDERS.find(provider => provider.id === id)!);
   const upstream = new URL(waymark), port = await freeLoopbackPort(), tickets = new Map<string, Found[]>(), streams = new Set<ServerResponse>();
-  const state: State = { connections: [], current: null, talks: new Map(), removed: new Map(), local: [], said: [], facts: { accounts: 1, automations: 0, schedules: 0, failing: 0, sites: [], clients: 0 } };
+  const state: State = { epoch: 'first', connections: [], current: null, talks: new Map(), removed: new Map(), local: [], said: [], facts: { accounts: 1, automations: 0, schedules: 0, failing: 0, sites: [], clients: 0 } };
   let count = 0, gone = false;
   const id = (prefix: string) => `${prefix}_${(++count).toString(36).padStart(3, '0')}`;
   const emit = (talk: Talk) => { for (const stream of streams) stream.write(`event: assistant\ndata: ${JSON.stringify({ id: talk.conversation.id, seq: talk.seq, state: talk.conversation.state })}\n\n`); };
@@ -165,7 +165,7 @@ export async function assistantStandIn(waymark: string, stories: [RegExp, Story]
       // The words of a story come faster than somebody can read: they are let out at most every 80 ms, as the core does.
       if (talk.seq <= after && query.get('wait')) await new Promise<void>(done => { const timer = setTimeout(end, Number(query.get('wait')) * 1000); function end() { clearTimeout(timer); talk!.waiters.delete(end); done(); } talk!.waiters.add(end); res.once('close', end); });
       await sleep(after ? 40 : 0);
-      return [200, { conversation: talk.conversation, parts: talk.parts.filter(({ seq }) => seq > after), seq: talk.seq, ...(after ? {} : { earlier: Boolean(talk.earlier) }) }];
+      return [200, { conversation: talk.conversation, parts: talk.parts.filter(({ seq }) => seq > after), seq: talk.seq, epoch: state.epoch, ...(after ? {} : { earlier: Boolean(talk.earlier) }) }];
     }
     if (verb === 'parts') return [200, { ...talk.parts.find(item => item.id === more), whole: true, output: 'The whole of it, from beginning to end.' }];
     if (verb === 'messages') { state.said.push(body); put(talk, part(talk, 'said', { by: 'person', text: body.text, ...(body.place ? { place: body.place } : {}), done: true })); if (talk.running) talk.more.push(String(body.text)); else void run(talk, String(body.text)); return [202, { seq: talk.seq }]; }

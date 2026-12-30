@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { atomicRenameSync, atomicWriteFileSync } from '../../core/atomicWrite.js';
@@ -8,13 +8,13 @@ import { effectRank, highestEffect, isFullPath, type RecipeEffect } from '../../
 import { WaymarkError } from '../../errors.js';
 import type { ScheduleService } from '../../schedules/service.js';
 import { revision } from '../../schedules/store.js';
-import { describeScript, type ScriptSource } from '../programs/describe.js';
+import { describeScript, refuseShares, type ScriptSource } from '../programs/describe.js';
 import type { MountDraft } from '../programs/draft.js';
 import { interpreterFor } from '../programs/interpreter.js';
 import type { InstallRequest } from '../plaza/registry.js';
 import type { Plaza } from '../plaza/service.js';
-import { MANIFEST_FILE } from '../plaza/sources.js';
-import { draftOf, idOf, mountDraftSchema, mountedIn, recipeFromDraft } from './fromProgram.js';
+import { LINE_FILE, MANIFEST_FILE } from '../plaza/sources.js';
+import { draftOf, idOf, mountDraftSchema, mountedIn, recipeFromDraft, sameLine } from './fromProgram.js';
 
 /**
  * Scripts people hang up as automations (docs/mounting.md). One step takes the place of nine: the script is read, a form
@@ -24,7 +24,8 @@ import { draftOf, idOf, mountDraftSchema, mountedIn, recipeFromDraft } from './f
  */
 
 interface By { person: boolean; label: string }
-export type Added = { id: string; version: string } | { id: string; pending: true; request: InstallRequest; next: string };
+/** `was`: the version whose place it has taken. */
+export type Added = { id: string; version: string; was?: string } | { id: string; pending: true; request: InstallRequest; next: string };
 /** `program`: what would start it here. `script`: its text, if it still is what was proposed. `changes`: what the one is called whose place it would take. */
 export interface Proposal { request: string; by: string; at: string; draft: MountDraft; program?: string; script?: string; changes?: string }
 const sha256Of = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -42,7 +43,11 @@ export class MountedScripts {
   }
 
   /** Reads a script and says what it would be. It is not run, and nothing is kept. Nor is a program started for it that only an agent has named. */
-  inspect(source: ScriptSource, { person }: Pick<By, 'person'> = { person: false }): Promise<MountDraft> { return describeScript(source, person); }
+  async inspect(source: ScriptSource, { person }: Pick<By, 'person'> = { person: false }): Promise<MountDraft> {
+    const draft = await describeScript(source, person), found = this.sameAs(draft);
+    if (found) { const { id, name = id } = found.manifest; draft.notes.push({ code: 'THERE', about: { name, id }, text: `It is here already as "${name}" (${id}), and adding it changes that one.` }); }
+    return draft;
+  }
 
   /** What is installed under this id, if it is a mounted script of the person's own. */
   private there(id: string) {
@@ -53,16 +58,21 @@ export class MountedScripts {
   }
 
   /** The same for one that waits for a person: whoever proposed it may correct it. */
-  private proposed(id: string): PackageManifest | undefined {
-    const { registry } = this.plaza, offered = registry.requests().some(({ packageId, status }) => packageId === id && status === 'pending') ? registry.find(id)?.manifest : undefined;
-    return offered?.automation?.recipe && mountedIn(offered.automation.recipe) ? offered : undefined;
+  private proposed(id: string) {
+    const { registry } = this.plaza, offered = registry.requests().some(({ packageId, status }) => packageId === id && status === 'pending') ? registry.find(id) : undefined;
+    return offered?.manifest.automation?.recipe && mountedIn(offered.manifest.automation.recipe) ? offered : undefined;
   }
 
-  /** The same file hung up again is the same automation, changed. */
-  private sameFile(path: string): string | undefined {
-    const plain = (text: string) => process.platform === 'win32' ? text.replaceAll('/', '\\').toLowerCase() : text, { registry } = this.plaza;
-    const known = (id: string) => { try { return this.there(id)?.manifest ?? this.proposed(id); } catch { return undefined; } };
-    return [...registry.installed().map(({ id }) => id), ...registry.requests().map(({ packageId }) => packageId)].find(id => { const found = known(id); return found && plain(mountedIn(found.automation!.recipe!)!.run) === plain(path); });
+  /** The same line of the same file hung up again is the same automation, changed. */
+  private sameAs(draft: Pick<MountDraft, 'source' | 'args' | 'inputs' | 'given'>) {
+    if (!('path' in draft.source)) return undefined;
+    const plain = (text: string) => process.platform === 'win32' ? text.replaceAll('/', '\\').toLowerCase() : text, { registry } = this.plaza, path = plain(draft.source.path);
+    const known = (id: string) => { try { return this.there(id) ?? this.proposed(id); } catch { return undefined; } };
+    for (const id of new Set([...registry.installed().map(({ id }) => id), ...registry.requests().map(({ packageId }) => packageId)])) {
+      const found = known(id);
+      if (found && plain(mountedIn(found.manifest.automation!.recipe!)!.run) === path && sameLine(found, draft)) return found;
+    }
+    return undefined;
   }
 
   draft(id: string): MountDraft {
@@ -89,19 +99,20 @@ export class MountedScripts {
   /** Saves a draft as an automation. A person has it at once; what an agent brings waits for one. */
   async add(given: unknown, by: By): Promise<Added> {
     const draft = mountDraftSchema.parse(given), { registry } = this.plaza, { source } = draft;
+    if (!by.person) refuseShares(['path' in source ? source.path : undefined, draft.interpreter]);
     if (draft.id && !this.there(draft.id) && !this.proposed(draft.id)) throw new WaymarkError('USAGE', `${draft.id} is no script that was added here, so it cannot be changed. Leave the id out to add a new one.`, { reason: 'NOT_MOUNTED' });
     if ('path' in source && !existsSync(source.path)) throw new WaymarkError('USAGE', `${source.path} is not there. Nothing was added.`, { reason: 'SCRIPT_GONE', path: source.path });
-    const id = draft.id ?? ('path' in source ? this.sameFile(source.path) : undefined) ?? idOf(source, draft.name, name => Boolean(registry.entry(name)) || existsSync(join(this.own, name)));
-    const before = this.there(id)?.manifest, sha256 = !by.person && 'path' in source ? sha256Of(readFileSync(source.path)) : undefined;
+    const id = draft.id ?? this.sameAs(draft)?.manifest.id ?? idOf(draft, name => Boolean(registry.entry(name)) || existsSync(join(this.own, name)));
+    const own = this.there(id), before = own?.manifest, sha256 = !by.person && 'path' in source ? sha256Of(readFileSync(source.path)) : undefined;
     const { manifest, files } = recipeFromDraft(draft, { id, version: before ? nextVersion(before, draft.effect) : '1.0.0', sha256 });
     const parsed = parseManifest(manifest, `automation ${draft.name}`, { own: true });
     if (by.person) this.settle(id, by);
-    this.write(id, manifest, files);
+    this.write(id, manifest, files, draft.given ?? own?.source.given ?? []);
     if (!by.person) return { id, pending: true, request: registry.propose(id, by), next: 'A person looks at it and allows it, in Waymark under Automations. Nothing runs until then.' };
     const item = registry.find(id)!;
     registry.install(id, { grant: requiredPermissions(parsed), trust: item.hash }, by);
     if (before) await this.follow(before, parsed);
-    return { id, version: parsed.version };
+    return { id, version: parsed.version, ...(before ? { was: before.version } : {}) };
   }
 
   /** Its schedules go on with the changed automation. One that does not fit any more, or has to be asked about again, stays as it is and says so at its next run. */
@@ -115,10 +126,11 @@ export class MountedScripts {
     }
   }
 
-  private write(id: string, manifest: unknown, files: Record<string, string | Buffer>): void {
+  private write(id: string, manifest: unknown, files: Record<string, string | Buffer>, given?: string[]): void {
     const folder = join(this.own, id);
     mkdirSync(folder, { recursive: true });
     for (const [name, content] of Object.entries(files)) { mkdirSync(dirname(join(folder, name)), { recursive: true }); writeFileSync(join(folder, name), content); }
+    if (given) atomicWriteFileSync(join(folder, LINE_FILE), JSON.stringify(given)); else rmSync(join(folder, LINE_FILE), { force: true });
     atomicWriteFileSync(join(folder, MANIFEST_FILE), JSON.stringify(manifest, null, 2));
   }
 
@@ -126,7 +138,7 @@ export class MountedScripts {
   private takeBack(id: string): void {
     let found: ReturnType<MountedScripts['there']>;
     try { found = this.there(id); } catch { /* its copy is damaged */ }
-    if (found) this.write(id, found.manifest, found.files);
+    if (found) this.write(id, found.manifest, found.files, found.entry.source.given);
     else if (existsSync(join(this.own, id))) {
       // Vacate the name before another proposal can reuse it. Only the detached copy is disposable.
       mkdirSync(this.removed, { recursive: true });

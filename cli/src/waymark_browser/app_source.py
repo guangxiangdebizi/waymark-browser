@@ -2,6 +2,7 @@
 the user says so) an unverified Git ref. Everything here ends in bytes plus a record of what they are."""
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import re
@@ -31,6 +32,8 @@ def download(ref: str) -> bytes:
         raise failure(f"Could not download {REPO}@{ref}: {error}") from error
     except urllib.error.URLError as error:
         raise Unreachable(f"Could not download {REPO}@{ref}: {error.reason}{certificate_hint(error)}") from error
+    except (OSError, http.client.HTTPException) as error:  # the connection ended in the middle of the answer
+        raise Unreachable(f"Could not download {REPO}@{ref}: {error or type(error).__name__}") from error
 
 
 def release_source(tag: str) -> tuple[bytes, dict]:

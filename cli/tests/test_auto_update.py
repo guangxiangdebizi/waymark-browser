@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import http.client
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import urllib.error
 
-from waymark_browser import auto_update as update, update_feed as feed
+from waymark_browser import app_source, auto_update as update, update_feed as feed
 from waymark_browser.cli import build_parser
 from waymark_browser.instance_files import write
 
@@ -21,6 +23,26 @@ def published(tag="v1.2.3"):
 
 
 class StableChannel(unittest.TestCase):
+    def test_a_connection_that_ends_in_the_middle_of_an_answer_is_a_failed_download(self):
+        """GitHub answers in chunks, and http.client has an error of its own for one that is cut off."""
+        class Cut:
+            headers = {}
+            geturl = staticmethod(lambda: "https://api.github.com/")
+            __enter__, __exit__ = lambda self: self, lambda *_: None
+
+            def read(self, *_):
+                raise http.client.IncompleteRead(b"")
+        with patch("urllib.request.urlopen", return_value=Cut()):
+            args = build_parser().parse_args(["update", "check"])
+            self.assertEqual(update.run(args), ({"state": "blocked", "reason": "Cannot read the official stable channel. Check the connection and retry."}, 1))
+            with self.assertRaisesRegex(app_source.Unreachable, "IncompleteRead"):
+                app_source.download("main")
+
+    def test_a_refusal_by_github_is_no_fault_of_the_connection(self):
+        refused = urllib.error.HTTPError("https://api.github.com/", 403, "rate limit exceeded", {}, None)
+        with patch("urllib.request.urlopen", side_effect=refused), self.assertRaisesRegex(feed.UpdateError, "HTTP 403.*ask again later"):
+            feed.latest()
+
     def test_only_complete_public_stable_releases(self):
         self.assertEqual(feed.parse_release(published()).version, "1.2.3")
         for item in ({"draft": True}, {"prerelease": True}, {"assets": []}, {"assets": [{}]},
@@ -44,6 +66,10 @@ class StableChannel(unittest.TestCase):
                 self.assertIn(token, args)
 
 
+class Refused(RuntimeError):
+    """As staged_release has it."""
+
+
 class UpdateCycle(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -60,7 +86,8 @@ class UpdateCycle(unittest.TestCase):
         self.download = self.replace(feed, "download", return_value=self.home / "file")
         self.replace(update, "__version__", new="1.0.0")
         self.replace(update.timer, "WINDOWS", new=True)
-        self.replace(update.timer, "registered", return_value=False)
+        self.entry = self.replace(update.timer, "state", return_value="absent")
+        self.stage.staged_release.Refused = Refused
         self.replace(update, "_engine", side_effect=lambda home: nullcontext((self.fleet, self.backend, self.stage)))
         self.backend.targets.side_effect = lambda *_: [self.ready(1), self.ready(2)]
         self.backend.activate.side_effect = lambda home, port, app, **kw: {"state": "updated", "port": port}
@@ -89,6 +116,35 @@ class UpdateCycle(unittest.TestCase):
         self.assertFalse(self.invoke("status")[0]["policy"]["enabled"])
         self.latest.assert_not_called()
         self.download.assert_not_called()
+
+    def test_status_says_when_no_check_can_run(self):
+        self.assertRegex(self.invoke("status")[0]["note"], "no task.*update enable")
+        self.entry.return_value = "stale"
+        found = self.invoke("status")[0]
+        self.assertFalse(found["registered"])
+        self.assertRegex(found["note"], "the Python .* was removed.*update enable")
+        self.entry.return_value = "present"
+        found = self.invoke("status")[0]
+        self.assertEqual((found["registered"], "note" in found), (True, False))
+        write(self.policy, {"schema": 1, "enabled": False})
+        self.entry.return_value = "absent"
+        self.assertNotIn("note", self.invoke("status")[0])
+
+    def test_a_retry_while_an_instance_is_busy_goes_on_by_itself_later(self):
+        self.backend.activate.side_effect = lambda *a, **kw: {"state": "failed", "port": 1}
+        self.assertEqual(self.tick()["state"], "held")
+        self.backend.targets.side_effect = lambda *_: [{"port": 1, "state": "waiting"}, {"port": 2, "state": "blocked"}]
+        self.assertEqual(self.tick()["state"], "held", "not without a word from the person")
+        self.assertEqual(self.invoke("run", "--retry")[0]["state"], "blocked")
+        self.backend.targets.side_effect = lambda *_: [self.ready(1)]
+        self.backend.activate.side_effect = lambda home, port, app, **kw: {"state": "updated", "port": port}
+        self.assertEqual(self.tick()["state"], "updated")
+
+    def test_why_a_release_cannot_be_staged_is_said(self):
+        self.stage.prepare.side_effect = Refused(f"{self.home / 'releases'}: No running release has matching dependencies for 1.2.3")
+        reason = self.tick()["reason"]
+        self.assertIn("matching dependencies", reason)
+        self.assertNotIn(str(self.home.parent), reason)
 
     def register(self):
         root = self.home / "instances/1"

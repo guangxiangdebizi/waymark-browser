@@ -4,6 +4,7 @@ import type { Tombstone } from '../PageRef.js';
 import { dispatchLogs } from './dispatchLog.js';
 
 export const CONNECTION_LOST = 'The browser connection was lost while this step ran (the computer slept, or the browser stopped answering)';
+export const CRASHED = 'The page crashed, and its tab is closed. Open its address again.';
 /** A start under way is waited for by the next call itself, so that one may come at once. */
 const AT_ONCE_MS = 1000;
 
