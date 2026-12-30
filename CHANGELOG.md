@@ -4,9 +4,31 @@ Versions 0.11 through 0.40.2 were developed in private and are published togethe
 
 ## Unreleased
 
+## v0.43.0 - Updates that need nobody
+
+**Updates**
+
+- **An automatic update brings the packages it needs.** It copied them from a release that was there and stopped at every version with a newer Electron or another library, 0.42.1 for one. It now looks through all releases on the computer, and installs what is missing from the lock file of the release, checked against its hashes. Without a network the version that runs goes on, `updates/packages.log` says why, and the next check tries again.
+- **`waymark doctor` names an instance that updates have not found idle for a week.** `update status` says since when each one waits (`waiting`). When a release does not start on the computer, what it wrote is kept as `rehearsal.log` beside the instance.
+- **Site packs beside the program go along** when an update or an installer without packs of its own replaces it. They were gone without a word.
+- **The version can be read in the window:** under Settings, Help, and by pointing at the W.
+
+**Mac**
+
+- **Apps that Waymark is connected to find it.** One-click connect wrote the bare name `waymark`, which an app opened from the Dock does not find. On macOS and Linux it now writes the path. An entry whose program is gone is no longer shown as connected, and connecting again repairs it.
 - **One line installs Waymark on a Mac.** `installer/install-macos.sh` needs no Python, Node.js, Homebrew or Xcode and no administrator password. It puts an icon in Applications, and running it again updates. It uses the published version, so it works with 0.42.1 and newer.
 - The guides for macOS were followed on a real Intel Mac and on Apple silicon. They say what was checked and what was not.
 - `claude mcp add` in the quickstart registers Waymark for every folder and not only for the one it was typed in.
+
+## v0.42.3 - A sign-in is a sign-in
+
+Not published on its own: these changes come with 0.43.0.
+
+- **A page that shows a code to scan is no longer taken for a check.** The word for a captcha is in Chinese also the word for the code of a text message, so a sign-in page with the button "sign in with a code" was reported as a challenge that nobody could solve, and agents told people that the site had blocked them. The name of something to press now says what pressing it leads to, and no more.
+- **Sites that allow an account one page at a time get one.** Some sign the account out when a second page connects. A [site pack](docs/plaza.md#site-packs) can say so (`visit`): a second page is refused with `SITE_ONE_PAGE` before anything opens, and the answer names the tab that is there.
+- **A sign-in that ends is told as one.** Where the pack knows the sign-in page, agents hear that it is the ordinary one, when the site ended the sign-in, and that only the person can do it; `read` answers `login_wall`, and the ledger keeps the moment (`site.signed_out`) with the other pages of the site that were open then.
+- **The window you are looking at stays open.** When the computer was short of memory, Waymark closed browsers that no agent had used for a while. It does not see your own mouse in Chrome or Edge, so that could be the window in front of you. The one used last stays now ([memory](docs/memory.md#memory-pressure-across-profiles)).
+- `npm run installer -- --packs <folder>` puts site packs of your own into a Windows installer.
 
 ## v0.42.2 - File uploads and touch drags on phone profiles
 

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 if not SCRIPTS.is_dir():
@@ -79,12 +79,52 @@ class Prepare(unittest.TestCase):
         old_lock.write_text(lock("9.0.0", "different"))
         with patch.object(rollout, "run", side_effect=AssertionError("do not compile")), self.assertRaisesRegex(staged_release.Refused, "matching dependencies"):
             self.prepare()
+        self.assertEqual(list((self.home / "releases").iterdir()), [])
         old_lock.write_text(lock("9.0.0", "same"))
         with patch.object(rollout, "run", side_effect=RuntimeError("failed build")), self.assertRaisesRegex(RuntimeError, "failed build"):
             self.prepare()
         self.assertEqual(list((self.home / "releases").iterdir()), [])
         with patch.object(rollout, "run", self.build):
             self.assertTrue(self.prepare().is_dir())
+
+    def install(self, app):
+        """As waymark_browser.app.install_packages leaves a release folder."""
+        print("added 1 package")
+        self.assertEqual((app / "package-lock.json").read_text(), self.source["package-lock.json"], "from the lock file of the release")
+        (app / "node_modules/typescript").mkdir(parents=True)
+
+    def test_a_release_with_other_packages_installs_them_from_its_own_lock_file(self):
+        """#486: 0.42.1 brought another Electron, and every unattended update ended there."""
+        (self.old / "package-lock.json").write_text(lock("9.0.0", "different"))
+        with patch.object(rollout, "run", self.build), patch("sys.stdout") as said:
+            app = automatic_stage.prepare(self.home, self.archive, [self.old], self.install)
+        said.write.assert_not_called()  # the command answers in JSON
+        self.assertEqual((self.home / automatic_stage.LOG).read_text().strip(), "added 1 package")
+        self.assertTrue((app / "node_modules/typescript").is_dir())
+        self.assertFalse((app / "node_modules/typescript/bin").exists(), "nothing of the other release")
+
+    def test_packages_that_a_release_here_has_are_not_fetched_again(self):
+        (self.old / "package-lock.json").write_text(lock("9.0.0", "different"))
+        earlier = self.home / "releases/8.9.9"
+        shutil.copytree(self.old, earlier)
+        (earlier / "package-lock.json").write_text(lock("8.9.9", "same"))
+        with patch.object(rollout, "run", self.build):
+            app = automatic_stage.prepare(self.home, self.archive, [self.old], Mock(side_effect=AssertionError("must not install")))
+        self.assertTrue((app / "node_modules/typescript/bin/tsc").is_file())
+
+    def test_without_a_network_nothing_is_left_and_the_reason_is_in_a_file(self):
+        (self.old / "package-lock.json").write_text(lock("9.0.0", "different"))
+
+        def offline(app):
+            (app / "node_modules").mkdir()
+            raise SystemExit("No progress for 60 s: npm ci")
+        with patch.object(rollout, "run", side_effect=AssertionError("do not compile")), \
+                self.assertRaisesRegex(staged_release.Refused, r"9\.1\.0 needs packages.*updates/packages\.log.*goes on"):
+            automatic_stage.prepare(self.home, self.archive, [self.old], offline)
+        self.assertEqual(list((self.home / "releases").iterdir()), [])
+        self.assertIn("No progress for 60 s", (self.home / automatic_stage.LOG).read_text())
+        with patch.object(rollout, "run", self.build):
+            self.assertTrue(automatic_stage.prepare(self.home, self.archive, [self.old], self.install).is_dir(), "the next check tries again")
 
     def test_what_an_interrupted_build_left_is_cleared_away(self):
         left = self.home / "releases/.stage-0123abcd/app/node_modules"

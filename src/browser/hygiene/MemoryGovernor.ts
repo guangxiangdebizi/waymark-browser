@@ -58,8 +58,8 @@ export function nextLevel(previous: MemoryLevel, ratio: number, soft: number, ha
 /**
  * Issue #100: keeps the browsers of all profiles, local ones and those on engine shards, within the memory there is.
  * Above the soft limit it parks idle agent tabs; above the hard limit it closes the browsers of the profiles unused for
- * longest, until enough is freed. Whatever anyone still needs (leases.ts) is left alone, and idle time comes from a
- * monotonic clock. Parked tabs keep their ids and load again on their next use.
+ * longest, until enough is freed. Whatever anyone still needs (leases.ts) is left alone, and so is the window used last
+ * (lastWindow). Idle time comes from a monotonic clock. Parked tabs keep their ids and load again on their next use.
  */
 export class MemoryGovernor {
   shards?: MemoryShardPort;
@@ -150,16 +150,31 @@ export class MemoryGovernor {
     return Math.max(host.totalMb * (1 - this.soft) - host.availableMb, budget > 0 ? browserMb - budget * this.soft : 0);
   }
 
+  private idleMsOf(engine: Engine): number {
+    const idle = engine.shardId === undefined ? parkableTabs(this.s, engine.profile).map(id => this.s.observedAt.idleMs(id)) : this.shards!.liveTabs(engine.profile).map(tab => tab.idleMs);
+    return Math.min(this.now() - this.firstSeen.get(engine.key)!, ...idle);
+  }
+
+  /**
+   * The profile whose window was used last. It stays open: what a person does with their own mouse in Chrome or Edge is
+   * not seen here, and a window that vanishes in front of them because another program needs memory explains itself to
+   * nobody. Where the browsers are over the budget somebody set for them, it goes in its turn like the others.
+   */
+  private lastWindow(sample: MemorySample): string | undefined {
+    const budget = this.settings.maxBrowserMemoryMb;
+    if (this.s.config.browser.headless || (budget > 0 && sample.browserMb > budget * this.soft)) return undefined;
+    const windows = this.engines.filter(engine => engine.shardId === undefined).map(engine => ({ profile: engine.profile, idleMs: this.idleMsOf(engine) }));
+    return windows.sort((a, b) => a.idleMs - b.idleMs)[0]?.profile;
+  }
+
   /** Profiles nobody holds, unused for longest first. The page checks (unsaved input) come right before each is parked. */
   private candidates(sample: MemorySample): Candidate[] {
-    const minIdleMs = this.settings.idleProfileParkMs;
+    const minIdleMs = this.settings.idleProfileParkMs, last = this.lastWindow(sample);
     return this.engines.flatMap(engine => {
       const memoryMb = sample.trees.get(engine.key)?.memoryMb ?? 0;
-      const remote = engine.shardId === undefined ? undefined : this.shards!.liveTabs(engine.profile);
-      const tabs = remote?.map(tab => tab.id) ?? parkableTabs(this.s, engine.profile);
-      const idle = remote?.map(tab => tab.idleMs) ?? tabs.map(id => this.s.observedAt.idleMs(id));
-      const idleMs = Math.min(this.now() - this.firstSeen.get(engine.key)!, ...idle);
-      if (!memoryMb || !this.closable(engine) || idleMs < minIdleMs || profileLease(this.s, engine.profile, tabs)) return [];
+      const tabs = engine.shardId === undefined ? parkableTabs(this.s, engine.profile) : this.shards!.liveTabs(engine.profile).map(tab => tab.id);
+      const idleMs = this.idleMsOf(engine);
+      if (!memoryMb || (engine.shardId === undefined && engine.profile === last) || !this.closable(engine) || idleMs < minIdleMs || profileLease(this.s, engine.profile, tabs)) return [];
       return [{ ...engine, idleMs, memoryMb, tabs }];
     }).sort((a, b) => b.idleMs - a.idleMs);
   }
@@ -198,19 +213,26 @@ export class MemoryGovernor {
   }
 
   private async parkTabs(sample: MemorySample, trigger: string, done: MemoryActions): Promise<void> {
-    const minIdleMs = this.settings.idleProfileParkMs;
+    const minIdleMs = this.settings.idleProfileParkMs, last = this.lastWindow(sample);
     const pinned = this.s.config.browser.hygiene?.pinnedProfiles ?? [];
     const local = [...this.s.pages.keys()].map(id => ({ id, idleMs: this.s.observedAt.idleMs(id), remote: false }));
     const remote = [...new Set((this.shards?.engines() ?? []).map(engine => engine.profile))].flatMap(profile => this.shards!.liveTabs(profile)).map(tab => ({ ...tab, remote: true }));
     const idle = [...local, ...remote].filter(tab => tab.idleMs >= minIdleMs && !pinned.includes(this.s.pageProfiles.get(tab.id) ?? DEFAULT_PROFILE) && !tabLease(this.s, tab.id)).sort((a, b) => b.idleMs - a.idleMs);
     for (const tab of idle) {
       if (done.parkedTabs.length >= TABS_PER_RUN) return;
+      if (!tab.remote && this.endsWindow(tab.id, last)) continue;
       try {
         if (!await (tab.remote ? runAs(SYSTEM_ACTOR, () => this.shards!.parkTab(tab.id, minIdleMs)) : parkIdleTab(this.s, tab.id, minIdleMs))) continue;
         done.parkedTabs.push(tab.id);
         this.record('info', { stage: 'memory_park_tab', reason: trigger, idleMs: Math.round(tab.idleMs), ratio: sample.ratio }, tab.id);
       } catch { /* the next one */ }
     }
+  }
+
+  /** Whether the window used last would close with this tab. */
+  private endsWindow(id: number, last: string | undefined): boolean {
+    const page = this.s.pages.get(id), profile = this.s.pageProfiles.get(id) ?? DEFAULT_PROFILE;
+    return profile === last && Boolean(page && this.s.externalEngines.has(page)) && parkableTabs(this.s, profile).length === 1;
   }
 
   private record(status: 'info' | 'warning', detail: Record<string, unknown>, pageId?: number): void {

@@ -2,6 +2,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runtimeBuildInfo } from '../core/buildInfo.js';
 import type { AppConfig } from '../types.js';
 import { withToolProfile } from '../tasks/clientAddress.js';
 import { consoleHtml, CONSOLE_SCRIPTS } from './console.js';
@@ -40,7 +41,7 @@ export function mountConsole(app: Express, config: AppConfig): void {
     res.type('application/json').send(readFileSync(path, 'utf8'));
   });
   app.get('/home', (_req, res) => {
-    res.set('Cache-Control', 'no-store').type('html').send(consoleHtml(config.uiLanguage, { mcp: mcp(), quickLinks: config.home?.quickLinks, timezone: config.uiTimezone || undefined }));
+    res.set('Cache-Control', 'no-store').type('html').send(consoleHtml(config.uiLanguage, { mcp: mcp(), quickLinks: config.home?.quickLinks, timezone: config.uiTimezone || undefined, version: runtimeBuildInfo().version }));
   });
   const into = (hash: string) => (req: Request, res: Response, next: NextFunction) => {
     if (req.query.classic === '1') { next(); return; }

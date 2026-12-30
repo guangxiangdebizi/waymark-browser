@@ -37,6 +37,8 @@ npm run installer -- <发布目录> --out X         # 用已经构建好的发�
 
 生成 `dist-installer/Waymark-Setup-<版本>.exe`。NSIS 编译器由 electron-builder 下载一次并校验；`ELECTRON_BUILDER_NSIS_DIR` 可以指定已有的。大约 120 MB，打包要几分钟；`--quick` 打包更快、体积更大，用于测试。
 
+`--packs <文件夹>` 把你自己的[站点包](plaza.md#site-packs)一起打进去，每个站点一个 JSON 文件：适合只有自己人在用、或者有特殊规矩要遵守的网站。程序从自己旁边的 `site-packs/` 读它们，和随 Waymark 自带的一样对待。以后装上不带站点包的新版本，或者自动更新换了版本，它们会跟着过去。
+
 不带开发用的依赖、source map、类型定义和文档。可执行文件带 Waymark 的名称、版本和图标，所以 Windows 显示的是 “Waymark”，不再是 “Electron”。
 
 | 安装程序的参数 | |

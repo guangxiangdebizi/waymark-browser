@@ -18,21 +18,21 @@ test('engine policy resolves profile engine, host engineRules, and desktop/serve
   const cfg = {
     mode: 'desktop' as const,
     profiles: {
-      'recruit-boss': { label: 'BOSS', engine: 'chrome' as const },
-      'recruit-auto': { label: 'Auto', engine: 'auto' as const },
-      'recruit-shell': { label: 'Shell' }
+      'work-chrome': { label: 'Chrome', engine: 'chrome' as const },
+      'work-auto': { label: 'Auto', engine: 'auto' as const },
+      'work-shell': { label: 'Shell' }
     },
     proxy: {},
     browser: {
-      engineRules: [{ match: ['*.zhipin.com', 'zhipin.com'], engine: 'edge' as const }]
+      engineRules: [{ match: ['*.shop.example', 'shop.example'], engine: 'edge' as const }]
     }
   };
-  assert.equal(resolveEnginePolicy(cfg, 'recruit-boss', 'https://example.com'), 'chrome');
-  assert.equal(resolveEnginePolicy(cfg, 'recruit-shell', 'https://www.zhipin.com/web/user/'), 'edge');
-  assert.equal(resolveEnginePolicy(cfg, 'recruit-shell', 'https://ehire.51job.com/'), 'auto');
-  assert.equal(resolveEnginePolicy(cfg, 'recruit-auto', 'https://ehire.51job.com/'), 'auto');
+  assert.equal(resolveEnginePolicy(cfg, 'work-chrome', 'https://example.com'), 'chrome');
+  assert.equal(resolveEnginePolicy(cfg, 'work-shell', 'https://www.shop.example/web/user/'), 'edge');
+  assert.equal(resolveEnginePolicy(cfg, 'work-shell', 'https://other.example/'), 'auto');
+  assert.equal(resolveEnginePolicy(cfg, 'work-auto', 'https://other.example/'), 'auto');
   const listed = describeProfiles(cfg, '/tmp/wm');
-  assert.equal(listed.find(p => p.name === 'recruit-boss')?.engine, 'chrome');
+  assert.equal(listed.find(p => p.name === 'work-chrome')?.engine, 'chrome');
 
   assert.throws(
     () => profileSettings({ profiles: { bad: { engine: 'safari' as any } }, proxy: {} }),

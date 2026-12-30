@@ -197,6 +197,14 @@ Section
     SetErrorLevel 3
     Abort
   ${EndIf}
+  ; Site packs beside the version that is replaced go along (#491), unless this installer brings its own (build_installer.mjs --packs).
+  ReadRegStr $5 HKCU "${UNINSTALL}\$Called" "AppDir"
+  ${If} $5 != ""
+  ${AndIf} ${FileExists} "$5\site-packs\*.json"
+  ${AndIfNot} ${FileExists} "$App\site-packs\*.*"
+    CreateDirectory "$App\site-packs"
+    CopyFiles /SILENT "$5\site-packs\*.json" "$App\site-packs"
+  ${EndIf}
   !define START '"$App\dist\app\electron-main.js" --waymark-inprocess "--waymark-data=$Data"'
   ; The virus scanner sees the new files now and not at the first start (src/app/openFiles.ts). An earlier version still runs.
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_RUN_AS_NODE", t "1")'

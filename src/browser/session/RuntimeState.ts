@@ -37,6 +37,7 @@ import { idleTarget } from '../idle/agentPresence.js';
 import { OpenedLayers } from '../idle/openedLayers.js';
 import { InputLanes } from '../InputMutex.js';
 import { SavedSignIns } from '../login/SavedSignIns.js';
+import { SiteVisits } from './siteVisits.js';
 import { TargetCache } from './TargetCache.js';
 import { captureAuditBytes } from '../media/screenshots.js';
 import { wantsThumbnail } from '../media/thumbnailPolicy.js';
@@ -159,6 +160,8 @@ export class RuntimeState {
   readonly pageDownloads = new PageDownloads(this);
   readonly painting = new BackgroundPainting(this);
   readonly signIns: SavedSignIns;
+  /** What sites ask of whoever comes to them: one page at a time, for example. */
+  readonly visits = new SiteVisits(this);
   readonly autoReusedHosts = new Set<string>();
   tasks?: TaskStorePort;
   humanHelp?: HumanHelpPort;

@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "t7k2m9qa",
-      "name": "招聘助手：筛选前端职位",
+      "name": "资料助手：整理组件文档",
       "client": {
         "kind": "claude-code",
         "label": "Claude Code",
@@ -15,7 +15,7 @@
       "startedAt": "2026-12-08T02:24:00Z",
       "lastActivityAt": "2026-12-08T02:29:44Z",
       "sites": [
-        "https://www.zhipin.com",
+        "https://docs.example.com",
         "https://github.com"
       ],
       "stats": {
@@ -30,7 +30,7 @@
         "mock:t7k2m9qa:2"
       ],
       "tabs": 3,
-      "currentStep": "正在读取 zhipin.com 的职位列表（第 3 页）"
+      "currentStep": "正在读取 docs.example.com 的组件列表（第 3 页）"
     },
     {
       "id": "c0dx41pe",

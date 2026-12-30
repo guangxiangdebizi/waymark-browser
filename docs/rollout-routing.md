@@ -112,13 +112,16 @@ Sign in with `gh auth login --hostname github.com` as the Windows user who runs 
 Make sure the tools and login are available outside the current terminal, too.
 The worker accepts only a [published stable release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release).
 It checks the manifest against the repository, release workflow, tag and commit, verifies
-the source ZIP, builds a separate copy with matching local dependencies, and checks that
-the release is still current. Missing proof, changed dependencies or a failed build stop
-the update before any live switch. Use the normal installation path to change dependencies.
+the source ZIP, builds a separate copy, and checks that the release is still current. Its
+dependencies come from a release on the computer that has the same ones. When none has, npm
+installs them from the lock file of the verified release, which holds a hash for each, and
+`updates/packages.log` keeps what npm said. Missing proof, packages that cannot be had or a
+failed build stop the update before any live switch, and the next check tries again.
 
 One instance at a time, the worker verifies process and profile ownership, rehearses startup,
 then rechecks work and unsaved input. A stopped or busy instance waits for another pass;
-it is never force-closed. A backup that does not fit on the disk stops the update before the instance does.
+it is never force-closed. `waiting` in the status says since when, and `waymark doctor` names one
+that has not been idle at any check for a week. A backup that does not fit on the disk stops the update before the instance does.
 Once an instance has agreed to close, the worker waits as long as that takes, because nobody else starts it again.
 A new release that does not get ready is ended, and a post-start state mismatch triggers recovery with the old build.
 The result for the port says which version runs afterwards, or that none does.

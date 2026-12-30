@@ -61,11 +61,11 @@ test('floating handoff pill renders engine/profile badges and dispatches open/re
   let resolved = 0;
   let cancelled = 0;
   const opts = {
-    title: '招聘助手',
-    body: '请扫码登录 BOSS 直聘',
+    title: '资料助手',
+    body: '请扫码登录示例站点',
     helpId: 'help-42',
     engine: 'chrome',
-    profile: 'recruit-boss',
+    profile: 'work-chrome',
     onOpen: () => { opened++; },
     onResolve: () => { resolved++; },
     onCancel: () => { cancelled++; }
@@ -74,13 +74,13 @@ test('floating handoff pill renders engine/profile badges and dispatches open/re
   const state = getActiveToastState();
   assert.equal(state.active, true);
   assert.equal(state.engine, 'chrome');
-  assert.equal(state.profile, 'recruit-boss');
+  assert.equal(state.profile, 'work-chrome');
   assert.equal(state.hasResolve, true);
   assert.equal(state.hasCancel, true);
 
   const html = renderHandoffPillHtml(opts);
   assert.match(html, /chrome/);
-  assert.match(html, /recruit-boss/);
+  assert.match(html, /work-chrome/);
   assert.match(html, /waymark-toast:open/);
   assert.match(html, /waymark-toast:resolve/);
   assert.match(html, /waymark-toast:cancel/);

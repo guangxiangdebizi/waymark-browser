@@ -198,7 +198,7 @@ export class BrowserRuntime {
       forget: id => this.lifecycle.forget(id),
       pageCrashed: id => this.lifecycle.pageCrashed(id),
       listPages: () => this.nav.listPages(),
-      enter: async (r, i, o) => { const target = await this.resolver.enter(r, i, o); await this.s.signIns.settled(target.id); await this.guards.shared.saw(target.id); return target; },
+      enter: async (r, i, o) => { const target = await this.resolver.enter(r, i, o); await this.s.signIns.settled(target.id); await this.guards.shared.saw(target.id); this.s.visits.saw(target.id); return target; },
       resolvePage: (r, i, o) => this.resolver.resolvePage(r, i, o),
       missingPage: id => this.resolver.missingPage(id),
       openForCaller: (via, p) => this.resolver.openForCaller(via, p),

@@ -110,7 +110,7 @@
     { id: 'stored', group: 'storage', was: 'storage', name: 'Waymark 替你保存的东西', words: 'backup state upgrade restore kept inventory', from: 'state', html: data => window.WaymarkStored.kept(data) },
 
     { id: 'guide', group: 'help', was: 'help', name: '使用指南', hint: '一步步教你连接 AI、处理验证、用好任务和技能。', words: 'guide documentation manual readme', link: ['https://github.com/guangxiangdebizi/waymark-browser#readme', '打开指南'], control: 'link' },
-    { id: 'diagnostics', group: 'help', was: 'help', name: '诊断信息', hint: '版本、系统和运行状态，出问题时附在 issue 里。', words: 'diagnostics version bug report', control: 'none', acts: [{ act: 'diagnostics', label: '复制诊断信息', icon: 'copy' }] },
+    { id: 'diagnostics', group: 'help', was: 'help', name: '诊断信息', release: true, hint: '版本、系统和运行状态，出问题时附在 issue 里。', words: 'diagnostics version bug report', control: 'none', acts: [{ act: 'diagnostics', label: '复制诊断信息', icon: 'copy' }] },
     { id: 'settings-file', group: 'help', was: 'help', name: '设置文件', words: 'settings file path json config', from: 'settings', control: 'none', also: data => data.settingsProvenance?.writeTarget || data.settingsFile || '', path: true },
     { id: 'keys', group: 'help', was: 'help', name: '快捷键', words: 'keyboard shortcuts hotkeys', col: true, control: 'keys',
       options: [['Ctrl+K', '搜索一切'], ['Ctrl+J', '打开或关闭助手'], ['Ctrl+T / Ctrl+W', '新建 / 关闭标签页'], ['Ctrl+L', '定位地址栏'], ['Ctrl+Tab', '切换标签页'], ['Ctrl+Shift+A', '搜索所有标签'], ['Ctrl+Shift+H', '打开控制台'], ['Ctrl+Shift+B', '显示 / 隐藏 AI 面板'], ['F12', '开发者工具']] }

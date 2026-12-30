@@ -138,6 +138,7 @@ export class TabLifecycle {
     s.dialogs.forget(id);
     s.pageDownloads.forget(id);
     s.opened.forget(id);
+    s.visits.forget(id);
     s.painting.release(id);
     for (const kept of [s.lastCapture, s.lazyTabs, s.idleNotices, s.lastShotUrl, s.acted, s.tabTakeovers, s.reportedTabs, s.crashed, s.observedAt, s.shown, s.fresh, s.pinnedPages, s.openers, s.pageTargets, s.pendingClose, s.titles, s.shellIds, s.seenRefs, s.navigations, s.captureUrls, s.pageProfiles, s.lastRequestedUrl, s.lastNavStatus, s.lastNavFailure]) kept.delete(id);
   }
@@ -166,6 +167,7 @@ export class TabLifecycle {
     }));
     adoptHabits(this.s, page, id, contextProfile);
     this.s.signIns.attach(page);
+    this.s.visits.attach(id, page);
     this.s.pageDownloads.attach(page);
     followDocuments(page);
     // A form can submit back to the same address, including outside an agent action.

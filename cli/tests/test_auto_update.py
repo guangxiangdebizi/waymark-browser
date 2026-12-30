@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from datetime import datetime, timezone
 import http.client
 import json
 from pathlib import Path
@@ -217,6 +218,28 @@ class UpdateCycle(unittest.TestCase):
         self.assertEqual(self.tick()["latest"], "1.2.4")
         self.assertEqual([c.args[1] for c in self.backend.activate.call_args_list], [1, 2, 1, 2])
         self.assertNotIn("private/path", (self.home / "updates/status.json").read_text())
+
+    def test_since_when_an_instance_waits_is_kept_until_it_is_updated(self):
+        """#475: `waiting` at every check looked the same after a day and after a month."""
+        busy = {"port": 2, "state": "waiting"}
+        self.backend.targets.side_effect = lambda *_: [{"port": 1, "state": "current"}, dict(busy)]
+        moments = self.replace(update, "_time", return_value="2026-12-01T00:00:00+00:00")
+        self.assertEqual(self.tick()["waiting"], {"2": "2026-12-01T00:00:00+00:00"})
+        moments.return_value = "2026-12-02T00:00:00+00:00"
+        self.latest.side_effect = feed.UpdateError("Offline")
+        self.assertEqual(self.tick()["waiting"], {"2": "2026-12-01T00:00:00+00:00"}, "a check without an answer changes nothing")
+        self.latest.side_effect = None
+        self.assertEqual(self.tick()["waiting"], {"2": "2026-12-01T00:00:00+00:00"})
+        self.assertIsNone(update.left_behind(self.home / "elsewhere"))
+        self.assertRegex(update.left_behind(self.home), r"1\.2\.3 waits.*2 for \d+ days.*waymark update run")
+        moments.return_value = datetime.now(timezone.utc).isoformat()
+        self.backend.targets.side_effect = lambda *_: [{"port": 1, "state": "current"}, self.ready(2)]
+        self.assertEqual(self.tick()["waiting"], {})
+        self.backend.targets.side_effect = lambda *_: [dict(busy)]
+        self.tick()
+        self.assertIsNone(update.left_behind(self.home), "a week is not over")
+        write(self.policy, {"schema": 1, "enabled": False})
+        self.assertIsNone(update.left_behind(self.home))
 
     def test_withdrawn_release_or_disablement_prevents_switch(self):
         self.latest.side_effect = [self.version, feed.parse_release(published("v1.2.4"))]

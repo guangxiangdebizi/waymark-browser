@@ -13,6 +13,7 @@ import type { RuntimeState } from '../session/RuntimeState.js';
 import { Extraction, LayoutChanged, type Extracted, type ExtractionDeps } from './Extraction.js';
 import type { ExtractRequest } from './extractSpec.js';
 import { evaluateIdentity, type IdentityVerdict } from './identityRegistry.js';
+import { signInOf } from '../session/siteVisits.js';
 import { classifyReadOutcome, EMPTY_PROBE, insteadOf, isActiveChallengeStatus, READ_PROBE_SCRIPT, type ReadDomProbe, type ReadImage } from './readOutcome.js';
 import type { RuntimePerception } from './RuntimePerception.js';
 import { readListing, type Listing } from './listing.js';
@@ -136,7 +137,7 @@ export class TypedReader {
     catch (error) { identity = { match: true, reason: `browser.identityRules could not be applied (${error instanceof Error ? error.message : String(error)})` }; }
     const [risk, content] = await Promise.all([this.risk(final, base.title, dom, httpStatus, challenge?.kind), this.content(final, base.title, dom)]);
     const frameTextLength = (base.frames ?? []).reduce((sum, frame) => sum + frame.textLength, 0);
-    const verdict = classifyReadOutcome({ final, httpStatus, navFailure, challenge, risk, content, identity, dom, frameTextLength });
+    const verdict = classifyReadOutcome({ final, httpStatus, navFailure, challenge, risk, content, identity, signInOf: signInOf(final)?.name, dom, frameTextLength });
     const evidence = {
       reason: verdict.reason, ...(httpStatus !== undefined ? { httpStatus } : {}), ...(navFailure ? { navFailure } : {}),
       ...(navPartial ? navPartial : {}),

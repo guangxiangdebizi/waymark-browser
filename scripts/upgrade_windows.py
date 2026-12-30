@@ -35,6 +35,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import quote
 
@@ -63,6 +64,8 @@ BROWSER_RECORD, HANDOVER_RECORDS = "waymark-browser-handover.json", ("waymark-br
 # What a release leaves for the next one when its window is on the desktop (src/app/windowPresence.ts).
 WINDOW_WORD = "waymark-window.json"
 DATA_LOCK = "waymark-userdata.lock"  # src/core/userDataLock.ts
+PACKS = "site-packs"  # src/core/plaza/builtinPacks.ts
+TRIAL_LOG = "rehearsal.log"  # beside startup.log: of the last release that did not start here
 require = rollout.require
 extended = rollout.release_prune.long_path
 
@@ -255,6 +258,14 @@ def less(before, after):
     return lost
 
 
+def keep_packs(old: Path, new: Path) -> None:
+    """Site packs that somebody put beside the program (docs/windows-installer.md) go along. A release with packs of its own knows better."""
+    if (old / PACKS).is_dir() and not (new / PACKS).exists():
+        with tempfile.TemporaryDirectory(prefix=".packs-", dir=new) as folder:
+            shutil.copytree(old / PACKS, Path(folder) / PACKS)
+            (Path(folder) / PACKS).rename(new / PACKS)
+
+
 class Upgrade:
     def __init__(self, port, app, config=None, *, home=None, force=False, allow_downgrade=False, launcher=rollout.launch_detached,
                  describe=windows_process.describe, environment=windows_process.environment, running=windows_process.running,
@@ -417,11 +428,20 @@ class Upgrade:
                 trial.pid = trial.start(self.app, folder / "config.json", self.version)["pid"]
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 evidence = trial.evidence()
+                self.keep_trial(folder)
                 trial.end_launched()
                 raise RuntimeError(f"{self.version} does not start on this machine; {self.before} keeps running. {error}\n{evidence}") from None
             trial.clean = call(port, "GET", "/api/restart")[1].get("canQuit", False)
             trial.force = True
             trial.close()
+
+    def keep_trial(self, folder: Path) -> None:
+        """What the failed trial wrote, since an unattended update has nobody who reads it now (#475)."""
+        with contextlib.suppress(OSError):
+            logs = [log for log in rollout.startup_logs(folder / "startup.log") if log.is_file()]
+            if logs:
+                self.root.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(max(logs, key=lambda log: log.stat().st_mtime), self.root / TRIAL_LOG)
 
     def evidence(self):
         """The end of the startup log, or how it was launched when there is no log to read."""
@@ -470,6 +490,7 @@ class Upgrade:
         require(self.force or not self.blockers, f"Work in progress on port {self.port}: {self.blockers}")
         short = self.short_of_room(Path(self.config["browser"]["userDataDir"]).parent)
         require(not short, f"{short}. {self.before} keeps running")
+        keep_packs(self.old, self.app)
         self.rehearse()
         before = snapshot(self.port)
         self.root.mkdir(parents=True, exist_ok=True)

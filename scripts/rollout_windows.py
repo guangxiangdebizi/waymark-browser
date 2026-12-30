@@ -296,6 +296,11 @@ def build_stage(app: Path, deps: Path, version: str) -> None:
     modules = (deps / "node_modules").resolve(strict=True)
     # Copy only dependencies; never share live Chrome or Electron data across generations.
     shutil.copytree(modules, app / "node_modules", ignore=shutil.ignore_patterns(".cache"))
+    compile_stage(app, version)
+
+
+def compile_stage(app: Path, version: str) -> None:
+    """Build a release that has its packages, and check the command line in it."""
     node = shutil.which("node")
     run([node, "node_modules/typescript/bin/tsc", "-p", "tsconfig.json"], app)
     run([node, "scripts/copy-app-assets.mjs"], app)

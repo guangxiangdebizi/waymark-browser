@@ -84,9 +84,23 @@ export const FACTS = `(() => {
   const told = mentions(body);
   const linked = !told ? 0 : Array.from(document.links).filter(link => mentions(link.textContent || '') && elsewhere(link) && visible(link))
     .reduce((sum, link) => sum + mentions(link.innerText || ''), 0);
+  // Nor does the name of something to press ask for anything: it says what pressing it leads to, such as another way to
+  // sign in ("by a code we send you"). In Chinese the same word stands for that code and for a captcha. A page that
+  // is pressable as a whole says nothing about its words, and what plainly asks for a proof counts wherever it stands.
+  const named = () => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let sum = 0;
+    for (let n = 0; n < 20000 && walker.nextNode(); n++) {
+      const words = walker.currentNode.data.trim(), box = walker.currentNode.parentElement;
+      if (!words || words.length > 40 || !mentions(words) || strong.test(words) || !box || box.closest('a[href],label,script,style,noscript') || !visible(box)) continue;
+      if (box.closest('button,[role="button" i],[role="tab" i],[role="link" i],[onclick]') || getComputedStyle(box).cursor === 'pointer') sum += mentions(words);
+    }
+    return sum;
+  };
+  const pressed = told > linked && getComputedStyle(document.body).cursor !== 'pointer' ? named() : 0;
   const controls = document.body ? within(document.body).some(el => worked(el) && visible(el)) : false;
   return {
-    title, length: text.length, textSignal: told > linked, controls,
+    title, length: text.length, textSignal: told > linked + pressed, controls,
     field: hasCaptchaNamedInput,
     widget, knownFrame, frameCheck, interstitial, captchaImage, strongSignal, otpForm, otpOnly: otpForm,
     frames: Array.from(document.querySelectorAll('iframe,frame')).filter(visible).length

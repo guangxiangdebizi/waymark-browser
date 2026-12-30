@@ -40,6 +40,8 @@ export interface ConsoleOptions {
   quickLinks?: { name: string; url: string; color?: string; icon?: string }[];
   /** The zone every time on the pages is written in (#384); without it that of the browser. A checked IANA name. */
   timezone?: string;
+  /** The release that serves the page, to be read in it without copying anything (#490). */
+  version?: string;
 }
 
 /** What the page is made of, in the order it is read. consoleRoutes.ts serves each. */
@@ -52,6 +54,7 @@ export function consoleHtml(language: string | undefined, options: ConsoleOption
   const locale = normalizeLanguage(language);
   const script = options.script ?? ((name: string) => `<script src="/assets/${name}"></script>`);
   const links = (options.quickLinks ?? []).filter(link => /^(https?:\/\/|\/)/i.test(link.url)).slice(0, 10);
+  const name = escapeHtml(options.version ? `Waymark ${options.version}` : 'Waymark');
   return `<!doctype html><html lang="${locale}"${options.timezone ? ` data-timezone="${options.timezone}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Waymark</title><link rel="icon" href="data:,">
@@ -60,7 +63,7 @@ export function consoleHtml(language: string | undefined, options: ConsoleOption
 <body>
 <div class="app" id="app">
   <aside class="nav" id="nav">
-    <a class="brand" href="#/"><span class="logo">W</span><span>Waymark</span></a>
+    <a class="brand" href="#/" title="${name}"><span class="logo">W</span><span>Waymark</span></a>
     <nav class="links" id="nav-links"></nav>
     <p class="lost" id="lost" role="status"></p>
   </aside>
@@ -69,7 +72,7 @@ export function consoleHtml(language: string | undefined, options: ConsoleOption
 </div>
 <div class="layer" id="layer" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<script type="application/json" id="boot">${JSON.stringify({ mcp: options.mcp ?? '', quickLinks: links }).replace(/</g, '\\u003c')}</script>
+<script type="application/json" id="boot">${JSON.stringify({ mcp: options.mcp ?? '', quickLinks: links, version: options.version }).replace(/</g, '\\u003c')}</script>
 ${SCRIPTS(locale).map(script).join('\n')}
 </body></html>`;
 }

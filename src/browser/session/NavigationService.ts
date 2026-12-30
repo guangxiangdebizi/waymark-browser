@@ -36,7 +36,7 @@ const COMMIT_TIMEOUT_MS = 30_000;
 /** What a navigation still gets to load after a long wait at the gate. */
 const MIN_COMMIT_TIMEOUT_MS = 5_000;
 /** The navigation never started: the caller retries, so the tab opened for it goes. */
-const REFUSED: ReadonlySet<string> = new Set(['ENGINE_BUSY', 'BROWSER_RESUMING', 'EGRESS_DEGRADED', 'PAUSED', 'TASK_STOPPED']);
+const REFUSED: ReadonlySet<string> = new Set(['ENGINE_BUSY', 'BROWSER_RESUMING', 'EGRESS_DEGRADED', 'PAUSED', 'TASK_STOPPED', 'SITE_ONE_PAGE']);
 
 function prepareSnapshot(page: Page, nav: NavResult | undefined): void {
   if (nav?.outcome === 'complete' && nav.response) void prepareRefWorld(page).catch(() => undefined);
@@ -105,6 +105,11 @@ export class NavigationService {
     if (profile && /^https?:/i.test(url)) await this.s.ops.maybeAutoReuse?.(profile, url);
     const id = this.s.ids.get(page);
     const resolvedProfile = profile ?? (id !== undefined ? await this.s.profileOf(id) : DEFAULT_PROFILE);
+    const arrived = this.s.visits.enter(url, resolvedProfile, id);
+    try { return await this.gotoGated(page, url, id, resolvedProfile, options); } finally { arrived(); }
+  }
+
+  private async gotoGated(page: Page, url: string, id: number | undefined, resolvedProfile: string, options: CommitNavOptions & { recheck?: () => void }): Promise<NavResult | undefined> {
     const commitMs = options.commitTimeoutMs ?? this.s.config.browser.navCommitTimeoutMs ?? COMMIT_TIMEOUT_MS;
     const load = (commitTimeoutMs: number) => this.s.egress.run(page, id, url, resolvedProfile, async () => {
       if (await this.s.handleNavigation?.(page, url)) return undefined;
@@ -134,6 +139,7 @@ export class NavigationService {
     assertProfileAccess(profile);
     await this.s.privilegedHook({ kind: 'navigate', url, localPreview: navOptions.localPreview });
     this.s.egress.assert(profile, url);
+    this.s.visits.check(url, profile);
     const reserved = this.s.takeReservedPageId();
     // Cold engine spawns acquire their own LaunchGate slot in open(); only page navigation waits on navGate (#43).
     const actor = currentActor();
@@ -256,6 +262,8 @@ export class NavigationService {
         try { await this.s.tabOpenedHook?.(id, actor, this.s.page(id)); } catch { /* badge only */ }
       }, { localPreview });
     } catch (error) {
+      // It never began, and what was opened for it is gone: a tab that this error names is another one.
+      if (error instanceof WaymarkError && REFUSED.has(error.code)) throw error;
       const payload = errorPayload(error);
       if (typeof payload.page !== 'number' || !(error instanceof WaymarkError)) throw error;
       const id = payload.page, opened = await this.s.profileOf(id);
@@ -264,6 +272,7 @@ export class NavigationService {
       return { ok: false, ...errorPayload(closedOpenError(error, id, opened)) };
     }
     this.assertOpening();
+    this.s.visits.saw(created.id);
     const event = this.s.audit.record({ pageId: created.id, action: 'tabs.new', target: { url }, after: { url: created.url, title: created.title }, status: 'success' });
     if (created.url && !created.url.startsWith('about:blank')) void this.s.capturePage(this.s.page(created.id), event);
     const opened = { ...created, openedBy: actor ? { agent: actor.agent, session: actor.session, window: actor.window } : undefined };
@@ -388,6 +397,7 @@ export class NavigationService {
         await (fastPace() ? settleDom(page, 80, this.s.config.browser.settleMs, true) : page.waitForTimeout(limitMs(this.s.config.browser.settleMs)));
       }
       this.s.ops.markNavigated(pageId, page.url());
+      this.s.visits.saw(pageId);
       this.lifecycle.dropRefs(pageId);
       this.s.fresh.delete(pageId); this.s.pinnedPages.delete(pageId);
       shownLines = 2;

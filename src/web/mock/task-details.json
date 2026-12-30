@@ -2,7 +2,7 @@
   "t7k2m9qa": {
     "task": {
       "id": "t7k2m9qa",
-      "name": "招聘助手：筛选前端职位",
+      "name": "资料助手：整理组件文档",
       "client": {
         "kind": "claude-code",
         "label": "Claude Code",
@@ -15,7 +15,7 @@
       "startedAt": "2026-12-08T02:24:00Z",
       "lastActivityAt": "2026-12-08T02:29:44Z",
       "sites": [
-        "https://www.zhipin.com",
+        "https://docs.example.com",
         "https://github.com"
       ],
       "stats": {
@@ -30,14 +30,14 @@
         "mock:t7k2m9qa:2"
       ],
       "tabs": 3,
-      "currentStep": "正在读取 zhipin.com 的职位列表（第 3 页）"
+      "currentStep": "正在读取 docs.example.com 的组件列表（第 3 页）"
     },
     "steps": [
       {
         "id": "t7k2m9qa-sl",
         "at": "2026-12-08T02:29:55Z",
         "action": "read",
-        "text": "正在读取 zhipin.com 的职位列表（第 3 页）",
+        "text": "正在读取 docs.example.com 的组件列表（第 3 页）",
         "status": "started",
         "pageId": 22
       },
@@ -103,17 +103,17 @@
         "id": "t7k2m9qa-s1",
         "at": "2026-12-08T02:24:23Z",
         "action": "tabs.new",
-        "text": "打开 www.zhipin.com",
+        "text": "打开 docs.example.com",
         "status": "success",
         "pageId": 21,
-        "url": "https://www.zhipin.com/",
+        "url": "https://docs.example.com/",
         "screenshot": "mock:t7k2m9qa:0"
       },
       {
         "id": "t7k2m9qa-s0",
         "at": "2026-12-08T02:24:17Z",
         "action": "session.named",
-        "text": "开始任务「招聘助手：筛选前端职位」",
+        "text": "开始任务「资料助手：整理组件文档」",
         "status": "info",
         "pageId": 20
       }
@@ -121,8 +121,8 @@
     "tabs": [
       {
         "pageId": 20,
-        "title": "BOSS直聘 · 前端开发职位",
-        "url": "https://www.zhipin.com/",
+        "title": "组件文档 · 目录",
+        "url": "https://docs.example.com/",
         "open": true,
         "error": null
       },
@@ -135,8 +135,8 @@
       },
       {
         "pageId": 22,
-        "title": "BOSS直聘 · 前端开发职位",
-        "url": "https://www.zhipin.com/",
+        "title": "组件文档 · 目录",
+        "url": "https://docs.example.com/",
         "open": true,
         "error": null
       }

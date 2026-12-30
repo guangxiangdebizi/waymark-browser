@@ -79,3 +79,32 @@ test('an update that a busy Waymark refuses leaves no copy of itself behind', { 
     assert.deepEqual([status, readdirSync(program)], [4, ['waymark.ico']]);
   }
 });
+
+test('#491: site packs beside the program go along to the next version, unless that one brings its own', { skip: (process.platform !== 'win32' || !existsSync(COMPILER)) && 'the installer was never built here' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'wm-packs-')), payload = join(root, 'payload'), program = join(root, 'program'), work = join(root, 'work');
+  const name = `wm-packs-${process.pid}`, key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${name}`;
+  t.after(() => {
+    spawnSync('reg', ['delete', key, '/f']);
+    spawnSync('reg', ['delete', 'HKCU\\Software\\Waymark\\Installations', '/v', name, '/f']);
+    spawnSync('powershell', ['-NoProfile', '-Command', `'Desktop','Programs' | ForEach-Object { Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath($_)) '${name}.lnk') -ErrorAction SilentlyContinue }`]);
+    removeDir(root);
+  });
+  for (const folder of ['node_modules/electron/dist', 'dist/app']) mkdirSync(join(payload, folder), { recursive: true });
+  mkdirSync(work);
+  copyFileSync(process.execPath, join(payload, 'node_modules/electron/dist/electron.exe'));
+  writeFileSync(join(payload, 'package.json'), '{}');
+  for (const file of ['openFiles.js', 'installerRestart.js', 'electron-main.js']) writeFileSync(join(payload, 'dist/app', file), '');
+  const install = async (version: string, pack?: string) => {
+    removeDir(join(payload, 'site-packs'));
+    if (pack) { mkdirSync(join(payload, 'site-packs')); writeFileSync(join(payload, 'site-packs', pack), pack); }
+    const target = join(root, `Waymark-Setup-${version}.exe`);
+    await compileSetup({ payload, version, target, work, quick: true });
+    const { status } = spawnSync(target, ['/S', '/NORUN', `/NAME=${name}`, `/DATA=${join(root, 'data')}`, `/D=${program}`], { windowsVerbatimArguments: true, timeout: 60_000 });
+    assert.equal(status, 0, version);
+    const packs = join(program, `app-${version}`, 'site-packs');
+    return existsSync(packs) ? readdirSync(packs) : [];
+  };
+  assert.deepEqual(await install('9.9.1', 'ours.json'), ['ours.json']);
+  assert.deepEqual(await install('9.9.2'), ['ours.json'], 'a build without packs keeps those that were there');
+  assert.deepEqual(await install('9.9.3', 'newer.json'), ['newer.json'], 'one that brings its own knows better');
+});

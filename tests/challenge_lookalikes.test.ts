@@ -37,6 +37,8 @@ const ORDINARY: Record<string, string> = {
   'letters in the body of a data URL': `<img width="200" height="150" src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}#aVcOdE9k"><input name="mail">${text}`,
   'links to help about codes': '<h1>Help</h1><a href="/help/1">No captcha arrives?</a> <a href="/help/2">Change my address</a><button>Next</button>',
   'the same links in Chinese': '<h1>帮助中心</h1><a href="/help/1">收不到验证码怎么办</a> <a href="/help/2">修改收货地址</a><button>下一页</button>',
+  'a code to scan, beside the other way to sign in': '<div style="cursor:pointer">验证码登录/注册</div><h2>APP扫码登录</h2><img src="/qr" width="180" height="180"><p>请重新刷新二维码</p><button>点击刷新</button><iframe name="aFrame" src="about:blank" style="width:0;height:0"></iframe>',
+  'tabs with the ways to sign in': '<div role="tablist"><span role="tab">密码登录</span><span role="tab">验证码登录</span></div><img src="/qr" width="180" height="180"><button>Refresh</button>',
   'a box named captcha for the code of a text message': `<form><input name="mobile"><div class="login-captcha"><i style="display:inline-block;width:20px;height:20px;background:url(/i)"></i><input name="smsCode"><button type="button">Send</button></div></form>${text}`,
   'an icon beside the field for a text message': '<form><input name="mobile" placeholder="手机号"><div><img src="/icons/vcode.png" width="32" height="32"><input name="smsCode" placeholder="短信验证码"></div><button type="button">获取验证码</button></form>'
 };
@@ -49,6 +51,8 @@ const CHECKS: Record<string, [html: string, kind: string]> = {
   'a component that shows nothing of itself': [`${text}<check-box class="captcha" style="display:block;width:300px;height:70px"></check-box>`, 'interactive'],
   'a checkbox in a known frame': [`${text}<div class="g-recaptcha"><iframe src="/recaptcha/box" width="304" height="78"></iframe></div>`, 'interactive'],
   'a frame that announces a check whose widget is still on its way': [`${text}<iframe src="/captcha/loading" style="position:fixed;left:200px;top:120px;width:420px;height:300px"></iframe>`, 'interactive'],
+  'words that ask, beside a control of the same name': ['<h1>请输入验证码</h1><p>为了继续访问，请输入图中的验证码</p><div style="cursor:pointer">换一个验证码</div><button>确定</button>', 'interactive'],
+  'a control that asks for the proof itself': ['<h1>Example</h1><div style="cursor:pointer;width:200px;height:40px">点击完成验证</div>', 'interactive'],
   'a line of words on a short page': ['<h1>Example</h1><p>Please verify you are human to go on.</p>', 'interactive']
 };
 /** The picture goes away as soon as the detector has marked it. */

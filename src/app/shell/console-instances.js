@@ -16,7 +16,7 @@
   const AWAY_MS = 10_000;
   const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/;
 
-  window.WaymarkInstances = ({ api, ic, openMenu, dialog, toast, changed }) => {
+  window.WaymarkInstances = ({ api, ic, openMenu, dialog, toast, changed, release }) => {
     let items = [], inWindow = false, timer, menu;
     const several = () => items.length > 1;
     const others = () => items.filter(item => !item.self && item.waiting > 0), waits = () => waitsIn(items);
@@ -59,8 +59,8 @@
 
     function brand() {
       const place = document.querySelector('.brand'), own = items.find(item => item.self);
-      if (!several() || !own) { if (place.localName === 'button') place.outerHTML = '<a class="brand" href="#/"><span class="logo">W</span><span>Waymark</span></a>'; return; }
-      const count = waits(), said = t('这台电脑上的 Waymark：现在是 {0}', [nameOf(own)]) + (count ? ' · ' + t('别的那里有 {0} 件事等你', [count]) : '');
+      if (!several() || !own) { if (place.localName === 'button') place.outerHTML = `<a class="brand" href="#/" title="${esc(release)}"><span class="logo">W</span><span>Waymark</span></a>`; return; }
+      const count = waits(), said = t('这台电脑上的 Waymark：现在是 {0}', [nameOf(own)]) + (count ? ' · ' + t('别的那里有 {0} 件事等你', [count]) : '') + ` · ${release}`;
       const html = `<span class="logo">W</span><span class="in-t"><b translate="no">${esc(nameOf(own))}</b><small translate="no">Waymark${own.name ? ' :' + own.port : ''}</small></span>${count ? `<span class="badge">${count}</span>` : ''}${ic('fold')}`;
       if (place.localName !== 'button') place.outerHTML = '<button type="button" class="brand" aria-haspopup="menu" data-instances></button>';
       const button = document.querySelector('.brand');

@@ -20,4 +20,5 @@ benchmarks/concurrency/results/longrun/
 benchmarks/concurrency/results/faults/
 .wm-e2e-shots/
 .wm-test/
+/site-packs/
 dist-installer/

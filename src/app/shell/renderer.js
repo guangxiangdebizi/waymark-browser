@@ -855,6 +855,7 @@
   async function init() {
     applyUiConfig(state.uiConfig);
     state.info = await shell.info();
+    $('#logo').title += ` · Waymark ${state.info.version}`;
     applyPanel(await shell.getPanel());
     state.tabs = await shell.list();
     strip.setTabs(state.tabs);

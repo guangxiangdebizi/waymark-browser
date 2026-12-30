@@ -143,7 +143,7 @@ export async function serveConsole(page: Page, load: ConsoleLoad, language = 'en
   };
   await page.route('**/*', async (route: Route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname.replace(/^\/api\//, ''), method = request.method();
-    if (url.pathname === '/home') return await route.fulfill({ contentType: 'text/html', body: consoleHtml(language, { mcp: 'http://127.0.0.1:9550/mcp' }) });
+    if (url.pathname === '/home') return await route.fulfill({ contentType: 'text/html', body: consoleHtml(language, { mcp: 'http://127.0.0.1:9550/mcp', version: '0.36.0' }) });
     if (url.pathname.startsWith('/assets/')) return await route.fulfill(shellAsset(url.pathname));
     if (path === 'events') return await route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
     // Some pictures are gone, as retention leaves it.

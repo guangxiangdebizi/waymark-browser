@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import amazon from './packs/amazon.com.json' with { type: 'json' };
 import kr from './packs/36kr.com.json' with { type: 'json' };
 import samr from './packs/samr.gov.cn.json' with { type: 'json' };
@@ -36,6 +38,7 @@ import x from './packs/x.com.json' with { type: 'json' };
 import xiaohongshu from './packs/xiaohongshu.com.json' with { type: 'json' };
 import youtube from './packs/youtube.com.json' with { type: 'json' };
 import zhihu from './packs/zhihu.com.json' with { type: 'json' };
+import { fromRoot } from '../paths.js';
 import { parseManifest, type PackageManifest } from './manifest.js';
 import creatorsTracker from './recipes/creators.works-tracker.json' with { type: 'json' };
 import watchAccounts from './recipes/watch.accounts.json' with { type: 'json' };
@@ -53,6 +56,18 @@ export const BUILTIN_SITE_PACKS: PackageManifest[] = [github, google, x, youtube
   baidu, toutiao, tiktok, instagram, threads, telegram, hackerNews, googleNews, amazon,
   kuaishou, tieba, tencentNews, netease, sina, thepaper, hupu, wallstreetcn, tonghuashun, sspai, juejin, v2ex, googleTrends, kr, samr, cls, anyPage]
   .map(raw => parseManifest(raw, `built-in site pack ${(raw as { id?: string }).id}`));
+/** Whoever builds an installer for their own people can put packs of their own beside it (docs/windows-installer.md): one JSON file each, read once at the start. */
+function takeInPacksBeside(folder: string): void {
+  if (existsSync(folder)) for (const file of readdirSync(folder).filter(name => name.endsWith('.json')).sort()) {
+    try {
+      const pack = parseManifest(JSON.parse(readFileSync(join(folder, file), 'utf8')), `site pack ${file} beside the program`);
+      if (pack.kind !== 'site-pack') throw new Error('it is no site pack');
+      const at = BUILTIN_SITE_PACKS.findIndex(({ id }) => id === pack.id);
+      BUILTIN_SITE_PACKS.splice(at < 0 ? BUILTIN_SITE_PACKS.length : at, at < 0 ? 0 : 1, pack);
+    } catch (error) { console.error(`Waymark leaves out ${file}: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+}
+takeInPacksBeside(fromRoot('site-packs'));
 
 /** Recipes that ship with Waymark (#94). Those that only read run as they are (#330); the others are installed first, like any plaza package. */
 export const BUILTIN_RECIPES: PackageManifest[] = [watchHotLists, watchAccounts, watchWords, watchPrices, watchPages, creatorsTracker]

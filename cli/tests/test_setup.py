@@ -293,6 +293,37 @@ class AppDirTests(unittest.TestCase):
             self.assertTrue(str(app.install_file()).startswith(str(self.home)))
             self.assertEqual(app.find_app_dir(), target.resolve())
 
+    def test_where_the_command_is_is_left_for_apps_that_do_not_know_the_path_of_a_shell(self):
+        """#487: an app opened from the Dock of macOS looks for `waymark` in the folders of the system only."""
+        noted = self.home / "command-path"
+        with tempfile.TemporaryDirectory() as temp, patch.object(app.shutil, "which", return_value=None), patch.object(app.Path, "home", return_value=Path(temp)):
+            own = Path(temp).resolve() / "venv/bin/waymark"
+            own.parent.mkdir(parents=True)
+            with patch.object(app, "IS_WINDOWS", False), patch.object(app.sys, "executable", str(own.with_name("python"))), patch.object(app.sys, "argv", ["-m"]):
+                app.remember_command()
+                self.assertFalse(noted.exists(), "a Python without the command")
+                own.touch()
+                app.remember_command()
+                self.assertEqual(noted.read_text(encoding="utf-8").strip(), str(own))
+                other = Path(temp) / "other/waymark"
+                other.parent.mkdir()
+                other.touch()
+                with patch.object(app.shutil, "which", return_value=str(other)):
+                    app.remember_command()
+                self.assertEqual(noted.read_text(encoding="utf-8").strip(), str(own), "another installation that comes first on the path is not this one")
+                link = Path(temp) / ".local/bin/waymark"
+                link.parent.mkdir(parents=True)
+                try:
+                    link.symlink_to(own)
+                except OSError:
+                    self.skipTest("this account cannot make links")
+                app.remember_command()
+                self.assertEqual(noted.read_text(encoding="utf-8").strip(), str(link), "the link stays when the package is installed anew")
+            noted.unlink()
+            with patch.object(app, "IS_WINDOWS", True):
+                app.remember_command()
+            self.assertFalse(noted.exists())
+
     def test_remembered_dir_comes_after_every_existing_candidate(self):
         with tempfile.TemporaryDirectory() as temp:
             remembered = make_app(Path(temp) / "remembered")

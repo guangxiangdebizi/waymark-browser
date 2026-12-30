@@ -31,11 +31,11 @@
     const task = tasks.get(taskId);
     return tab(title, url, { favicon: icon(letter, color), owner: 'agent', agent: task?.client.label, client: task?.client, taskId, groupId: task?.groupId, ...extra });
   };
-  // Layout for 10 tabs, then extra tabs go to the recruiting group, an ended group with failed pages, and user tabs.
+  // Layout for 10 tabs, then extra tabs go to the group that reads documents, an ended group with failed pages, and user tabs.
   const extra = Math.max(0, N - 10);
-  const zp = (i) => taskTab('t7k2m9qa', ['BOSS直聘 · 前端开发职位', '前端开发工程师（React）- 某科技公司', '高级前端 · 远程 · 25-40K', '前端 Leader · 杭州'][i % 4] + (i > 3 ? ` (${i})` : ''), `https://www.zhipin.com/job_detail/${1000 + i}.html`, 'Z', '#00bebd');
+  const doc = (i) => taskTab('t7k2m9qa', ['组件文档 · 目录', '按钮 Button - 组件文档', '表格 · 排序与筛选', '主题 · 深色模式'][i % 4] + (i > 3 ? ` (${i})` : ''), `https://docs.example.com/components/${1000 + i}.html`, 'D', '#00bebd');
   const list = [tab('主页 · Waymark', API + '/home', { isHome: true, canGoBack: false })];
-  for (let i = 0; i < 3 + Math.min(extra, 9); i++) list.push(zp(i));
+  for (let i = 0; i < 3 + Math.min(extra, 9); i++) list.push(doc(i));
   list.push(site(0), site(1));
   list.push(taskTab('c0dx41pe', 'Issues · guangxiangdebizi/waymark-browser', 'https://github.com/guangxiangdebizi/waymark-browser/issues', 'G', '#24292f'),
     taskTab('c0dx41pe', '#25 多会话身份互相覆盖 · Issue', 'https://github.com/guangxiangdebizi/waymark-browser/issues/25', 'G', '#24292f'));
@@ -102,7 +102,7 @@
     return created.id;
   }
   // Running tasks act now and then, the way main reports agent actions (DESIGN 1.4).
-  const STEPS = ['点击「下一页」', '读取页面文字', '向下滚动', '打开职位详情', '填写筛选条件'];
+  const STEPS = ['点击「下一页」', '读取页面文字', '向下滚动', '打开组件详情', '填写筛选条件'];
   let step = 0;
   setInterval(() => {
     for (const taskId of ['t7k2m9qa', 'c0dx41pe']) {

@@ -136,6 +136,25 @@ def remember_python(python_path: str) -> None:
         pass
 
 
+def remember_command() -> None:
+    """Where this command line is, for the apps that Waymark is connected to: one opened from the Dock of macOS does not know
+    the folders of a shell (#487). A link to it is preferred, since that stays where it is when the package is installed anew."""
+    if IS_WINDOWS:
+        return
+    called = Path(sys.argv[0])
+    own = called if called.name == "waymark" and called.is_file() else Path(sys.executable).with_name("waymark")
+    try:
+        if not own.is_file():
+            return
+        links = [Path(found) for found in (shutil.which("waymark"), Path.home() / ".local/bin/waymark") if found]
+        command = next((link for link in links if link.is_file() and link.resolve() == own.resolve()), own)
+        target = home() / "command-path"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(os.path.abspath(command) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def has_ddddocr(python: str = sys.executable) -> bool:
     try:
         return subprocess.run([python, "-c", "import ddddocr"], capture_output=True, timeout=60).returncode == 0
@@ -344,7 +363,8 @@ def npm_progress(line: str) -> bool:
         re.match(r"npm http fetch (?:GET|HEAD) [23]\d\d ", line))
 
 
-def build(app_dir: Path) -> None:
+def install_packages(app_dir: Path) -> dict:
+    """What the lock file of the release in `app_dir` names, checked against its hashes, and Electron. Returns the environment to build it in."""
     version = node_version()
     if not version:
         raise SystemExit("Node.js 22.13+ is required: https://nodejs.org/")
@@ -367,7 +387,12 @@ def build(app_dir: Path) -> None:
                      "--fetch-retry-mintimeout=1000", "--fetch-retry-maxtimeout=5000"], app_dir, npm_env,
                     progress_line=npm_progress)
     ensure_electron(app_dir, env)
-    run([npm, "run", "build"], app_dir, env)
+    return env
+
+
+def build(app_dir: Path) -> None:
+    env = install_packages(app_dir)
+    run([tool("npm"), "run", "build"], app_dir, env)
 
 
 def ensure_electron(directory: Path, env: dict) -> None:
@@ -439,6 +464,7 @@ def prepare(directory: Path, port: int | None) -> tuple[list, dict]:
     node = tool("node")
     if not node:
         raise SystemExit("Node.js 22.13+ is required: https://nodejs.org/")
+    remember_command()
     env = dict(os.environ)
     if port:
         env["WAYMARK_PORT"] = str(port)
@@ -597,6 +623,9 @@ def doctor(app_dir: str | None, url: str | None, mcp_endpoint: str | None = None
     from . import service
     if left_down := service.problem():
         rows.append(("Start after sign-in", left_down, False))
+    from . import auto_update
+    if late := auto_update.left_behind(home()):
+        rows.append(("Automatic updates", late, False))
     if sys.platform.startswith("linux"):
         display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         rows.append(("Display", display or "none - use xvfb-run on servers", bool(display)))

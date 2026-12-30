@@ -112,6 +112,24 @@ test('a budget for the browsers alone works like the computer\'s memory', async 
   assert.deepEqual((await f.governor.tick('t'))?.parkedProfiles, ['a'], '1500 of 1500 MB, the shell\'s 100 included');
 });
 
+test('the window used last stays, however short the computer is of memory: a person may be looking at it', async () => {
+  for (const availableMb of [500, 40]) {
+    const host = { totalMb: 4000, availableMb }, alone = desktop({ a: [tab('a')] }, { a: 900 }, host);
+    await alone.settle();
+    for (let run = 0; run < 3; run++) assert.deepEqual([(await alone.governor.tick('t'))?.parkedTabs, alone.closed], [[], []], `${availableMb} MB left, one window`);
+    const two = desktop({ first: [tab('1')], last: [tab('2'), tab('3')] }, { first: 300, last: 300 }, host);
+    await two.settle();
+    for (let run = 0; run < 3; run++) await two.governor.tick('t');
+    assert.deepEqual(two.closed, ['first'], `${availableMb} MB left, two windows`);
+    assert.ok(two.s.pages.has(3), 'and in it the tab used last');
+  }
+  // Without a window nobody looks at it, and a budget for the browsers was set to be kept.
+  const hidden = desktop({ a: [tab('a')] }, { a: 900 }, { totalMb: 4000, availableMb: 40 });
+  Object.assign(hidden.s.config.browser, { headless: true });
+  const budget = desktop({ a: [tab('a')] }, { a: 900 }, roomy(), { maxBrowserMemoryMb: 800 });
+  for (const f of [hidden, budget]) { await f.settle(); assert.deepEqual((await f.governor.tick('t'))?.parkedProfiles, ['a']); }
+});
+
 test('whatever someone still needs is never touched, at any pressure', async t => {
   const alive = setInterval(() => undefined, 1000); // the probe's own timer does not keep a process running
   t.after(() => clearInterval(alive));
@@ -129,24 +147,26 @@ test('whatever someone still needs is never touched, at any pressure', async t =
     'used just now': f => { f.s.observedAt.set(1, Date.now()); }
   };
   for (const [name, hold] of Object.entries(holds)) {
-    const f = desktop({ a: [tab('a')] }, { a: 900 }, { totalMb: 4000, availableMb: 40 });
+    const f = desktop({ a: [tab('a')], last: [tab('last')] }, { a: 900, last: 100 }, { totalMb: 4000, availableMb: 40 });
     await f.settle();
     hold(f);
     const done = await f.governor.tick('t');
     const tabs = name === 'opening a tab' ? done?.parkedTabs : [];
-    assert.deepEqual(done, { level: 'hard', parkedTabs: tabs, parkedProfiles: [] }, name);
-    assert.deepEqual(f.closed, [], name);
+    // Used just now, it is the window used last itself, and the other one goes.
+    const others = name === 'used just now' ? ['last'] : [];
+    assert.deepEqual(done, { level: 'hard', parkedTabs: tabs, parkedProfiles: others }, name);
+    assert.deepEqual(f.closed, others, name);
   }
   for (const [name, page, hygiene] of [['dirty form', tab('a', true), {}], ['a page that does not answer', tab('a', 'hangs'), {}], ['pinned profile', tab('a'), { pinnedProfiles: ['a'] }]] as const) {
-    const f = desktop({ a: [page], b: [tab('b')] }, { a: 900, b: 100 }, { totalMb: 4000, availableMb: 40 }, hygiene);
+    const f = desktop({ a: [page], b: [tab('b')], last: [tab('last')] }, { a: 900, b: 100, last: 100 }, { totalMb: 4000, availableMb: 40 }, hygiene);
     await f.settle();
     assert.deepEqual((await f.governor.tick('t'))?.parkedProfiles, ['b'], `${name}: the next candidate goes instead`);
-    assert.deepEqual([...f.s.pages.keys()], [1], name);
+    assert.deepEqual([...f.s.pages.keys()], [1, 3], name);
   }
 });
 
 test('a call that starts while a profile is being parked wins', async () => {
-  const f = desktop({ a: [tab('a')] }, { a: 900 }, { totalMb: 4000, availableMb: 40 });
+  const f = desktop({ a: [tab('a')], last: [tab('last')] }, { a: 900, last: 100 }, { totalMb: 4000, availableMb: 40 });
   await f.settle();
   f.contexts.get('a')!.cookies = (async () => { (f.s as any).claims.set(1, 1); return []; }) as never;
   assert.deepEqual((await f.governor.tick('t'))?.parkedProfiles, []);

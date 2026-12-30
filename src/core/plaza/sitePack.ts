@@ -180,6 +180,11 @@ const extractionSchema = z.object({
 export type SiteExtraction = z.infer<typeof extractionSchema>;
 export const EXTRACTION_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u;
 
+const visitSchema = z.object({
+  at: regex(300), onePage: z.string().min(1).max(400).optional(), signIn: z.array(regex(200)).min(1).optional(), note: z.string().min(1).max(2000).optional()
+}).strict();
+export type SiteVisit = z.infer<typeof visitSchema>;
+
 export const sitePackSchema = z.object({
   /** What people call the site, by language; `en` where theirs is not among them. */
   names: z.record(z.string(), z.string().min(1).max(40)).optional(),
@@ -205,6 +210,12 @@ export const sitePackSchema = z.object({
    * the selector of what to press to go on. Of several choices it is the one that allows the least.
    */
   doors: z.array(z.object({ at: regex(200), press: z.string().min(1).max(300) }).strict()).optional(),
+  /**
+   * What whoever comes to the site has to know, where the site has a rule of its own. `at`: which addresses it is about (what
+   * follows `https://`). `onePage`: an account may have one page of it open; why, as a sentence. `signIn`: the addresses at
+   * which it asks who somebody is. `note`: said once to each task that comes there.
+   */
+  visit: visitSchema.optional(),
   /** Named things a recipe acts on, each with ordered ways to find it. */
   targets: z.record(z.string().min(1).max(60), z.array(targetWaySchema).min(1)).optional(),
   /** Values that can be read from the site's pages, by name. */

@@ -75,6 +75,8 @@ export interface ReadSignals {
   risk?: Pick<RiskAssessResult, 'state'>;
   content?: Pick<ContentScoreResult, 'quality' | 'allowAction'>;
   identity: IdentityVerdict;
+  /** The site whose own sign-in page the address is, as its pack says. A code to scan has no field to know it by. */
+  signInOf?: string;
   dom: ReadDomProbe;
   /** Text in the visible frames. It makes a page not empty; what kind of page it is, its own document says (#71). */
   frameTextLength?: number;
@@ -104,6 +106,7 @@ export function classifyReadOutcome(signals: ReadSignals): ReadVerdict {
   const risk = signals.risk?.state;
   if ((risk === 'captcha' || risk === 'soft_block') && (text < 2000 || status === 429)) return { outcome: 'challenge', challengeKind: risk, reason: `discriminator.risk: ${risk}` };
   if (status === 401 || (status === 403 && auth.hasAuthForm)) return { outcome: 'login_wall', reason: `HTTP ${status}${auth.hasAuthForm ? ' with a sign-in form' : ''}` };
+  if (signals.signInOf) return { outcome: 'login_wall', reason: `this is where ${signals.signInOf} asks for a sign-in` };
   if (auth.authModalBlocking || (auth.hasPasswordInput && dom.paragraphTextLength < GATED_TEXT)) return { outcome: 'login_wall', reason: auth.authModalBlocking ? 'a sign-in dialog covers the page' : 'a password field gates the page' };
   // The site kept the address for afterwards and asks who somebody is: that is its sign-in, whatever it is called (#372).
   if (signals.identity.gate && (auth.hasAccountInput || auth.hasPasswordInput)) return { outcome: 'login_wall', reason: 'the site sent the request to its sign-in, which leads back to this address' };

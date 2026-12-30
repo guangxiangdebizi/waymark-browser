@@ -12,11 +12,13 @@ import tempfile
 import zipfile
 
 from . import __version__, update_feed as feed, update_schedule as timer
+from .app import install_packages
 from .instance_files import write
 from .verify_release import version_key
 
 NOT_RUNNING = {"absent": "Windows has no task for the updates, or it is switched off", "stale": "the Python that the task of Windows starts was removed"}
 DEFAULT_HOURS = 6  # Four checks per day, shared by every instance, not every open tab.
+LONG_DAYS = 7  # An instance that no check found idle for so long will not become so by itself.
 
 
 def add_parser(sub) -> None:
@@ -90,11 +92,15 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
     last = _read(path)
     # This marker is written before cutover. Losing the worker must never start a reboot loop.
     held = last.get("held")
+    # `waiting`: since when an instance that is behind has been busy at every check. A check that did not get to them says nothing.
     status = {"schema": 1, "started": _time(), "rows": last.get("rows", []) if held else [], "held": held,
-              "port": last.get("port") if held else None}
+              "port": last.get("port") if held else None, "waiting": last.get("waiting", {})}
 
     def save(state: str, reason: str = "") -> dict:
         status.update(state=state, reason=reason, at=_time())
+        if status["rows"]:
+            status["waiting"] = {str(row["port"]): status["waiting"].get(str(row["port"]), status["started"])
+                                 for row in status["rows"] if row["state"] == "waiting"}
         write(path, status)
         return status
 
@@ -129,7 +135,7 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
                     return save("disabled")
                 save("staging")
                 try:
-                    app = stage.prepare(home, archive, deps)
+                    app = stage.prepare(home, archive, deps, install_packages)
                 except stage.staged_release.Refused as error:  # its own words, which name what to do
                     return save("blocked", str(error).replace(str(home), home.name))
             for index, row in enumerate(rows):
@@ -164,6 +170,19 @@ def _step(home: Path, backend, stage, *, scheduled: bool, retry: bool) -> dict:
         phase = status.get("state", "checking")
         detail = "Check dependencies and free disk space." if phase == "staging" else "Check the local installation."
         return save("held" if phase == "switching" else "blocked", f"{phase}: {type(error).__name__}. {detail}")
+
+
+def left_behind(home: Path) -> str | None:
+    """For `waymark doctor`: the instances that automatic updates have not found idle for a week."""
+    try:
+        if not _enabled(home):
+            return None
+        kept, now = _read(home / "updates/status.json"), datetime.now(timezone.utc)
+        days = {port: (now - datetime.fromisoformat(since)).days for port, since in kept.get("waiting", {}).items()}
+    except (feed.UpdateError, ValueError, TypeError, AttributeError):
+        return None
+    late = [f"{port} for {count} days" for port, count in sorted(days.items(), key=lambda item: -item[1]) if count >= LONG_DAYS]
+    return f"{kept.get('latest', 'the new release')} waits for a moment without work: {', '.join(late)}. Close or save what is open there, then run `waymark update run`" if late else None
 
 
 def _run(args, home: Path) -> dict:

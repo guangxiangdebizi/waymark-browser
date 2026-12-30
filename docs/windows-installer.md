@@ -37,6 +37,8 @@ npm run installer -- <release folder> --out X  # from a release that is built
 
 The result is `dist-installer/Waymark-Setup-<version>.exe`. The NSIS compiler comes with electron-builder, which downloads it once and checks it; `ELECTRON_BUILDER_NSIS_DIR` names one that is there. It has about 120 MB and takes some minutes; `--quick` packs faster and larger, for tests.
 
+`--packs <folder>` puts [site packs](plaza.md#site-packs) of your own into it, one JSON file each: for a site only your people use, or one whose rules they have to keep to. The program reads them from `site-packs/` beside it, like those that ship with Waymark. They go along when a later version without packs of its own is installed over it, or an update replaces it.
+
 Left out are packages for development, source maps, type definitions and documentation. The executable gets Waymark's name, version and icon, so Windows says "Waymark" and not "Electron".
 
 | Option of the installer | |

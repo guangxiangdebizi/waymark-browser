@@ -222,6 +222,23 @@ class Failure(Instance7, unittest.TestCase):
         self.assertEqual(Path(json.loads((instance / "config.json").read_text())["browser"]["userDataDir"]), instance / "data/profile")
         self.assertEqual(self.started, [("new", "2.0.0")])
 
+    def test_site_packs_beside_the_program_go_along_unless_the_release_brings_its_own(self):
+        """#491: a public release over a build with packs of one's own took them away without a word."""
+        (self.old / "site-packs").mkdir()
+        (self.old / "site-packs/ours.json").write_text("{}")
+        tried = []
+        with patch.object(up.Upgrade, "rehearse", lambda upgrade: tried.append([file.name for file in (self.new / "site-packs").iterdir()])):
+            upgrade = up.Upgrade(7, self.new, home=self.home)
+            states = iter([self.state, self.state])
+            with patch.object(up, "call", self.call), patch.object(up, "snapshot", lambda port: next(states)), \
+                    patch.object(upgrade, "close", lambda: None), patch.object(upgrade, "start", lambda *_: {"pid": 1}):
+                upgrade.apply()
+        self.assertEqual(tried, [["ours.json"]], "they are there when the release is tried")
+        self.assertEqual([item.name for item in self.new.iterdir() if item.name.startswith(".")], [])
+        (self.new / "site-packs/ours.json").rename(self.new / "site-packs/newer.json")
+        up.keep_packs(self.old, self.new)
+        self.assertEqual([file.name for file in (self.new / "site-packs").iterdir()], ["newer.json"])
+
     def close(self, *, clean=True, gone_after=None, lock_goes=True):
         """What is asked of Windows when the old process stays: `gone_after` seconds it goes by itself, never when None."""
         upgrade, clock, asked = up.Upgrade(7, self.new, home=self.home), [0.0], []
@@ -725,6 +742,7 @@ class ForAnotherUser(unittest.TestCase):
             return "breakaway"
         with self.assertRaisesRegex(RuntimeError, "Error: port in use$"):
             self.rehearse(launcher, answers=False)
+        self.assertEqual((self.home / "instances/7" / up.TRIAL_LOG).read_text(), "Error: port in use", "nobody reads an unattended one now")
 
     def test_an_instance_of_our_own_or_of_a_service_is_started_as_before(self):
         foreign = up.windows_process.foreign_owner

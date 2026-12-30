@@ -1,8 +1,9 @@
 // Makes the Windows installer from a built release folder, or from this checkout after `npm run build` (#247):
-//   node scripts/build_installer.mjs [release folder] [--out <folder>] [--quick]
+//   node scripts/build_installer.mjs [release folder] [--out <folder>] [--quick] [--packs <folder>]
 // One file, dist-installer/Waymark-Setup-<version>.exe. --quick packs faster and larger, for tests. Runs on Windows,
 // Linux and macOS; the NSIS compiler comes with electron-builder (downloaded once and checked; ELECTRON_BUILDER_NSIS_DIR
-// names one that is there). The result is not signed.
+// names one that is there). --packs: site packs (*.json) for the people this installer is for; they count as shipped with it.
+// The result is not signed.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -73,7 +74,7 @@ export async function nameExecutable(file, version, icon) {
 }
 
 /** The folder one version is installed as: the release without what only development needs. */
-export async function preparePayload(release, target) {
+export async function preparePayload(release, target, packs) {
   const { version } = JSON.parse(await readFile(join(release, 'package.json'), 'utf8')), modules = await realpath(join(release, 'node_modules'));
   for (const file of ['dist/app/electron-main.js', 'dist/app/claim.js', 'config/default.json']) if (!existsSync(join(release, file))) throw new Error(`${release} is not a built release: ${file} is missing. Run npm run build there.`);
   if (!existsSync(join(modules, 'electron', 'dist', 'electron.exe'))) throw new Error(`${release} has no Electron for Windows in node_modules/electron/dist.`);
@@ -84,6 +85,14 @@ export async function preparePayload(release, target) {
     const from = join(modules, path.slice('node_modules/'.length));
     // Packages for other systems are in the lock file and not on the disk.
     if (existsSync(from)) files += await copyTree(from, join(target, path), { filter: useful });
+  }
+  if (packs) {
+    // The program leaves out a pack it cannot read, and nobody would notice before a colleague does.
+    const { parseManifest } = await import(pathToFileURL(join(release, 'dist/core/plaza/manifest.js')));
+    for (const file of (await readdir(packs)).filter(name => name.endsWith('.json'))) if (parseManifest(JSON.parse(await readFile(join(packs, file), 'utf8')), file).kind !== 'site-pack') throw new Error(`${file} is no site pack.`);
+    const added = await copyTree(packs, join(target, 'site-packs'), { filter: name => name.endsWith('.json') });
+    if (!added) throw new Error(`${packs} holds no site pack (*.json).`);
+    files += added;
   }
   const electron = join(target, 'node_modules', 'electron');
   files += await copyTree(join(modules, 'electron', 'dist'), join(electron, 'dist'));
@@ -109,10 +118,10 @@ export async function compileSetup({ payload, version, target, work, quick = fal
 }
 
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, quick: { type: 'boolean' } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, quick: { type: 'boolean' }, packs: { type: 'string' } } });
   const release = resolve(positionals[0] ?? here), out = resolve(values.out ?? 'dist-installer'), work = await mkdtemp(join(tmpdir(), 'waymark-installer-'));
   try {
-    const payload = join(work, 'app'), { version, files } = await preparePayload(release, payload);
+    const payload = join(work, 'app'), { version, files } = await preparePayload(release, payload, values.packs && resolve(values.packs));
     console.log(`Waymark ${version}: ${files} files`);
     await mkdir(out, { recursive: true });
     const target = join(out, `Waymark-Setup-${version}.exe`);

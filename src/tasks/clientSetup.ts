@@ -1,13 +1,30 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { additionalClients } from '../core/clientKinds.js';
+import { waymarkHome } from '../core/instances.js';
 import { bridgeArguments } from './clientAddress.js';
+
+/**
+ * What a client starts for the command line of this installation. An app that the Dock of macOS opens does not know the
+ * folders of a shell and finds no bare `waymark` (#487), so there and on Linux it is the path that `waymark start` left in
+ * the home folder, as long as that file is there. On Windows the bare name is found.
+ */
+export function waymarkCommand(platform: NodeJS.Platform = process.platform, home = waymarkHome()): string {
+  if (platform === 'win32') return 'waymark';
+  try {
+    const path = readFileSync(join(home, 'command-path'), 'utf8').trim();
+    if (posix.isAbsolute(path) && existsSync(path)) return path;
+  } catch { /* started by an older command line, or without one */ }
+  return 'waymark';
+}
 
 /** Same payload for the manual preview and the file writer. No credentials are serialized. */
 export function serverEntry(kind: string, mcp: string, token: boolean, before?: string) {
   if (token || ['claude-desktop', 'workbuddy', 'codebuddy'].includes(kind)) {
     const args = bridgeArguments(mcp, before);
-    if (kind === 'opencode') return { type: 'local', command: ['waymark', ...args] };
+    if (kind === 'opencode') return { type: 'local', command: [waymarkCommand(), ...args] };
     const typed = ['copilot-cli', 'cherry-studio', 'qwen-work'].includes(kind);
-    return { ...(typed ? { type: 'stdio' } : {}), command: 'waymark', args };
+    return { ...(typed ? { type: 'stdio' } : {}), command: waymarkCommand(), args };
   }
   switch (kind) {
     case 'qwen-code': case 'gemini-cli': return { httpUrl: mcp };

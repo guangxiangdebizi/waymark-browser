@@ -71,11 +71,11 @@
 
   const wide = one => one.col || one.control === 'cards' || one.control === 'ticks';
   const back = `<button type="button" class="set-back" data-f="back" data-back hidden><i class="set-dot"></i>${th('恢复默认')}</button>`;
-  function rowHtml(one, ic) {
+  function rowHtml(one, ic, release) {
     const acts = (one.acts || []).map(({ act, label, icon }) => `<button type="button" class="btn sm" data-f="${act}" data-act="${act}">${icon ? ic(icon) : ''}${th(label)}</button>`).join('');
     const link = one.link && one.control !== 'link' ? ` <a href="${esc(one.link[0])}">${th(one.link[1])}</a>` : '';
     return `<div class="setting${one.needs || one.under ? ' child' : ''}${wide(one) ? ' col' : ''}" data-setting="${one.id}"><div class="txt"><div class="set-name"><b>${th(one.name)}</b>${one.usual ? back : ''}</div>
-      ${one.hint ? `<p>${th(one.hint)}${link}</p>` : ''}<p class="set-also"${one.path ? ' translate="no"' : ''} hidden></p>${acts && one.control !== 'none' ? `<div class="after">${acts}</div>` : ''}</div>${CONTROLS[one.control](one, ic)}${one.control === 'none' ? acts : ''}</div>`;
+      ${one.release && release ? `<p translate="no">${esc(release)}</p>` : ''}${one.hint ? `<p>${th(one.hint)}${link}</p>` : ''}<p class="set-also"${one.path ? ' translate="no"' : ''} hidden></p>${acts && one.control !== 'none' ? `<div class="after">${acts}</div>` : ''}</div>${CONTROLS[one.control](one, ic)}${one.control === 'none' ? acts : ''}</div>`;
   }
 
   /** Writes the present into a row. A field somebody is typing in is left alone, and so is one that was refused. */
@@ -107,7 +107,7 @@
   PHONE.addEventListener('change', () => turned?.());
 
   window.WaymarkSettings = async ctx => {
-    const { api, ic, S } = ctx;
+    const { api, ic, S, release } = ctx;
     let state = read(ctx.query), root, asked = {}, shown = '';
     const following = new Set();
     function read(query) { return { section: query.get('section') || '', q: query.get('q') || '', setting: query.get('setting') || '' }; }
@@ -204,7 +204,7 @@
       for (const item of items) {
         if (!item.rows && !item.one && !item.single) continue;
         const node = [...$('.set-body').children].find(child => child.dataset.key === item.key);
-        if (item.rows) { patch(node, item.rows.map(one => ({ key: one.id, html: rowHtml(one, ic) }))); item.rows.forEach((one, index) => tell(node.children[index], one)); }
+        if (item.rows) { patch(node, item.rows.map(one => ({ key: one.id, html: rowHtml(one, ic, release) }))); item.rows.forEach((one, index) => tell(node.children[index], one)); }
         else if (item.one) drawPart(node, item.one);
         else {
           node.querySelector('summary').textContent = item.single.length === 1 ? t('还有 1 步只有一种做法') : t('还有 {0} 步只有一种做法', [item.single.length]);

@@ -11,6 +11,7 @@
   const esc = L.esc;
   const $ = selector => document.querySelector(selector);
   const boot = (() => { try { return JSON.parse($('#boot').textContent || '{}'); } catch { return {}; } })();
+  const release = boot.version ? `Waymark ${boot.version}` : 'Waymark';
   const query = new URLSearchParams(location.search);
   const MOCK = query.get('mock') === '1' || Boolean(window.__WAYMARK_MOCK__);
   const store = {
@@ -389,7 +390,7 @@
   const errorBox = error => `<div class="card">${empty('alert', t("读取失败"), error?.status === 0 ? error.message : t("Waymark 内核没有回应（{0}）。确认 App 仍在运行后刷新这个页面。", [error?.message || error]), `<button class="btn" data-act="reload">${th("重新读取")}</button>`)}</div>`;
 
   /* ---------------- nav ---------------- */
-  const instances = window.WaymarkInstances({ api, ic, openMenu, dialog, toast, changed: () => { renderNav(); if (S.route.name === 'home' && S.summary) home.draw(); } });
+  const instances = window.WaymarkInstances({ api, ic, openMenu, dialog, toast, release, changed: () => { renderNav(); if (S.route.name === 'home' && S.summary) home.draw(); } });
   const places = window.WaymarkPlaces({ S, ic, openMenu, count: () => home.count(), find: () => search.open(), more: instances.more, elsewhere: instances.waits, beside: () => assistantButton() });
   const renderNav = () => places.draw();
 
@@ -457,7 +458,7 @@
       profileAction: (name, profile, button, warning = '') => ACTIONS[name]({ dataset: { profile, warning }, set disabled(value) { if (button) button.disabled = value; } }) });
     const network = token => window.WaymarkAccounts(accountContext(token));
     const proxies = token => window.WaymarkProxies(accountContext(token)), rules = token => window.WaymarkRules(accountContext(token)), signIns = token => window.WaymarkSignInList(listContext(token));
-    const settings = token => window.WaymarkSettings({ ...listContext(token), S, applyUiConfig, applyTheme, languageChanged, get profiles() { return S.settings?.profiles || []; }, profileAction: (name, profile) => ACTIONS[name]({ dataset: { profile } }) });
+    const settings = token => window.WaymarkSettings({ ...listContext(token), S, release, applyUiConfig, applyTheme, languageChanged, get profiles() { return S.settings?.profiles || []; }, profileAction: (name, profile) => ACTIONS[name]({ dataset: { profile } }) });
     const automations = token => window.WaymarkRecipes(listContext(token));
     const view = { home: viewHome, tabs, downloads, schedules, network, proxies, rules, 'sign-ins': signIns, automations, insights: viewInsights, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings }[S.route.name];
     document.title = places.title(S.route.name) + ' · Waymark';

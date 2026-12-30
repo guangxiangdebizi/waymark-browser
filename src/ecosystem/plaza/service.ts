@@ -16,7 +16,8 @@ import { WaymarkError } from '../../errors.js';
 import { pluginsOf } from '../PluginRuntime.js';
 import { builtinSitePacks } from '../packTargets.js';
 import { recipesFromPacks, useSitePackRecipes } from '../../browser/authRecipes.js';
-import type { SitePackRef } from '../../core/plaza/sitePack.js';
+import { siteName, type SitePackRef } from '../../core/plaza/sitePack.js';
+import { useVisitRules } from '../../browser/session/siteVisits.js';
 import type { WorkflowManifest } from '../workflowManifests.js';
 import { SiteExtractions } from './extractions.js';
 import { behind, PlazaRegistry, type Actor, type InstalledEntry } from './registry.js';
@@ -86,9 +87,11 @@ export class Plaza {
     return [...new Set([...BUILTIN_SITE_PACKS.map(({ id }) => id), ...own.keys()])].flatMap(id => this.inForce(id, own.get(id)) ?? []);
   }
 
-  /** Puts the sign-in probes of the site packs in force into auth_status, in place of the built-in ones. */
+  /** Puts what the site packs in force say to use: their sign-in probes into auth_status, their rules of a visit before each opening. */
   useSitePacks(): void {
-    useSitePackRecipes(recipesFromPacks(this.sitePacks()));
+    const packs = this.sitePacks();
+    useSitePackRecipes(recipesFromPacks(packs));
+    useVisitRules(packs.flatMap(pack => pack.sitePack.visit ? [{ ...pack.sitePack.visit, pack: pack.id, name: siteName(pack, 'en') }] : []));
   }
 
   /** Built in (site packs, example providers, example workflows), then saved scripts, then the owner's folders. */
@@ -205,7 +208,7 @@ export class Plaza {
 
   /** At start: load the providers that were active, so the slots stay as they were. One that cannot load is reported. */
   async restore(): Promise<void> {
-    if (this.registry.installed().some(entry => entry.kind === 'site-pack')) this.useSitePacks();
+    this.useSitePacks();
     for (const [slot, packageId] of Object.entries(this.readActive())) {
       try {
         const { loaded } = await this.load(packageId);
