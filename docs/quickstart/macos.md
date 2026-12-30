@@ -96,10 +96,10 @@ With the one-line form, options go at the end: `… | bash -s -- --source global
 
 | Machine | System | What was checked | Result |
 |---|---|---|---|
-| Mac mini (Intel), a real one in a company network in China | macOS 15.7.7 | 0.42.1 installed from nothing, opened from its icon, the demo, updated to 0.42.2, connected to Claude Code, Codex and WorkBuddy | Passed. 185 seconds to install. 190 to update, with accounts, tasks and records in place |
+| Mac mini (Intel), a real one in a company network in China | macOS 15.7.7 | 0.42.1 installed from nothing, opened from its icon, the demo, updated to 0.42.2 | Passed. 185 seconds to install. 190 to update, with accounts, tasks and records in place |
 | GitHub runner (Apple silicon), developer tools moved away | macOS 15.8.3 | Installed from Terminal on the desktop, opened, the demo, closed and opened again, updated in place | Passed |
 | GitHub runners (Intel), developer tools moved away | macOS 15.8.3 and 26.7.3 | The same, with a Chinese and an English desktop | Passed |
 
-The date is 2026-12-30. [The same steps run again](../../.github/workflows/macos-install.yml) on GitHub whenever the script changes. Nobody has used it for long on an Apple silicon Mac of their own yet. Claude Code and Codex were checked until they connected; they did not fill the ticket on a Mac.
+The date is 2026-12-30. [The same steps run again](../../.github/workflows/macos-install.yml) on GitHub whenever the script changes. Nobody has used it for long on an Apple silicon Mac of their own yet. AI apps were checked this far: the official Claude Code says it is connected, Codex registered the server, and the entry that one-click connect writes for WorkBuddy lists the tools when it is started the way WorkBuddy does. No AI finished a job in any of these apps on a Mac.
 
 A few unit tests still fail now and then on macOS. [They are listed in public](https://github.com/guangxiangdebizi/waymark-browser/issues/40).

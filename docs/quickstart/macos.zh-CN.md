@@ -96,10 +96,10 @@ waymark demo
 
 | 机器 | 系统 | 验证了什么 | 结果 |
 |---|---|---|---|
-| Mac mini（Intel），真机，国内公司网络 | macOS 15.7.7 | 从零安装 0.42.1、点图标打开、演示、升级到 0.42.2、接上 Claude Code、Codex 和 WorkBuddy | 通过。安装 185 秒。升级 190 秒，账号、任务和记录都在 |
+| Mac mini（Intel），真机，国内公司网络 | macOS 15.7.7 | 从零安装 0.42.1、点图标打开、演示、升级到 0.42.2 | 通过。安装 185 秒。升级 190 秒，账号、任务和记录都在 |
 | GitHub 的机器（苹果芯片），移走开发工具 | macOS 15.8.3 | 从桌面打开终端安装、打开、演示、关闭再打开、原地更新 | 通过 |
 | GitHub 的机器（Intel），移走开发工具 | macOS 15.8.3 和 26.7.3 | 同上，中文和英文界面 | 通过 |
 
-日期是 2026-12-30。脚本每次改动都会在 GitHub 的机器上[重跑这些步骤](../../.github/workflows/macos-install.yml)。还没有在个人的苹果芯片 Mac 上长期用过。用 Claude Code 和 Codex 验证到能连上并列出工具，没有让它们在 Mac 上填完工单。
+日期是 2026-12-30。脚本每次改动都会在 GitHub 的机器上[重跑这些步骤](../../.github/workflows/macos-install.yml)。还没有在个人的苹果芯片 Mac 上长期用过。接 AI 只验证到这一步：Claude Code 官方版显示已连接，Codex 登记成功，WorkBuddy 的一键连接配置按它的方式启动后能列出工具。没有在这些应用里让 AI 做完一件事。
 
 macOS 单元测试里还有几项偶尔不过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues/40)。
