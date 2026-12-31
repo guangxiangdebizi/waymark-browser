@@ -1,5 +1,6 @@
 import type { BrowserContext, Page } from 'playwright-core';
 import { appAddress } from '../core/appAddress.js';
+import { createTranslator } from '../i18n.js';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../types.js';
 import { isWaymarkLocalUiUrl } from '../core/engineState.js';
@@ -92,7 +93,7 @@ export interface ShellBridge {
   deviceIdentity?(targetId: string): Promise<DeviceIdentityMetrics | undefined>;
   reapplyIdentity?(targetId: string): Promise<void>;
   /** Currently visible native tab webContents.id in the desktop window (#20, #21). */
-  reconfigureProfile?(name: string): Promise<void>;
+  reconfigureProfile?(name: string): Promise<string | undefined>;
   isWindowed?(shellId: number): boolean;
   activeShellTab?(): number | undefined;
   /** The tabs of the window as they are, and what puts them back after an update that left their browsers open (#496). */
@@ -248,6 +249,20 @@ async function tabsBack(runtime: BrowserRuntime, bridge: ShellBridge, strip: Str
   }));
 }
 
+function notifyDeferredTabs(runtime: BrowserRuntime, bridge: ShellBridge, language: AppConfig['uiLanguage']): void {
+  const deferred = runtimeStateOf<RuntimeState>(runtime)?.workspace.deferredTabs() ?? [];
+  if (!deferred.length) return;
+  const { t } = createTranslator(language);
+  for (const reason of new Set(deferred.map(tab => tab.reason))) {
+    const names = deferred.filter(tab => tab.reason === reason).map(({ id, profile }) => `#${id} (${profile})`).join(', ');
+    const body = reason === 'missing_profile'
+      ? t('找不到账号，未恢复标签页 {0}。地址保存在 {1}，恢复账号后请重启。', [names, deferred[0].file])
+      : t('未恢复标签页 {0}。地址保存在 {1}，重启时会再试。', [names, deferred[0].file]);
+    try { if (bridge.notification?.('Waymark', body)) continue; } catch { /* No desktop notifications. */ }
+    console.warn('[waymark]', body);
+  }
+}
+
 export async function bootRuntime(config: AppConfig, context: BrowserContext, bridge: ShellBridge, closeApp: () => Promise<void>, reconnect?: (signal: AbortSignal) => Promise<BrowserContext>, listener?: StartupListener) {
   const capabilities = await createCapabilities(config);
   const audit = new AuditLog(config.audit.directory);
@@ -285,6 +300,7 @@ export async function bootRuntime(config: AppConfig, context: BrowserContext, br
   await runtime.launch();
   runtime.lifecycleState.markRunning('ready');
   bridge.runtimeReady?.(runtime);
+  notifyDeferredTabs(runtime, bridge, config.uiLanguage);
   const server = await startServer(config, runtime, challenges, {
     windows: bridge.windows,
     openWindow: async (kind, query) => await bridge.openWindow(kind, query ?? ''),

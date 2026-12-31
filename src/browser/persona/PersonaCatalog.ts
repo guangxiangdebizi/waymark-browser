@@ -108,6 +108,10 @@ export interface DevicePersona {
   windowHasDpr?: boolean;
   /** The browser was started with the persona's languages, so no target overrides them (never stored). */
   browserHasLanguages?: boolean;
+  /** Made since #513: its browser is told the time zone, the language and, without a window, the screen before it runs, and its locale is one that Chrome comes in. One made before keeps the locale its sites know. */
+  toldAtStart?: boolean;
+  /** What the running browser was seen to say by itself, as the persona has it (never stored). */
+  saysItself?: ReadonlyArray<'zone' | 'locale' | 'screen'>;
   /** Optional noise mode override; real same-OS Chrome/Edge defaults to off. */
   noiseMode?: 'off' | 'compat';
   /** What a patched kernel does natively (#99): the JS shims that overlap these stay out (never stored). */
@@ -272,7 +276,7 @@ function buildPersona(profile: string, generation: number, options: PersonaBuild
     geo,
     ...(options.seeded ? { geoSalt: createHash('sha256').update(`${seed}|place`).digest('hex').slice(0, 16) } : {}),
     hardwareSignature: sig,
-    ...(isCrossOs ? {} : { gpu, ownSystem: true }),
+    ...(isCrossOs ? {} : { gpu, ownSystem: true }), toldAtStart: true,
     ...(isCrossOs ? { allowCrossOs: options.allowCrossOs ?? true } : options.allowCrossOs ? { allowCrossOs: true } : {}),
     createdAt: now, updatedAt: now
   };

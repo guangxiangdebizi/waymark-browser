@@ -107,6 +107,8 @@ export const STATE_REGISTRY: readonly StateEntry[] = [
   { id: 'public-nodes', title: 'Nodes of lists that anybody can read', area: 'data', files: ['network/public-nodes.json'], keep: 'cache', format: 1 },
   { id: 'road-usage', title: 'Daily managed traffic by road and rule', area: 'data', files: ['network/road-usage.json'], keep: 'must', format: 1 },
   { id: 'exits', title: 'Which account leaves through which node', area: 'data', files: ['network/assignments.json'], keep: 'must', format: 2, steps: { 2: pinsByName }, count: inJson(data => ({ exits: data })) },
+  // #513: ICU's table of time zones, one for each zone that a browser was started with.
+  { id: 'zones', title: 'Time zones that browsers are started with', area: 'data', files: ['zones'], keep: 'cache', format: 1 },
   { id: 'proxy-core', title: 'Proxy core', area: 'data', files: ['network/run-*', 'network/v*'], keep: 'cache', format: 1 },
   { id: 'interface-use', title: 'How the interface is used', area: 'data', files: ['ui-behavior.jsonl', 'ui-behavior-ack.json'], keep: 'history', format: 1 },
   { id: 'extensions', title: 'Extensions of the profiles', area: 'data', files: ['extensions'], keep: 'must', format: 1, count: files => ({ extensions: files.length ? (readdirSync(files[0]).filter(name => /^[a-p]{32}$/.test(name)).length) : 0 }) },

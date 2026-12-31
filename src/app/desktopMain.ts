@@ -434,7 +434,7 @@ function openedTab(from: number, made: WebContents, url: string, background: boo
 
 async function createAgentTab(token: string, profile = DEFAULT_PROFILE): Promise<number> {
   const useUi = token.startsWith('waymark-ui-');
-  if (!useUi) await sessionMgr.profileSession(profile).ready;
+  if (!useUi) await (await sessionMgr.openProfile(profile)).ready;
   return createTab(token, 'about:blank', 'agent', Boolean(activeId && currentUiConfig.focusPolicy !== 'follow-agent'), profile, useUi);
 }
 
@@ -672,7 +672,7 @@ const printPdf = (targetId: string, options: PdfOptions) => printTabPdf(targetId
   passwordCipher: () => safeStorage,
   createTab, createAgentTab, createMirrorTab, activate, close, navigate, openDirectExternal, setOwner, setAgent,
   openWindow: (kind: 'agents' | 'insights', query?: string) => aux.openWindow(kind, query),
-  reconfigureProfile: async (name: string) => { await sessionMgr.reconfigure(name); publishProfiles(); },
+  reconfigureProfile: async (name: string) => { const next = await sessionMgr.reconfigure(name); publishProfiles(); return next; },
   netFetch: sessionMgr.netFetch, netFetchFor: sessionMgr.netFetchFor, windowState, capture, captureOwned, printPdf,
   ...pageWindows.bridge(),
   profileCookies: sessionMgr.profileCookies, profileOfTarget,

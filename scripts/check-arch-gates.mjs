@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { isTypeScript, sourceFiles } from './source-metrics.mjs';
+import { scanExits } from './exit-gates.mjs';
 import { scanStateGates } from './state-gates.mjs';
 
 /**
@@ -16,6 +17,7 @@ import { scanStateGates } from './state-gates.mjs';
  *    keeps local file paths for uploads instead of buffering or throwing at 50 MiB (issues #28, #36, #44).
  * 4-5. no-plaintext-secret-write and no-raw-sqlite-outside-stores: see scripts/state-gates.mjs (#117).
  * 6. types-only: the contracts between channels, planners and executors (TYPES_ONLY) hold no code (#201, #202).
+ * 7-8. exit-has-a-name and window-names-its-session: see scripts/exit-gates.mjs (#510).
  */
 
 export const ATOMIC_WRITE_MODULE = 'src/core/atomicWrite.ts';
@@ -172,6 +174,7 @@ export function scanSource(path, text) {
   scanInput(normalize(path), source, violations);
   scanTypesOnly(normalize(path), source, violations);
   scanStateGates(normalize(path), source, violations);
+  scanExits(normalize(path), source, violations);
   if (normalize(path) === ATOMIC_WRITE_MODULE) return violations;
 
   const fsNames = new Set();
@@ -247,5 +250,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const violations = scanTree(process.argv[2] ?? 'src');
   for (const item of violations) console.error(`${item.path}:${item.line}: [${item.rule}] ${item.message}`);
   if (violations.length) process.exitCode = 1;
-  else console.log('Architecture gates passed (rename-only-in-atomic-write, no-swallowed-string-escape, connect-over-cdp-requires-is-local, no-plaintext-secret-write, no-raw-sqlite-outside-stores, input-port, manual-only, types-only).');
+  else console.log('Architecture gates passed (rename-only-in-atomic-write, no-swallowed-string-escape, connect-over-cdp-requires-is-local, no-plaintext-secret-write, no-raw-sqlite-outside-stores, exit-has-a-name, window-names-its-session, input-port, manual-only, types-only).');
 }

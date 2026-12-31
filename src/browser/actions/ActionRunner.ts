@@ -323,7 +323,11 @@ export class ActionRunner {
     }
     await afterwards.appsKept?.();
     this.endAtDeadline();
-    await windows?.arrived(() => this.s.pages.values(), this.s.windowTabs);
+    await windows?.arrived(() => this.s.pages.values(), async (tab, onlyNew) => {
+      const id = this.s.ids.get(tab);
+      if (onlyNew && id !== undefined && run.known.has(id)) return undefined;
+      return this.s.targetIdOf(tab);
+    }, this.s.windowTabs);
     const opened = await this.openedTabs(input, page, run.known);
     await afterwards.files?.settled();
     return { dispatched, opened, position };

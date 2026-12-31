@@ -1973,6 +1973,8 @@
  "保存了 {0} 的登录": "Se guardó el inicio de sesión de {0}",
  "你改了保存的登录": "Cambiaste los inicios de sesión guardados",
  "Waymark 中断过": "Waymark se interrumpió",
+ "找不到账号，未恢复标签页 {0}。地址保存在 {1}，恢复账号后请重启。": "Falta la cuenta. Pestañas sin restaurar: {0}. Las direcciones están en {1}. Restaura la cuenta y reinicia Waymark.",
+ "未恢复标签页 {0}。地址保存在 {1}，重启时会再试。": "Pestañas sin restaurar: {0}. Las direcciones están en {1}. Waymark lo intentará al reiniciarse.",
  "电脑重启或意外退出后，说明停了多久、漏了哪些定时任务": "Tras reiniciar el equipo o un cierre inesperado: cuánto tiempo estuvo parado y qué programaciones se perdieron",
  "电脑重启，停了 {0}": "El equipo se reinició; parado durante {0}",
  "意外退出，停了 {0}": "Se cerró inesperadamente; parado durante {0}",

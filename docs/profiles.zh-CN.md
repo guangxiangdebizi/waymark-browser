@@ -88,7 +88,7 @@ AI 或你可以记下下一个 AI 不必重新摸索的事：打开哪个工作�
 
 ## 隔离了什么，没隔离什么
 
-隔离的：cookie、localStorage、IndexedDB、缓存、Service Worker、给网站的权限，以及网络出口（这个 profile 或某条规则配了代理时）。走代理时 WebRTC 只能走代理那条路（`disable_non_proxied_udp`），网页没法通过它拿到本机地址。走代理的外部 Chrome、Edge、Chromium 也不在本机解析网站域名（`--host-resolver-rules`），域名交给代理。例外是回环地址、代理自身、PAC 规则中直连的主机，以及只接受 IP 的 SOCKS4 代理。走代理的 Firefox 和 Camoufox 关闭 WebRTC 和预解析，直连的保留。桌面版自己的标签在 Electron 里共用一个解析器，所以只有 WebRTC 策略，没有解析规则。
+隔离的：cookie、localStorage、IndexedDB、缓存、Service Worker、给网站的权限，以及网络出口（这个 profile 或某条规则配了代理时）。走代理时 WebRTC 只能走代理那条路（`disable_non_proxied_udp`），网页没法通过它拿到本机地址。走代理的外部 Chrome、Edge、Chromium 也不在本机解析网站域名（`--host-resolver-rules`），域名交给代理。例外是回环地址、代理自身、PAC 规则中直连的主机，以及只接受 IP 的 SOCKS4 代理。走代理的 Firefox 和 Camoufox 关闭 WebRTC 和预解析，直连的保留。在 Waymark 自己的窗口里打开的标签，每个账号也各有一份同样的域名规则（什么时候要等下次启动才生效，见 [proxy.zh-CN.md](proxy.zh-CN.md#这条规则管不到的地方)）。
 
 profile 用 Persona 时，网站看到的设备也是各自的（见下一节）。
 
@@ -113,9 +113,16 @@ Persona 怎么生效：
 
 - **由引擎给出，不靠脚本改写。** UA、Client Hints、语言、时区、核数、屏幕和 `devicePixelRatio` 都走 Chrome 自带的 DevTools 控制项，所以页面、iframe、三种 worker 和请求头一致，页面找不到被替换的 getter。Chrome 唯一没有控制项的是 WebGL 报的显卡名。所以新的 Persona 直接报本机的显卡，页面里没有任何函数被替换；要报别的卡，就得包一层 `getParameter`，网站查得出来（见下文）。
 - **有两样属于浏览器而不属于页面：** Service Worker 的脚本（浏览器在 worker 出现之前就去取），以及 SharedWorker 和 Service Worker 读到的 UA。它们由启动参数给出。语言取决于 profile 从哪里出网，而这只有运行中的浏览器能问到，所以换了地方的 profile 会在打开任何网站之前多启动一次浏览器。
+- **时区、语言和鼠标也归浏览器自己说，没有窗口时还有屏幕**（0.45 起新建的账号，在 Chrome、Edge 和 Chromium 里）。DevTools 只管得到有会话的标签页：正要离开的页面、Waymark 崩溃或正在更新时的标签页，报的都是这台电脑。现在浏览器启动之前就告诉它，它开的每个进程都一样，没有人连着时也一样。
+  - **时区。** Chrome 没有这个启动参数。在 Windows 上它问系统，再到 ICU 的一张表里去查；`ICU_TIMEZONE_FILES_DIR` 指向一个文件夹，里面放着我们的表，查什么都得到账号的时区（`src/browser/persona/zoneTable.ts`）。其他系统上它读 `TZ`。新进程要在启动几毫秒之后才听到时区，所以 DevTools 仍在上面再说一遍。
+  - **语言。** `--lang`（Linux 上是 `LANGUAGE`）决定日期和数字的区域设置，也决定浏览器自带文字的语言。这些文字有一部分网页读得到，例如 `validationMessage`，而 DevTools 改不了。所以这个账号的窗口菜单也是账号的语言；想换就改 profile 设置里的 `languages`。Chrome 没有这种语言的文字时用英语。区域设置用的是 Chrome 真有的那种：日本是 `ja`，墨西哥是 `es-419`，因为那里没有哪个 Chrome 会报 `ja-JP`；这样的账号在每种引擎里都这么报。
+  - **屏幕。** 没有窗口的浏览器（`browser.headless`）自带一块 800 x 600 的屏幕。`--screen-info` 把账号的屏幕给它，连同缩放。`availHeight` 和 `height` 相同，与有窗口时一样：Chrome 截图时会忽略屏幕边上的任务栏，要是加上，网页就能看到它消失又回来。有窗口的浏览器用的是这台电脑的屏幕，Chrome 没有这样的参数，仍由 DevTools 来说账号的。
+  - **鼠标。** 没人坐在跟前的电脑（服务器，或者没有人连着的远程会话）没有鼠标，以前 `(pointer: fine)` 和 `(hover: hover)` 会把这件事告诉每个网站。现在启动时就告诉浏览器：有鼠标，没有触摸屏；手机则有手机的触摸屏（`--blink-settings`、`--touch-events`）。这台电脑自己的触摸屏在账号的窗口里仍然能用，网页收到的是鼠标和指针事件。
+  - 每次启动后，Waymark 都会问一遍浏览器自己报的是什么。和账号的值不一样的，仍像以前那样由 DevTools 来说。
+  - **以前建的账号**保留网站已经认识的区域设置（`ja-JP`），启动方式也不变。`tests/born_right_e2e.ts` 在有和没有 Waymark 连着的两种情况下打开标签页、iframe 和 worker 来核对。
 - **显卡就是这台电脑自己的**，第一次启动时读取。同一台电脑上的新账号因此报同一张卡，和这台电脑自己的浏览器一样；屏幕、核数、时区和语言各不相同。用 `device.gpu` 可以给账号另一张卡，[代价见下文](#自己选设备以及什么时候换)。
 - **账号一直用它得到的那张卡。** 0.37 及以前，新 Persona 得到的是本机同架构的另一张卡（WebGPU 会报架构，而且改不了；装 RTX 5060 的机器给出 RTX 5050 到 5090）。这些账号继续用原来的卡。只有引擎显示不了它的时候（文件夹搬到了别的机器，或者当前会话没有显卡驱动），才临时报本机的卡，恢复后又是原来那张。profile 摘要里的 `gpuBasis` 是 `host`（本机的卡）、`family`（给这个账号的另一张）、`set`（在 `device.gpu` 里指定的）、`unsettled`（还没启动过）或 `kept`（原有的）。
-- **保持本机原样的：** 内存（`navigator.deviceMemory`）、字体、canvas 和音频输出、HDR 和色域、触点数。Firefox 和 Camoufox 仍用脚本应用 Persona。
+- **保持本机原样的：** 内存（`navigator.deviceMemory`）、字体、canvas 和音频输出、HDR 和色域，以及 0.45 以前建的账号的触点数。Firefox 和 Camoufox 仍用脚本应用 Persona。
 - 在此之前建的 profile 保留网站已经认识的那张卡（`kept`），即使和 WebGPU 对不上。`profiles --retire NAME` 会换一台新设备，同时退出登录。
 - **系统版本就是这台电脑自己的**（0.44 起新建的账号），写法和 Chrome 一样（`Sec-CH-UA-Platform-Version`：Windows 11 24H2 是 19.0.0）。你更新系统后它跟着变，和任何浏览器一样。这样在 Chrome 的窗口里就没有什么要改写的了：UA 和 Client Hints 由浏览器自己说，请求 worker 脚本时各个请求头的顺序也和 Chrome 一致。没有窗口时、在 Chromium 里、以及在桌面版自己的标签页里，仍由 Persona 来说，因为那里的浏览器会报出自己的名字，或者不报 `Google Chrome`。没有窗口时和在 Chromium 里，请求 DedicatedWorker 和 SharedWorker 脚本的 `User-Agent` 会靠前一些；桌面版会自己把请求头排好（见下文）。同一台电脑上的新账号报同一个版本。**以前建的账号保留网站已经认识的版本**（Windows 11 是 15.0.0），升级或恢复备份之后也一样。
 - 在 Edge 上，新的 Persona 就显示为 Edge，因为 SharedWorker 和它发的请求无论如何都会这么说。
@@ -141,7 +148,7 @@ Persona 怎么生效：
 
 网页打开、并且还能互相访问的标签页（`window.open`，或带 `rel=opener` 的 `target=_blank`）一开始和打开它的网页在同一个进程里，而 Chrome 每个进程只让一个页面指定区域设置（locale）。0.43 及以前一直由第一个页面占着：新标签页再去别的网站时，最先运行的脚本和 worker 从 `Intl` 和日期里读到的是这台电脑的区域设置，单独用 Chrome 和 Edge 各试 25 次，次次如此。现在谁在用就归谁（`src/browser/persona/localeHolder.ts`）：新标签页在打开第一个地址之前拿到，之后在哪个页面里点击、让哪个页面打开地址，就归哪个。`tests/popup_language_electron_e2e.ts` 在桌面窗口、Chrome 和 Edge 里核对第一个脚本、第一个 worker 和打开它的网页。
 
-浏览器不让我们管到的：
+在 Chrome、Edge 和 Chromium 里，0.45 起新建的账号用不着这些：浏览器从启动起，每个页面里都是账号的区域设置。对其他账号，以及在桌面版自己的标签页里，下面这些是浏览器不让我们管到的：
 
 - **打开它的那个网页会有一瞬间没有账号的区域设置**，就在新标签页离开这个进程去别的网站的时候：中位数 3 到 4 毫秒，最长 38 毫秒，75 个这样的标签页里有 72 个。那个网页的脚本恰好在这时去读，读到的是这台电脑的。时区、`navigator.languages` 和请求不受影响；同一网站的新标签页也没有这个问题。
 - **最近没人用的那个页面**，如果在它打开的标签页还开着时自己跳去别的网站，要等新文档到达时才重新拿到区域设置。试了 30 次，都赶在第一个脚本之前，但没有什么能保证。你在 Chrome 或 Edge 窗口里亲手点击时也一样，因为 Waymark 看不到。

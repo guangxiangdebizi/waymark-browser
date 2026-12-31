@@ -175,7 +175,7 @@ test('#144: Chrome gets a reduced User-Agent, Edge keeps its own, and an exit in
     assert.match(chrome.userAgentOverride.userAgent, /Chrome\/159\.0\.0\.0 Safari\/537\.36$/);
     assert.equal((chrome.userAgentOverride as { userAgentMetadata: { fullVersion: string } }).userAgentMetadata.fullVersion, '159.0.8154.112', 'the client hints carry the full version');
     assert.deepEqual(edge.userAgentOverride, { userAgent: '', acceptLanguage: 'vi-VN,vi,en-US,en' });
-    assert.deepEqual([chrome.timezoneId, chrome.locale], ['Asia/Ho_Chi_Minh', 'vi-VN']);
+    assert.deepEqual([chrome.timezoneId, chrome.locale], ['Asia/Ho_Chi_Minh', 'vi']);
     assert.ok(chrome.geolocationOverride && 'latitude' in chrome.geolocationOverride, 'and a place there');
   } finally { identityLedger.clear(); removeDir(root); }
 });

@@ -132,10 +132,11 @@ export class DownloadStore {
 
   /**
    * Fetch one address into its own folder. `cookies` gives the Cookie header for each address on the way (redirects
-   * included), so a cookie only goes to the site it belongs to. The file is written as it arrives and removed again if
+   * included), so a cookie only goes to the site it belongs to. `fetch` is the way of the profile (ownRequests), and there
+   * is no other: a request without one would show the site this computer's own address (#510). The file is written as it arrives and removed again if
    * it grows past maxBytes, the time runs out, or the server answers with an error.
    */
-  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; profile?: string; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[]; fetch?: typeof fetch }): Promise<DownloadRecord> {
+  async fetch(input: { url: string; cookies: (url: string) => Promise<string>; userAgent?: string; referer?: string; pageId?: number; profile?: string; maxBytes?: number; timeoutMs?: number; refuseOrigins?: string[]; fetch: typeof fetch }): Promise<DownloadRecord> {
     const limits = this.limits();
     const maxBytes = Math.min(input.maxBytes ?? limits.maxBytes, limits.maxBytes);
     // A caller may ask for less than the owner's limits, never for more, and is told where they are set.
@@ -155,7 +156,7 @@ export class DownloadStore {
         // Per hop, the Referer the tab itself would send there (network/referrer.ts); a full cross-origin page address
         // is refused by Chromium's network stack with ERR_BLOCKED_BY_CLIENT (issue #64).
         const referer = policyReferrer(input.referer, url);
-        response = await (input.fetch ?? fetch)(url, {
+        response = await input.fetch(url, {
           redirect: 'manual', signal: abort.signal,
           headers: { accept: '*/*', ...(input.userAgent ? { 'user-agent': input.userAgent } : {}), ...(referer ? { referer } : {}), ...(cookie ? { cookie } : {}) }
         });

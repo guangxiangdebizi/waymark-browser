@@ -111,7 +111,7 @@ were dropped (listed at the end).
 2. **Smaller young generation for the runtime.** V8 sizes the young generation for servers (tens of MB). The runtime
    allocates small request and response objects, so 2 MB semi-spaces only mean more scavenges of well under a
    millisecond each. Web pages run in renderers and keep V8's defaults. `WAYMARK_SEMI_SPACE_MB` overrides it.
-3. **Network service in-process.** One process fewer. `browser.memory.networkServiceInProcess: false` restores it.
+3. **Network service in-process.** One process fewer. `browser.memory.networkServiceInProcess: false` restores it, but then accounts behind a proxy in Waymark's own window can have names looked up on this computer ([proxy.md](proxy.md#what-the-rule-does-not-cover)).
 4. **OCR model ready exactly when an agent might need it.** v0.5 started Python and loaded the model on the first
    CAPTCHA, so that CAPTCHA waited for both. Now the model loads in the background the moment any agent talks to
    Waymark (MCP connect, tool call or CLI command), which in practice is seconds or minutes before its first page,

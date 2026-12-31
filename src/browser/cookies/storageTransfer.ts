@@ -39,7 +39,7 @@ function call(wsUrl: string, steps: Array<{ method: string; params?: Record<stri
 /** localStorage of each origin of `domains` that has an open tab in the browser behind `endpoint`. */
 export async function readCdpLocalStorage(endpoint: string, domains: string[], timeoutMs = 10000): Promise<{ found: StorageItems[]; skipped: StorageSkip[] }> {
   const base = endpoint.replace(/\/+$/, ''), given = new URL(base);
-  const response = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
+  const response = await fetch(`${base}/json/list`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`DevTools endpoint answered HTTP ${response.status} to /json/list`);
   const targets = (await response.json() as CdpTarget[]).filter(target => target.type === 'page' && target.webSocketDebuggerUrl && originOf(target.url));
   const found: StorageItems[] = [], skipped: StorageSkip[] = [], seen = new Set<string>();

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { loadOrCreatePersona, savePersona } from '../src/browser/persona/PersonaCatalog.js';
 import { connectCdp } from '../src/browser/engine/handover/cdpWire.js';
 import type { BrowserRecord } from '../src/core/state/handoverRecord.js';
 import { inTransit, restless, type Look } from './fixtures/handover/restless.js';
@@ -15,7 +16,12 @@ const live = { skip: noChromium, timeout: 120_000, concurrency: slow ? 1 : 3 };
 const ON_THE_WAY_MS = 150;
 
 async function through(t: test.TestContext, step: 'moving' | 'unpaused', meanwhile?: (record: BrowserRecord) => Promise<void>) {
-  const root = mkdtempSync(join(tmpdir(), 'wm-identity-')), site = await restless(t);
+  const root = mkdtempSync(join(tmpdir(), 'wm-identity-')), site = await restless(t, { wayBack: Boolean(meanwhile) });
+  if (step === 'unpaused') {
+    // An account as 0.43.0 made it. The browser of a newer one has the place by itself, with nobody there (#513).
+    const { toldAtStart: _new, ...persona } = loadOrCreatePersona('default', root, { region: 'JP' });
+    savePersona(persona, root);
+  }
   t.after(async () => { for (const pid of browsersOf(root)) process.kill(pid, 'SIGKILL'); await sleep(200); removeDir(root); });
   await side('leave', root, 'on', step, '30', site.url);
   const left = Date.now();
@@ -36,7 +42,7 @@ test('#142 (c): a site that never stands still sees the persona and never the ma
     const { looks, requests, moves, left, alone, lines } = await through(t, 'moving');
     assert.equal(JSON.parse(lines[0]).result, 'handed_over', lines[0]);
     const persona = looks.find(({ who }) => who === 'page')!;
-    assert.deepEqual([persona.seen.zone, persona.seen.locale, persona.seen.languages], ['Asia/Tokyo', 'ja-JP', 'ja-JP,ja,en-US,en'], 'not this machine\'s');
+    assert.deepEqual([persona.seen.zone, persona.seen.locale, persona.seen.languages], ['Asia/Tokyo', 'ja', 'ja-JP,ja,en-US,en'], 'not this machine\'s');
     // While nobody is there, nothing runs and nothing is asked for.
     assert.deepEqual(alone, { looks: [], requests: [] });
     // From the first statement afterwards every script and every request says what it said before, until the page moves on.
@@ -53,17 +59,20 @@ test('#142 (c): a site that never stands still sees the persona and never the ma
 
 test('#142 (c): Back in the browser\'s own window, while nobody is there, brings an old page out of the cache under the persona', live, async t => {
   const { looks, moves, left, alone, lines } = await through(t, 'moving', async ({ port }) => {
-    const person = await connectCdp(port), { targetInfos } = await person.send('Target.getTargets') as { targetInfos: Array<{ type: string; url: string; targetId: string }> };
-    const { sessionId } = await person.send('Target.attachToTarget', { targetId: targetInfos.find(({ type, url }) => type === 'page' && url.startsWith('http'))!.targetId, flatten: true }) as { sessionId: string };
+    const person = await connectCdp(port), first = await person.send('Target.getTargets') as { targetInfos: Array<{ type: string; url: string; targetId: string }> };
+    const left = first.targetInfos.find(({ type, url }) => type === 'page' && url.startsWith('http'))!;
+    const { sessionId } = await person.send('Target.attachToTarget', { targetId: left.targetId, flatten: true }) as { sessionId: string };
     const { currentIndex, entries } = await person.send('Page.getNavigationHistory', {}, sessionId) as { currentIndex: number; entries: Array<{ id: number }> };
     await person.send('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id }, sessionId);
+    // The browser itself says which page is there, also when the page was stopped before it could say anything.
+    const address = async () => (await person.send('Target.getTargets') as typeof first).targetInfos.find(({ type, url }) => type === 'page' && url.startsWith('http'))?.url;
+    await until('the page is back', async () => ![undefined, left.url].includes(await address()), 5000);
     await person.close();
   });
   const persona = looks.find(({ who }) => who === 'page')!;
   // Chrome connects a page out of the cache to its DevTools clients a moment after it runs again, in ordinary running too.
   // On a public runner that moment was 170 ms.
-  const settled = alone.looks[0]?.at + (slow ? 500 : 100), moved = Math.min(...moves.filter(at => at > left));
-  assert.ok(alone.looks.length > 0, 'the page did come back');
+  const settled = (alone.looks[0]?.at ?? left) + (slow ? 500 : 100), moved = Math.min(...moves.filter(at => at > left));
   assert.deepEqual(alone.looks.filter(({ at }) => at > settled), [], 'and stands still like the others');
   assert.deepEqual(looks.filter(({ at, seen, header }) => at > settled && at <= moved && JSON.stringify([seen, header]) !== JSON.stringify([persona.seen, persona.header])), []);
   assert.equal(JSON.parse(lines[0]).result, 'handed_over', lines[0]);

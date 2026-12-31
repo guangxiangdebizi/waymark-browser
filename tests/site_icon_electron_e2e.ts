@@ -78,11 +78,13 @@ try {
   }
   only('other icons');
 
-  // Whatever a site puts into a page of Waymark: its policy lets no picture of a site in. The session of these pages reaches
+  // Whatever a site puts into a page of Waymark: its policy lets nothing of a site in. The session of these pages reaches
   // nothing but this computer besides, where the console of another Waymark may be.
   for (const { profile, shop } of accounts) await app.call('tabs', { action: 'new', url: `${shop}/plain`, profile });
-  const pages = (await app.devtools()).contexts().flatMap(context => context.pages()).filter(page => page.url().includes('agent-shell=1') || page.url().startsWith(app.base));
-  assert.equal(pages.filter(page => /agent-shell=1|\/home|\/copilot\//.test(page.url())).length, 2 + engines.length, pages.map(page => page.url()).join(' '));
+  const devtools = await app.devtools(), own = () => devtools.contexts().flatMap(context => context.pages()).filter(page => page.url().includes('agent-shell=1') || page.url().startsWith(app.base));
+  // The view of a tab in Chrome or Edge comes after the tab.
+  await until('the strip, the console and a view for each browser', () => own().filter(page => /agent-shell=1|\/home|\/copilot\//.test(page.url())).length === 2 + engines.length);
+  const pages = own();
   await new Promise(done => setTimeout(done, 1500));
   only('one more tab for each');
   for (const page of pages) for (const address of [WINDOW, BROWSER]) {
@@ -93,9 +95,9 @@ try {
       const anything = await fetch(`${from}/trap.json`, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused');
       return { picture, anything, policy: refused.includes('img-src') };
     }, address);
-    assert.deepEqual(tried, { picture: 'refused', anything: address === WINDOW ? 'refused' : tried.anything, policy: true }, page.url());
+    assert.deepEqual(tried, { picture: 'refused', anything: 'refused', policy: true }, page.url());
   }
-  assert.deepEqual(seen.splice(0).filter(({ path }) => path !== '/trap.json'), [], 'no picture was asked for');
+  assert.deepEqual(seen.splice(0), [], 'nothing was asked for');
 
   // The tabs come back at their first use after a restart.
   const open = [];

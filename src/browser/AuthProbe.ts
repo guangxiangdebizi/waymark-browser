@@ -89,6 +89,7 @@ export interface AuthProbeOptions {
   refuseOrigins?: string[];
   persistSessionCookies?: boolean;
   restoreInfo?: () => CookieRestoreInfo | undefined;
+  /** The way of the profile to the site (ownRequests). One of the two has to be there; no check goes any other way (#510). */
   fetch?: typeof fetch;
   /**
    * fetch() over the browser's network stack (the desktop app, src/app/netFetch.ts). Signed probes then pass
@@ -331,7 +332,8 @@ export class AuthProbe {
    */
   private async request(start: string, options: { cookies: boolean; follow: number; body: boolean; signal: AbortSignal }): Promise<Run> {
     const browser = this.options.browserFetch;
-    const fetcher = browser ?? this.options.fetch ?? fetch;
+    const fetcher = browser ?? this.options.fetch;
+    if (!fetcher) throw new Error('A sign-in check needs the way of its profile to the site');
     const hops: Hop[] = [];
     let url = start;
     let response: Response | undefined;

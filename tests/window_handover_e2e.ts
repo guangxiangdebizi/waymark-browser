@@ -204,7 +204,7 @@ test('#496: a site that never stands still sees the persona across the update, a
   await app.start();
   await until('it goes on', () => moves.some(at => at > left) && looks.filter(({ at }) => at > left).length > 100);
   const persona = looks.find(({ who }) => who === 'page')!, after = looks.filter(({ at }) => at > left), moved = Math.min(...moves.filter(at => at > left));
-  assert.deepEqual([persona.seen.zone, persona.seen.locale], ['Asia/Tokyo', 'ja-JP'], 'not this computer\'s');
+  assert.deepEqual([persona.seen.zone, persona.seen.locale], ['Asia/Tokyo', 'ja'], 'not this computer\'s');
   const same = ({ seen, header, screen }: Look) => JSON.stringify([seen, header, screen ?? persona.screen]) === JSON.stringify([persona.seen, persona.header, persona.screen]);
   // Until the page moves on: Chrome itself shows an old document the machine for a moment then, in ordinary running too (issue_142_identity.test.ts).
   if (!inTransit({ looks, moves }, after[0].at)) assert.deepEqual(after.filter(look => look.at <= moved && !same(look)), []);

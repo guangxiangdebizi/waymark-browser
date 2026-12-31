@@ -211,9 +211,10 @@ export async function updateProfile(s: RuntimeState, name: string, changes: unkn
     const closed = recycle ? await recycleProfile(s, name, force).catch(async error => { await putBack?.(); throw error; }) : 0;
     const previous = s.config.profiles?.[name];
     replaceProfiles(s.config, { ...s.config.profiles, [name]: next });
+    let later: string | undefined | void;
     try {
       s.pool?.setRoute(name, selector);
-      if (recycle) await s.driver?.reconfigureProfile?.(name);
+      if (recycle) later = await s.driver?.reconfigureProfile?.(name);
       const data = readSettings(path);
       data.profiles = { ...data.profiles, [name]: next };
       saveSettings(secretsOf(s.config), path, data);
@@ -234,7 +235,7 @@ export async function updateProfile(s: RuntimeState, name: string, changes: unkn
     if (selector === 'none' && selector !== was && s.pool?.serves(name)) await s.pool.start();
     else if (selector !== undefined && selector !== was && !s.pool?.serves(name)) void s.pool?.endpoint(name).catch(() => undefined);
     const extensions = extensionsChanged ? await extensionPreflight(s.config, name) : undefined, note = Object.hasOwn(changes as object, 'device') ? cardCost(next.device) : undefined;
-    return { profile: name, configured: true, recycled: recycle, closed, ...(exit ? { exit } : {}), ...(extensions ? { extensions } : {}), ...(note ? { note } : {}), settingsFile: path };
+    return { profile: name, configured: true, recycled: recycle, closed, ...(exit ? { exit } : {}), ...(extensions ? { extensions } : {}), ...(note ? { note } : {}), ...(later ? { next: later } : {}), settingsFile: path };
   } finally { release?.(); s.updatingProfiles.delete(name); }
 }
 

@@ -71,6 +71,13 @@ export async function fitWindowToScreen(port: number, screen: { width: number; h
   } catch { /* the window keeps its size; `doctor fingerprint` reports one that does not fit */ }
 }
 
+/** What an expression gives on the start page of a browser, which no site has seen yet. */
+export async function askStartPage<T>(port: number, expression: string): Promise<T | undefined> {
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json() as Array<{ type: string; webSocketDebuggerUrl?: string }>;
+  const target = list.find(item => item.type === 'page' && item.webSocketDebuggerUrl);
+  return target?.webSocketDebuggerUrl ? await withTarget(target.webSocketDebuggerUrl, 2000, async send => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.value as T) : undefined;
+}
+
 /** A ReadEcho over the engine's network: Network.loadNetworkResource on its start page (bounded to 8 KB). */
 export function engineEchoReader(port: number, timeoutMs = 4000): ReadEcho {
   return async url => {

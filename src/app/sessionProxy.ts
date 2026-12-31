@@ -1,6 +1,7 @@
 import { app, session, type Session, type WebContents } from 'electron';
 import type { AppConfig } from '../types.js';
 import { noteCookieRestore } from '../browser/Cookies.js';
+import { localLookupRules } from '../browser/network/ProfileTransport.js';
 import { sharedProxyBridgePool } from '../browser/network/ProxyBridge.js';
 import { useSystemProxy } from '../browser/network/systemProxy.js';
 import { bypassList } from '../core/hostPatterns.js';
@@ -13,6 +14,7 @@ import { guardPermissions, type PermissionGuardDeps } from './sitePermissions.js
 import { profileCookieOps } from './profileCookies.js';
 import { resolveDesktopEffectiveEngine, resolveDesktopUsesElectron } from './profileRouter.js';
 import { keepCookies, restoreSessionCookies } from './sessionCookies.js';
+import { SessionNames } from './sessionNames.js';
 import { prepareIdentityMode } from '../browser/persona/IdentityResolver.js';
 import { findEngineExecutable } from '../browser/engine/ExternalEngines.js';
 import {
@@ -25,7 +27,11 @@ import {
   requiresLocalBridge,
   resolveEnginePolicy,
   type ConcreteEngine,
+  type ProxyPlan,
 } from '../profiles.js';
+
+/** A session that belongs to no account reaches this computer only, and has no name looked up. */
+const NO_NAMES = localLookupRules({ mode: 'pool', selector: 'none' });
 
 export interface ProfileSessionEntry {
   session: Session;
@@ -54,6 +60,9 @@ export class SessionProxyManager {
   private readonly profileSessions = new Map<string, ProfileSessionEntry>();
   private readonly anonymous = new Map<string, Promise<Session>>();
   private readonly personaApplier: PersonaApplier;
+  private readonly names: SessionNames;
+  private prepared: Promise<void> = Promise.resolve();
+  private system?: Session;
   private systemProxyAnswer?: string;
   readonly profileCookies: ReturnType<typeof profileCookieOps>;
   readonly netFetchFor: (profile: string) => typeof fetch;
@@ -68,28 +77,57 @@ export class SessionProxyManager {
       poolNode: deps.selectedPoolNode,
       audit: deps.audit,
     });
-    const getSession = (profile: string) => this.profileSession(profile);
-    const apply = (store: Session, profile: string) => this.applyProxy(store, profile);
+    this.names = new SessionNames(deps.config.browser.memory?.networkServiceInProcess !== false);
+    const getSession = (profile: string) => this.openProfile(profile);
     this.profileCookies = profileCookieOps(getSession);
-    this.netFetchFor = profileFetch(getSession, apply, this.anonymous);
+    this.netFetchFor = profileFetch(getSession, async (profile, make) => {
+      const store = await this.open(this.rulesFor(profile), make);
+      await this.applyProxy(store, profile, `window ${profile}, signed out`);
+      return store;
+    }, this.anonymous);
     this.netFetch = this.netFetchFor(DEFAULT_PROFILE);
   }
 
   async resolveSystemProxy(): Promise<void> {
+    await this.prepared;
     const settings = profileSettings(this.deps.config);
-    if (settings.rules.length && settings.fallback.kind === 'system') {
-      this.systemProxyAnswer = await session.defaultSession.resolveProxy('https://www.example.com/').catch(() => 'DIRECT');
-    }
+    if (settings.rules.length && settings.fallback.kind === 'system') this.systemProxyAnswer = await this.systemProxyFor('https://www.example.com/').catch(() => 'DIRECT');
   }
+
+  /** A session of its own that nothing ever sets or loads in, so what it answers is the system's proxy as Chromium reads it. */
+  private async systemProxyFor(url: string): Promise<string> {
+    await this.prepared;
+    this.system ??= await this.open(undefined, () => session.fromPartition('waymark-system-proxy'));
+    return await this.system.resolveProxy(url);
+  }
+
+  private async open(rules: string | undefined, make: () => Session): Promise<Session> {
+    while (this.names.busy) await this.names.busy;
+    return this.names.begin(rules, make);
+  }
+
+  private rulesFor(profile: string): string | undefined {
+    try { return localLookupRules(proxyPlan(this.deps.config, profile, this.systemProxyAnswer ?? 'DIRECT')); } catch { return undefined; /* applyProxy says what is wrong with it */ }
+  }
+
+  /** The default session is that of the default profile, or nobody's when that one has a browser of its own. */
+  private rulesOfFirst(): string | undefined { return this.usesElectron(DEFAULT_PROFILE) ? this.rulesFor(DEFAULT_PROFILE) : NO_NAMES; }
 
   /**
    * What needs the bridge in Chrome needs it here as well: a session has no setting for "as the system says, but not for
    * these", and it asks for the name and password of a proxy by host and port alone. Two accounts that rent their exits
-   * from one gateway have both in common, and one of them left through the exit of the other.
+   * from one gateway have both in common, and one of them left through the exit of the other. And a session that began
+   * for another route has the rules for names of that one (sessionNames.ts): the bridge looks up what it may not.
    */
-  async applyProxy(store: Session, profile: string): Promise<void> {
+  async applyProxy(store: Session, profile: string, owner = `window ${profile}`): Promise<void> {
     const plan = proxyPlan(this.deps.config, profile, this.systemProxyAnswer), around = plan.direct ? { proxyBypassRules: bypassList(plan.direct) } : {};
-    const bridge = sharedProxyBridgePool(), owner = `window ${profile}`;
+    const bridge = sharedProxyBridgePool(), kept = await this.names.of(store), wanted = localLookupRules(plan);
+    if (kept !== undefined && kept !== wanted) {
+      if (plan.mode === 'fixed' && plan.server.scheme === 'socks4') throw new Error(`A SOCKS4 proxy needs the names of sites looked up on this computer, which profile ${profile} no longer does since it had another route. Use SOCKS5, or start Waymark again.`);
+      const through: ProxyPlan = plan.mode === 'pool' ? { mode: 'fixed', server: { kind: 'proxy', scheme: 'http', host: '127.0.0.1', port: await this.deps.endpointForProfile(profile) }, ...(plan.direct ? { direct: plan.direct } : {}) } : plan;
+      await store.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${await bridge.ensurePort(owner, through)}` });
+      return;
+    }
     if (requiresLocalBridge(plan)) { await store.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${await bridge.ensurePort(owner, plan)}`, ...around }); return; }
     if (plan.mode === 'system') await store.setProxy({ mode: 'system' });
     else if (plan.mode === 'direct') await store.setProxy({ mode: 'direct' });
@@ -104,12 +142,13 @@ export class SessionProxyManager {
     await bridge.closeProfile(owner);
   }
 
-  async reconfigure(name: string): Promise<void> {
+  /** Says what of the new route waits for the next start of Waymark. */
+  async reconfigure(name: string): Promise<string | undefined> {
     const twin = this.anonymous.get(name);
     this.anonymous.delete(name);
     if (twin) await (await twin).closeAllConnections();
     const entry = this.profileSessions.get(name);
-    if (!entry) return;
+    if (!entry) return undefined;
     const previous = entry.ready;
     const store = entry.session;
     entry.ready = (async () => {
@@ -125,6 +164,8 @@ export class SessionProxyManager {
       }
     })();
     await entry.ready;
+    return this.usesElectron(name) && this.rulesFor(name) && await this.names.of(store) === undefined
+      ? `Pages of ${name} leave through the new route now. Its session in the window began without a proxy, so until Waymark starts again names that a page only hints at can still be looked up on this computer.` : undefined;
   }
 
   /** Resolve the concrete engine a profile will use on this host (`chrome -> edge -> chromium -> electron`). */
@@ -157,6 +198,13 @@ export class SessionProxyManager {
     }
   }
 
+  /** For whoever can wait: sessions begin one after the other (sessionNames.ts). */
+  async openProfile(profile: string): Promise<ProfileSessionEntry> {
+    await this.prepared;
+    while (this.names.busy && !this.profileSessions.has(profile)) await this.names.busy;
+    return this.profileSession(profile);
+  }
+
   profileSession(profile: string): ProfileSessionEntry {
     const known = this.profileSessions.get(profile);
     if (known) return known;
@@ -166,9 +214,8 @@ export class SessionProxyManager {
     if (profile !== DEFAULT_PROFILE && this.usesElectron(profile)) {
       prepareIdentityMode(this.deps.config, profile);
     }
-    const store = profile === DEFAULT_PROFILE
-      ? session.defaultSession
-      : session.fromPath(profileDataDir(this.deps.config, profile));
+    // The default one is there since the start (prepare). To begin it once more would hand its rules to whichever session begins now.
+    const store = profile === DEFAULT_PROFILE ? session.defaultSession : this.names.begin(this.rulesFor(profile), () => session.fromPath(profileDataDir(this.deps.config, profile)));
     const ready = this.prepareSession(store, profile).catch(err => {
       if (this.profileSessions.get(profile)?.ready === ready) this.profileSessions.delete(profile);
       throw err;
@@ -201,9 +248,21 @@ export class SessionProxyManager {
     prepareProfileEngineMode(this.deps.config, DEFAULT_PROFILE);
     if (this.usesElectron(DEFAULT_PROFILE)) prepareIdentityMode(this.deps.config, DEFAULT_PROFILE);
     this.personaApplier.install();
-    void app.whenReady().then(() => { authorizeOwnPages(uiSession(), this.deps.config.server); keepOffNetwork(uiSession(), this.deps.config.server); });
-    // A session of its own that nothing ever sets, so what it answers is the system's proxy as Chromium reads it.
-    useSystemProxy(async url => { await app.whenReady(); return await session.fromPartition('waymark-system-proxy').resolveProxy(url); });
+    this.names.first(this.rulesOfFirst());
+    this.prepared = this.prepare();
+    useSystemProxy(url => this.systemProxyFor(url));
+  }
+
+  /** The sessions that belong to no account: they reach this computer, and nothing else whatever asks for it. */
+  private async prepare(): Promise<void> {
+    await app.whenReady();
+    const { server } = this.deps.config;
+    this.names.begin(this.rulesOfFirst(), () => session.defaultSession);
+    if (!this.usesElectron(DEFAULT_PROFILE)) await session.defaultSession.setProxy({ mode: 'direct' });
+    const ui = await this.open(localLookupRules({ mode: 'pool', selector: 'none', direct: [server.host] }), uiSession);
+    authorizeOwnPages(ui, server);
+    keepOffNetwork(ui, server);
+    await Promise.all([ui.setProxy({ mode: 'direct' }), this.names.of(ui)]);
   }
 
   personaReady(contents: WebContents): Promise<void> { return this.personaApplier.ready(contents); }

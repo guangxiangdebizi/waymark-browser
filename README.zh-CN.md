@@ -13,7 +13,7 @@
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.44.0 有哪些变化](docs/releases/v0.44.0.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
+[English](README.md) · **简体中文** · [文档](docs/README.zh-CN.md) · [能做什么](#能做什么) · [0.45.0 有哪些变化](docs/releases/v0.45.0.zh-CN.md) · [从 0.10 到现在](#从-010-到-0402-走过了什么) · [从 0.10 升级](#从-0100-升级) · [实测结果](#实测结果) · [使用边界](#使用边界与注意事项)
 
 </div>
 
@@ -251,6 +251,7 @@ flowchart TD
 | 0.42.2 | 2026-12-30 | 手机模式下，等审计截图完成再点上传，拖动结束后再松手，减少下一次点按失效。 |
 | 0.43.0 | 2026-12-30 | 自动更新会自己装需要的依赖包。登录页不再被当成验证，内存不够时不关正在看的窗口，Mac 上一行命令就能装好 |
 | 0.44.0 | 2026-12-31 | 桌面窗口里的网站要用摄像头、麦克风、位置，得先问你；标签小图标不再让网站看到你的真实地址。你同意发布什么，就只发布什么。更新时浏览器不关，每个自动化有自己的页面 |
+| 0.45.0 | 2026-12-31 | 新账号的浏览器从启动起就是账号自己的时区、语言和鼠标，每个进程都一样。每条联网的路都登记在册、有检查。会打开新窗口的点击不再多等三秒 |
 
 </details>
 
@@ -319,7 +320,7 @@ waymark doctor
 
 [CI 配置](.github/workflows/ci.yml)在 Linux 和 Windows 上跑应用单元测试，在 Linux、macOS 和 Windows 上跑 Chrome 测试。Linux 还用虚拟显示器运行 Electron，重放接管演示。macOS 包含桌面应用的启停、下载和 AI 操作记录，macOS 的单元测试[每周单独跑一次](.github/workflows/macos-unit.yml)，其中少数还没通过，[都公开列着](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22)。Windows 上的 Electron 测试覆盖启动和外部协议。
 
-[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.44.0/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
+[发布流程](.github/workflows/release.yml)只在 Linux 上记录构建、静态检查和单元测试。没有额外记录时，macOS、Windows 和 Linux 桌面交互仍属于未验证项。这个版本[实际跑了哪些检查](docs/release-verification.md)，要看[发布时的验证记录](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.45.0/release-evidence.md)。[测试计划](scripts/release-checks.json)也没有覆盖真实手机、Windows 10、ARM 版 Windows 和 Linux，以及真实网站上的实际账号。
 
 启动 Waymark，等 AI 空闲后，运行 `waymark verify --offline --report-dir ./verify`，可以重放接管过程，检查本机访问限制。检查账号隔离需要两份配置。没能验证的项目列在 `not_verified` 里。
 

@@ -12,6 +12,60 @@ import { servePages, sleep, until } from './fixtures/electronApp.js';
 // person started. Real Electron, own folders and ports.
 after(endAll);
 
+test('#517: a missing account holds only its own tabs until it returns', async t => {
+  const data = await newData(), config = JSON.parse(readFileSync(data.config, 'utf8'));
+  const file = join(config.browser.userDataDir, 'waymark-workspace.json');
+  mkdirSync(config.browser.userDataDir);
+  config.browser.restoreWorkspace = true;
+  config.browser.openHomeOnStartup = false;
+  config.uiLanguage = 'en';
+  writeFileSync(config.settingsFile, JSON.stringify({ network: { checkEgress: false }, updates: { check: false } }));
+  writeFileSync(data.config, JSON.stringify(config));
+  const saved = { id: 17, profile: 'shop', url: 'http://shop.wm-restore.test/private?code=keep-local', title: 'private-title', openedBy: { agent: 'human' }, touched: true };
+  const other = { id: 18, url: 'http://127.0.0.1:9/catalogue', title: 'Open' };
+  writeFileSync(file, JSON.stringify({ savedAt: new Date(), nextPageId: 19, activePage: 17, tabs: [saved, other] }));
+  const tabs = async () => (await (await fetch(`http://127.0.0.1:${data.port}/api/tabs`)).json()).tabs as { id: number; profile: string }[];
+  const finish = async (run: ReturnType<typeof start>) => {
+    const since = Date.now();
+    try { await close(data, run.child); } finally {
+      const events = readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      const closed = events.filter(event => event.action === 'app.closed').at(-1);
+      t.diagnostic(`exit ${Date.now() - since} ms; runtime close ${closed?.detail.durationMs ?? 'unfinished'} ms; last event ${events.at(-1)?.action}`);
+    }
+  };
+  const first = start(data, { env: { WAYMARK_LANG: 'en', WAYMARK_HOME: data.directory } });
+  await ready(data, first.child).catch(error => { throw new Error(first.box()?.text ?? String(error)); });
+  assert.deepEqual((await tabs()).filter(tab => tab.id === 17 || tab.id === 18).map(tab => tab.id), [18]);
+  const notice = first.entries().find(entry => entry.notice && entry.text?.includes('shop'));
+  assert.match(notice?.text ?? '', /17.*waymark-workspace\.json/s);
+  assert.doesNotMatch(JSON.stringify(notice), /private|keep-local/);
+  await finish(first);
+  const ledger = readFileSync(join(config.audit.directory, 'events.jsonl'), 'utf8').split('\n').find(line => line.includes('tabs.restore_deferred'));
+  assert.equal(JSON.parse(ledger ?? '{}').detail?.reason, 'missing_profile');
+  assert.doesNotMatch(ledger!, /private-title|keep-local/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).tabs.filter((tab: { id: number }) => tab.id === 17), [saved]);
+  // Only the restored account's proxy knows this site. Check the actual first load, not just the lazy tab label.
+  const proxy = await servePages({ [saved.url.split('?')[0]]: '<title>Restored</title>' });
+  t.after(() => { proxy.server.closeAllConnections(); proxy.server.close(); });
+  const requests: string[] = [];
+  proxy.server.on('request', request => { if (request.url === saved.url) requests.push(request.url); });
+  config.profiles = { shop: { engine: 'electron', proxy: proxy.url } };
+  writeFileSync(data.config, JSON.stringify(config));
+  const second = start(data, { env: { WAYMARK_LANG: 'en', WAYMARK_HOME: data.directory } });
+  await ready(data, second.child);
+  assert.deepEqual((await tabs()).filter(tab => tab.id === 17).map(tab => tab.profile), ['shop']);
+  assert.ok(!second.entries().some(entry => entry.notice && entry.text?.includes('shop')));
+  const opened = await fetch(`http://127.0.0.1:${data.port}/api/tabs/activate`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': '1' },
+    body: JSON.stringify({ id: saved.id, show: false })
+  });
+  assert.equal(opened.status, 200);
+  await until('the restored account to load its tab through its proxy', () => requests.length > 0);
+  await finish(second);
+  assert.deepEqual(requests, [saved.url]);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).tabs.find((tab: { id: number }) => tab.id === 17).url, saved.url);
+});
+
 /** A copy of the build whose packages are links, so that one of them can be missing. */
 function copyOfApp(without: string): string {
   const app = join(root, `app-${without}`);

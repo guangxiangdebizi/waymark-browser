@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ownLoopbackPort } from '../../core/auth/loopbackGuard.js';
 import { launchArgs } from '../../core/experiment.js';
 import { hygieneSettings } from '../../core/options.js';
@@ -22,9 +23,10 @@ import { withDeviceShape } from '../persona/deviceSettings.js';
 import { PHONE_FEATURES } from '../persona/phonePersona.js';
 import { addressOf, appliedDevice, changeDevice, dueReason, exitMoved, notePresented, routeOf, type DeviceReason } from '../persona/deviceRotation.js';
 import { identityLedger } from '../persona/identityLedger.js';
-import { launchIdentity, presentedLanguages, type LaunchIdentity } from '../persona/identityLaunch.js';
+import { atStart, launchIdentity, type AtStart, type LaunchIdentity } from '../persona/identityLaunch.js';
 import type { DevicePersona } from '../persona/PersonaCatalog.js';
 import { bindPersonaToEngine, prepareIdentityMode, resolveIdentity } from '../persona/IdentityResolver.js';
+import { birthOf, saidByBrowser } from './birth.js';
 import { engineEchoReader, engineHostGpu, fitWindowToScreen } from './cdpEcho.js';
 import type { LaunchGate } from './LaunchGate.js';
 import { askToClose, folderFree, noteFolder, stopOwnedBrowser } from './ownedProcess.js';
@@ -56,7 +58,7 @@ export interface LaunchStealthChromiumInput {
 }
 
 /** `dpr`: the persona's, which its window really has. Emulated, it would come out of a ratio and shrink wheel events (#144). */
-type SpawnInput = LaunchStealthChromiumInput & BrowserOwned & { /** A phone: without the interfaces only a computer has (#181). */ phone?: boolean; dpr?: number; screen?: { width: number; height: number }; engineArgs?: string[] };
+type SpawnInput = LaunchStealthChromiumInput & BrowserOwned & Omit<AtStart, 'screen'> & { /** A phone: without the interfaces only a computer has (#181). */ phone?: boolean; dpr?: number; screen?: { width: number; height: number }; screenInfo?: string; engineArgs?: string[] };
 
 /** The binary a launch starts and what its provider said about it (#99): switches for probed capabilities, kernel-owned ones. */
 interface EngineBinary { exe: string; provider: string; args: string[]; owned: EngineCapability[]; blockWorkers: boolean }
@@ -150,7 +152,7 @@ async function spawnCdpOnce(input: SpawnInput, exe: string): Promise<SpawnedCdpB
   const opts = await chromeLaunchOptions(input.config, input.profile, exe, input.managedProxyPort);
   // This profile's extensions, in its own browser only (#120).
   const extensions = await extensionLaunch(input.config, input.profile, exe);
-  const port = await allocateFreePort();
+  const port = await allocateFreePort(), birth = birthOf(input.config, { ...input, screen: input.screenInfo });
   const args = launchArgs(oneBypassList([
     ...opts.args, ...extensions.args, `--user-data-dir=${input.userDir}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1',
     ...blinkSwitches(Boolean(input.phone), Boolean(input.config.browser.headless)), '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
@@ -158,11 +160,11 @@ async function spawnCdpOnce(input: SpawnInput, exe: string): Promise<SpawnedCdpB
     ...(input.engine === 'chromium' ? ['--disable-field-trial-config'] : []),
     '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling', '--no-service-autorun', '--disable-sync',
     ...cacheSwitches(input.config).map(([name, value]) => `--${name}=${value}`), '--disable-background-networking', '--disable-component-update', '--password-store=basic', '--use-mock-keychain',
-    `--window-size=${Math.min(1440, input.screen?.width ?? 1440)},${Math.min(900, input.screen?.height ?? 900)}`, ...(input.dpr ? [`--force-device-scale-factor=${input.dpr}`] : []), ...browserOwnedSwitches(input), ...(input.config.browser.headless ? ['--headless=new'] : []), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(input.engineArgs ?? []), 'about:blank'
+    `--window-size=${Math.min(1440, input.screen?.width ?? 1440)},${Math.min(900, input.screen?.height ?? 900)}`, ...(input.dpr ? [`--force-device-scale-factor=${input.dpr}`] : []), ...browserOwnedSwitches(input), ...birth.args, ...(input.config.browser.headless ? ['--headless=new'] : []), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(input.engineArgs ?? []), 'about:blank'
   ]));
   // Detached everywhere: on Windows a child that is not ends with its parent, and a handover (#142) needs it to stay.
   // A crash is the lifeline's business.
-  const proc = spawn(exe, args, { stdio: 'ignore', detached: true });
+  const proc = spawn(exe, args, { stdio: 'ignore', detached: true, env: { ...process.env, ...birth.env } });
   noteFolder(input.userDir, proc);
   proc.once('exit', ownLoopbackPort(port));
   const stopLifeline = attachParentLifeline(proc);
@@ -276,11 +278,13 @@ function windowDpr(persona: DevicePersona | undefined): number | undefined {
 async function startWithPersona(input: LaunchStealthChromiumInput, exe: EngineBinary, start: { route?: string; changed?: DeviceReason }, again = false): Promise<LaunchedStealthChromium | undefined> {
   const born = resolveIdentity(input.config, input.profile, { persist: false });
   const bornPersona = born.mode === 'persona' ? born.persona : undefined;
-  const shaped = bornPersona && withDeviceShape(bornPersona, deviceSettingsOf(input.config, input.profile)), dpr = windowDpr(shaped);
+  const shaped = bornPersona && withDeviceShape(bornPersona, deviceSettingsOf(input.config, input.profile));
   // Without it, shared and service workers tell the computer's browser.
   const userAgent = shaped && (shaped.phone || input.config.browser.headless) ? await headlessUserAgent(shaped, input.engine, exe.exe, exe.provider) : undefined;
-  const languages = shaped && presentedLanguages(input.config, shaped);
-  const boot = () => spawnCdpBrowser({ ...input, phone: Boolean(shaped?.phone), dpr, userAgent, languages, screen: shaped?.screen, engineArgs: exe.args }, exe.exe);
+  const told = shaped ? atStart(input.config, shaped) : {}, { screen: screenInfo, ...place } = told;
+  // A screen of the browser's own has its scale. Given twice, Chrome divides its size by both.
+  const dpr = screenInfo ? undefined : windowDpr(shaped);
+  const boot = () => spawnCdpBrowser({ ...input, phone: Boolean(shaped?.phone), dpr, userAgent, ...place, screen: shaped?.screen, screenInfo, engineArgs: exe.args }, exe.exe);
   const { proc, port, engineChrome, stopLifeline } = await (input.launchGate ? input.launchGate.run(boot) : boot());
   try {
     const read = input.config.network?.checkEgress === false ? undefined : input.readEcho ?? engineEchoReader(port);
@@ -289,16 +293,16 @@ async function startWithPersona(input: LaunchStealthChromiumInput, exe: EngineBi
       readGpu: () => engineHostGpu(input.engine, port)
     });
     const presented = launched.identity.mode === 'persona' ? launched.identity.persona : undefined;
-    const persona = presented && { ...presented, windowHasDpr: presented.screen.dpr === dpr, browserHasLanguages: languages !== undefined && presentedLanguages(input.config, presented) === languages, ...(exe.owned.length ? { kernelOwns: exe.owned } : {}) };
+    const persona = presented && { ...presented, windowHasDpr: presented.screen.dpr === dpr, browserHasLanguages: told.languages !== undefined && atStart(input.config, presented).languages === told.languages, ...(exe.owned.length ? { kernelOwns: exe.owned } : {}) };
     if (persona && !start.changed && exitMoved(input.config, persona, launched.egress)) {
       await askToClose(port).catch(() => undefined);
       await stopOwnedBrowser(proc, true);
       await stopLifeline();
       return undefined;
     }
-    // The exit is only known from inside the browser. Where it asks for other languages, the browser starts once more with
-    // those, before any site is opened; the next start already knows them.
-    if (persona && !again && presentedLanguages(input.config, persona) !== languages) {
+    // The exit is only known from inside the browser. Where it asks for another place or other languages, the browser starts
+    // once more with those, before any site is opened; the next start already knows them.
+    if (persona && !again && !isDeepStrictEqual(atStart(input.config, persona), told)) {
       await askToClose(port).catch(() => undefined);
       await stopOwnedBrowser(proc, true);
       await stopLifeline();
@@ -306,7 +310,9 @@ async function startWithPersona(input: LaunchStealthChromiumInput, exe: EngineBi
     }
     if (persona) {
       notePresented(input.config, input.profile, start.route, launched.egress);
-      await fitWindowToScreen(port, persona.screen);
+      if (persona.toldAtStart) persona.saysItself = await saidByBrowser(port, persona, told);
+      if (persona.saysItself?.includes('screen')) persona.windowHasDpr = true;
+      else await fitWindowToScreen(port, persona.screen);
     }
     const applied = () => recordApplied(input.profile, input.engine, launched, engineChrome, { ...start, config: input.config, egress: launched.egress });
     return await attachBrowser({ config: input.config, profile: input.profile, engine: input.engine, userDir: input.userDir, executablePath: exe.exe, proc, port, engineChrome, identity: launched, persona, onApplied: applied, stopLifeline });

@@ -8,7 +8,7 @@ import type { AppConfig } from '../types.js';
 import type { BrowserRuntime } from '../browser/BrowserRuntime.js';
 import { openHelp, type HumanHelp } from '../tasks/HumanHelp.js';
 import { copilotHtml } from '../web/copilot.js';
-import { OWN_PICTURES } from '../web/console.js';
+import { OWN_PARTS } from '../web/console.js';
 import { readFileSync } from 'node:fs';
 import { mountLiveView } from './liveViewWs.js';
 import type { AccessControl } from './accessControl.js';
@@ -37,7 +37,7 @@ function mountPages(app: express.Express, config: AppConfig, runtime: BrowserRun
   app.get('/copilot/:pageId', (req, res) => {
     const pageId = Number(req.params.pageId);
     if (!Number.isInteger(pageId) || pageId <= 0) { res.status(400).send('Invalid pageId'); return; }
-    res.set('Content-Security-Policy', `frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; ${OWN_PICTURES}`).type('html').send(copilotHtml(pageId, config.uiLanguage));
+    res.set('Content-Security-Policy', `frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'none'; ${OWN_PARTS}`).type('html').send(copilotHtml(pageId, config.uiLanguage));
   });
 }
 

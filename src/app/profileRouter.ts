@@ -28,6 +28,8 @@ import { MirrorRecovery } from './mirrorRecovery.js';
 export interface ProfileSessionPort {
   effectiveEngine(profile: string): ConcreteEngine;
   profileSession(profile: string): { ready: Promise<void> };
+  /** The same for whoever can wait for other sessions that are just beginning. */
+  openProfile(profile: string): Promise<{ ready: Promise<void> }>;
 }
 
 function normalizeUrlInput(input: string): string {
@@ -213,6 +215,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     if (!url) {
       return this.d.createNativeTab(randomUUID(), this.d.homeUrl, 'user', background, profile, true);
     }
+    await this.d.sessionMgr.openProfile(profile);
     return this.d.createNativeTab(randomUUID(), url, 'user', background, profile, false);
   }
 
@@ -417,6 +420,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
         if (wasHome && isCurrent() && state.cachedUrl.startsWith(this.d.homeUrl)) this.d.closeTab(id);
         return;
       }
+      await this.d.sessionMgr.openProfile(state.profile);
       const nextId = this.d.createNativeTab(randomUUID(), url, 'user', false, state.profile, false);
       if (wasHome && nextId !== id) this.d.closeTab(id);
       return;

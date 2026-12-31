@@ -2,6 +2,20 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## v0.45.0 - A browser that is born with its account
+
+**What a site can read**
+
+- **The browser of a new account has the account's time zone, language and mouse from its start, in Chrome, Edge and Chromium.** They were laid over each tab after it had opened, so a page that was leaving, or a tab whose Waymark had crashed or was being updated, named this computer. The browser is now told before it runs, every process it makes says the same, and Waymark asks it after each start whether it took them. Without a window it has the account's screen as well. Accounts you have start as before and keep what their sites know ([profiles](docs/profiles.md)). (#513)
+- A computer that nobody sits at, such as a server, no longer tells every site that it has no mouse. This holds for new accounts. (#513)
+- A tab that a page opens has Chrome's own functions from its first script, and the last report of a tab that closes names the account's screen. (#512)
+- The console limits where it can load resources from, and the desktop app applies DNS rules when a proxy session starts. A file that opens a connection has to say what it reaches and on whose route, or the build stops. See [proxy routing and its limits](docs/proxy.md), including when a restart is needed. (#510)
+
+**Tabs and clicks**
+
+- Waymark starts even if a saved tab belongs to a missing account. It keeps the address in the workspace, tells you which tab it set aside and restores it when the account returns. (#517)
+- Opening a web page after a link to a desktop app no longer adds a three-second wait. The click still reports the new tab when its site responds. (#518)
+
 ## v0.44.0 - What a site may not see, and updates that keep your browsers
 
 **Security: please upgrade**

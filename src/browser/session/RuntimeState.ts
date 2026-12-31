@@ -99,7 +99,8 @@ export interface RuntimeDriver extends Partial<PoolBridge> {
   deviceIdentity?(targetId: string): Promise<DeviceIdentityMetrics | undefined>;
   reapplyIdentity?(targetId: string): Promise<void>;
   /** Currently visible native tab webContents.id in the desktop window (#20, #21). */
-  reconfigureProfile?(name: string): Promise<void>;
+  /** Applies the route a profile has now. What it says is for whoever asked: a part that waits for the next start. */
+  reconfigureProfile?(name: string): Promise<string | undefined | void>;
   isWindowed?(shellId: number): boolean;
   activeShellTab?(): number | undefined;
   /** The tabs of the window from left to right, with the path of those that show a page of Waymark itself. Left out where the window cannot put them back after a restart (#496). */

@@ -47,7 +47,7 @@ test('a service worker that was stopped answers the next visit, with the same pe
     await page.goto(site);
     await page.waitForFunction(() => document.title === 'ready');
     const first = await visit();
-    assert.deepEqual([first.zone, first.locale, first.languages[0]], ['Asia/Tokyo', 'ja-JP', 'ja-JP']);
+    assert.deepEqual([first.zone, first.locale, first.languages[0]], ['Asia/Tokyo', 'ja', 'ja-JP']);
     for (let round = 0; round < 3; round++) {
       await page.goto(elsewhere);
       await cdp.send('Target.closeTarget', { targetId: (await worker())!.targetId });
@@ -84,7 +84,7 @@ test('a tab that goes to another site leaves the other tabs of its site where th
   const { port } = server.address() as AddressInfo, site = `http://localhost:${port}/`;
   const pool = new ExternalEnginePool(settings(root, engine), async () => 0);
   try {
-    const page = await pool.openPage('p', engine, () => undefined), here = ['Asia/Tokyo ja-JP 9', 'Asia/Tokyo ja-JP 9'];
+    const page = await pool.openPage('p', engine, () => undefined), here = ['Asia/Tokyo ja 9', 'Asia/Tokyo ja 9'];
     for (let round = 0; round < 3; round++) {
       await page.goto(site);
       await page.evaluate(() => { document.onclick = () => { window.open(location.href); }; });

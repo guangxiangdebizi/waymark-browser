@@ -5,9 +5,10 @@ import { noteAppLink } from '../session/appLinks.js';
 /**
  * The windows a page opens, known before they are tabs (#182). A tab is reported only once its site has answered, which
  * can take longer than an act looks for one. Chromium announces a window while the click is still being handled, and has
- * a target for it from then on. A window that it blocks is announced too and gets no target, so targets are counted.
+ * a target for it from then on. A window that it blocks is announced too and gets no target, so targets are looked at.
+ * An earlier request to open an external app can leave a target that never becomes a tab (#518).
  */
-interface Watch { announced: number; children: () => Promise<number> }
+interface Watch { announced: number; children: () => Promise<string[] | undefined> }
 const watches = new WeakMap<Page, Promise<Watch | undefined>>();
 
 const fileWindows = new WeakSet<Page>();
@@ -31,8 +32,8 @@ export interface WindowTabs {
 }
 
 export interface WindowWatch {
-  /** Wait for the tabs that `page` is opening. `tabs` tells which there are by now. */
-  arrived(tabs: () => Iterable<Page>, own?: WindowTabs): Promise<void>;
+  /** The desktop counts all its children. External browsers need target IDs only for tabs new to this action. */
+  arrived(tabs: () => Iterable<Page>, targetOf: (tab: Page, onlyNew: boolean) => Promise<string | undefined>, own?: WindowTabs): Promise<void>;
 }
 
 /** Call it before the input. undefined: this act opens no window, or the browser does not say. */
@@ -42,16 +43,26 @@ export async function watchWindows(page: Page, kind: string): Promise<WindowWatc
   if (!pending) watches.set(page, pending = watch(page));
   const seen = await soon(pending);
   if (!seen) return undefined;
-  const before = seen.announced;
+  const baseline = await soon(seen.children());
+  const earlier = new Set(baseline), before = seen.announced;
   return {
-    async arrived(tabs, own) {
+    async arrived(tabs, targetOf, own) {
       if (seen.announced === before) return;
+      const each = async <T>(ask: (tab: Page) => Promise<T>) => await Promise.all([...tabs()].map(tab => ask(tab).catch(() => undefined)));
       const ownTab = await own?.childrenOf(page).catch(() => undefined) !== undefined;
       // Asked again each time: a tab that was opened for a file closes by itself and is not waited for.
-      const expected = async () => (ownTab ? await own!.childrenOf(page).catch(() => 0) : await soon(seen.children())) ?? 0;
-      const isChild = async (tab: Page) => ownTab ? await own!.isChild(tab, page).catch(() => false) : await tab.opener().catch(() => null) === page;
-      const here = async () => (await Promise.all([...tabs()].map(isChild))).filter(Boolean).length;
-      for (const end = Date.now() + limitMs(OPENING_MS); Date.now() < end && await here() < await expected();) await new Promise(resolve => setTimeout(resolve, 25));
+      const coming = async () => {
+        if (ownTab) {
+          const here = await each(tab => own!.isChild(tab, page));
+          return here.filter(Boolean).length < (await own!.childrenOf(page).catch(() => 0) ?? 0);
+        }
+        const targets = await soon(seen.children());
+        if (!targets?.some(id => !earlier.has(id))) return false;
+        // Without an initial snapshot we must also account for tabs that were already open.
+        const here = new Set(await soon(each(tab => targetOf(tab, baseline !== undefined))));
+        return targets.some(id => !earlier.has(id) && !here.has(id));
+      };
+      for (const end = Date.now() + limitMs(OPENING_MS); Date.now() < end && await coming();) await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
 }
@@ -69,12 +80,12 @@ async function watch(page: Page): Promise<Watch | undefined> {
   } catch { return undefined; } // not Chromium, or the page is gone
 }
 
-/** How many tabs that this one opened exist, those that wait for their site included. */
-async function childrenOf(session: CDPSession): Promise<number> {
+/** The targets of the tabs that this one opened, those that wait for their site included. */
+async function childrenOf(session: CDPSession): Promise<string[] | undefined> {
   try {
     const [{ targetInfo }, { targetInfos }] = await Promise.all([session.send('Target.getTargetInfo'), session.send('Target.getTargets')]);
-    return targetInfos.filter(target => target.type === 'page' && target.openerId === targetInfo.targetId).length;
-  } catch { return 0; }
+    return targetInfos.filter(target => target.type === 'page' && target.openerId === targetInfo.targetId).map(target => target.targetId);
+  } catch { return undefined; }
 }
 
 async function soon<T>(work: Promise<T>): Promise<T | undefined> {

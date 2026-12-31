@@ -11,6 +11,7 @@ export interface PersonaCdpOverrides {
   userAgentOverride: UserAgentOverride | LanguageOverride;
   /** Absent when the persona keeps the host's geo: the engine's own time zone and locale stay. */
   timezoneId?: string;
+  /** Absent as well when the browser itself has it: it says so in every process from the first moment (#513). */
   locale?: string;
   hardwareConcurrency: number;
   /** A phone has its own viewport; any other device the window's. */
@@ -65,7 +66,9 @@ export function personaCdpOverrides(persona: DevicePersona): PersonaCdpOverrides
       ...languages,
       userAgentMetadata: clientHints(persona)
     },
-    ...(geo ? { timezoneId: persona.geo.timezone, locale: persona.geo.locale } : {}),
+    // A browser that has the zone itself needs it all the same: a renderer process is told of it some milliseconds after it
+    // begins, and the first script of a frame of another site can be faster (measured on 159: 123 of 200, with no session).
+    ...(geo ? { timezoneId: persona.geo.timezone, ...(persona.saysItself?.includes('locale') ? {} : { locale: persona.geo.locale }) } : {}),
     hardwareConcurrency: persona.hardwareConcurrency,
     deviceMetrics: persona.phone ? phoneMetrics(persona.phone) : { width: 0, height: 0, deviceScaleFactor: persona.windowHasDpr ? 0 : persona.screen.dpr, mobile: false, screenWidth: persona.screen.width, screenHeight: persona.screen.height },
     ...(place ? { geolocationOverride: place } : {})
@@ -112,7 +115,7 @@ export async function applyPersonaCdpOverrides(send: Send, persona: DevicePerson
     ...place,
     ...(cdp.geolocationOverride && layer('persona.geolocation') ? [optional('Emulation.setGeolocationOverride', cdp.geolocationOverride)] : []),
     ...(!layer('persona.screen') ? [] : persona.phone ? phoneCommands(persona.phone, targetType).map(([method, params]) => optional(method, params))
-      : targetType === 'page' ? [optional('Emulation.setDeviceMetricsOverride', cdp.deviceMetrics)] : [])
+      : targetType === 'page' && !persona.saysItself?.includes('screen') ? [optional('Emulation.setDeviceMetricsOverride', cdp.deviceMetrics)] : [])
   ]);
   return identity;
 }
@@ -155,7 +158,7 @@ export function buildEngineInitScript(persona: DevicePersona, targetType: 'page'
   const connection = persona.phone ? CONNECTION_JS : '';
   if (persona.noiseMode === 'compat' || persona.byScript) return buildPersonaInitScript(persona) + connection;
   const inexact = windowScale !== 1 && windowScale !== 2 && !persona.windowHasDpr;
-  const early = targetType === 'iframe' && Number(persona.chromeMajor) < FRAMES_FOLLOW_SCREEN;
+  const early = targetType === 'iframe' && Number(persona.chromeMajor) < FRAMES_FOLLOW_SCREEN && !persona.saysItself?.includes('screen');
   const screen = early || !persona.phone && inexact && targetType !== 'worker' ? frameScreenScript(persona) : '';
   return screen + (persona.kernelOwns?.includes('kernel.webglFamilies') ? '' : gpuScript(persona)) + (persona.memoryIsSet ? navigatorScript('deviceMemory', persona.deviceMemory) : '')
     + (persona.phone || persona.allowCrossOs ? navigatorScript('platform', persona.platform, true) : '') + connection;

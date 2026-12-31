@@ -7,14 +7,16 @@ import { perceptionHarness, type PerceptionHarness } from './fixtures/perception
 // "Open in the app": the address is one that only a program can open, and none does. The act answered "sent" and nothing
 // else, as if the click had not worked, so an agent clicked again (#497).
 const agent = { agent: 'codex', source: 'declared', transport: 'mcp-http', session: 'shop' } as Actor;
-const APP = 'wmtest-shop://item/1?id=2&token=abc';
+// A short hex value can also appear in a random trace ID and fail the redaction test.
+const SECRET = 'test-only-app-link-secret';
+const APP = `wmtest-shop://item/1?id=2&token=${SECRET}`;
 const PAGE = `<title>Shop</title><body><p id="said"></p>
   <a id="link" href="${APP}">Open in the app</a> <a id="intent" href="intent://item#Intent;scheme=wmtest-shop;package=org.example;end">Open</a>
   <button id="script" onclick="location.href='${APP}'">Open</button> <button id="late" onclick="setTimeout(() => { location.href = '${APP}'; }, 1200)">Open later</button>
   <a id="tab" target="_blank" href="${APP}">Open</a> <button id="window" onclick="window.open('${APP}')">Open</button>
   <button id="frame" onclick="document.body.append(Object.assign(document.createElement('iframe'), { src: '${APP}' }))">Open</button>
   <button id="web" onclick="location.href='${APP}'; setTimeout(() => { location.href = '/other'; }, 100)">Open, or the web page</button>
-  <form action="${APP}"><button id="form">Open</button></form> <a id="redirect" href="/redirect">Open</a>
+  <form action="${APP}"><input type="hidden" name="token" value="${SECRET}"><button id="form">Open</button></form> <a id="redirect" href="/redirect">Open</a>
   <button id="plain" onclick="said.textContent += 'pressed '">Plain</button> <button id="nothing">Nothing</button> <a id="other" href="/other">Other page</a> <a id="void" href="javascript:void 0">Nothing</a></body>`;
 
 interface Reply { outcome?: string; outcomeNote?: string; appLink?: { scheme: string; url: string; note: string }; after?: { url: string }; url?: string }
@@ -38,7 +40,8 @@ test('a click on a link that needs an app says so and names the scheme, however 
     assert.equal(reply.outcome, 'observed', how);
     assert.equal(reply.appLink?.scheme, how === '#intent' ? 'intent' : 'wmtest-shop', how);
     assert.match(reply.appLink!.note, /Do not repeat/, how);
-    assert.doesNotMatch(JSON.stringify(reply), /abc/, `${how}: a token of the address stays out`);
+    if (how !== '#intent') assert.equal(new URL(reply.appLink!.url).searchParams.get('token'), '***', how);
+    assert.ok(!JSON.stringify(reply).includes(SECRET), `${how}: a token of the address stays out`);
     assert.equal(page.url(), `${h.base}/`, how);
     assert.equal((await look(id)).appLink, undefined, `${how}: told once`);
   }

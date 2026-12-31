@@ -2,6 +2,8 @@ import { totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { ConcreteEngine } from '../../core/options.js';
 import { fromRoot } from '../../core/paths.js';
+import { chromeLocale } from '../../core/chromeLocale.js';
+import { layer } from '../../core/experiment.js';
 import { chromeDeviceMemory, hostOsFamily, personaOsToFamily, type HostOsFamily } from '../../core/personaSpec.js';
 import { systemVersion } from '../../core/systemVersion.js';
 import { deviceSettingsOf, identitySettings } from '../../profiles.js';
@@ -97,7 +99,7 @@ export async function launchIdentity(input: LaunchIdentityInput): Promise<Launch
   // persona.json keeps the place's own languages; the profile's `languages` only shape what is presented (#79).
   // persona.json keeps the device as drawn as well: what `device` sets is laid over it (#144).
   persona = withDeviceSettings(persona, device, device?.gpu ? await input.readGpu?.() : undefined);
-  persona = bindPersonaToEngine({ ...persona, geo: withLanguages(persona.geo, languages) }, input.engineChrome, input.engine, ownSystem && !input.config.browser.headless);
+  persona = bindPersonaToEngine({ ...persona, geo: presentedGeo(persona, languages) }, input.engineChrome, input.engine, ownSystem && !input.config.browser.headless);
   assertValidPersona(persona, validationOpts);
   return { identity: { ...identity, persona }, alignment: decided.alignment, ...(decided.countries ? { countries: decided.countries } : {}), ...(egress ? { egress } : {}) };
 }
@@ -130,15 +132,44 @@ async function settleDevice(input: LaunchIdentityInput, persona: DevicePersona):
 
 const ownLine = ({ config, profile }: Pick<LaunchIdentityInput, 'config' | 'profile'>) => !egressIdentityFor(config, profile, GEO_ECHO_URLS[0])?.viaProxy;
 
-/** The languages the whole browser must be started with, as `--accept-lang` takes them; none when the machine's own stay. */
-export function presentedLanguages(config: AppConfig, persona: DevicePersona): string | undefined {
-  const geo = withLanguages(persona.geo, identitySettings(config, persona.profile).languages);
-  return geo.source === 'host' ? undefined : geo.languages.join(',');
+/** The place as sites see it, in the profile's own languages. A persona made since #513 has the locale that Chrome has there. */
+export function presentedGeo(persona: DevicePersona, languages: readonly string[] | undefined): PersonaGeo {
+  const geo = withLanguages(persona.geo, languages);
+  return persona.toldAtStart && geo.source !== 'host' ? { ...geo, locale: chromeLocale(geo.locale) ?? geo.locale } : geo;
+}
+
+/** What the whole browser must be started with, since no DevTools session owns it or none is there in time; nothing where the machine's own stays. */
+export interface AtStart { /** As `--accept-lang` takes them. */ languages?: string; /** The language of the browser itself. */ locale?: string; zone?: string; /** For a browser without a window, as `--screen-info` takes it. */ screen?: string; pointer?: 'mouse' | 'touch' }
+
+export function atStart(config: AppConfig, persona: DevicePersona): AtStart {
+  const { source, languages, locale, timezone } = presentedGeo(persona, identitySettings(config, persona.profile).languages);
+  const device: AtStart = persona.toldAtStart ? {
+    pointer: persona.maxTouchPoints ? 'touch' : 'mouse',
+    ...(config.browser.headless && !persona.phone && !persona.byScript && layer('persona.screen') ? { screen: headlessScreen(persona.screen) } : {})
+  } : {};
+  if (source === 'host') return device;
+  return {
+    ...device,
+    languages: languages.join(','),
+    // Its texts can be read in a page (`validationMessage`). Where Chrome has none in this language, they are English and not the computer's.
+    ...(persona.toldAtStart && layer('persona.locale') ? { locale: chromeLocale(locale) ?? 'en-US' } : {}),
+    ...(persona.toldAtStart && layer('persona.timezone') ? { zone: timezone } : {})
+  };
+}
+
+/**
+ * The screen of a browser without a window, which has none of the computer's but one of 800 x 600 of its own. It is given
+ * in points of the panel, and Chrome rounds up to what pages read: 2560 at 1.5 is 1707. It has no bar at its edge: while
+ * Chrome takes a screenshot it says a screen without one, so a page would see the bar go and come back each time.
+ */
+function headlessScreen({ width, height, dpr }: DevicePersona['screen']): string {
+  const points = (css: number) => Math.floor(css * dpr);
+  return `{${points(width)}x${points(height)} devicePixelRatio=${dpr}}`;
 }
 
 /** The geo part of the next launch, decided by the same rule and written nowhere (the profiles listing, #79). */
 export function previewPersona(input: Pick<LaunchIdentityInput, 'config' | 'profile' | 'host'> & { poolRegion?: string; poolNode?: string; stored: DevicePersona; egress?: EgressGeo }): DevicePersona {
   const { geo: setting, languages } = identitySettings(input.config, input.profile);
   const { geo } = alignGeo({ setting, poolRegion: input.poolRegion, poolNode: input.poolNode, egress: input.egress, host: input.host, current: input.stored.geo, ownLine: ownLine(input) });
-  return { ...withDeviceShape(input.stored, deviceSettingsOf(input.config, input.profile)), geo: withLanguages(geo, languages) };
+  return { ...withDeviceShape(input.stored, deviceSettingsOf(input.config, input.profile)), geo: presentedGeo({ ...input.stored, geo }, languages) };
 }

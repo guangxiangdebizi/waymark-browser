@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -35,21 +35,25 @@ export interface LedgerEvent { id: string; action: string; status: string; times
 /**
  * The production layout with its own port and data: Electron started directly, the runtime in its main process. `args`:
  * switches of Electron. `directory`: that of an app which was stopped with `keep`, whose data the next start finds.
+ * `server`: the same without a window, as `node dist/index.js`.
  */
-export async function startElectronApp(options: { main?: string; config?: Record<string, any>; env?: Record<string, string>; args?: string[]; directory?: string } = {}) {
+export async function startElectronApp(options: { main?: string; config?: Record<string, any>; env?: Record<string, string>; args?: string[]; directory?: string; server?: boolean } = {}) {
   const directory = options.directory ?? mkdtempSync(join(tmpdir(), 'waymark-app-'));
   const probe = createServer();
   await new Promise<void>(done => probe.listen(0, '127.0.0.1', done));
   const { port } = probe.address() as { port: number };
   await new Promise<void>(done => probe.close(() => done()));
-  const { browser, ...rest } = options.config ?? {};
+  const { browser, network, updates, ...rest } = options.config ?? {}, settingsFile = join(directory, 'settings.json');
+  // These are only read from there. Without them a start asked the services that name an exit, on the internet.
+  const kept = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, any> : {};
+  writeFileSync(settingsFile, JSON.stringify({ ...kept, ...(updates ? { updates } : {}), network: { ...kept.network, checkEgress: false, ...network } }));
   writeFileSync(join(directory, 'config.json'), JSON.stringify({
-    settingsFile: join(directory, 'settings.json'), server: { port }, audit: { directory: join(directory, 'audit'), captureScreenshots: false },
-    challenge: { ocrPrewarm: 'off' }, network: { checkEgress: false }, ...rest,
+    settingsFile, server: { port }, audit: { directory: join(directory, 'audit'), captureScreenshots: false }, challenge: { ocrPrewarm: 'off' }, ...rest,
     browser: { engine: 'electron', userDataDir: join(directory, 'profile'), ambientMouse: { enabled: false }, ...browser }
   }));
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  const child = spawn(electronPath as unknown as string, [...extra, ...options.args ?? [], resolve(options.main ?? 'dist/app/electron-main.js')], {
+  const [program, ...args] = options.server ? [process.execPath, resolve(options.main ?? 'dist/index.js')] : [electronPath as unknown as string, ...extra, ...options.args ?? [], resolve(options.main ?? 'dist/app/electron-main.js')];
+  const child = spawn(program, args, {
     env: { ...desktopEnv(), ...options.env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1' }, stdio: ['ignore', 'pipe', 'pipe']
   });
   let log = '';
@@ -108,6 +112,12 @@ export async function startElectronApp(options: { main?: string; config?: Record
       return await until('a matching page', () => browser.contexts().flatMap(context => context.pages()).find(page => match(page.url())));
     },
     shell: () => app.page(url => url.includes('agent-shell=1')),
+    /** Closes the way a person does: what is still to be written is. */
+    async quit(ms = 30_000): Promise<void> {
+      const gone = new Promise<boolean>(done => child.once('exit', () => done(true)));
+      const response = await fetch(`${base}/api/restart/quit`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-waymark-local-settings': '1' }, body: '{"force":true}' });
+      if (!response.ok || !await Promise.race([gone, sleep(ms)])) throw new Error(`Waymark did not close: HTTP ${response.status}\n${log.slice(-2000)}`);
+    },
     async stop({ keep = false } = {}) {
       await devtools?.close().catch(() => undefined);
       const gone = new Promise(done => child.once('exit', done));

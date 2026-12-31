@@ -38,8 +38,8 @@ test('#80: every assigned ISO 3166-1 alpha-2 code is a geo with a valid time zon
 test('#80: profiles in countries outside the first twelve start with that country\'s time zone and languages', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wm-80-'));
   try {
-    const expected = { ru: ['Europe/Moscow', 'ru-RU'], in: ['Asia/Kolkata', 'en-IN'], ar: ['America/Argentina/Buenos_Aires', 'es-AR'], br: ['America/Sao_Paulo', 'pt-BR'],
-      id: ['Asia/Jakarta', 'id-ID'], th: ['Asia/Bangkok', 'th-TH'], nl: ['Europe/Amsterdam', 'nl-NL'], tr: ['Europe/Istanbul', 'tr-TR'], pt: ['Europe/Lisbon', 'pt-PT'], no: ['Europe/Oslo', 'nb-NO'] };
+    const expected = { ru: ['Europe/Moscow', 'ru'], in: ['Asia/Kolkata', 'en-GB'], ar: ['America/Argentina/Buenos_Aires', 'es-419'], br: ['America/Sao_Paulo', 'pt-BR'],
+      id: ['Asia/Jakarta', 'id'], th: ['Asia/Bangkok', 'th'], nl: ['Europe/Amsterdam', 'nl'], tr: ['Europe/Istanbul', 'tr'], pt: ['Europe/Lisbon', 'pt-PT'], no: ['Europe/Oslo', 'nb'] };
     const config = { browser: { userDataDir: root }, network: { checkEgress: false }, profiles: Object.fromEntries(Object.keys(expected).map(name => [name, { geo: name.toUpperCase() }])) } as unknown as AppConfig;
     profileSettings(config);
     for (const [name, [timezone, locale]] of Object.entries(expected)) {

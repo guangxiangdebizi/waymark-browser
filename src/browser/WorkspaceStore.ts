@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { Actor } from '../audit/Actor.js';
 import { fromRoot } from '../config.js';
-import { DEFAULT_PROFILE } from '../profiles.js';
+import { DEFAULT_PROFILE, isProfileName, profileSettings } from '../profiles.js';
 import type { AppConfig } from '../types.js';
 
 export interface WorkspaceTabEntry {
@@ -70,6 +70,15 @@ export class WorkspaceStore {
   private path: string;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private latest: (() => WorkspaceSaveInput) | undefined;
+  /** Kept on disk, never exposed as a usable tab of a different account (#517). */
+  private readonly deferred = new Map<number, { tab: WorkspaceTabEntry; reason: 'missing_profile' | 'open_failed' }>();
+
+  /** No title, address, or exception text on a lock screen or in the ledger. */
+  deferredTabs() {
+    return Array.from(this.deferred, ([id, { tab, reason }]) => ({
+      id, profile: tab.profile === undefined ? DEFAULT_PROFILE : isProfileName(tab.profile) ? tab.profile : '?', reason, file: WORKSPACE_FILE
+    }));
+  }
 
   constructor(private config: AppConfig) {
     this.path = join(fromRoot(config.browser.userDataDir), WORKSPACE_FILE);
@@ -147,6 +156,9 @@ export class WorkspaceStore {
       entry(id, lazy?.url ?? page.url(), lazy?.title ?? state.titles.get(id) ?? '', lazy?.profile ?? state.profiles.get(id), openedBy);
     }
     for (const [id, tab] of state.parked ?? []) if (!state.pages.has(id)) entry(id, tab.url, tab.title, tab.profile, tab.openedBy);
+    for (const [id, { tab }] of this.deferred) {
+      if (!state.pages.has(id) && !state.parked?.has(id) && !(tab.profile && state.passing?.(tab.profile))) tabs.push(tab);
+    }
     return {
       savedAt: new Date().toISOString(),
       nextPageId: state.nextPageId,
@@ -177,6 +189,8 @@ export class WorkspaceStore {
   }): Promise<void> {
     const saved = this.load();
     if (!saved?.tabs.length) return;
+    this.deferred.clear();
+    const profiles = profileSettings(this.config).profiles;
     deps.setNextId(Math.max(deps.nextId(), saved.nextPageId, ...saved.tabs.map(t => t.id + 1)));
     const blanks = deps.context.pages().filter(p => !deps.hasPage(p) && !p.isClosed() && (!p.url() || p.url() === 'about:blank'));
     for (const tab of saved.tabs) {
@@ -185,8 +199,18 @@ export class WorkspaceStore {
         continue;
       }
       const profile = tab.profile ?? DEFAULT_PROFILE;
-      if (deps.park?.(tab, profile)) continue;
-      const page = (profile === DEFAULT_PROFILE ? blanks.shift() : undefined) ?? await deps.createPage(profile);
+      if (!profiles.has(profile)) {
+        this.deferred.set(tab.id, { tab, reason: 'missing_profile' });
+        continue;
+      }
+      let page: Page;
+      try {
+        if (deps.park?.(tab, profile)) continue;
+        page = (profile === DEFAULT_PROFILE ? blanks.shift() : undefined) ?? await deps.createPage(profile);
+      } catch {
+        this.deferred.set(tab.id, { tab, reason: 'open_failed' });
+        continue;
+      }
       deps.register(page, tab.id);
       deps.markReported(tab.id);
       if (tab.touched) deps.markTouched?.(tab.id);

@@ -28,7 +28,7 @@ const resolvesRemotely = (server: ProxyServer) => server.kind === 'proxy' && ser
 export function localLookupRules(plan: ProxyPlan): string | undefined {
   const straight = resolverGlobs(plan.direct ?? []);
   const excluding = (hosts: string[]) => ['MAP * ~NOTFOUND', ...[...LOOPBACK, ...straight, ...hosts].map(host => `EXCLUDE ${host}`)].join(' , ');
-  const own = (server: ProxyServer) => server.kind === 'proxy' ? [server.host.replace(/^\[|\]$/g, '')] : [];
+  const own = (server: ProxyServer) => server.kind !== 'proxy' || /^(?:localhost|127\.[\d.]+|\[?::1\]?)$/.test(server.host) ? [] : [server.host.replace(/^\[|\]$/g, '')];
   if (plan.mode === 'pool') return excluding([]);
   if (plan.mode === 'fixed') return resolvesRemotely(plan.server) ? excluding(own(plan.server)) : undefined;
   if (plan.mode !== 'pac') return undefined;

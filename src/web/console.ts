@@ -54,10 +54,10 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': 
 
 /** Before anything is drawn: the theme and the width of the menu, or the page would show another one for a moment. */
 const FIRST_SCRIPT = `try{var d=document.documentElement.dataset,t=JSON.parse(localStorage.getItem('wm.theme')||'"system"'),m=localStorage.getItem('waymark.menu');if(t==='light'||t==='dark')d.theme=t;if(m==='full'||m==='rail')d.menu=m}catch(e){}`;
-/** Pictures come from this server or are made in the page. One of a site would be asked for past the proxy of the account it belongs to (#508). */
-export const OWN_PICTURES = "img-src 'self' data: blob:";
+/** Whatever a page of Waymark shows or asks for is this server's or made in the page. A site would be asked past the proxy of the account it belongs to (#508, #510). */
+export const OWN_PARTS = "img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; font-src 'self' data:; frame-src 'self'";
 /** Only the files of this page and that one line run here, whatever ends up in the HTML (#477). */
-export const CONSOLE_POLICY = `frame-ancestors 'none'; script-src 'self' 'sha256-${createHash('sha256').update(FIRST_SCRIPT).digest('base64')}'; object-src 'none'; base-uri 'none'; ${OWN_PICTURES}`;
+export const CONSOLE_POLICY = `frame-ancestors 'none'; script-src 'self' 'sha256-${createHash('sha256').update(FIRST_SCRIPT).digest('base64')}'; object-src 'none'; base-uri 'none'; ${OWN_PARTS}`;
 
 export function consoleHtml(language: string | undefined, options: ConsoleOptions = {}): string {
   const locale = normalizeLanguage(language);

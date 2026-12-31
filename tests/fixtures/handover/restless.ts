@@ -9,8 +9,10 @@ export interface Look { at: number; who: string; where: string; /** One document
  * A site that is never still (#142): its page, a frame of its own, a frame of another origin and a worker each send what
  * they see of the machine every 15 ms, and the page moves to the other origin a few times a second. The time comes from the script,
  * because a request can arrive long after it was made.
+ * `wayBack`: it moves once it has loaded. Chrome keeps no way back to a page that left before, and a slow computer needs
+ * longer for that than the page stays.
  */
-export async function restless(t: TestContext): Promise<{ url: string; looks: Look[]; /** When the page set out for another origin. */ moves: number[]; requests: Array<{ at: number; path: string; header: Record<string, unknown> }> }> {
+export async function restless(t: TestContext, { wayBack = false } = {}): Promise<{ url: string; looks: Look[]; /** When the page set out for another origin. */ moves: number[]; requests: Array<{ at: number; path: string; header: Record<string, unknown> }> }> {
   const looks: Look[] = [], moves: number[] = [], requests: Array<{ at: number; path: string; header: Record<string, unknown> }> = [];
   const pump = (who: string) => `const look = () => { const zone = Intl.DateTimeFormat().resolvedOptions(); return { zone: zone.timeZone, locale: zone.locale, offset: new Date(1e12).getTimezoneOffset(), languages: navigator.languages.join(), cores: navigator.hardwareConcurrency, agent: navigator.userAgent}; };
 let first = true, leaving = false; const doc = Math.random().toString(36).slice(2, 7); self.addEventListener('pagehide', () => { leaving = true; });
@@ -31,7 +33,8 @@ const tell = () => { const at = Date.now(), body = JSON.stringify({ at, who: '${
     else if (pathname === '/') {
       const step = Number(searchParams.get('step') ?? 0), [here, there] = step % 2 ? ['localhost', '127.0.0.1'] : ['127.0.0.1', 'localhost'];
       html(`<title>Kept</title><script>${pump('page')}</script><iframe src="/frame"></iframe><iframe src="http://${there}:${port}/frame"></iframe><img src="/img?${step}">
-<script>new Worker('/worker.js'); setTimeout(() => { navigator.sendBeacon('/moves', String(Date.now())); location.href = 'http://${there}:${port}/?step=${step + 1}'; }, ${120 + step % 7 * 60});</script><!-- ${here} -->`);
+<script>new Worker('/worker.js'); const move = () => { navigator.sendBeacon('/moves', String(Date.now())); location.href = 'http://${there}:${port}/?step=${step + 1}'; }, due = Date.now() + ${120 + step % 7 * 60};
+${wayBack ? "addEventListener('load', () => setTimeout(move, Math.max(1, due - Date.now())))" : 'setTimeout(move, due - Date.now())'};</script><!-- ${here} -->`);
     } else res.end();
   });
   await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));

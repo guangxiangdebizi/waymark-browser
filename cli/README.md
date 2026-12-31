@@ -96,6 +96,10 @@ with WaymarkClient(agent="reader", session="example") as wm:
 
 Use `wm.tools()` to list tools and `wm.call(name, args)` to call one. Leaving the block closes the connection. Close any tabs you opened explicitly, as above. If the connection breaks during a write, check the page before repeating it. For Playwright, see [temporary access to a signed-in profile](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/external-programs.md).
 
+## New in 0.45.0
+
+The browser of an account made from now on has the account's time zone, language and mouse from its start. The desktop app starts when a kept tab belongs to an account that is gone, and a click that opens a window answers without a wait of three seconds. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.45.0).
+
 ## New in 0.44.0
 
 Please upgrade: sites in a tab of the desktop window now ask before they get the camera, the microphone or your location, and their icons no longer come around the proxy of the account. A grant to publish covers what you saw. `waymark tidy` shows what takes up space, `waymark requests` what a site received, and an update of the desktop app keeps its browsers open. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.44.0).

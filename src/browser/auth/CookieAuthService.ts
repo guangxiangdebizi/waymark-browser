@@ -7,7 +7,7 @@ import { resolveDownloadTargetUrl } from '../actTargeting.js';
 import { AuthProbe, type AuthCheckInput, type AuthStatusResult, type CookieJar } from '../AuthProbe.js';
 import { ownRequests } from '../network/ProfileTransport.js';
 import { profileExternalEngine } from '../session/profileCookieJar.js';
-import { cookieRestoreInfo, domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from '../Cookies.js';
+import { assertDevToolsNearby, cookieRestoreInfo, domainMatches, readCdpCookies, toPlaywright, type CookieRecord } from '../Cookies.js';
 import { downloadDetail, type DownloadRecord } from '../Downloads.js';
 import { validateFiles } from '../media/Uploads.js';
 import { resolveUploadTarget } from '../media/uploadTarget.js';
@@ -100,6 +100,7 @@ export class CookieAuthService {
     if (action === 'import' && options.fromBrowser && this.isAnonymous(profile) && !options.allowAnonymousImport) {
       throw new WaymarkError('USAGE', `Profile ${profile} is an anonymous/pool profile; importing a local browser identity is not allowed.`, { profile });
     }
+    if (action === 'import' && options.fromCdp) assertDevToolsNearby(options.fromCdp);
     const parts = partsOf(action, options);
     if (parts.includes('storage') && !(action === 'import' && (options.fromCdp || options.fromBrowser) && options.domains?.length)) {
       throw new WaymarkError('USAGE', 'Site storage comes with import, fromBrowser or fromCdp, and domains: it is read only for the sites named. Nothing was imported.', { example: { action: 'import', fromCdp: 'http://127.0.0.1:9222', domains: ['qcc.com'], includeStorage: true } });

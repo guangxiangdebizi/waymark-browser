@@ -312,6 +312,11 @@ export class TabLifecycle {
       lazyTabs: this.s.lazyTabs, serverHost: this.s.config.server.host, serverPort: this.s.config.server.port
     });
     this.workspaceRestored = server;
+    for (const { id, ...detail } of this.s.workspace.deferredTabs()) {
+      // An update can also have passed a parked copy of the same tab.
+      if (detail.reason === 'missing_profile') this.s.parked.delete(id);
+      this.s.audit.record({ actor: SYSTEM_ACTOR, action: 'tabs.restore_deferred', status: 'warning', pageId: id, detail });
+    }
     // The shell has to know a restored tab's id too, or its task group and the user's Takeover button point at nothing.
     for (const id of this.s.lazyTabs.keys()) {
       const page = this.s.pages.get(id);

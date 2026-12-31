@@ -1,6 +1,6 @@
 {
   "name": "waymark-browser",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "private": true,
   "description": "Waymark is a desktop browser for AI agents and people. Automate tasks with MCP, Python or the CLI. You can take over a tab and review each step. Waymark Range compares what websites see in Waymark and ordinary Chrome.",
   "license": "MIT",
@@ -84,8 +84,8 @@
     "test:demo": "tsx tests/demo_e2e.ts",
     "test:agents": "node scripts/run-e2e.mjs agent_feedback agent_tools page_target reconnect frozen_engine tab_close idle idle_rules auth_status neo2 neo2:--desktop challenge_recheck frame_navigation",
     "test:input": "node scripts/run-e2e.mjs declared_controls drag react_input input_lanes external_lanes parallel_scroll downloads live_slider manual_view phone_runtime phone_window",
-    "test:accounts": "node scripts/run-e2e.mjs profiles profiles:electron profiles_chrome server_profiles saved_sign_ins_electron isolated/persona_electron isolated/sync_electron host_login",
-    "test:window": "node scripts/run-e2e.mjs desktop_start windows_shortcuts window_handover mirror_recovery:edge mirror_recovery:chrome address_bar exit_hangs no_window minimised_window minimised_engine shared_window inprocess inprocess:electron background_tabs background_tabs:auto background_painting desktop_console desktop_bounds_93 desktop_mainline_a desktop_preview skydive_ui runtime_recovery page_dialogs_electron idle_console_electron external_protocol app_links content_origin access_electron opened_tabs_electron site_permissions_electron worker_headers site_icon_electron popup_language_electron user_gesture_electron electron_download page_downloads_electron saved_files_electron whole_read_electron direct_hosts_electron localization isolated/netlog_electron isolated/challenge_focus isolated/user_agent:electron isolated/task_memory:electron",
+    "test:accounts": "node scripts/run-e2e.mjs profiles profiles:electron profiles_chrome server_profiles all_exits:desktop all_exits:server saved_sign_ins_electron isolated/persona_electron isolated/sync_electron host_login",
+    "test:window": "node scripts/run-e2e.mjs desktop_start windows_shortcuts window_handover mirror_recovery:edge mirror_recovery:chrome address_bar exit_hangs no_window minimised_window minimised_engine shared_window inprocess inprocess:electron background_tabs background_tabs:auto background_painting desktop_console desktop_bounds_93 desktop_mainline_a desktop_preview skydive_ui runtime_recovery page_dialogs_electron idle_console_electron external_protocol app_links content_origin access_electron opened_tabs_electron site_permissions_electron worker_headers site_icon_electron popup_language_electron born_right user_gesture_electron electron_download page_downloads_electron saved_files_electron whole_read_electron direct_hosts_electron localization isolated/netlog_electron isolated/challenge_focus isolated/user_agent:electron isolated/task_memory:electron",
     "test:pages": "node scripts/run-e2e.mjs console_tour step_requests layout assistant_console assistant_linked assistant_next reader_settings network_rules account_layout tabs_console tidy_settings safety_settings schedule_console when_console life_console guidance schedule_results issue_220_console instances_console recipes_console mounted_console automation_page recipe_schedule_console strategies_console sync_console profile_ui_92 live_arrange live_console live_view",
     "test:schedules": "node scripts/run-e2e.mjs schedule_live schedule_pool collect",
     "test:profiles": "tsx tests/profiles_e2e.ts && tsx tests/profiles_e2e.ts electron && tsx tests/profiles_chrome_e2e.ts",

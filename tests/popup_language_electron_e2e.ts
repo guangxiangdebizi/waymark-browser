@@ -30,7 +30,7 @@ try {
   for (const engine of engines) {
     const { id: page } = await app.call('tabs', { action: 'new', url: `${SAME}/?${engine}`, profile: engine });
     const own = await until(`${engine} to load`, () => said.get(`${engine}-worker`) && said.get(engine));
-    assert.match(own, /日本標準時.*"ja-JP"/, engine);
+    assert.match(own, /日本標準時.*"locale":"ja"/, engine);
     const heard = async (name: string) => await until(`${name} in ${engine}`, () => said.get(name));
     const compare = (what: string, seen: string) => { if (seen !== own) wrong.push(`${engine}, ${what}: ${seen}`); };
     const close = async () => { const { mine, otherAgents, user } = await app.call('tabs', { action: 'list' }); for (const tab of [...mine, ...otherAgents, ...user]) if (tab.profile === engine && tab.id !== page) await app.call('tabs', { action: 'close', page: tab.id }).catch(() => undefined); };

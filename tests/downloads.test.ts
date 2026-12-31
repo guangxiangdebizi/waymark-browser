@@ -49,7 +49,7 @@ test('server file names in the ways servers really write them', async () => {
   assert.equal(fileNameFor(null, 'https://x.test/files/100%25.pdf', 'en-US'), '100%.pdf');
   assert.equal(fileNameFor(null, 'https://x.test/files/50%-off.pdf', 'en-US'), '50%-off.pdf', 'an address that is not quite right still ends in a name');
   const site = await serve((_req, res) => { res.setHeader('content-disposition', sent('attachment; filename="年度报告.pdf"')); res.end('x'); }), dir = folder();
-  try { assert.equal((await new DownloadStore({}, dir).fetch({ url: `http://127.0.0.1:${site.port}/export`, cookies: jar({}) })).name, '年度报告.pdf'); }
+  try { assert.equal((await new DownloadStore({}, dir).fetch({ fetch, url: `http://127.0.0.1:${site.port}/export`, cookies: jar({}) })).name, '年度报告.pdf'); }
   finally { await site.close(); await removeDir(dir); }
 });
 
@@ -76,7 +76,7 @@ test('a file is saved in its own folder with size, hash and type; cookies go onl
   const dir = folder();
   try {
     const store = new DownloadStore({}, dir);
-    const record = await store.fetch({ url: `http://127.0.0.1:${site.port}/start`, cookies: jar({ '127.0.0.1': 'session=first-host', localhost: 'session=second-host' }), userAgent: 'Mozilla/5.0 Test', referer: `http://127.0.0.1:${site.port}/page#private` });
+    const record = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/start`, cookies: jar({ '127.0.0.1': 'session=first-host', localhost: 'session=second-host' }), userAgent: 'Mozilla/5.0 Test', referer: `http://127.0.0.1:${site.port}/page#private` });
     assert.equal(record.name, 'q3 report.pdf');
     assert.equal(record.bytes, body.length);
     assert.equal(record.contentType, 'application/pdf');
@@ -112,17 +112,17 @@ test('size limit, time limit and server errors leave nothing behind', async () =
   try {
     const store = new DownloadStore({ maxBytes: 4000, timeoutMs: 60000 }, dir);
     const url = (path: string) => `http://127.0.0.1:${site.port}${path}`;
-    await assert.rejects(() => store.fetch({ url: url('/declared'), cookies: jar({}) }), /5000 bytes, more than the 4000-byte limit/);
-    await assert.rejects(() => store.fetch({ url: url('/streamed'), cookies: jar({}) }), /larger than the 4000-byte limit; the part already received was deleted/);
-    await assert.rejects(() => store.fetch({ url: url('/streamed'), cookies: jar({}), maxBytes: 9000000 }), /larger than the 4000-byte limit/, 'a caller cannot raise the owner limit');
-    await assert.rejects(() => store.fetch({ url: url('/stall'), cookies: jar({}), timeoutMs: 300 }), /did not finish within 300 ms/);
+    await assert.rejects(() => store.fetch({ fetch, url: url('/declared'), cookies: jar({}) }), /5000 bytes, more than the 4000-byte limit/);
+    await assert.rejects(() => store.fetch({ fetch, url: url('/streamed'), cookies: jar({}) }), /larger than the 4000-byte limit; the part already received was deleted/);
+    await assert.rejects(() => store.fetch({ fetch, url: url('/streamed'), cookies: jar({}), maxBytes: 9000000 }), /larger than the 4000-byte limit/, 'a caller cannot raise the owner limit');
+    await assert.rejects(() => store.fetch({ fetch, url: url('/stall'), cookies: jar({}), timeoutMs: 300 }), /did not finish within 300 ms/);
     // A caller cannot raise the owner's time limit either.
     const strict = new DownloadStore({ timeoutMs: 300 }, dir);
     const started = Date.now();
-    await assert.rejects(() => strict.fetch({ url: url('/stall'), cookies: jar({}), timeoutMs: 60000 }), /did not finish within 300 ms/);
+    await assert.rejects(() => strict.fetch({ fetch, url: url('/stall'), cookies: jar({}), timeoutMs: 60000 }), /did not finish within 300 ms/);
     assert.ok(Date.now() - started < 5000, 'the owner limit applied');
-    await assert.rejects(() => store.fetch({ url: url('/missing'), cookies: jar({}) }), /answered 404/);
-    await assert.rejects(() => store.fetch({ url: url('/loop'), cookies: jar({}) }), /Too many redirects/);
+    await assert.rejects(() => store.fetch({ fetch, url: url('/missing'), cookies: jar({}) }), /answered 404/);
+    await assert.rejects(() => store.fetch({ fetch, url: url('/loop'), cookies: jar({}) }), /Too many redirects/);
     assert.deepEqual(readdirSync(dir), [], 'no partial files or folders');
   } finally { await site.close(); removeDir(dir); }
 });
@@ -134,11 +134,11 @@ test('only plain http(s) addresses, never with credentials or to Waymark itself'
     for (const [url, expected] of [['file:///etc/passwd', /Only http and https/], ['data:text/plain,hi', /Only http and https/], ['blob:https://x.test/1', /Only http and https/],
       ['javascript:alert(1)', /Only http and https/], ['https://user:pass@x.test/f', /user name or password/], ['not a url', /Not a valid address/],
       ['http://127.0.0.1:9510/api/audit/events', /its own server/]] as const) {
-      await assert.rejects(() => store.fetch({ url, cookies: jar({}), refuseOrigins: ['http://127.0.0.1:9510'] }), expected, url);
+      await assert.rejects(() => store.fetch({ fetch, url, cookies: jar({}), refuseOrigins: ['http://127.0.0.1:9510'] }), expected, url);
     }
     // A redirect to a refused address is refused too.
     const site = await serve((_req, res) => { res.writeHead(302, { location: 'file:///etc/passwd' }); res.end(); });
-    await assert.rejects(() => store.fetch({ url: `http://127.0.0.1:${site.port}/go`, cookies: jar({}) }), /Only http and https/);
+    await assert.rejects(() => store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/go`, cookies: jar({}) }), /Only http and https/);
     await site.close();
   } finally { removeDir(dir); }
 });
@@ -151,11 +151,11 @@ test('the owner\'s scanner: clean files are handed out; flagged or unscannable f
   const downloads = join(dir, 'downloads');
   try {
     const store = new DownloadStore({ scanCommand: [process.execPath, scanner, '{file}'] }, downloads);
-    const clean = await store.fetch({ url: `http://127.0.0.1:${site.port}/ok.txt`, cookies: jar({}) });
+    const clean = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/ok.txt`, cookies: jar({}) });
     assert.equal(clean.scan, 'clean');
     assert.equal(clean.scanner, process.execPath.split(/[\\/]/).pop());
     assert.equal(Buffer.from((await store.read(clean.id)).base64, 'base64').toString(), 'plain data');
-    const bad = await store.fetch({ url: `http://127.0.0.1:${site.port}/bad.exe`, cookies: jar({}) });
+    const bad = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/bad.exe`, cookies: jar({}) });
     assert.equal(bad.scan, 'flagged');
     assert.equal(bad.status, 'quarantined');
     assert.equal(bad.executable, true);
@@ -165,7 +165,7 @@ test('the owner\'s scanner: clean files are handed out; flagged or unscannable f
     assert.equal(existsSync(join(downloads, bad.id, 'file', 'bad.exe')), false);
     assert.equal(existsSync(join(downloads, bad.id, 'quarantine', 'bad.exe.quarantined')), true);
     const broken = new DownloadStore({ scanCommand: [join(dir, 'no-such-scanner')] }, downloads);
-    const unscanned = await broken.fetch({ url: `http://127.0.0.1:${site.port}/ok.txt`, cookies: jar({}) });
+    const unscanned = await broken.fetch({ fetch, url: `http://127.0.0.1:${site.port}/ok.txt`, cookies: jar({}) });
     assert.equal(unscanned.scan, 'scan-failed');
     assert.equal(unscanned.status, 'quarantined');
     await assert.rejects(() => broken.read(unscanned.id), /quarantined/);
@@ -182,19 +182,19 @@ test('a server-chosen name never overwrites Waymark\'s record, saved or quaranti
   const downloads = join(dir, 'downloads');
   try {
     const store = new DownloadStore({ scanCommand: [process.execPath, scanner, '{file}'] }, downloads);
-    const saved = await store.fetch({ url: `http://127.0.0.1:${site.port}/meta`, cookies: jar({}) });
+    const saved = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/meta`, cookies: jar({}) });
     assert.equal(saved.name, 'download.json');
     assert.equal(saved.sha256, createHash('sha256').update(payloads['/meta']).digest('hex'));
     assert.deepEqual(store.get(saved.id), JSON.parse(JSON.stringify(saved)), 'the record is intact');
     const bytes = Buffer.from((await store.read(saved.id)).base64, 'base64');
     assert.equal(createHash('sha256').update(bytes).digest('hex'), saved.sha256, 'get returns the file, not the record');
-    const flagged = await store.fetch({ url: `http://127.0.0.1:${site.port}/flag`, cookies: jar({}) });
+    const flagged = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/flag`, cookies: jar({}) });
     assert.equal(flagged.status, 'quarantined');
     assert.equal(store.get(flagged.id).status, 'quarantined', 'the record of a quarantined download.json is intact');
     assert.equal(readFileSync(join(downloads, flagged.id, 'quarantine', 'download.json.quarantined'), 'utf8'), payloads['/flag'].toString());
     await assert.rejects(() => store.read(flagged.id), /quarantined/);
     // A file named like the quarantine folder is just a file.
-    const odd = await store.fetch({ url: `http://127.0.0.1:${site.port}/other`, cookies: jar({}) });
+    const odd = await store.fetch({ fetch, url: `http://127.0.0.1:${site.port}/other`, cookies: jar({}) });
     assert.equal(Buffer.from((await store.read(odd.id)).base64, 'base64').toString(), 'quarantine dir name');
     assert.deepEqual((await store.list()).map(r => r.id).sort(), [saved.id, flagged.id, odd.id].sort());
   } finally { await site.close(); removeDir(dir); }

@@ -175,9 +175,42 @@
 
 ## 哪些请求走代理
 
+**按账号设置必须走代理的请求，代理不可用时会被拒绝。** 下面列出了仍可能直连或在本机查询域名的情况。
+
 标签和它所在 profile 发出的一切请求：页面加载、页面自己发的请求、WebSocket、`download`，还有 `auth_status` 的探测请求。后两种由 Waymark 自己发出，不管这个 profile 用的是哪种浏览器，走的都是它的代理；标签开在窗口里时，用的还是标签的那个浏览器 session，cookie 和 TLS 也一样。走代理时 WebRTC 只能走代理那条路。本机回环地址始终直连。
 
-标签栏里的网站图标也算在内。标签开在窗口里时，由标签自己的 session 去取，和 Chrome 的取法一样；Chrome 和 Edge 自己会取，窗口从它们的 profile 文件里读，第一次打开某个网站后大约十秒才有。Waymark 自己的页面（标签栏、控制台、提示卡片）不从任何网站加载东西：页面策略只允许 Waymark 自己的图片，它们用的 session 也只连得到这台电脑和 Waymark 监听的地址。
+标签栏里的网站图标也算在内。标签开在窗口里时，由标签自己的 session 去取，和 Chrome 的取法一样；Chrome 和 Edge 自己会取，窗口从它们的 profile 文件里读，第一次打开某个网站后大约十秒才有。Waymark 自己的页面（标签栏、控制台、提示卡片）不从任何网站加载东西：页面策略只允许 Waymark 自己的内容，它们用的 session 也只连得到这台电脑和 Waymark 监听的地址。
+
+有两道检查。`tests/all_exits_e2e.ts` 在本地测试环境里核对 Node 的连接事件和 Chromium 的网络日志。`scripts/exit-gates.mjs` 检查调用已知联网接口的源文件是否登记了目的地和路由。后者用于代码审查，不能代替系统防火墙，也不能核实已登记文件里每次调用的实际目的地。
+
+### 这条规则管不到的地方
+
+**路本身**
+
+- 代理要从这台电脑连过去，代理自己的域名也在这里查。
+- 你指定绕开代理的主机（`directHosts`、写成 `direct` 的规则），以及这台电脑自己。
+- SOCKS4 代理只收 IP 地址，不收域名，所以域名在这里查。请改用 SOCKS5。
+- 没有自己代理的账号（`system`、`direct`）和这台电脑上的普通浏览器一样，WebRTC 和域名查询也是。
+- 在 Waymark 自己的窗口里打开的账号，如果这次启动后已经用过、之后才第一次设代理：页面立刻走代理，但页面只是提示了一下的域名（`dns-prefetch`、通话用的服务器）在重启 Waymark 之前仍可能在这里查。改设置时的回复会说明这一点。设了 `browser.memory.networkServiceInProcess: false` 时，窗口里的账号都是这样。
+- 页面打不开时，Waymark 可能会看一下你内网里的某个地址不走代理能不能连上（见[下文](#代理出问题时)），不会向它发送任何内容。
+- 如果你用自己的浏览器打开控制台，在里面点网站链接，就会在那个浏览器里打开；在 Waymark 的窗口里点，则在账号里打开。
+
+**Chrome 和 Edge 自己要的东西。** 和页面一样，全部走这个账号的代理。在 Windows 上的 Chrome 159 和 Edge 159 里看到的有：
+
+| 浏览器 | 访问 | 用途 |
+|---|---|---|
+| Chrome | `clients2.google.com` | 对时 |
+| | `www.google.com`、`accounts.google.com` | 搜索、当前登录的是谁 |
+| | `www.gstatic.com`、`update.googleapis.com`、`optimizationguide-pa.googleapis.com`、`content-autofill.googleapis.com` | 密钥、组件更新、模型、表单 |
+| Edge | `edge.microsoft.com` | 对时、设置、拦截名单 |
+| | `www.bing.com`、`nav-edge.smartscreen.microsoft.com` | 搜索和购物、网址是否危险 |
+| Waymark 自己的窗口 | 没有 | |
+
+Chrome 和 Edge 的更新程序是 Windows 单独启动的，不属于任何账号。
+
+**Waymark 替账号查的东西**也走它的代理：查出口在哪里用 `www.cloudflare.com`、`ipinfo.io`、`get.geojs.io`、`ipapi.co` 和 `myip.ipip.net`，查域名由谁解析用 `edns.ip-api.com`（`network.checkEgress`、`network.checkDns`）。
+
+**Waymark 为自己联网**时不属于任何账号，走这台电脑自己的网络：有没有新版本、助手用的模型、你设的 webhook、同步用的存储、代理池的订阅和公共列表以及它们的域名服务器和内核。你挂载的程序和脚本想连哪里就连哪里。
 
 ## 要用户名的代理
 

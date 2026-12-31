@@ -86,7 +86,7 @@ const recipe = (extra: Partial<AuthRecipe> & { path?: string } = {}): AuthRecipe
   return { site: '127.0.0.1', probe: { url: `${site}${path ?? '/account'}`, loggedIn: { status: 200 }, loggedOut: { redirectTo: '/login' } }, sessionCookies: ['sid'], account: { meta: 'user-login' }, ...rest };
 };
 function probe(jar: FakeJar, options: Partial<ConstructorParameters<typeof AuthProbe>[0]> = {}): AuthProbe {
-  return new AuthProbe({ jar: () => jar, builtin: [], recipes: [recipe()], userAgent: async () => 'Mozilla/5.0 WaymarkTest', restoreInfo: () => undefined, ...options });
+  return new AuthProbe({ fetch, jar: () => jar, builtin: [], recipes: [recipe()], userAgent: async () => 'Mozilla/5.0 WaymarkTest', restoreInfo: () => undefined, ...options });
 }
 const count = (path: string) => requests.filter(r => r.path === path).length;
 

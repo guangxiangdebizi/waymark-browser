@@ -69,7 +69,7 @@ test('#79: an edit of the settings file is seen by the next listing, without a r
 
     write(settingsFile, { us: { geo: 'DE' }, keep: { label: 'Keep' }, added: { geo: 'BR' } });
     const after = await row(runtime, 'us');
-    assert.deepEqual([after.persona?.timezone, after.persona?.locale], ['Europe/Berlin', 'de-DE']);
+    assert.deepEqual([after.persona?.timezone, after.persona?.locale], ['Europe/Berlin', 'de']);
     assert(readFileSync(personaFile(join(root, 'data', 'profiles', 'us'))).equals(stored), 'the listing still writes nothing');
     assert.equal((await row(runtime, 'added')).persona?.timezone, 'America/Sao_Paulo');
     await assert.rejects(runtime.profiles('gone'), /Unknown profile/);
@@ -169,7 +169,7 @@ test('#79: live in a real browser: open tabs keep a profile as it is; its next s
     const second = await open('b');
     assert.deepEqual(await presented(second.id), ['America/Sao_Paulo', 'pt-BR', 'pt', 'en-US', 'en'], 'a profile added to the file opens at once');
     const listed = await row(runtime, 'a') as Row & { settingsPending?: { changed: string[]; appliesWhen: string; nextGeo?: { locale: string } } };
-    assert.deepEqual([listed.persona?.locale, listed.settingsPending?.changed, listed.settingsPending?.appliesWhen, listed.settingsPending?.nextGeo?.locale], ['ja-JP', ['languages'], 'tabs-closed', 'zh-CN']);
+    assert.deepEqual([listed.persona?.locale, listed.settingsPending?.changed, listed.settingsPending?.appliesWhen, listed.settingsPending?.nextGeo?.locale], ['ja', ['languages'], 'tabs-closed', 'zh-CN']);
     assert.deepEqual(await presented(first.id), ['Asia/Tokyo', 'ja-JP', 'ja', 'en-US', 'en'], 'the open tab is untouched');
     await assert.rejects(runtime.reconfigureProfile('a', { label: 'x' }), /when its tabs are closed/);
     await runtime.tabs('close', first.id);

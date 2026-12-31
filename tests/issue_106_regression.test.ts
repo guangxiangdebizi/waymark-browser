@@ -149,11 +149,17 @@ test('#106: a lease leaves the profile\'s identity as it is', live, async t => {
   const rig = await Rig.start(t, { browser: { persona: 'on', geo: 'JP' } }), state = stateOf(rig);
   const LOOK = 'JSON.stringify([Intl.DateTimeFormat().resolvedOptions().timeZone, Intl.NumberFormat().resolvedOptions().locale, navigator.languages, screen.width, screen.availHeight, devicePixelRatio, navigator.userAgent, navigator.hardwareConcurrency, matchMedia("(prefers-color-scheme: dark)").matches])';
   const { id } = await rig.runtime.tabs('new', undefined, `${rig.site}/own`, { profile: 'work' }) as { id: number }, own = state.pages.get(id)!;
+  // A step is kept with a picture, and Chrome lays a screen of its own over the page while it takes one. The page must not see that.
+  await own.evaluate(`{ const watch = new MessageChannel(), look = () => [screen.width, screen.height, screen.availWidth, screen.availHeight, innerWidth, innerHeight, outerWidth, outerHeight, devicePixelRatio].join(); window.screens = new Set();
+    watch.port1.onmessage = () => { screens.add(look()); setTimeout(() => watch.port2.postMessage(0), 1); }; watch.port2.postMessage(0); }`);
   const before = await own.evaluate(LOOK), seen = await own.evaluate('window.seen'), headers = rig.headers.get('/own');
   assert.match(String(before), /Asia\/Tokyo/);
   const same = async (when: string) => { for (const page of state.pages.values()) assert.equal(await page.evaluate(LOOK), before, `${when}: ${page.url()}`); };
   const lease = await rig.lease(), browser = await rig.connect(lease.cdpUrl, { isLocal: true }), context = browser.contexts()[0];
   await same('connected');
+  const watched = own.evaluate('new Promise(done => setTimeout(() => done([...screens]), 300))');
+  await own.screenshot();
+  assert.equal((await watched as string[]).length, 1, `one screen all the time: ${(await watched as string[]).join(' ; ')}`);
   const page = context.pages().find(item => item.url().endsWith('/own'))!;
   await page.goto(`${rig.site}/moved`);
   await page.screenshot({ clip: { x: 0, y: 0, width: 40, height: 40 } });

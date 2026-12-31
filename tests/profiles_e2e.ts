@@ -111,7 +111,10 @@ let log = '';
 // The copy of the session cookies is sealed. A key file in this folder does that in every session; Windows and a keyring do not (#143).
 async function start(): Promise<void> {
   const extra = (process.env.WAYMARK_ELECTRON_ARGS ?? '').split(/\s+/).filter(Boolean);
-  child = spawn(electronPath as unknown as string, [...extra, '--host-resolver-rules=MAP x.wm-dead.test 127.0.0.1', resolve('dist/app/electron-main.js')], { env: { ...desktopEnv(), WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1', WAYMARK_KEY_BACKEND: 'file' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The bridge resolves the same fixture as Chromium, without a local DNS entry or a server on the LAN.
+  const env = desktopEnv(), mapping = resolve('tests/fixtures/profileLocal.cjs').replaceAll('\\', '/');
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require="${mapping}"`].filter(Boolean).join(' ');
+  child = spawn(electronPath as unknown as string, [...extra, '--host-resolver-rules=MAP x.wm-dead.test 127.0.0.1', resolve('dist/app/electron-main.js')], { env: { ...env, WAYMARK_CONFIG: join(directory, 'config.json'), WAYMARK_INPROCESS: '1', WAYMARK_KEY_BACKEND: 'file' }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', chunk => { log += chunk; });
   child.stderr!.on('data', chunk => { log += chunk; });
   const started = Date.now();
@@ -234,14 +237,12 @@ try {
   assert.equal(dead.proxy, `http://127.0.0.1:${deadPort}`);
   assert.equal(dead.via, 'profile proxy');
 
-  // Electron maps the test name in start(). External browsers proxy loopback in this one profile
-  // so the very same local URL must fail before the switch and serve the fixture afterwards.
+  // The very same URL must fail before the switch and serve the fixture afterwards. External browsers proxy loopback in
+  // this one profile. The window does not, so use the fixture name resolved by its bridge after switching (#510).
   const switchUrl = resolveDesktopUsesElectron(config, 'dead') ? mappedUrl : `${siteUrl}/me`;
-  if (switchUrl !== mappedUrl) {
-    const blocked = await failure('tabs', { action: 'new', url: switchUrl, profile: 'dead', keepOnError: true });
-    assert.equal(blocked.code, 'NAVIGATION_FAILED');
-    assert.equal(blocked.netError, 'ERR_PROXY_CONNECTION_FAILED');
-  }
+  const blocked = await failure('tabs', { action: 'new', url: switchUrl, profile: 'dead', keepOnError: true });
+  assert.equal(blocked.code, 'NAVIGATION_FAILED');
+  assert.equal(blocked.netError, 'ERR_PROXY_CONNECTION_FAILED');
 
   const settings = () => JSON.parse(readFileSync(config.settingsFile, 'utf8'));
   const invalid = await fetch(base + '/api/profiles/dead', {

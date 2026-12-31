@@ -1973,6 +1973,8 @@
  "保存了 {0} 的登录": "Login de {0} salvo",
  "你改了保存的登录": "Você alterou os logins salvos",
  "Waymark 中断过": "O Waymark foi interrompido",
+ "找不到账号，未恢复标签页 {0}。地址保存在 {1}，恢复账号后请重启。": "Conta não encontrada. Abas não restauradas: {0}. Endereços em {1}. Restaure a conta e reinicie o Waymark.",
+ "未恢复标签页 {0}。地址保存在 {1}，重启时会再试。": "Abas não restauradas: {0}. Endereços em {1}. O Waymark tentará novamente na próxima inicialização.",
  "电脑重启或意外退出后，说明停了多久、漏了哪些定时任务": "Após reiniciar o computador ou uma falha: quanto tempo ficou parado e quais agendamentos perderam o horário",
  "电脑重启，停了 {0}": "O computador reiniciou; parado por {0}",
  "意外退出，停了 {0}": "Encerrou inesperadamente; parado por {0}",

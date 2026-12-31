@@ -185,9 +185,42 @@ Reasons to raise the number: separate sign-ins for accounts you run yourself, la
 
 ## What uses the proxy
 
+**If a request requires the account's proxy, Waymark refuses it when that route is unavailable.** The exceptions below explain which requests and name lookups can go directly.
+
 Everything of the tab and its profile: page loads, the page's own requests, WebSockets, `download`, and `auth_status` probes. The last two are sent by Waymark, on the profile's route whichever browser the profile runs in; for tabs in the window they use the same session as the tabs (cookies and TLS). Behind a proxy, WebRTC stays on the proxied path. Loopback stays direct.
 
-The icon in the tab strip belongs to it, too. For a tab in the window, the tab's own session asks for it, as Chrome would. Chrome and Edge ask for it themselves, and the window reads it from the files of their profile, about ten seconds after the first visit to a site. Waymark's own pages (strip, console, notices) load nothing from a site: their policy allows only pictures of Waymark, and their session reaches only this computer and the address Waymark listens on.
+The icon in the tab strip belongs to it, too. For a tab in the window, the tab's own session asks for it, as Chrome would. Chrome and Edge ask for it themselves, and the window reads it from the files of their profile, about ten seconds after the first visit to a site. Waymark's own pages (strip, console, notices) load nothing from a site: their policy allows only what is Waymark's own, and their session reaches only this computer and the address Waymark listens on.
+
+Two checks cover this behavior. `tests/all_exits_e2e.ts` exercises local fixtures using Node connection events and Chromium network logs. `scripts/exit-gates.mjs` checks that source files using known networking APIs declare their destination and route. This is a code review check, not a system firewall: it cannot verify the actual destination of each call in a registered file.
+
+### What the rule does not cover
+
+**The way itself**
+
+- The proxy is connected to from here, and its own name is looked up here.
+- Hosts you send around the proxy (`directHosts`, rules with `direct`) and this computer itself.
+- A SOCKS4 proxy takes addresses, not names, so names are looked up here. Use SOCKS5 instead.
+- An account without a proxy of its own (`system`, `direct`) goes like any browser of this computer, WebRTC and names included.
+- An account that runs in Waymark's own window and got its first proxy after it was used in this run: pages leave through the proxy at once, but names that a page only hints at (`dns-prefetch`, the server of a call) can still be looked up here until Waymark starts again. The answer to the change says so. The same holds for every account in the window with `browser.memory.networkServiceInProcess: false`.
+- A page that did not load: Waymark may look whether an address of your own network answers without the proxy ([below](#when-the-proxy-fails)). Nothing is sent there.
+- With the console open in a browser of your own, a link to a site that you click there opens in that browser. In Waymark's window it opens in the account.
+
+**What Chrome and Edge ask for themselves.** All of it goes through the proxy of the account, like its pages. Seen with Chrome and Edge 159 on Windows:
+
+| Browser | Asks | For |
+|---|---|---|
+| Chrome | `clients2.google.com` | the time |
+| | `www.google.com`, `accounts.google.com` | search, who is signed in |
+| | `www.gstatic.com`, `update.googleapis.com`, `optimizationguide-pa.googleapis.com`, `content-autofill.googleapis.com` | keys, updates of its parts, models, forms |
+| Edge | `edge.microsoft.com` | the time, settings, block lists |
+| | `www.bing.com`, `nav-edge.smartscreen.microsoft.com` | search and shopping, whether an address is dangerous |
+| Waymark's window | nothing | |
+
+The updaters of Chrome and Edge are programs of their own that Windows starts; they are not part of an account.
+
+**What Waymark asks for an account** goes through its proxy as well: `www.cloudflare.com`, `ipinfo.io`, `get.geojs.io`, `ipapi.co` and `myip.ipip.net` for the place of the exit, `edns.ip-api.com` for the resolver (`network.checkEgress`, `network.checkDns`).
+
+**What Waymark asks for itself** belongs to no account and goes this computer's own way: whether there is a newer version, the models of the assistant, your webhooks, the storage for sync, subscriptions and public lists of the pool with their name servers and its core. Programs and scripts that you mount go where they want to.
 
 ## Proxies that ask for a user name
 

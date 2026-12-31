@@ -1,5 +1,8 @@
 // Cookie portability: normalize cookies between CDP / Playwright / Electron shapes, read them from another
 // Chromium over its DevTools endpoint, and keep session cookies across restarts the way a normal browser does.
+import { isIP } from 'node:net';
+import { isPrivateAddress, isPrivateName } from '../core/privateAddress.js';
+import { WaymarkError } from '../errors.js';
 
 /** Common subset of a CDP Network.Cookie, a Playwright cookie and an Electron cookie. */
 export interface CookieRecord {
@@ -52,12 +55,24 @@ export function toPlaywright(cookie: CookieRecord): PlaywrightCookie {
   };
 }
 
+/**
+ * The browser somebody names has to be on this computer or its own network. The address comes from a caller, and what is on
+ * the internet would hear from this computer past the proxy of every account, whether it is a browser or not (#510).
+ */
+export function assertDevToolsNearby(endpoint: string): void {
+  const host = URL.canParse(endpoint) && /^(?:https?|wss?):$/.test(new URL(endpoint).protocol) ? new URL(endpoint).hostname.replace(/^\[|\]$/g, '') : undefined;
+  if (host && (isIP(host) ? isPrivateAddress(host) : isPrivateName(host))) return;
+  throw new WaymarkError('USAGE', host
+    ? `fromCdp reads a browser on this computer or its own network, and ${host} is neither: it would see this computer's own address, whatever proxy the profile has. Bring its port here, for example with ssh -L 9222:127.0.0.1:9222 ${host}, and use http://127.0.0.1:9222. Nothing was imported.`
+    : 'fromCdp is the DevTools endpoint of a browser, such as http://127.0.0.1:9222. Nothing was imported.', { reason: host ? 'devtools-far' : 'devtools-address', example: { action: 'import', fromCdp: 'http://127.0.0.1:9222' } });
+}
+
 /** Reads every cookie from another Chromium-based browser through its DevTools endpoint, e.g. http://127.0.0.1:9222. */
 export async function readCdpCookies(endpoint: string, timeoutMs = 15000): Promise<CookieRecord[]> {
   const base = endpoint.replace(/\/+$/, '');
   let wsUrl = base;
   if (/^https?:/i.test(base)) {
-    const response = await fetch(`${base}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(`${base}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`DevTools endpoint answered HTTP ${response.status}`);
     const info = await response.json() as { webSocketDebuggerUrl?: string };
     if (!info.webSocketDebuggerUrl) throw new Error('DevTools endpoint did not report webSocketDebuggerUrl');

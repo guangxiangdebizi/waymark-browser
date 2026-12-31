@@ -11,7 +11,7 @@ import { createMcpServer, type McpOptions } from './mcp/server.js';
 import { handleMuxedRequest } from './mcp/sessionMux.js';
 import { introduceAgain, type McpSession, type SavedSession } from './mcp/sessions.js';
 import { dashboardHtml } from './web/dashboard.js';
-import { OWN_PICTURES } from './web/console.js';
+import { OWN_PARTS } from './web/console.js';
 import { mountConsole } from './web/consoleRoutes.js';
 import { mountPlaza } from './web/plazaRoutes.js';
 import { plazaOf } from './ecosystem/plaza/service.js';
@@ -139,7 +139,7 @@ function startSweeper(tasks: TaskStore, identities: IdentityRegistry, idleMs: ()
  */
 function refuseFraming(res: Response): void {
   res.set('X-Frame-Options', 'DENY');
-  res.set('Content-Security-Policy', `frame-ancestors 'none'; ${OWN_PICTURES}`);
+  res.set('Content-Security-Policy', `frame-ancestors 'none'; ${OWN_PARTS}`);
 }
 
 /**

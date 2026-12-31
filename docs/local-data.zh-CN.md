@@ -29,6 +29,7 @@
 | 保持同步的 profile | `data/sync/`、profile 文件夹里的 `waymark-sync.json`，以及你选的文件夹、共享或存储桶里的 `waymark-sync/` | 只有你开了同步的 profile 才有（[sync](sync.md)）：这台电脑的编号、存放的地方（不含密码）、这台电脑上是哪个版本。正要交给浏览器的 Cookie 在 `waymark-sync-cookies.enc`，加密保存。存放在外面的内容用你的口令加密；口令在 `data/secrets/sync.enc`，加密保存。 | 本机的到你关闭同步为止。外面的到你删除为止：保留最近十个版本，以及三十天内每天一个。 |
 | 加密的机密 | `data/secrets/`、`data/network/nodes.enc` | 设置里的代理密码和订阅地址、密钥与加密文件清单、节点池的节点（[密钥存储](secret-store.zh-CN.md)）。密钥本身在操作系统的密钥存储里。 | 直到你删除。`waymark secrets --rotate` 更换密钥。 |
 | 公开列表里的节点 | `data/network/public-nodes.json` | [公开列表](proxy.zh-CN.md#谁都能读的公开列表)最近一次读到的节点，列表打不开时启动用。 | 每次刷新重写。 |
+| 时区 | `data/zones/<时区>/windowsZones.res` | Windows：告诉账号的浏览器它在哪个时区的一张表（[profiles](profiles.zh-CN.md#身份persona-还是本机)）。里面没有网站和账号的任何内容。 | 没有了会重新生成。 |
 | 采集读到的内容 | `data/collected/collected.sqlite`、`data/collected/raw/<网站>/<日期>.jsonl.gz` | [现成的采集](strategies.zh-CN.md)从公开网页读到的内容：看了谁、看了什么、每次读到的数字，以及各网站放行过哪些出口和国家。`raw/` 是网站当时返回的原文。采集不登录，所以里面没有登录信息。 | 读出来的数据一直保留到你删除。原文也一直保留，除非用 `collecting.keepRawDays` 设定几天后删除。 |
 | 下载文件 | `data/downloads/<id>/` | Agent 用 `download` 工具下载的文件和网页自己存下的文件（`file/<名称>`）、记录文件 `download.json`（地址、大小、SHA-256、扫描结果），以及配置了扫描器时被标记文件的 `quarantine/`。Waymark 从不打开下载的文件。 | 直到你删除（`waymark downloads delete ID`）。设置文件里的 `downloads.directory` 可改目录。 |
 | 应用日志 | `~/.waymark/logs/app.log` | `waymark start` 启动的应用的控制台输出：启动信息、警告和错误。 | 到 10 MB 时移到 `app.log.1`，更早的依次移到 `.2`、`.3`；启动时和运行中都会检查。移动的那一瞬间写入的行可能丢失。 |

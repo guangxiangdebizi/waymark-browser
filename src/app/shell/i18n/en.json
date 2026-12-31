@@ -1973,6 +1973,8 @@
  "保存了 {0} 的登录": "Saved the sign-in for {0}",
  "你改了保存的登录": "You changed the saved sign-ins",
  "Waymark 中断过": "Waymark was interrupted",
+ "找不到账号，未恢复标签页 {0}。地址保存在 {1}，恢复账号后请重启。": "Account missing. Tabs not restored: {0}. Addresses are in {1}. Restore the account and restart Waymark.",
+ "未恢复标签页 {0}。地址保存在 {1}，重启时会再试。": "Tabs not restored: {0}. Addresses are in {1}. Waymark will retry at the next start.",
  "电脑重启或意外退出后，说明停了多久、漏了哪些定时任务": "After a restart of the computer or a crash: how long it was down and which schedules missed their time",
  "电脑重启，停了 {0}": "The computer restarted; down for {0}",
  "意外退出，停了 {0}": "It ended unexpectedly; down for {0}",

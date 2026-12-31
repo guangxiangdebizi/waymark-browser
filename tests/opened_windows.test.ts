@@ -11,7 +11,9 @@ const server = createServer((req, res) => {
   const send = (body: string) => { res.setHeader('content-type', 'text/html'); res.end(`<!doctype html>${body}`); };
   if (req.url!.startsWith('/slow')) { setTimeout(() => send(`<title>${req.url}</title>`), 900); return; }
   send(`<title>List</title><a id="link" href="/slow${req.url}" target="_blank">Open</a>
-    <button id="two">Two</button><button id="none">None</button><script>
+    <button id="two">Two</button><button id="none">None</button><button id="app">App</button>
+    <button id="web" onclick="window.open('/ready')">Web</button><script>
+    app.onclick = () => window.open('wmtest-none-1://window');
     two.onclick = () => { window.open('/slow/one'); window.open('/slow/two'); };
   </script>`);
 });
@@ -42,4 +44,21 @@ test('#182: a window that the browser blocks, and a click that opens none, are n
   assert.deepEqual(await click(page, '#none'), []);
   const none = performance.now() - second;
   assert.ok(both < 3000 && none < 2500, `${Math.round(both)} ms and ${Math.round(none)} ms`);
+});
+
+test('#518: the target a window for an app leaves behind is not waited for by later windows', { timeout: 60_000 }, async t => {
+  const page = await open('/e'), took: number[] = [];
+  const timed = async (selector: string, paths: string[]) => {
+    const start = performance.now();
+    assert.deepEqual(await click(page, selector), paths);
+    return Math.round(performance.now() - start);
+  };
+  const plain = await timed('#none', []);
+  await click(page, '#app');
+  const popup = await timed('#web', ['/ready']);
+  for (let i = 0; i < 2; i++) took.push(await timed('#link', ['/slow/e']));
+  t.diagnostic(`ordinary ${plain} ms, window.open ${popup} ms, 900 ms site ${took} ms`);
+  // A local popup must not spend the three-second window budget waiting for an app.
+  assert.ok(popup - plain < 1500, `window.open added ${popup - plain} ms`);
+  assert.ok(Math.min(...took) < 2800, `${took} ms, with a site that answers after 900`);
 });

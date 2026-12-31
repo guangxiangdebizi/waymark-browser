@@ -2,9 +2,9 @@ import type { Cookie, Session } from 'electron';
 import { cookieUrl, toPlaywright, type CookieRecord } from '../browser/Cookies.js';
 
 /** Cookies of a named profile for the runtime (default uses the DevTools context), in Playwright's shape. */
-export function profileCookieOps(profileSession: (profile: string) => { session: Session; ready: Promise<void> }) {
+export function profileCookieOps(profileSession: (profile: string) => Promise<{ session: Session; ready: Promise<void> }>) {
   return async (profile: string, op: 'get' | 'set' | 'clear', arg?: unknown): Promise<unknown> => {
-    const store = profileSession(profile);
+    const store = await profileSession(profile);
     await store.ready;
     const jar = store.session.cookies;
     const shape = (c: Cookie) => ({

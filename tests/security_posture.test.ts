@@ -185,10 +185,10 @@ test('a download the owner\'s scanner flags, or cannot check, is quarantined and
     const port = (site.address() as { port: number }).port, scanner = join(dir, 'scan.mjs');
     writeFileSync(scanner, "import { readFileSync } from 'node:fs'; process.exit(readFileSync(process.argv[2], 'utf8').includes('EICAR') ? 2 : 0);");
     const store = new DownloadStore({ scanCommand: [process.execPath, scanner, '{file}'] }, join(dir, 'downloads'));
-    const bad = await store.fetch({ url: `http://127.0.0.1:${port}/bad.exe`, cookies: async () => '' });
+    const bad = await store.fetch({ fetch, url: `http://127.0.0.1:${port}/bad.exe`, cookies: async () => '' });
     assert.deepEqual([bad.status, bad.path], ['quarantined', undefined]);
     await assert.rejects(store.read(bad.id), /quarantined/);
-    const unscannable = await new DownloadStore({ scanCommand: [join(dir, 'no-scanner')] }, join(dir, 'downloads')).fetch({ url: `http://127.0.0.1:${port}/ok.txt`, cookies: async () => '' });
+    const unscannable = await new DownloadStore({ scanCommand: [join(dir, 'no-scanner')] }, join(dir, 'downloads')).fetch({ fetch, url: `http://127.0.0.1:${port}/ok.txt`, cookies: async () => '' });
     assert.equal(unscannable.status, 'quarantined', 'a scanner that cannot run does not let the file through');
   } finally { site.closeAllConnections(); site.close(); removeDir(dir); }
 });

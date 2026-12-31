@@ -12,20 +12,19 @@ import { Readable } from 'node:stream';
  * profile's own bridge (sessionProxy.ts), so no request here is ever asked for one.
  */
 export function profileFetch(
-  getSession: (profile: string) => { session: Session; ready: Promise<void> },
-  applyProxy: (session: Session, profile: string) => Promise<void>,
+  getSession: (profile: string) => Promise<{ session: Session; ready: Promise<void> }>,
+  onRoute: (profile: string, make: () => Session) => Promise<Session>,
   anonymous = new Map<string, Promise<Session>>()
 ): (profile: string) => typeof fetch {
   function anonymousSession(profile: string): Promise<Session> {
     let pending = anonymous.get(profile);
     if (!pending) {
       pending = (async () => {
-        const twin = session.fromPartition(`waymark-anonymous-${profile}`);
+        const twin = await onRoute(profile, () => session.fromPartition(`waymark-anonymous-${profile}`));
         twin.webRequest.onHeadersReceived((details, callback) => {
           const headers = Object.fromEntries(Object.entries(details.responseHeaders ?? {}).filter(([name]) => name.toLowerCase() !== 'set-cookie'));
           callback({ responseHeaders: headers });
         });
-        await applyProxy(twin, profile);
         return twin;
       })();
       anonymous.set(profile, pending);
@@ -39,7 +38,7 @@ export function profileFetch(
     if (init?.credentials !== 'include') {
       return sessionFetch(await anonymousSession(profile))(input, init);
     }
-    const store = getSession(profile);
+    const store = await getSession(profile);
     await store.ready;
     return sessionFetch(store.session)(input, init);
   });
