@@ -1,0 +1,151 @@
+name: Verify the 0.46.0 Windows installer
+on:
+  push:
+    branches: [build/installer-0460-8bfe5d3c]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      SOURCE: 8bfe5d3c648ba0eb8ef9025c2706948288b4c048
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'true'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8bfe5d3c648ba0eb8ef9025c2706948288b4c048
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.17.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the release source and previous installers
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE) { throw 'Checkout mismatch' }
+          $repo = "https://github.com/$env:GITHUB_REPOSITORY"
+          $ref = git ls-remote --refs "$repo.git" refs/heads/try/v0.46.0-8bfe5d3c
+          if ($LASTEXITCODE -or ($ref -split '\s+')[0] -ne $env:SOURCE) { throw 'Tested revision mismatch' }
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne '0.46.0') { throw 'Unexpected package' }
+          $checks = @{
+            '0.45.0' = '05265c8327432e7d2d5b819545f5078cf34a63afe615c7e92facf7159510255c'
+            '0.43.0' = 'c692d88022aaf3aa1edc740756698f2a669a9c31525b1277ae20de12803a4d5e'
+            '0.44.0' = '3e893a21ae2267614dd780cef0ec80c9c244cbc71676a6f9e711ba5d11b381bf'
+          }
+          foreach ($v in $checks.Keys) {
+            $name = "Waymark-Setup-$v.exe"
+            $old = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest "$repo/releases/download/v$v/$name" -OutFile $old
+            if ((Get-FileHash $old).Hash -ne $checks[$v]) { throw "Previous installer mismatch: $name" }
+          }
+      - run: npm ci
+      - name: Install the locked Electron binary
+        run: |
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -or !(Test-Path node_modules/electron/dist/electron.exe)) { throw 'Electron unavailable' }
+      - run: npm run build
+      - name: Build with the project's electron-builder NSIS bundle
+        run: npm run installer
+      - name: Extract NSIS and verify every payload path and byte against the tested build
+        run: |
+          $exe = (Resolve-Path dist-installer/Waymark-Setup-0.46.0.exe).Path
+          $info = (Get-Item -LiteralPath $exe).VersionInfo
+          if ($info.ProductVersion -ne '0.46.0' -or $info.FileVersion -ne '0.46.0') { throw 'PE version mismatch' }
+          $unpack = Join-Path $env:RUNNER_TEMP 'setup-verification'
+          7z x $exe "-o$unpack" 'new\*' -y
+          if ($LASTEXITCODE) { throw 'NSIS extraction failed' }
+          $env:PAYLOAD = Join-Path $unpack 'new'
+          @'
+          const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+          const root = process.env.PAYLOAD;
+          const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+          const lines = [];
+          function walk(dir = '') {
+            for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+              const name = path.posix.join(dir, e.name);
+              if (e.isDirectory()) walk(name);
+              else if (e.isFile()) lines.push(hash(fs.readFileSync(path.join(root, name))) + '  ' + name + '\n');
+              else throw Error('Unexpected link');
+            }
+          }
+          walk();
+          const manifest = lines.sort().join('');
+          const entries = fs.readFileSync('dist-installer/Waymark-Setup-0.46.0.files.txt', 'utf8').trimEnd().split(/\r?\n/);
+          const exe = 'Waymark-Setup-0.46.0.exe';
+          if (entries.shift() !== hash(fs.readFileSync('dist-installer/' + exe)) + '  ' + exe) throw Error('Installer hash mismatch');
+          if (entries.sort().join('\n') + '\n' !== manifest) throw Error('Extracted payload does not match build manifest');
+          console.log('Files:', lines.length, 'manifest SHA256:', hash(manifest));
+          for (const folder of ['dist', 'node_modules', 'config', 'skills', 'examples', 'python']) {
+            console.log(folder, hash(lines.filter(line => line.slice(66).startsWith(folder + '/')).join('')));
+          }
+          // Every file of the app in the package is the file that this checkout holds or has just built.
+          const files = lines.map(line => line.slice(66, -1));
+          const roots = new Set(['dist', 'node_modules', 'config', 'skills', 'examples', 'python', 'package.json', 'LICENSE']);
+          for (const file of files) {
+            if (!roots.has(file.split('/')[0]) || file.toLowerCase() === 'config/local.json') throw Error('Unexpected payload entry');
+          }
+          for (const file of ['package.json', 'LICENSE', 'dist/app/electron-main.js', 'config/default.json', 'node_modules/electron/dist/electron.exe']) {
+            if (!files.includes(file)) throw Error('Missing ' + file);
+          }
+          const own = files.filter(name => !name.startsWith('node_modules/'));
+          for (const name of own) if (!fs.readFileSync(path.join(root, name)).equals(fs.readFileSync(name))) throw Error('Not the file of the checkout: ' + name);
+          if (lines.length < 3000 || own.length < 500) throw Error('Payload incomplete: ' + lines.length + ', own ' + own.length);
+          console.log('Own files compared:', own.length);
+          fs.writeFileSync('dist-installer/payload.sha256', manifest);
+          '@ | node
+          if ($LASTEXITCODE) { throw 'Payload verification failed' }
+          "WAYMARK_INSTALLER_NEXT=$exe" >> $env:GITHUB_ENV
+          "PAYLOAD_FILES=$((Get-Content dist-installer/payload.sha256).Count)" >> $env:GITHUB_ENV
+          "TEST_SHA256=$((Get-FileHash $exe).Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
+      - name: First launch and upgrades from 0.43.0, 0.44.0 and 0.45.0 with one installer
+        run: |
+          $file = Get-Item -LiteralPath $env:WAYMARK_INSTALLER_NEXT
+          $checks = foreach ($v in @('0.46.0', '0.45.0', '0.44.0', '0.43.0')) {
+            if ((Get-FileHash $file.FullName).Hash -ne $env:TEST_SHA256) { throw 'Installer changed before acceptance' }
+            $fresh = $v -eq '0.46.0'
+            $log = Join-Path $env:RUNNER_TEMP "setup-$v.tap"
+            $opts = @('--import', 'tsx', '--test', '--test-reporter=tap')
+            if ($fresh) {
+              $env:WAYMARK_INSTALLER = $file.FullName
+              $opts += '--test-name-pattern=^(from nothing:|its icon again:)'
+              $count = 2
+            } else {
+              $env:WAYMARK_INSTALLER = Join-Path $env:RUNNER_TEMP "Waymark-Setup-$v.exe"
+              $count = 8
+            }
+            Write-Host "Starting with $v"
+            node @opts tests/installer_e2e.ts | Tee-Object -FilePath $log | Out-Host
+            if ($LASTEXITCODE) { throw "Windows setup acceptance failed: $v" }
+            $report = Get-Content $log
+            $items = @("# pass $count", '# fail 0', '# cancelled 0')
+            if (!$fresh) { $items += @('# tests 8', '# skipped 0') }
+            foreach ($item in $items) {
+              if ($report -notcontains $item) { throw "Missing test result: $item" }
+            }
+            if ((Get-FileHash $file.FullName).Hash -ne $env:TEST_SHA256) { throw 'Installer changed during acceptance' }
+            @{ start=$v; clean=$fresh; passed=$count; sha256=$env:TEST_SHA256 }
+          }
+          $sha = $env:TEST_SHA256
+          "$sha  $($file.Name)" | Set-Content "dist-installer/$($file.Name).sha256" -Encoding ascii
+          @{ tag='v0.46.0'; source=$env:SOURCE; run=$env:GITHUB_RUN_ID; name=$file.Name; bytes=$file.Length;
+             sha256=$sha; payloadSha256=(Get-FileHash 'dist-installer/payload.sha256').Hash.ToLowerInvariant();
+             files=[int]$env:PAYLOAD_FILES; checks=$checks } | ConvertTo-Json -Depth 4 | Tee-Object -FilePath dist-installer/installer-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waymark-installer-0.46.0
+          path: |
+            dist-installer/Waymark-Setup-0.46.0.exe
+            dist-installer/Waymark-Setup-0.46.0.exe.sha256
+            dist-installer/Waymark-Setup-0.46.0.files.txt
+            dist-installer/installer-evidence.json
+            dist-installer/payload.sha256
+          compression-level: 0
+          if-no-files-found: error
