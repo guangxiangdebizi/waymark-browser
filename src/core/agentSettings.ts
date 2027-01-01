@@ -26,6 +26,7 @@ const setting = (id: string) => `#/settings?setting=${id}`;
 const LIMITS = 'an AI does not set its own limits', SEEN = 'it decides what a person sees of an AI', GONE = 'what is deleted does not come back', SITES = 'sites see it, and accounts hang on it';
 
 export const PERSON_SETTINGS: readonly PersonSetting[] = [
+  { names: ['newProfileMode'], about: 'the browser mode for new accounts', why: 'a person chooses which local program opens new accounts', page: setting('browser-mode') },
   { names: ['readerTimezone'], about: 'the clock of one person, kept in their browser', why: SEEN, page: setting('reader-timezone') },
   { names: ['schedules.finishedDays'], about: 'when a completed one-time schedule moves to the trash', why: SEEN, page: setting('finished-days') },
   { names: ['safety', 'mode'], about: 'what happens before a dangerous act', why: LIMITS, page: setting('safety-mode') },

@@ -56,7 +56,7 @@ test('every setting the console can save is either one an AI may set or named am
   const { s } = await running(t), { body } = await s.send('/api/settings');
   const known = new Set([...Object.keys(AGENT_SETTINGS), ...PERSON_SETTINGS.flatMap(({ names }) => names)]);
   // What the answer has beside settings: what it was made of, and lists for the page.
-  const beside = new Set(['configProtectedSites', 'ambientMouse', 'profiles', 'phoneModels', 'settingsProvenance', 'settingsFile', 'mode', 'defaults', 'defaultModulesAtOnce', 'systemTimezone', 'closeTabsOnEnd']);
+  const beside = new Set(['configProtectedSites', 'ambientMouse', 'profiles', 'phoneModels', 'settingsProvenance', 'settingsFile', 'mode', 'defaults', 'defaultModulesAtOnce', 'systemTimezone', 'closeTabsOnEnd', 'kernelStatus']);
   const names = Object.entries(body).flatMap(([name, value]) => ['schedules', 'collecting'].includes(name) ? Object.keys(value as object).map(inner => `${name}.${inner}`) : [name]);
   assert.deepEqual(names.filter(name => !known.has(name) && !beside.has(name)), [], 'enter it in src/core/agentSettings.ts, or above when it is no setting');
 });

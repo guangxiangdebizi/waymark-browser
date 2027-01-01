@@ -77,7 +77,8 @@ export function settingsJobs({ open, fits, say, out }: Stage): Record<string, (b
     for (const [language, word, wanted, never] of WORDS) {
       const { page, context } = await open(browser, 'desktop', 1, 'settings', language);
       await page.locator('.set-search input').fill(word);
-      await page.waitForTimeout(200);
+      // Search draws cached settings before other sources, such as notification channels, reply.
+      await Promise.all(wanted.map(id => page.locator(`.set-body [data-setting="${id}"] > *`).first().waitFor({ state: 'attached' })));
       const { here } = await shown(page);
       for (const id of wanted) assert.ok(here.includes(id), `${language} "${word}" does not show ${id} but ${here}`);
       for (const id of never) assert.ok(!here.includes(id), `${language} "${word}" shows ${id}`);

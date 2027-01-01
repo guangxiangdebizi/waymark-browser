@@ -85,6 +85,8 @@ export interface ProfilesInput {
   action?: 'list' | 'health' | 'retire' | 'benchmark' | 'pool' | 'configure' | 'park' | 'delete' | 'migrate' | 'reset_breaker' | 'memory' | 'remember' | 'forget'
     | 'create' | 'duplicate' | 'trash' | 'restore' | 'purge' | 'groups' | 'templates' | 'export' | 'import' | 'extensions';
   profile?: string; targetEngine?: 'chrome' | 'edge'; dryRun?: boolean; region?: string; proxy?: string; directHosts?: string[]; geo?: string; engine?: string; persona?: string;
+  /** configure: an idle account only. An empty string restores its original policy. */
+  browserMode?: 'compat' | 'kernel' | '';
   languages?: string | string[]; device?: string | Record<string, unknown>; label?: string; color?: string; typing?: string;
   memory?: MemoryChange; to?: string; group?: string; template?: string; data?: unknown; extension?: string; extensions?: string;
   /** create: a visitor that keeps no sign-ins and may use public nodes. */
