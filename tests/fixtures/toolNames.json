@@ -21,7 +21,7 @@
   "network": ["action", "alive", "anonymous", "days", "directHosts", "failover", "hops", "insecure", "latest", "lease", "limit", "maxProfilesPerExit", "node", "nodes", "op", "profile", "public", "publicList", "purpose", "query", "refreshMinutes", "region", "rules", "sharingPurpose", "subscription", "testConcurrency", "trafficDays", "ttlSeconds", "underlay", "url"],
   "pdf": ["landscape", "page", "pageSize", "printBackground"],
   "plugins": ["action", "dryRun", "name", "profile", "provider", "slot"],
-  "profiles": ["action", "anonymous", "color", "data", "device", "directHosts", "dryRun", "engine", "extension", "extensions", "geo", "group", "label", "languages", "memory", "persona", "profile", "proxy", "region", "targetEngine", "template", "to", "typing"],
+  "profiles": ["action", "anonymous", "browserMode", "color", "data", "device", "directHosts", "dryRun", "engine", "extension", "extensions", "geo", "group", "label", "languages", "memory", "persona", "profile", "proxy", "region", "targetEngine", "template", "to", "typing"],
   "read": ["as", "detail", "each", "fields", "format", "grep", "ifNoneMatch", "keepOnError", "key", "layout", "limit", "maxItems", "newTab", "offset", "page", "profile", "readinessMs", "readyWhen", "requestedUrl", "rest", "reuseTab", "save", "scrolls", "temporary", "timeoutMs", "url", "whole"],
   "report_usage": ["cachedTokens", "costUsd", "inputTokens", "model", "outputTokens", "task"],
   "request_human_help": ["kind", "page", "reason"],
