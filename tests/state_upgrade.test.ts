@@ -204,6 +204,7 @@ test('a file no entry covers is reported', t => {
 
 /** File names in the source that are not state of an instance, and why. */
 const ELSEWHERE: Record<string, string> = {
+  'waymark-build.json': 'read-only manifest beside the external research executable, not part of instance data',
   'app.json': 'which app `waymark start` runs, written by the command line', 'instance-names.json': 'names of the instances of a computer, beside them and not in one',
   'window.json': 'where the window is that the instances of a computer share, beside them and not in one',
   'policy.json': 'written by `waymark update`, beside the instances of a computer; the console only reads it (#427)', 'status.json': 'the same',
