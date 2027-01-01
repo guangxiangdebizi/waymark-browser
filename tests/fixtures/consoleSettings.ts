@@ -27,7 +27,11 @@ export function plazaAnswer() {
 /** What the settings ask a Waymark, answered with the shapes and the defaults of the real one; a saved value is kept. */
 export function settingsAnswers(language: string, load: { theme: string; ui: object; accounts: unknown[]; signIns: unknown[] }) {
   const { safety: _safety, signIns: _signIns, notifyEvents, ...plain } = SETTING_DEFAULTS;
-  const settings = { ...plain, uiLanguage: language, theme: load.theme, defaults: SETTING_DEFAULTS, profiles: load.accounts, configProtectedSites: ['bank.example'], settingsFile: 'C:/Users/somebody/.waymark/data/electron-settings.json' } as Record<string, unknown>;
+  const settings = {
+    ...plain, uiLanguage: language, theme: load.theme, defaults: SETTING_DEFAULTS, profiles: load.accounts,
+    newProfileMode: 'original', kernelStatus: 'unconfigured',
+    configProtectedSites: ['bank.example'], settingsFile: 'C:/Users/somebody/.waymark/data/electron-settings.json'
+  } as Record<string, unknown>;
   const answers: Record<string, unknown> = {
     settings, plaza: plazaAnswer(), 'plaza/ui-slots': [{ id: 'runs', package: 'example.cards', place: 'capabilities', title: 'Runs today', kind: 'metric', metric: { endpoint: '/api/summary', field: 'working', unit: 'runs' } }],
     'ui-config': mergeUiConfig(presetUiConfig('standard'), load.ui), safety: { config: { ...DEFAULT_SAFETY } },

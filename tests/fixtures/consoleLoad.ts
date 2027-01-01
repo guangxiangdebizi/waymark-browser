@@ -48,6 +48,7 @@ const ORDER = [0, 1, 2, 3, 0, 1, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12, 13, 14];
 
 export function consoleLoad(scale: Scale) {
   const accounts = times(PEAK.accounts * scale, i => ({
+    browserMode: 'original', kernelBlockedBySync: false, modeLocked: !i || i % 5 !== 0,
     name: i ? `acct-${String(i).padStart(2, '0')}` : 'default', label: i ? `${at(['Shop', 'Media', 'Collector', 'Service', 'Trial'], i)} ${i}` : 'default', isDefault: !i, engine: 'chrome', effectiveEngine: 'chrome',
     openTabs: i % 5, ...(i % 3 ? { group: at(['Stores', 'Media', 'Research'], i) } : {}), ...(i % 11 === 7 ? { workflowStopped: { reason: 'Three sign-in pages in a row', since: ago(90) } } : {})
   }));
