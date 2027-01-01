@@ -90,6 +90,7 @@
       [t('设备'), esc(personText(row) || row.layout?.model || '')],
       [t('显卡'), esc(cardText(row))],
       [t('浏览器引擎'), esc(engineLabel(row.effectiveEngine || row.engine))], [t('标识'), `<code translate="no">${esc(row.name)}</code>`],
+      [t('浏览器模式'), row.browserMode === 'kernel' ? th('内核模式') : row.browserMode === 'compat' ? th('兼容补丁模式') : ''],
       [t('分组'), row.group ? `<span translate="no">${esc(row.group)}</span>` : ''], [t('标签'), row.openTabs ? `<a href="#/tabs?q=${encodeURIComponent(labelOf(row))}">${esc(row.openTabs === 1 ? t('1 个标签') : t('{0} 个标签', [row.openTabs]))}</a>` : ''],
       [t('定时任务'), plansHtml(row)]
     ].filter(([, value]) => value);
@@ -142,6 +143,7 @@
         <select id="prof-new-model" aria-describedby="prof-layout-note">${state.phoneModels.map(model=>`<option>${esc(model)}</option>`).join('')}</select>
         <small id="prof-layout-note">${th('网站看到的是一台 Android 手机：型号、屏幕和触控都是手机的。显卡、字体和传感器仍是这台电脑的，没有用真机核对过。使用独立的匿名账号。')}</small></div>
       <div class="prof-field"><label for="prof-new-exit">${th('出口')}</label><select id="prof-new-exit">${exits(false)}</select></div>
+      ${state.settings?.newProfileMode === 'kernel' ? `<small id="prof-new-mode">${th('内核模式')} · ${th('改用本机指定的内核。数据单独保存，需重新登录。')}</small>` : ''}
       <details><summary>${th('更多选项')}</summary><div class="nw-form" style="margin:0">
         <div class="prof-field"><label for="prof-new-name">${th('标识（AI 用它指定这个账号）')}</label><input id="prof-new-name" pattern="[a-z0-9_\\-]{1,32}" value="account-${n}"></div>
         <div class="prof-field"><label for="prof-new-engine">${th('浏览器引擎')}</label><select id="prof-new-engine">${ctx.engineOptions('auto')}</select></div>
@@ -154,6 +156,8 @@
       <p class="nw-err" id="nw-err" role="alert" hidden></p></form>`, actions: [{ label: t('取消'), value: false }, { label: t('创建'), submit: 'profile-create-form', primary: true, id: 'prof-new-submit' }] });
     const form = inDialog('#profile-create-form'), field = id => form.querySelector('#' + id), id = field('prof-new-name');
     const label = field('prof-new-label');
+    const engine = field('prof-new-engine');
+    if (field('prof-new-mode')) engine.onchange = () => { field('prof-new-mode').hidden = engine.value !== 'auto'; };
     const device = field('prof-new-form');
     device.onchange = () => { field('prof-model-row').hidden = device.value !== 'phone'; field('prof-card-row').hidden = device.value === 'phone'; };
     const card = field('prof-new-card');
@@ -175,8 +179,9 @@
       form.classList.add('nw-busy');
       try {
         // A name is all a profile needs (#114); what else was chosen is set on it next. A phone is one from its first moment: no account that is there becomes one, so what is set makes it.
-        if (device.value !== 'phone') await ctx.api.post('/api/profiles', { name, ...(anon.checked ? { anonymous: true } : {}) });
-        await ctx.api.patch('/api/profiles/' + encodeURIComponent(name), { label: label.value.trim() || name, color: field('prof-new-color').value.trim() || color, engine: field('prof-new-engine').value,
+        if (device.value !== 'phone') await ctx.api.post('/api/profiles', { name, engine: engine.value, ...(anon.checked ? { anonymous: true } : {}) });
+        await ctx.api.patch('/api/profiles/' + encodeURIComponent(name), { label: label.value.trim() || name, color: field('prof-new-color').value.trim() || color,
+          ...(device.value === 'phone' ? { engine: engine.value } : {}),
           ...(device.value === 'phone' ? { device: { form:'phone', model:field('prof-new-model').value } } : card.value ? { device: { gpu: card.value } } : {}),
           ...(exit === 'direct' ? { proxy: 'direct' } : exit ? { proxy: 'pool:' + exit } : {}) });
         ctx.toast(t('已创建账号 {0}', [name]));

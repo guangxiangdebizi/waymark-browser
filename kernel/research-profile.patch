@@ -1,0 +1,84 @@
+diff --git a/chrome/app/chrome_exe_main_win.cc b/chrome/app/chrome_exe_main_win.cc
+--- a/chrome/app/chrome_exe_main_win.cc
++++ b/chrome/app/chrome_exe_main_win.cc
+@@ -64,3 +64,42 @@
+ namespace {
+-
++
++// Never create the marker here. A launcher must opt in a dedicated directory
++// before launch. This guard prevents mistakes, not hostile local file races.
++bool IsResearchDirectory(const std::wstring& path) {
++  constexpr wchar_t kMarker[] = L"\\.waymark-research-profile";
++  if (path.size() < 4 || path.size() + std::size(kMarker) > MAX_PATH ||
++      path.substr(1, 2) != L":\\" ||
++      path.find_first_of(L"/:", 2) != std::wstring::npos ||
++      ::GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED) {
++    return false;
++  }
++
++  size_t start = 3;
++  for (;;) {
++    const size_t end = path.find(L'\\', start);
++    const auto part = path.substr(start, end - start);
++    if (part.empty() || part.back() == L'.' || part.back() == L' ' ||
++        _wcsicmp(part.c_str(), L"User Data") == 0) {
++      return false;
++    }
++    const DWORD attrs = ::GetFileAttributesW(path.substr(0, end).c_str());
++    if (attrs == INVALID_FILE_ATTRIBUTES ||
++        !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
++        (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
++      return false;
++    }
++    if (end == std::wstring::npos) {
++      break;
++    }
++    start = end + 1;
++  }
++  WIN32_FILE_ATTRIBUTE_DATA info = {};
++  return ::GetFileAttributesExW((path + kMarker).c_str(), GetFileExInfoStandard,
++                                &info) &&
++         !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY |
++                                    FILE_ATTRIBUTE_REPARSE_POINT |
++                                    FILE_ATTRIBUTE_DEVICE)) &&
++         info.nFileSizeHigh == 0 && info.nFileSizeLow == 0;
++}
++
+ // If the command line contains the wait-for-parent-handle switch,
+@@ -267,5 +306,24 @@
+   SetCwdForBrowserProcess();
+   install_static::InitializeFromPrimaryModule();
++  std::wstring research_dir;
++  if (::IsBrowserProcess()) {
++    research_dir = install_static::GetCommandLineSwitchValue(
++        ::GetCommandLineW(), install_static::kUserDataDirSwitch);
++    base::FilePath policy_path;
++    if (!IsResearchDirectory(research_dir) ||
++        policy::path_parser::CheckUserDataDirPolicy(&policy_path)) {
++      return 78;
++    }
++    // Resolve through the same Chrome ELF cache the browser will use, before
++    // crash reporting or the fast-start handoff can consult a default profile.
++    std::array<wchar_t, MAX_PATH> actual = {}, invalid = {};
++    bool policy_set = false;
++    if (!GetUserDataDirectoryThunk(actual.data(), actual.size(), invalid.data(),
++                                   invalid.size(), &policy_set) ||
++        policy_set || invalid.front() || research_dir != actual.data()) {
++      return 78;
++    }
++  }
+   SignalInitializeCrashReporting();
+   if (IsBrowserProcess())
+     DisableDelayLoadFailureHooksForMainExecutable();
+@@ -286,4 +344,10 @@
+   const std::string process_type =
+       command_line->GetSwitchValueASCII(switches::kProcessType);
+-
++  if (process_type.empty() &&
++      (research_dir.empty() ||
++       command_line->GetSwitchValueNative(switches::kUserDataDir) !=
++           research_dir)) {
++    return 78;
++  }
++
+ #if !defined(COMPONENT_BUILD) && DCHECK_IS_ON()

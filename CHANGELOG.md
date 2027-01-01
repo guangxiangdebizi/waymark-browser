@@ -2,6 +2,12 @@
 
 Versions 0.11 through 0.40.2 were developed in private and are published together in 0.40.2. Issue numbers such as `#144` in those entries refer to the private tracker.
 
+## v0.46.0 - Check the browser before running it
+
+- Settings > General > Browser mode keeps compatibility patches available alongside an optional local kernel. Choose a default for new accounts or switch one idle account, then restore its previous engine policy without overwriting it.
+- Waymark rechecks a supplied kernel's executable before probing and launching it. An engine registered for that purpose is not a fallback reader for other profiles' IndexedDB.
+- The repository includes a [Windows research build recipe](kernel/README.md) and a Chromium source patch for dedicated test directories. No custom browser is bundled or enabled by this update.
+
 ## v0.45.0 - A browser that is born with its account
 
 **What a site can read**

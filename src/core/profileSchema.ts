@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parseDeviceText } from './deviceOptions.js';
-import type { ProfileOptions } from './options.js';
+import { BROWSER_MODES, type ProfileOptions } from './options.js';
 
 /**
  * Every setting a profile has, in one table (#114, #117). What a field is decides, from here alone:
@@ -53,6 +53,7 @@ export const PROFILE_FIELDS = {
   directHosts: field('relaunch', z.array(text(253)), { ...setting, fromText: list }),
   geo: field('relaunch', text(32), setting),
   engine: field('relaunch', text(16), setting),
+  browserMode: field('relaunch', z.enum(BROWSER_MODES), { ...setting, sensitivity: 'local', exportable: 'no' }),
   persona: field('relaunch', text(8), setting),
   languages: field('relaunch', z.array(text(35)).max(10), { ...setting, fromText: list }),
   device: field('relaunch', object, { ...setting, fromText: parseDeviceText, forCopy: ownDevice }),

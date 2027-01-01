@@ -25,6 +25,7 @@ export function registerProfiles({ server, runtime, wrap, memory }: ToolContext)
       directHosts: z.array(z.string().max(253)).optional().describe('configure: hosts that go around its proxy.'),
       geo: z.string().max(32).optional(),
       engine: z.string().max(16).optional(),
+      browserMode: z.enum(['compat', 'kernel', '']).optional().describe('configure: compatibility, locally approved kernel or "" for the original behavior. Close tabs first.'),
       persona: z.string().max(8).optional(),
       languages: z.union([z.array(z.string().max(35)).max(10), z.string().max(400)]).optional(),
       extensions: z.string().max(1100).optional(),
@@ -45,9 +46,9 @@ export function registerProfiles({ server, runtime, wrap, memory }: ToolContext)
       return runtime.parkProfile(args.profile);
     }
     if (action === 'configure') {
-      const { profile, proxy, directHosts, geo, engine, persona, languages, extensions, device, label, color, typing, group } = args;
+      const { profile, proxy, directHosts, geo, engine, browserMode, persona, languages, extensions, device, label, color, typing, group } = args;
       if (!profile) throw new Error('profiles configure requires profile name');
-      const changes = { proxy, directHosts, geo, engine, persona, languages, extensions, device, label, color, typing };
+      const changes = { proxy, directHosts, geo, engine, browserMode, persona, languages, extensions, device, label, color, typing };
       // The group is the profile store's, not a setting: it changes on its own and needs no relaunch.
       const grouped = group === undefined ? undefined : await profileLifecycle(runtime, 'groups', { profile, group }) as { group: string | null };
       if (grouped && Object.values(changes).every(value => value === undefined)) return { profile, ...grouped };

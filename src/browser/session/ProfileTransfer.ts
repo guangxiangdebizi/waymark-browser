@@ -114,6 +114,7 @@ async function importRow(s: RuntimeState, store: ProfileStore, row: ImportRow, a
   const name = target ?? row.name;
   if (!isProfileName(name) || name === DEFAULT_PROFILE) throw usage(`profiles[${at}]: a profile name is 1-32 lowercase letters, digits, "-" or "_" (not "default").`);
   const incoming = parseProfileOptions(row.options ?? {}, `profiles[${at}].options`);
+  if (incoming.browserMode !== undefined) throw usage('Browser mode is local. Choose it in settings after importing.');
   if (!Object.hasOwn(s.config.profiles ?? {}, name)) await clearFolder(s, store, name, incoming);
   // Nothing waits from here on: what is checked is what is written.
   if (s.updatingProfiles?.has(name) || s.openingProfiles?.has(name)) throw usage(`profiles[${at}]: profile ${name} is busy. Nothing changed; retry when idle.`);

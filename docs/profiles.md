@@ -324,15 +324,40 @@ The ledger records `persona.applied` each time an engine applies a profile's ide
 
 ### Engines and a patched kernel
 
+In **Settings > General > Browser mode**, choose the default for future accounts
+or select a named account. Save the change and open the account again. Changing
+the default never rewrites existing accounts. An explicit engine chosen when
+creating an account takes precedence over that default.
+
+- **Original** restores the account's engine preference and the previous selection rules.
+- **Compatibility** retains the usual compatibility patches and does not substitute
+  a pinned kernel for Chromium. On a stock installation this can behave like Original.
+- **Kernel** uses a preconfigured local executable in a separate browser data
+  directory. Expect to sign in again. Returning to the original mode leaves
+  both directories in place. Close open and parked tabs before switching.
+  This mode is unavailable for a synced profile or a lab-only build.
+
+To provision the option, set `browser.modeKernel` in the trusted startup
+configuration, using the same local path and SHA-256 format shown below.
+Restart the instance after provisioning. The console cannot set an executable,
+upload it, or approve a new digest. A missing or changed file blocks startup
+instead of opening another browser. Where only the older `browser.kernel` is
+set, it is also available to Kernel mode. Use `modeKernel` for new setups:
+unlike `kernel`, it does not change legacy Chromium accounts.
+
+The equivalent command is `waymark profiles --configure work --browser-mode compat`;
+use `kernel` or `original` for the other choices. A profile's choice stays on this
+computer. Session storage is not a replacement for a backup.
+
 Waymark knows its engines from one registry (`src/browser/engine/EngineProviderRegistry.ts`, descriptors in `src/browser/engine/providers/`): where each is installed, its version and what it can do. A version is read once per binary and read again only when the file changes, as after a browser update. Camoufox and Firefox Personas carry the installed engine's version in their User-Agent. `firefox` means the build Playwright ships (`npx playwright-core install firefox` in the app folder): an ordinary Firefox opens but cannot be driven, and Waymark says so. `waymark doctor` lists the engines with their versions and marks a Chromium-family engine two or more majors behind the local Chrome as stale.
 
-Real Chrome and Edge stay the default, and Waymark maintains no browser patches. A power user can supply a patched Chromium kernel, such as a Moltskin build, for profiles whose engine is `chromium`:
+Real Chrome and Edge stay the default. The [Windows research build](../kernel/README.md) requires a separate, explicitly marked lab directory. Do not use it for signed-in accounts. Separately, a power user can supply a local kernel for profiles whose engine is `chromium`:
 
 ```json
 { "browser": { "kernel": { "path": "D:/kernels/moltskin/chrome.exe", "sha256": "<64 hex characters>" } } }
 ```
 
-- The file must hash to `sha256`, checked before every start and computed again only when the file changes. Without a hash, or with another one, nothing is started and the profile's tabs fail with what to fix.
+- The file must hash to `sha256`. Waymark reads the executable again before probing and at launch, even if its size and timestamp match. Use an independently trusted digest and a read-only install directory: the executable pin alone does not cover adjacent libraries or prevent a concurrent local replacement.
 - Waymark downloads no kernel: `url` is refused (http, file and any host; the list of allowed hosts is empty in this version).
 - Waymark asks the binary `--version --moltskin-capabilities` once per file and passes only the switches its answer names for the capabilities it has (`kernel.fontFilter`, `kernel.webglFamilies`, `kernel.canvasNoise`, `kernel.audioNoise`, `kernel.webrtcPublicIp`). The answer is JSON `{"capabilities": {"kernel.fontFilter": "--switch"}}` or lines `kernel.fontFilter=--switch`; anything else in it is ignored. Where the kernel does WebGL names or canvas and audio noise itself, the Persona's script for them is left out.
 

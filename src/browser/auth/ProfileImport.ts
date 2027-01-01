@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
 import { atomicRenameSync } from '../../core/atomicWrite.js';
 import { inThread } from '../../core/thread.js';
-import { DEFAULT_PROFILE, profileDataDir } from '../../profiles.js';
+import { DEFAULT_PROFILE, engineStorageKey, profileDataDir } from '../../profiles.js';
 import { swap } from '../backup/restorer.js';
 import { domainMatches } from '../Cookies.js';
 import { mergeBookmarks } from '../cookies/bookmarks.js';
@@ -81,7 +81,7 @@ export class ProfileImport {
     const { s, profile } = this, engine = profileExternalEngine(s, profile);
     if (s.shards?.isEnabled()) throw new Error('with engine shards the files of a profile cannot be changed while Waymark runs');
     if (engine === 'camoufox' || engine === 'firefox' || !engine && s.driver) throw new Error(`the ${engine ?? 'Electron'} engine keeps none that this import could write; use a profile with Chrome, Edge or Chromium`);
-    const userDir = join(profileDataDir(s.config, profile), engine ? `engine-${engine}` : '');
+    const userDir = join(profileDataDir(s.config, profile), engine ? `engine-${engineStorageKey(s.config, profile, engine)}` : '');
     if (openContextOf(s, profile) || s.openingProfiles.has(profile) || s.updatingProfiles.has(profile) || chromiumLockHeld(userDir)) {
       throw new Error(`the browser of profile ${profile} runs and would write over them; ${profile === DEFAULT_PROFILE && !s.driver ? 'import before its first tab opens' : `close it with profiles {"action":"park","profile":"${profile}"} and import again`}`);
     }

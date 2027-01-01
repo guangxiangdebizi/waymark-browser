@@ -47,7 +47,9 @@ const browser = group<AppConfig['browser']>({
   pacing: group<PacingOptions>({ reactionMs: V, reactionSpread: V, readPerLineMs: V, readCapMs: V, commitMs: V, fieldGapMs: V, batchGapMs: V, seed: V }),
   mouse: group<AppConfig['browser']['mouse']>({ minSteps: V, maxSteps: V, minDelayMs: V, maxDelayMs: V }),
   typing, memory: group<NonNullable<AppConfig['browser']['memory']>>({ networkServiceInProcess: V }),
-  actionTimeoutMs: V, fastInputSites: V, connectionProbeAfterMs: V, allowPageScripts: V, engine: V, engineRules, kernel: group<KernelSource>({ path: V, url: V, sha256: V }), isolation, restoreWorkspace: V, showAgentPointer: V,
+  actionTimeoutMs: V, fastInputSites: V, connectionProbeAfterMs: V, allowPageScripts: V, engine: V, engineRules, newProfileMode: V,
+  kernel: group<KernelSource>({ path: V, url: V, sha256: V }), modeKernel: group<KernelSource>({ path: V, url: V, sha256: V }),
+  isolation, restoreWorkspace: V, showAgentPointer: V,
   identityRules: { list: group<IdentityRule>({ id: V, hostPattern: V, queryParams: V, pathPattern: V, pathGroup: V, ignoreParams: V, caseInsensitive: V }) },
   inputRules: { list: group<InputRule>({ origin: V, tier: V }) },
   cadence: group<SessionCadenceOptions>({
@@ -75,7 +77,7 @@ const network = group<NetworkOptions>({
 });
 
 const profile = group<ProfileOptions>({
-  label: V, color: V, userDataDir: V, proxy: V, directHosts: V, engine: V, cookies: group<CookieReuseOptions>({ autoReuse: V, autoReuseDomains: V, autoReuseBrowsers: V, anonymous: V }),
+  label: V, color: V, userDataDir: V, proxy: V, directHosts: V, engine: V, browserMode: V, cookies: group<CookieReuseOptions>({ autoReuse: V, autoReuseDomains: V, autoReuseBrowsers: V, anonymous: V }),
   rotateEgressOnDegraded: V, typing, persona: V, geo: V, languages: V, personaOs: V, allowCrossOs: V, isolation, extensions: V,
   device: group<DeviceOptions>({ form: V, model: V, orientation: V, input: V, keyboard: V, gpu: V, screen: V, cores: V, memory: V, change: V, seed: V, keepSiteData: V, unchecked: V, apply: V })
 });
@@ -138,7 +140,7 @@ export const SETTING_VALUES: Readonly<Record<string, (value: unknown) => string 
 export const RUNTIME_SETTINGS: readonly string[] = [
   ...Object.keys(task), 'tasks', 'taskSettings', 'uiLanguage', 'uiTimezone', 'network', 'access', 'uploads', 'extensions', 'capabilities', 'safety', 'ecosystem.pluginsDir', 'ecosystem.trustedModules', 'ecosystem.modulesAtOnce', 'ecosystem.plazaFolders', 'downloads',
   'auth', 'home', 'notifications', 'profiles', 'proxy', 'engine', 'audit', 'netlog', 'schedules', 'collecting', 'assistant', 'updates', 'browser.ambientMouse.enabled', 'browser.ambientMouse.protectedSites', 'browser.ambientMouse.agentInactiveMinutes', 'browser.fastInputSites', 'browser.typing',
-  'browser.allowPageScripts', 'browser.engine', 'browser.engineRules', 'browser.persona', 'browser.geo', 'browser.languages', 'browser.identityRules', 'browser.inputRules', 'browser.cadence',
+  'browser.allowPageScripts', 'browser.engine', 'browser.engineRules', 'browser.newProfileMode', 'browser.persona', 'browser.geo', 'browser.languages', 'browser.identityRules', 'browser.inputRules', 'browser.cadence',
   'browser.hygiene', 'browser.persistSessionCookies', 'browser.openHomeOnStartup', 'browser.navReadinessMs', 'browser.navCommitTimeoutMs', 'browser.gpuWatchMs'
 ];
 /** Subscriptions and webhooks are credentials, so the shared configuration files cannot set them. */

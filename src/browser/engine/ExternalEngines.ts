@@ -2,6 +2,7 @@ import { EngineLeases, type OpenOptions } from './EngineLeases.js';
 import { EngineWatch, type UnresponsiveEngine } from './EngineWatch.js';
 import type { SlotUse } from './slotsBusy.js';
 import { join } from 'node:path';
+import { engineStorageKey } from '../../profiles.js';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { hygieneSettings } from '../../core/options.js';
 import { keepCachesInLimits } from './cacheLimits.js';
@@ -175,7 +176,7 @@ export class ExternalEnginePool {
       return undefined;
     }
     if (policy === 'auto') return autoExternalEngine(this.findExe, this.config.browser.executablePath, this.isChromeCircuitOpen());
-    if (policy === 'chromium' && !hasDesktopShell) return undefined;
+    if (policy === 'chromium' && !hasDesktopShell && this.config.profiles?.[profile]?.browserMode !== 'kernel') return undefined;
     return policy;
   }
 
@@ -405,7 +406,7 @@ export class ExternalEnginePool {
   }
 
   private async launchInstance(profile: string, engine: Exclude<ConcreteEngine, 'electron'>, registerPage: (page: Page) => void): Promise<ActiveInstance> {
-    const userDir = join(profileDataDir(this.config, profile), `engine-${engine}`);
+    const userDir = join(profileDataDir(this.config, profile), `engine-${engineStorageKey(this.config, profile, engine)}`);
     prepareIdentityMode(this.config, profile);
     this.watch.start();
     const lock = acquireUserDataLock(userDir, { role: 'control', port: this.config.server?.port });

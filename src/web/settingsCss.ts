@@ -63,6 +63,22 @@ h2.set a:hover{color:var(--accent-text);text-decoration:underline}
 .preset-card.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent)}
 .preset-card b{font-size:var(--fs-m);color:var(--text)}
 .preset-card span{font-size:var(--fs-xs);color:var(--text-2);line-height:1.4}
+#browser-mode-card{margin-block:var(--gap);border:1px solid var(--line)}
+#browser-mode-card h3{margin:0;font-size:var(--fs-m)}
+#browser-mode-card p{margin:0;font-size:var(--fs-s);color:var(--text-2)}
+#browser-mode-card .bm-head,#browser-mode-card .bm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#browser-mode-card .bm-head{justify-content:space-between}
+#browser-mode-scope{min-width:0;max-width:100%;text-overflow:ellipsis}
+#browser-mode-card .preset-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;align-items:center;gap:6px 8px;min-width:0}
+#browser-mode-card .preset-card span{grid-column:1/-1}
+#browser-mode-card .preset-card input{margin:0;accent-color:var(--accent)}
+#browser-mode-card .preset-card:has(:disabled){cursor:default}
+#browser-mode-card .preset-card:not(.on):has(:disabled){background:var(--surface-2);border-color:var(--line)}
+#browser-mode-card .preset-card:not(.on):has(:disabled) b{color:var(--text-3)}
+#browser-mode-card .preset-card:has(:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+#browser-mode-status{flex:1 1 7em}
+#browser-mode-card #browser-mode-status.bad{color:var(--bad)}
+@media(pointer:coarse),(hover:none){#browser-mode-card .btn,#browser-mode-scope{min-height:44px}#browser-mode-scope{font-size:var(--fs-l)}}
 .mod-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
 .mod-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface-2);font-size:var(--fs-s);cursor:pointer}
 .stored{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 20px;margin:0;width:100%}
@@ -98,6 +114,10 @@ ${below('pair')}{
 }
 ${below('hand', 'part')}{
   .preset-grid,.mod-grid{grid-template-columns:1fr}
+  #browser-mode-scope{width:100%}
+  #browser-mode-card .preset-card span{grid-column:2}
+  #browser-mode-card .bm-actions{justify-content:flex-end}
+  #browser-mode-status:not(:empty){flex-basis:100%}
   .setting{gap:12px;padding-inline:16px}
   .setting.child{padding-left:28px}
   .setting:not(.col):has(>.seg,>.select,>.btn,>.input){flex-wrap:wrap}.setting:not(.col):has(>.seg,>.select,>.btn,>.input) .txt{flex-basis:100%}

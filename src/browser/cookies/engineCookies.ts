@@ -3,7 +3,7 @@ import type { BrowserContext } from 'playwright-core';
 import type { ConcreteEngine } from '../../core/options.js';
 import { ENGINE_COOKIES } from '../../core/secrets/artifacts.js';
 import { secretsOf } from '../../core/secrets/instance.js';
-import { isAnonymousProfile, profileDataDir, profileNames } from '../../profiles.js';
+import { engineStorageKey, isAnonymousProfile, profileDataDir, profileNames } from '../../profiles.js';
 import type { AppConfig } from '../../types.js';
 import { noteCookieRestore, restorable, toPlaywright, type CookieRecord, type SessionCookieFile } from '../Cookies.js';
 import { copyCookies, lookAtCookies, lookNow } from '../hygiene/parkedCookies.js';
@@ -103,10 +103,11 @@ export async function keepSignIns(config: AppConfig, profile: string, engine: Co
 }
 
 async function begin(config: AppConfig, profile: string, engine: ConcreteEngine, context: Jar, ranOn: boolean, failed: (error: unknown) => void): Promise<void> {
-  const parts = () => { try { return readParts(config, profile, engine); } catch (error) { failed(error); return {}; } };
+  const key = engineStorageKey(config, profile, engine);
+  const parts = () => { try { return readParts(config, profile, key === 'kernel' ? 'chromium' : key); } catch (error) { failed(error); return {}; } };
   await savedSignIns().check();
   if (config.browser.persistSessionCookies === false) dropSessions(config, profile);
-  const part = secretsOf(config).usable() ? parts()[engine] : undefined;
+  const part = secretsOf(config).usable() ? parts()[key] : undefined;
   // Once Windows could not encrypt the cookies of this browser, all of them stay in the copy: the next start may be in such a session again.
   const all = part?.cookies.some(lasts) ? () => true : () => savedSignIns().last === 'fails';
   const keepsAll = () => encryptsItsCookies(engine) && all() && hasOwnKey(config);
@@ -123,7 +124,7 @@ async function begin(config: AppConfig, profile: string, engine: ConcreteEngine,
     // A browser on its way out may answer with nothing. Only a jar that stays empty is a person who signed out everywhere.
     if (!kept.length && !emptied && !sure) { emptied = true; return; }
     emptied = false;
-    writeParts(config, profile, { ...parts(), [engine]: { savedAt: Date.now(), cookies: kept } });
+    writeParts(config, profile, { ...parts(), [key]: { savedAt: Date.now(), cookies: kept } });
     last = text;
   };
   copyCookies(context, (cookies, sure) => { try { save(cookies, sure); } catch (error) { failed(error); } });

@@ -166,7 +166,10 @@ class Lab:
         """What people set or have, as the API tells it."""
         schedules = [{key: item.get(key) for key in ("id", "name", "enabled", "url", "profile", "time", "timezone", "nextAt")} for item in self.api("GET", "/api/schedules")["items"]]
         status, secrets = up.call(self.port, "GET", "/api/secrets")
-        return {"settings": self.api("GET", "/api/settings"), "shop": self.api("GET", "/api/profiles?profile=shop"), "schedules": schedules,
+        settings = self.api("GET", "/api/settings")
+        if (self.new / ".git").exists():
+            settings.get("updates", {}).pop("check", None)  # a checkout follows its branch and asks for no newer version by itself; a release does
+        return {"settings": settings, "shop": self.api("GET", "/api/profiles?profile=shop"), "schedules": schedules,
                 "secrets": {key: secrets.get(key) for key in ("state", "backend", "keyId")} if status == 200 else {},
                 "safety": up.call(self.port, "GET", "/api/safety")[1].get("mode")}
 

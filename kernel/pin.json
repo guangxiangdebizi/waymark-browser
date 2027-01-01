@@ -1,0 +1,17 @@
+{
+  "schema": "waymark-research-win64-v1",
+  "version": "159.0.8154.113",
+  "revision": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+  "source": "chrome/app/chrome_exe_main_win.cc",
+  "source_sha256": "c01b1f1f0673bc0d4d92801ef3cf224385c70ecf02c60ed301fabe421f816dbd",
+  "patch_sha256": "e8b26d41d75d7dacbd8c389682af555b433b10bee298056a8d3c0febfd8dd139",
+  "patched_sha256": "3a526cf75d2c2cd4904039e795503074b0a94c9c1593f85d7127b76404c6fb1e",
+  "executable": "chrome.exe",
+  "gn_args": [
+    "target_cpu = \"x64\"",
+    "is_debug = false",
+    "is_component_build = false",
+    "symbol_level = 0",
+    "use_remoteexec = false"
+  ]
+}

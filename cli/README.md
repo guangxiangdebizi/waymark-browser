@@ -96,6 +96,10 @@ with WaymarkClient(agent="reader", session="example") as wm:
 
 Use `wm.tools()` to list tools and `wm.call(name, args)` to call one. Leaving the block closes the connection. Close any tabs you opened explicitly, as above. If the connection breaks during a write, check the page before repeating it. For Playwright, see [temporary access to a signed-in profile](https://github.com/guangxiangdebizi/waymark-browser/blob/main/docs/external-programs.md).
 
+## New in 0.46.0
+
+Choose compatibility patches or a verified local kernel for an idle account in Settings > General > Browser mode or with `waymark profiles --configure work --browser-mode compat`. Use `kernel` for a configured local browser or `original` to restore the previous policy. Waymark checks the executable before probing and starting it. This update does not replace your browser or move existing accounts. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.46.0).
+
 ## New in 0.45.0
 
 The browser of an account made from now on has the account's time zone, language and mouse from its start. The desktop app starts when a kept tab belongs to an account that is gone, and a click that opens a window answers without a wait of three seconds. See the [release notes](https://github.com/guangxiangdebizi/waymark-browser/releases/tag/v0.45.0).

@@ -13,7 +13,7 @@ You can also track changes on public pages without writing code.
 [![CI](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/guangxiangdebizi/waymark-browser/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2b7489)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.45.0](docs/releases/v0.45.0.md) · [From 0.10](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
+**English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [What you can do](#what-you-can-do) · [What's new in 0.46.0](docs/releases/v0.46.0.md) · [From 0.10](#from-010-to-0402) · [Upgrade from 0.10](#upgrading-from-0100) · [Measurements](#measurements) · [Limits](#limits-and-responsible-use)
 
 </div>
 
@@ -252,6 +252,7 @@ Dates are from the version commits. See the [changelog](CHANGELOG.md) for detail
 | 0.43.0 | 2026-12-30 | Automatic updates install the packages they need. A sign-in page is no longer taken for a check, the window in front of you stays open when memory runs short, and one line installs Waymark on a Mac |
 | 0.44.0 | 2026-12-31 | Sites in the desktop window ask for camera, microphone and location, and none of them sees your address by way of an icon. What you allowed to be published is what is published. An update keeps your browsers open, and each automation has a page of its own |
 | 0.45.0 | 2026-12-31 | The browser of a new account has the account's time zone, language and mouse from its start, in every process. Every way out to the internet has a name and a check. Clicks that open a window answer without a wait of three seconds |
+| 0.46.0 | 2027-01-01 | Choose compatibility patches or a verified local kernel per account. Restore the original choice at any time while idle. Windows research builds are available as a source recipe only. |
 
 </details>
 
@@ -322,7 +323,7 @@ Check the desktop settings in `data/electron-settings.json`. Idle tasks now keep
 
 [CI](.github/workflows/ci.yml) runs the app's unit tests on Linux and Windows and Chrome checks on Linux, macOS and Windows. Linux also runs Electron under a virtual display and replays the demo. macOS includes desktop startup, shutdown, downloads and agent history. On macOS the unit tests run [once a week](.github/workflows/macos-unit.yml). A few still fail there and are [listed openly](https://github.com/guangxiangdebizi/waymark-browser/issues?q=is%3Aissue+is%3Aopen+label%3A%22platform%3A+macos%22). The Windows Electron checks cover startup and external protocols.
 
-The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.45.0/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
+The [release workflow](.github/workflows/release.yml) records build, lint and unit checks on Linux only. It leaves macOS, Windows and Linux desktop interactions unverified unless separate evidence is added. Check the [release evidence](https://github.com/guangxiangdebizi/waymark-browser/releases/download/v0.46.0/release-evidence.md) for [what actually ran](docs/release-verification.md). The [test plan](scripts/release-checks.json) also leaves out real phones, Windows 10, Windows and Linux on ARM, and real accounts on live sites.
 
 With Waymark running and agents idle, run `waymark verify --offline --report-dir ./verify` to replay the handoff and check local access. Profile isolation needs two profiles. Check `not_verified` for skipped checks.
 

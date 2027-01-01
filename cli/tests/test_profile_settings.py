@@ -7,6 +7,13 @@ from waymark_browser.profile_output import show_profiles
 
 
 class ProfileSettingsTests(unittest.TestCase):
+    def test_browser_mode_is_independent_of_the_base_engine(self):
+        for mode, value in (("original", ""), ("compat", "compat"), ("kernel", "kernel")):
+            client = Mock()
+            args = build_parser().parse_args(["profiles", "--configure", "work", "--browser-mode", mode])
+            run_profiles_cmd(client, args, True, Mock())
+            client.call.assert_called_once_with("profiles", {"action": "configure", "profile": "work", "browserMode": value})
+
     def test_configure_sends_engine_persona_and_languages(self):
         client, emit = Mock(), Mock()
         args = build_parser().parse_args(["profiles", "--configure", "jp", "--engine", "chrome", "--persona", "on", "--languages", "zh-CN,zh,ja-JP"])

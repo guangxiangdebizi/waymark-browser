@@ -17,6 +17,7 @@ import { cdpVersion, connectCdp } from './cdpWire.js';
 import type { ClaimAsk, ClaimReply } from './keeper.js';
 import { pauseBrowser, type PagePause } from './pagePause.js';
 import { processRuns, sameProcess, waitForExit } from './processMark.js';
+import { modeKernel, requireProfileKernel } from '../browserModes.js';
 
 const ASK_MS = 25_000, CLOSE_MS = 8000;
 
@@ -35,7 +36,9 @@ export function handoverSettings(config: AppConfig, profile: string, listener?: 
   const kind = plan.mode === 'pool' ? 'pool' : requiresLocalBridge(plan) ? 'bridge' : undefined;
   const policy = config.network;
   const local = listener ? [listener, ...(kind === 'pool' ? [policy?.underlay, policy?.profileUnderlays?.[profile], policy?.rules, policy?.hops] : [])] : [];
-  const route = createHash('sha256').update(JSON.stringify([plan, identitySettings(config, profile), deviceSettingsOf(config, profile) ?? null, Boolean(config.browser.headless), isolationOf(config, profile), ...local])).digest('hex');
+  const mode = config.profiles?.[profile]?.browserMode;
+  const selected = mode ? [mode, ...(mode === 'kernel' ? [modeKernel(config)?.path, modeKernel(config)?.sha256] : [])] : [];
+  const route = createHash('sha256').update(JSON.stringify([plan, identitySettings(config, profile), deviceSettingsOf(config, profile) ?? null, Boolean(config.browser.headless), isolationOf(config, profile), ...local, ...selected])).digest('hex');
   // Chrome tells a page of a screen with another size only when the page runs again, and first of the one in between (measured on 159).
   if (deviceSettingsOf(config, profile)?.layout) return { route, reason: 'its pages would see the screen of this computer before that of the phone' };
   if (kind !== listener?.kind) return { route, reason: 'its proxy runs inside Waymark and has no matching listener' };
@@ -92,6 +95,7 @@ function adoptedProcess(pid: number, userDir: string): OwnedProcess {
 async function check(input: TakeOverInput, record: BrowserRecord): Promise<string> {
   if (record.version > HANDOVER_VERSION) throw new Refused('a later Waymark left it, in a form this one cannot read');
   if (record.profile !== input.profile) throw new Refused('its record belongs to another profile');
+  if (input.config.profiles?.[input.profile]?.browserMode === 'kernel') await requireProfileKernel(input.config);
   if (!sameProcess(record.pid, record.started)) throw new Refused('the browser is no longer running');
   const { browser } = await cdpVersion(record.port).catch(() => { throw new Refused('the browser does not answer'); });
   const wire = await connectCdp(record.port);

@@ -57,6 +57,24 @@ function holding(folder: string, text: string): string[] {
   return readdirSync(folder, { withFileTypes: true, recursive: true }).filter(item => item.isFile()).map(item => join(item.parentPath, item.name)).filter(path => !/[\\/]engine-\w+[\\/]/.test(path) && readFileSync(path).includes(text));
 }
 
+test('local kernel and compatibility do not restore each other\'s Chromium session cookies', async t => {
+  const { config } = setup(t, 'fails', 'file', 'chromium');
+  const visit = async (mode: 'kernel' | 'compat', expected: string[], saveAs?: string) => {
+    config.profiles!.work.browserMode = mode;
+    const jar = new Jar();
+    await keepSignIns(config, 'work', 'chromium', jar);
+    assert.deepEqual(names(jar), expected);
+    if (saveAs) {
+      jar.held.push(cookie(saveAs, { expires: -1 }));
+      await jar.look(true);
+    }
+  };
+  await visit('compat', [], 'first');
+  await visit('kernel', [], 'second');
+  await visit('compat', ['first']);
+  await visit('kernel', ['second']);
+});
+
 test('#143: sign-ins come back after a restart, sealed, with nothing readable on disk', async t => {
   const { root, config, file } = setup(t, 'fails', 'file');
   const first = new Jar([cookie('sessionKey'), cookie('visit', { expires: -1 }), cookie('old', { expires: Date.now() / 1000 + 0.2 }), cookie('odd')]);

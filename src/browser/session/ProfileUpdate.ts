@@ -30,10 +30,12 @@ import { invalidateProfileCaches, noteConfiguredEngine } from './profileCaches.j
 import { readElectronProfileCookies, resolveProfileCookieJar } from './profileCookieJar.js';
 import type { RuntimeState } from './RuntimeState.js';
 import { pendingSettings, syncSettings } from './SettingsSync.js';
+import { forgetCookies } from '../hygiene/parkedCookies.js';
 import { assertNotTrashed, newVisitor, record, trashProfile } from './ProfileLifecycle.js';
 import { checkAssignable } from '../extensions/ExtensionStore.js';
 import { extensionPreflight } from '../extensions/extensionStatus.js';
-import { assertWritableSettings, readSettings } from './ProfileSettingsFile.js';
+import { assertWritableSettings, hasActiveTabs, readSettings } from './ProfileSettingsFile.js';
+import { initialBrowserMode, requireProfileKernel, syncedProfile } from '../engine/browserModes.js';
 export { hasActiveTabs } from './ProfileSettingsFile.js';
 
 /** What `profiles configure` changes, how, and what an empty value means: src/core/profileSchema.ts says (#114). */
@@ -81,12 +83,16 @@ function candidate(s: RuntimeState, name: string, changes: unknown) {
     throw usage(`Expected one of ${CONFIGURABLE_FIELDS.join(', ')}.`);
   }
   const original = s.config.profiles ?? {};
+  if (!Object.hasOwn(original, name) && patch.length === 1 && patch[0][0] === 'browserMode') {
+    throw usage('This account no longer exists. Refresh the account list before changing its mode.');
+  }
   const next: ProfileOptions = { ...original[name] };
   for (const [key, value] of patch) {
     if (key === 'proxy' && value.includes('@') && !value.startsWith('pool:')) throw usage('Configure proxy credentials in local settings only.');
     if (CLEARABLE_FIELDS.has(key) && (value === '' || Array.isArray(value) && !value.length)) delete (next as Record<string, unknown>)[key];
     else (next as Record<string, unknown>)[key] = settingOf(key, value);
   }
+  if (!Object.hasOwn(original, name) && !patch.some(([key]) => key === 'browserMode')) initialBrowserMode(s.config, next);
   // Never convert an existing account to an anonymous one or reuse a retired layout.
   if (!Object.hasOwn(original, name) && (next.device?.form === 'phone' || next.proxy === 'pool:public')) newVisitor(s.config, name, next);
   const profiles = { ...original, [name]: next };
@@ -195,6 +201,9 @@ export async function updateProfile(s: RuntimeState, name: string, changes: unkn
   if (s.updatingProfiles.has(name) || s.openingProfiles.has(name)) throw usage('The profile is busy. Retry when idle.');
   if (!Object.hasOwn(s.config.profiles ?? {}, name)) assertNotTrashed(s, name);
   const planned = candidate(s, name, changes), { next, recycle, was, selector } = planned;
+  const modeChanged = s.config.profiles?.[name]?.browserMode !== next.browserMode;
+  if (modeChanged && next.browserMode === 'kernel' && s.config.profiles?.[name] && syncedProfile(s.config, name)) throw usage('Stop profile sync before selecting a local kernel.');
+  if (modeChanged && hasActiveTabs(s, name)) throw new WaymarkError('PROFILE_BUSY', 'Close or resume and close all tabs before switching browser mode.', { profile: name });
   const extensionsChanged = !isDeepStrictEqual(next.extensions, s.config.profiles?.[name]?.extensions);
   if (extensionsChanged) checkAssignable(s.config, next.extensions ?? []);
   // Single target (issue #55): the configured settingsFile, even when only the desktop fallback file exists yet.
@@ -203,6 +212,7 @@ export async function updateProfile(s: RuntimeState, name: string, changes: unkn
   s.updatingProfiles.add(name);
   let release: (() => void) | undefined;
   try {
+    if (modeChanged && next.browserMode === 'kernel') await requireProfileKernel(s.config);
     release = await claimRoute(s, name, planned);
     const putBack = s.pool?.capture(name);
     // Asked first: a node that does not answer must not cost the profile its tabs.
@@ -228,6 +238,7 @@ export async function updateProfile(s: RuntimeState, name: string, changes: unkn
       if (recycle) await s.driver?.reconfigureProfile?.(name);
       throw error;
     }
+    if (modeChanged) forgetCookies(s.config, name);
     if (recycle) invalidateProfileCaches(s, name);
     // The names of the settings alone: a value can be a proxy address.
     record(s, 'configure', { profile: name, changed: Object.keys(changes as object), ...(closed ? { closedTabs: closed } : {}) });
@@ -272,6 +283,7 @@ function persistEngineMigration(s: RuntimeState, profile: string, targetEngine: 
 export async function migrateProfileEngine(s: RuntimeState, name: string, options: MigrateEngineOptions = {}) {
   s.assertNotPaused();
   const profile = checkProfile(s.config, name);
+  if (s.config.profiles?.[profile]?.browserMode === 'kernel') throw usage('Restore the original browser mode before migrating this profile.');
   const targetEngine: 'chrome' | 'edge' = options.targetEngine === 'edge' ? 'edge' : 'chrome';
   const fromEngine = resolveEnginePolicy(s.config, profile);
   const dir = profileDataDir(s.config, profile);

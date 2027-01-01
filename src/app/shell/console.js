@@ -460,7 +460,7 @@
       profileAction: (name, profile, button, warning = '') => ACTIONS[name]({ dataset: { profile, warning }, set disabled(value) { if (button) button.disabled = value; } }) });
     const network = token => window.WaymarkAccounts(accountContext(token));
     const proxies = token => window.WaymarkProxies(accountContext(token)), rules = token => window.WaymarkRules(accountContext(token)), signIns = token => window.WaymarkSignInList(listContext(token));
-    const settings = token => window.WaymarkSettings({ ...listContext(token), S, release, applyUiConfig, applyTheme, languageChanged, get profiles() { return S.settings?.profiles || []; }, profileAction: (name, profile) => ACTIONS[name]({ dataset: { profile } }) });
+    const settings = token => window.WaymarkSettings({ ...listContext(token), S, release, engineLabel, applyUiConfig, applyTheme, languageChanged, get profiles() { return S.settings?.profiles || []; }, profileAction: (name, profile) => ACTIONS[name]({ dataset: { profile } }) });
     const automations = token => window.WaymarkRecipes(listContext(token));
     const view = { home: viewHome, tabs, downloads, schedules, network, proxies, rules, 'sign-ins': signIns, automations, insights: viewInsights, history: viewHistory, task: viewTask, skills: viewSkills, agents: viewAgents, settings }[S.route.name];
     document.title = places.title(S.route.name) + ' · Waymark';
@@ -771,7 +771,8 @@
       ['edge', 'Microsoft Edge'],
       ['electron', t("Electron 内置")]
     ];
-    return opts.map(([value, label]) => `<option value="${value}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    if (selected && !opts.some(([value]) => value === selected)) opts.push([selected, engineLabel(selected)]);
+    return opts.map(([value, label]) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
   }
   function profileSwatchesHtml(targetId, selected) {
     return `<div class="prof-swatches">${PROFILE_COLORS.map(color => `<button type="button" class="prof-swatch${selected?.toLowerCase() === color ? ' on' : ''}" data-act="profile-swatch" data-target="${esc(targetId)}" data-color="${color}" style="--c:${color}" aria-label="${esc(color)}"></button>`).join('')}</div>`;
@@ -995,12 +996,14 @@
       const p = (S.settings?.profiles || []).find(item => item.name === name);
       if (!p) return;
       const color = /^#[0-9a-f]{3,8}$/i.test(p.color || '') ? p.color : PROFILE_COLORS[0];
-      const currentEngine = p.configuredEngine || p.engine || 'auto';
+      const kernel = p.browserMode === 'kernel';
+      const currentEngine = p.configuredEngine || (kernel ? 'auto' : p.engine) || 'auto';
       const { value, box } = await dialog({
         title: t("编辑账号“{0}”", [name]),
         body: `<div class="prof-edit-form" style="display:flex;flex-direction:column;gap:12px">
           <div class="prof-field"><label for="prof-edit-label">${th("备注名称")}</label><input id="prof-edit-label" value="${esc(p.label || name)}" maxlength="24"></div>
-          <div class="prof-field"><label for="prof-edit-engine">${th("浏览器引擎")}</label><select id="prof-edit-engine">${profileEngineOptionsHtml(currentEngine)}</select></div>
+          <div class="prof-field"><label for="prof-edit-engine">${th("浏览器引擎")}</label><select id="prof-edit-engine"${kernel ? ' disabled' : ''}>${profileEngineOptionsHtml(currentEngine)}</select>
+            ${kernel ? `<small>${th('内核模式优先。要改引擎，请先在“设置 → 通用”切回原有策略。')}</small>` : ''}</div>
           <div class="prof-field"><label for="prof-edit-color">${th("标识颜色")}</label><div class="prof-color-row">${profileSwatchesHtml('prof-edit-color', color)}<input id="prof-edit-color" class="prof-color-input" value="${esc(color)}"></div></div>
         </div>`,
         actions: [{ label: t("取消"), value: false }, { label: t("保存"), value: true, primary: true }]
@@ -1012,7 +1015,7 @@
       const nextEngine = box.querySelector('#prof-edit-engine')?.value;
       if (nextLabel) patch.label = nextLabel;
       if (nextColor) patch.color = nextColor;
-      if (nextEngine) patch.engine = nextEngine;
+      if (!kernel && nextEngine && nextEngine !== currentEngine) patch.engine = nextEngine;
       try {
         await api.patch('/api/profiles/' + encodeURIComponent(name), patch);
         toast(t("已保存"));

@@ -11,6 +11,8 @@ import { createProfile, duplicateProfile, purgeProfile, readProfileStore, restor
 import { personOf, type ProfilePerson } from '../browser/session/profileHabits.js';
 import { changeGroup, exportProfiles, groupsOf, importProfiles, removeTemplate, saveTemplate, setGroup, templatesOf } from '../browser/session/ProfileTransfer.js';
 import { deleteProfile, migrateProfileEngine } from '../browser/session/ProfileUpdate.js';
+import { hasActiveTabs } from '../browser/session/ProfileSettingsFile.js';
+import { syncedProfile } from '../browser/engine/browserModes.js';
 import type { RuntimeState } from '../browser/session/RuntimeState.js';
 import { withCallSignal } from '../core/callSignal.js';
 import { SitePermissions } from '../core/sitePermissions.js';
@@ -18,6 +20,7 @@ import { hasLegacyElectronBrowsingData, readEngineMode } from '../core/engineSta
 import { breakerFor } from '../ecosystem/CircuitBreaker.js';
 import {
   DEFAULT_PROFILE,
+  ENGINE_KINDS,
   describeServer,
   isAnonymousProfile,
   keepsNoSignIns,
@@ -70,7 +73,14 @@ function attachProfileLifecycleApi(app: Express, runtime: BrowserRuntime): void 
   };
   const body = (req: Request) => (req.body ?? {}) as Record<string, unknown>;
   const text = (value: unknown) => typeof value === 'string' ? value : undefined;
-  app.post('/api/profiles', change(req => createProfile(stateOf(runtime), body(req).name, { anonymous: body(req).anonymous === true, template: text(body(req).template), group: text(body(req).group) || undefined }), 'Could not create the profile.'));
+  app.post('/api/profiles', change(req => {
+    const data = body(req), engine = ENGINE_KINDS.find(value => value === data.engine);
+    if (data.engine !== undefined && !engine) throw new WaymarkError('USAGE', 'Unknown browser engine.');
+    return createProfile(stateOf(runtime), data.name, {
+      anonymous: data.anonymous === true, template: text(data.template), group: text(data.group) || undefined,
+      ...(engine ? { options: { engine } } : {})
+    });
+  }, 'Could not create the profile.'));
   app.get('/api/profiles/trash', change(() => trashed(stateOf(runtime)), 'Could not read the trash.'));
   app.post('/api/profiles/trash/:name/restore', change(req => restoreProfile(stateOf(runtime), String(req.params.name)), 'Could not restore the profile.'));
   app.delete('/api/profiles/trash/:name', change(req => purgeProfile(stateOf(runtime), String(req.params.name)), 'Could not remove the profile.'));
@@ -185,6 +195,7 @@ function personOrNone(config: AppConfig, name: string): { person?: ProfilePerson
 
 export function publicProfileSettings(config: AppConfig, runtime?: BrowserRuntime) {
   const profiles = profileSettings(config);
+  const state = runtimeStateOf<RuntimeState>(runtime);
   const hasChromeOrEdge = Boolean(findEngineExecutable('chrome') || findEngineExecutable('edge'));
   // The last verdict; the settings page asked for one when it was attached (#143).
   const signInsLost = savedSignIns().last === 'fails' && !hasOwnKey(config);
@@ -197,6 +208,8 @@ export function publicProfileSettings(config: AppConfig, runtime?: BrowserRuntim
     const route = entry.proxy ?? profiles.fallback;
     const engine = resolveEnginePolicy(config, entry.name);
     const effectiveEngine = resolveEffectiveEngine(config, engine);
+    const activeEngine = state?.externalEngines?.activeState?.(entry.name)?.engine ??
+      (state?.profileContexts?.has(entry.name) ? 'chromium' : state?.driver && openTabCountOf(runtime, entry.name) > 0 ? 'electron' : undefined);
     const dir = config.browser?.userDataDir ? profileDataDir(config, entry.name) : '';
     const answers = dir ? new SitePermissions(dir).list() : [];
     const legacyElectron = Boolean(
@@ -215,6 +228,10 @@ export function publicProfileSettings(config: AppConfig, runtime?: BrowserRuntim
       proxy: describeServer(route),
       ...(entry.directHosts.length ? { directHosts: entry.directHosts } : {}),
       engine,
+      browserMode: config.profiles?.[entry.name]?.browserMode ?? 'original',
+      kernelBlockedBySync: syncedProfile(config, entry.name),
+      ...(activeEngine ? { activeEngine } : {}),
+      modeLocked: entry.name === DEFAULT_PROFILE || Boolean(state && (state.shards?.isEnabled() || state.openingProfiles?.has(entry.name) || state.updatingProfiles?.has(entry.name) || hasActiveTabs(state, entry.name))),
       ...(entry.engine ? { configuredEngine: entry.engine } : {}),
       effectiveEngine,
       legacyElectron,

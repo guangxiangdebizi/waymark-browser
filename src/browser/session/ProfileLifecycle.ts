@@ -8,6 +8,7 @@ import { declaredProfiles, settingsWriteTarget } from '../../core/settingsProven
 import { refusal, usage, WaymarkError } from '../../errors.js';
 import { DEFAULT_PROFILE, isProfileName, profileDataDir, profileSettings, replaceProfiles, type ProfileOptions } from '../../profiles.js';
 import { checkAssignable } from '../extensions/ExtensionStore.js';
+import { initialBrowserMode, requireProfileKernel } from '../engine/browserModes.js';
 import { forgetCookies } from '../hygiene/parkedCookies.js';
 import { invalidateProfileCaches, noteConfiguredEngine } from './profileCaches.js';
 import { assertWritableSettings, hasActiveTabs, readSettings } from './ProfileSettingsFile.js';
@@ -135,9 +136,12 @@ export async function createProfile(s: RuntimeState, name: unknown, request: Cre
   if (request.template !== undefined && !template) throw usage(`There is no template ${JSON.stringify(request.template)}. Templates: ${store.templates().map(item => item.name).join(', ') || 'none yet'}.`);
   const base = template ? revealProfileOptions(() => secretsOf(s.config), template.options, `templates.${template.name}`) : {};
   const options = { ...base, ...request.options };
+  initialBrowserMode(s.config, options);
+  if (options.browserMode === 'kernel') await requireProfileKernel(s.config);
   if (request.anonymous) newVisitor(s.config, name, options);
   if (options.extensions?.length) checkAssignable(s.config, options.extensions);
   await clearFolder(s, store, name, options);
+  assertNewName(s, name);
   const settingsFile = writeProfileEntry(s, name, options);
   try { store.register(name, { group: request.group, externalId: request.externalId, template: template?.name }); }
   catch (error) { writeProfileEntry(s, name, undefined); throw error; }

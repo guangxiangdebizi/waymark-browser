@@ -10,6 +10,9 @@ import { checkSettings, noteSettingProblems } from '../../core/settingsCheck.js'
 import { declaredProfiles, settingsCandidates, settingsWriteTarget } from '../../core/settingsProvenance.js';
 import { DEFAULT_PROFILE, profileSettings, replaceProfiles } from '../../profiles.js';
 import { invalidateProfileCaches, noteConfiguredEngine } from './profileCaches.js';
+import { hasActiveTabs } from './ProfileSettingsFile.js';
+import { forgetCookies } from '../hygiene/parkedCookies.js';
+import { requireProfileKernel, syncedProfile } from '../engine/browserModes.js';
 import type { RuntimeState } from './RuntimeState.js';
 
 /**
@@ -108,6 +111,10 @@ async function applyProfile(s: RuntimeState, name: string, next: ProfileOptions 
   const relaunch = Boolean(previous) && changed.some(key => !LIVE.has(key));
   s.updatingProfiles.add(name);
   try {
+    if (changed.includes('browserMode') && next?.browserMode === 'kernel') {
+      if (previous && syncedProfile(s.config, name)) throw new Error('Stop sync before selecting a local kernel.');
+      await requireProfileKernel(s.config);
+    }
     if (relaunch) {
       await (await s.profileContexts?.get(name))?.close();
       await s.externalEngines?.closeProfile(name);
@@ -115,6 +122,7 @@ async function applyProfile(s: RuntimeState, name: string, next: ProfileOptions 
     put(next);
     try { if (relaunch && next) await s.driver?.reconfigureProfile?.(name); }
     catch (error) { put(previous); await s.driver?.reconfigureProfile?.(name).catch(() => undefined); throw error; }
+    if (changed.includes('browserMode')) forgetCookies(s.config, name);
     if (next) noteConfiguredEngine(s.config, name, next);
     if (relaunch || !next) invalidateProfileCaches(s, name);
     s.audit?.record({ action: 'settings.reloaded', status: 'info', actor: SYSTEM_ACTOR, detail: { profile: name, ...(next ? { changed: changed.join(',') } : { removed: true }) } });
@@ -129,7 +137,7 @@ async function pass(s: RuntimeState, state: SyncState): Promise<void> {
     const now = live[name], next = state.desired[name], changed = changedKeys(now, next);
     if (!changed.length && Boolean(now) === Boolean(next)) continue;
     if (now && next && changed.some(key => RESTART_FIELDS.has(key))) { state.pending.set(name, { changed, appliesWhen: 'restart' }); continue; }
-    if (now && !changed.every(key => LIVE.has(key)) && hasOpenTabs(s, name)) { state.pending.set(name, { changed, appliesWhen: 'tabs-closed' }); continue; }
+    if (now && !changed.every(key => LIVE.has(key)) && (hasOpenTabs(s, name) || (changed.includes('browserMode') && hasActiveTabs(s, name)))) { state.pending.set(name, { changed, appliesWhen: 'tabs-closed' }); continue; }
     try { await applyProfile(s, name, next, changed); }
     catch (error) {
       state.pending.set(name, { changed, appliesWhen: 'tabs-closed' });

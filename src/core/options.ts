@@ -58,6 +58,10 @@ export interface CookieReuseOptions {
 /** A Persona of another operating system than this machine's; refused unless allowed (#97). */
 export interface CrossOsOptions { personaOs?: 'windows' | 'macos' | 'linux'; allowCrossOs?: boolean }
 
+export const BROWSER_MODES = ['compat', 'kernel'] as const;
+export type BrowserMode = typeof BROWSER_MODES[number];
+export type NewProfileMode = BrowserMode | 'original';
+
 export interface ProfileOptions extends CrossOsOptions {
   label?: string;
   color?: string;
@@ -66,6 +70,8 @@ export interface ProfileOptions extends CrossOsOptions {
   /** Hosts that go around this profile's proxy and see this computer's own address (core/hostPatterns.ts). */
   directHosts?: string[];
   engine?: EngineKind;
+  /** No value preserves the pre-mode launch policy, including its engine preference. */
+  browserMode?: BrowserMode;
   cookies?: CookieReuseOptions;
   /** Let Waymark move this profile to another pool node when its egress circuit opens; anonymous profiles only (#9). */
   rotateEgressOnDegraded?: boolean;
@@ -528,6 +534,10 @@ export interface AppConfig {
     connectionProbeAfterMs?: number;
     allowPageScripts?: boolean;
     engine?: EngineKind;
+    /** A creation-time preference, never a live override of existing profiles. */
+    newProfileMode?: NewProfileMode;
+    /** A local pin only for explicit kernel mode. It must not redirect legacy Chromium profiles. */
+    modeKernel?: KernelSource;
     engineRules?: EngineRule[];
     /** A user-supplied patched Chromium kernel pinned by SHA-256 (#99); every profile's isolation unless it sets its own (#155). */ kernel?: KernelSource; isolation?: IsolationOptions;
     restoreWorkspace?: boolean;

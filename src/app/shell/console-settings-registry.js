@@ -53,6 +53,9 @@
 
   const SETTINGS = [
     { id: 'language', group: 'general', was: 'appearance', name: '语言', hint: '界面语言，浏览器外壳和这个控制台一起切换。', words: 'language locale english chinese', from: 'settings', key: 'uiLanguage', control: 'select', options: () => I.codes.map(code => [code, I.languages[code]]) },
+    { id: 'browser-mode', group: 'general', name: '浏览器模式', words: 'browser engine mode patch compatibility compat pinned kernel chromium profile browser.modeKernel', from: 'settings', control: 'mount',
+      none: data => !data.newProfileMode, options: [['original', '原有策略'], ['compat', '兼容补丁模式'], ['kernel', '内核模式']],
+      mount: (node, data, ctx, readSettings) => window.WaymarkBrowserMode(node, data, ctx, readSettings) },
     { id: 'timezone', group: 'general', name: '时区', hint: '消息和 Waymark 自己写下的时间都按它。每个人看到的时间也按它，除非那个人另选了。账号自己的时区不受影响。', words: 'time zone timezone clock utc shanghai new york', ...setting('uiTimezone'), usual: () => '', control: 'select', options: zonesAfter('跟随运行 Waymark 的电脑'),
       also: data => clockNow(data.uiTimezone || data.systemTimezone) },
     { id: 'reader-timezone', group: 'general', name: '你看到的时间', hint: '只管这个浏览器：页面上的时间、从这里导出的文件，和在这里新建的定时任务。别人看到的不变。', words: 'time zone timezone clock mine own reader browser person', from: 'settings', read: data => data.readerTimezone ?? '', write: zone => ({ readerTimezone: zone }), usual: () => '', control: 'select', options: zonesAfter('自动'),

@@ -265,15 +265,26 @@ Persona 还有自己的 `navigator.geolocation` 位置，网站获准定位时�
 
 ### 引擎与自备内核
 
+在 **设置 → 通用 → 浏览器模式** 里，先选新账号默认值或一个具体账号，再选择模式并保存。
+默认值只在创建账号时使用，不改已有账号。创建时手动指定的引擎优先。
+
+- **原有策略**：恢复账号原来的引擎选择和规则。
+- **兼容补丁模式**：保留原有兼容补丁。使用 Chromium 时不替换成本机指定的内核。如果本来就没有指定内核，效果可能和原有策略相同。
+- **内核模式**：使用本机已配置并校验的内核，浏览数据单独存放，可能要重新登录。切回原有策略时保留两边的数据目录。先关闭这个账号的标签页，包括已挂起的页面。同步中的账号不能切到本机内核，研究专用构建也不能用于账号。
+
+要开放内核选项，在可信启动配置中写入 `browser.modeKernel`，格式与下方示例中的 `browser.kernel` 相同，包含本机路径和可信的 SHA-256。配置后重启该实例。控制台不能上传程序或指定新路径、摘要。文件缺失或被替换时，启动会停止，不会换另一个浏览器继续。仅配置过旧字段 `browser.kernel` 时可以沿用它。新接入建议使用 `modeKernel`，这样不会改变旧 Chromium 账号的启动方式。
+
+命令行可用 `waymark profiles --configure work --browser-mode compat`，切换内核或还原时分别改为 `kernel` 或 `original`。账号的模式选择只保存在本机。
+
 Waymark 从一个注册表认识各引擎（`src/browser/engine/EngineProviderRegistry.ts`，描述在 `src/browser/engine/providers/`）：装在哪里、什么版本、能做什么。版本每个可执行文件只读一次，文件变了（例如浏览器升级）才重读。Camoufox 和 Firefox 的 Persona 在 User-Agent 里用已安装引擎的版本。`waymark doctor` 列出各引擎及版本，Chromium 系引擎落后本机 Chrome 两个大版本或更多时标为过旧（stale）。
 
-默认仍是真实的 Chrome 和 Edge，Waymark 不维护浏览器补丁。需要时可以为 `chromium` 引擎的 profile 自备一个打过补丁的 Chromium 内核（例如 Moltskin 构建）：
+默认仍用 Chrome 和 Edge。[Windows 研究版](../kernel/README.md)仅用于单独标记的实验目录，不要给已登录的账号使用。另有独立的自备内核入口，适用于选择 `chromium` 引擎的账号：
 
 ```json
 { "browser": { "kernel": { "path": "D:/kernels/moltskin/chrome.exe", "sha256": "<64 位十六进制>" } } }
 ```
 
-- 文件的 SHA-256 必须等于 `sha256`，每次启动前核对，文件变了才重算。没有哈希或哈希不符时不启动任何东西，标签页打开失败并说明该改什么。
+- 探测和启动前重新读取主程序，核对 SHA-256 与 `sha256` 是否一致，即使文件大小和修改时间没变也一样。请从独立可信来源获取摘要，使用只读安装目录。主程序摘要不覆盖旁边的动态库，也不能阻止本地并发替换。
 - Waymark 不下载内核：`url` 一律拒绝（http、file 和任何主机；这一版允许的主机列表为空）。
 - Waymark 对每个文件问一次 `--version --moltskin-capabilities`，只传回答里为它具备的能力（`kernel.fontFilter`、`kernel.webglFamilies`、`kernel.canvasNoise`、`kernel.audioNoise`、`kernel.webrtcPublicIp`）给出的开关。回答格式为 JSON `{"capabilities": {"kernel.fontFilter": "--开关"}}` 或每行 `kernel.fontFilter=--开关`，其他内容忽略。内核自己处理 WebGL 名称或画布、音频噪声时，Persona 中对应的脚本不再注入。
 

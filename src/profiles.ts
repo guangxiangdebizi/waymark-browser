@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { BROWSER_MODES } from './core/options.js';
 import { join, resolve } from 'node:path';
 import { fromRoot } from './core/paths.js';
 import { effectiveIsolation, isIsolated, isolationProblems, NO_ISOLATION, type EffectiveIsolation, type IsolationOptions } from './core/isolationOptions.js';
@@ -175,10 +176,12 @@ const checked = new WeakMap<object, ProfileSettings>();
  * The configuration's profiles and proxy rules, checked; a mistake throws ProfileConfigError naming the setting.
  * `default` cannot be declared (it is browser.userDataDir; its proxy is proxy.default and proxy.rules).
  */
-export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'> & { browser?: Pick<AppConfig['browser'], 'engine' | 'engineRules' | 'persona' | 'geo' | 'languages' | 'isolation'> }): ProfileSettings {
+export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'> & { browser?: Pick<AppConfig['browser'], 'engine' | 'engineRules' | 'persona' | 'geo' | 'languages' | 'isolation' | 'newProfileMode'> }): ProfileSettings {
   const known = checked.get(config);
   if (known) return known;
   const profiles: ProfileSettings['profiles'] = new Map();
+  const nextMode = config.browser?.newProfileMode;
+  if (nextMode !== undefined && nextMode !== 'original' && !BROWSER_MODES.includes(nextMode)) throw new ProfileConfigError('browser.newProfileMode: expected original, compat or kernel');
   const shared = identityOptions(config.browser ?? {}, 'browser', { persona: 'auto', geo: 'auto' });
   const sharedIsolation = checkIsolation(config.browser?.isolation, 'browser.isolation');
   profiles.set(DEFAULT_PROFILE, { name: DEFAULT_PROFILE, label: DEFAULT_PROFILE, color: '', directHosts: [], ...shared, isolation: effectiveIsolation(undefined, sharedIsolation) });
@@ -195,6 +198,7 @@ export function profileSettings(config: Pick<AppConfig, 'profiles' | 'proxy'> & 
     if (options.color !== undefined && (typeof options.color !== 'string' || !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(options.color))) throw new ProfileConfigError(`${where}.color: expected a colour such as "#1c7ed6"`);
     if (options.userDataDir !== undefined && (typeof options.userDataDir !== 'string' || !options.userDataDir.trim())) throw new ProfileConfigError(`${where}.userDataDir: expected a folder`);
     if (options.engine !== undefined && !ENGINE_KINDS.includes(options.engine)) throw new ProfileConfigError(`${where}.engine: expected one of ${ENGINE_KINDS.join(', ')}`);
+    if (options.browserMode !== undefined && !BROWSER_MODES.includes(options.browserMode)) throw new ProfileConfigError(`${where}.browserMode: expected compat or kernel`);
     if (options.typing !== undefined) {
       const validTier = typeof options.typing === 'string' && (TYPING_SPEED_TIERS as readonly string[]).includes(options.typing);
       const validObj = typeof options.typing === 'object' && options.typing !== null && !Array.isArray(options.typing) &&
@@ -351,6 +355,11 @@ export function profileDataDir(config: Pick<AppConfig, 'profiles' | 'proxy'> & {
   return profileDir(config, name, fromRoot(userDataDir), profilesRoot ? fromRoot(profilesRoot) : undefined);
 }
 
+/** An explicit local kernel starts with its own browser data, not the legacy Chromium store. */
+export function engineStorageKey(config: Pick<AppConfig, 'profiles'>, name: string, engine: ConcreteEngine): string {
+  return engine === 'chromium' && config.profiles?.[name]?.browserMode === 'kernel' ? 'kernel' : engine;
+}
+
 /** How an address of this profile is reached (for error messages and the profiles listing; the browser decides by itself). */
 export function routeFor(config: Pick<AppConfig, 'profiles' | 'proxy'>, profile: string, address: string): ProxyRoute {
   const settings = profileSettings(config);
@@ -467,6 +476,7 @@ export function resolveEnginePolicy(config: EnginePolicyConfig, profile: string,
 function configuredEngine(config: EnginePolicyConfig, profile: string, address?: string): EngineKind {
   if (config.mode === 'desktop' && isWaymarkLocalUiUrl(address, config.server)) return 'electron';
   const settings = profileSettings(config);
+  if (config.profiles?.[profile]?.browserMode === 'kernel') return 'chromium';
   const own = settings.profiles.get(profile)?.engine;
   if (own && own !== 'auto') return own;
   if (address && address !== 'about:blank') {

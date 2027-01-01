@@ -29,7 +29,7 @@ function samples(root: string, extension: string): Record<ProfileFieldName, unkn
   return {
     label: 'Shop', color: '#1c7ed6', typing: 'slow', proxy: 'http://ann:hunter22@proxy.test:8080', directHosts: ['*.corp.example'], geo: 'US', engine: 'chromium', persona: 'on',
     languages: ['en-US', 'en'], device: { cores: 8, seed: 'contract' }, extensions: [extension], cookies: { anonymous: true }, isolation: { serviceWorkers: 'block' },
-    rotateEgressOnDegraded: true, personaOs: 'linux', allowCrossOs: true, userDataDir: join(root, 'chosen-folder')
+    rotateEgressOnDegraded: true, personaOs: 'linux', allowCrossOs: true, userDataDir: join(root, 'chosen-folder'), browserMode: 'compat'
   };
 }
 

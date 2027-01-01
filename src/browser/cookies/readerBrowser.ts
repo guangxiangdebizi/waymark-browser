@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type BrowserContext } from 'playwright-core';
-import { engineRegistry } from '../engine/EngineProviderRegistry.js';
+import { engineRegistry, sameExecutable } from '../engine/EngineProviderRegistry.js';
 import { blankPageOf, databasesOf, saveDatabase, type SavedDatabase } from './idbTransfer.js';
 import { NotCopied, copyOutAside } from './sourceFiles.js';
 import { wantedOrigin } from './siteStorage.js';
@@ -14,9 +14,14 @@ import { wantedOrigin } from './siteStorage.js';
 interface Reader { exe: string; major?: number }
 export async function readerFor(browser: string, wrote: number | undefined, configured?: string): Promise<Reader> {
   const found: Array<Reader & { id: string }> = [];
-  for (const { id, family } of engineRegistry.list()) {
+  const providers = engineRegistry.list();
+  for (const { id, family, userSupplied } of providers) {
+    // An opt-in per-profile binary must never inherit access to unrelated site data.
+    if (userSupplied) continue;
     const exe = family === 'chromium' ? engineRegistry.detect(id, id === 'chromium' ? configured : undefined) : undefined;
-    if (exe) found.push({ id, exe, major: (await engineRegistry.probe(id, exe).catch(() => undefined))?.major });
+    if (!exe || providers.some(p => p.integrity && sameExecutable(p.integrity.path, exe))) continue;
+    const probe = await engineRegistry.probe(id, exe).catch(() => undefined);
+    if (probe) found.push({ id, exe, major: probe.major });
   }
   const own = found.find(({ id }) => id === browser) ?? found.sort((a, b) => (b.major ?? 0) - (a.major ?? 0))[0];
   if (!own) throw new NotCopied('no Chrome, Edge or Chromium is installed that could read its databases');

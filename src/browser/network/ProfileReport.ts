@@ -161,6 +161,7 @@ export class ProfileReport {
       const configured = geo ? explicitCountry(geoSetting) : undefined;
       const egress = geo ? { domestic: geo.domestic?.ip ?? null, international: geo.international?.ip ?? null, mismatch: geo.mismatch, ...(geo.dualStack ? { dualStack: true } : {}), observedAt: geo.observedAt, countries: { domestic: geo.domestic?.country ?? null, international: geo.international?.country ?? null }, ...(geo.dns ? { dns: geo.dns } : {}) } : undefined;
       return {
+        ...(this.config.profiles?.[item.name]?.browserMode ? { browserMode: this.config.profiles[item.name].browserMode } : {}),
         ...item, tabs, running, openTabs, ...(route ? { poolNode: route } : {}), ...(item.proxy.startsWith('pool:') && this.port.pool ? { pool: this.port.pool() } : {}),
         ...(egress ? { egress } : {}), ...(tun && tun.length ? { systemTun: tun } : {}),
         identity: { ...identityReport(this.config, item.name, identity, applied, tabs), ...(versionJump ? { versionJump } : {}) }, geoAlignment,

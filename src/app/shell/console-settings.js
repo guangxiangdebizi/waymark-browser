@@ -160,7 +160,7 @@
     function drawPart(node, one) {
       const data = known[one.from];
       // Such a part draws itself, and again only for another answer.
-      if (one.control === 'mount') { if (node.given !== data) { node.given = data; void one.mount(node, data, ctx); } return; }
+      if (one.control === 'mount') { if (node.given !== data) { node.given = data; void one.mount(node, data, ctx, readSettings); } return; }
       const waits = data === undefined || data?.counting, nothing = waits ? '正在统计…' : '暂时数不出来。', late = SOURCES[one.from]?.late;
       const html = one.slot ? Plaza.slotCard(slotOf(one)) : data === undefined || late && data && !data.countedAt ? `<h3 class="set">${th(one.name)}</h3><p class="card set-wait" role="status">${th(nothing)}</p>` : one.html(data, ctx);
       const was = node.querySelector('details')?.open;
@@ -252,6 +252,14 @@
       }, AGAIN_MS);
     }
     const refresh = (...names) => { for (const name of names) delete asked[name]; return load(); };
+
+    async function readSettings() {
+      saves++;
+      delete asked.settings;
+      await ask('settings');
+      if (ctx.active()) draw();
+      return known.settings;
+    }
 
     async function save(one, value) {
       const source = SOURCES[one.from], body = one.write ? one.write(value) : { [one.key]: value };

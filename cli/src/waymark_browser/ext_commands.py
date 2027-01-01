@@ -118,6 +118,8 @@ def add_ext_parsers(sub: Any, page_arg: Callable[[str], Any]) -> None:
     add_network(sub)
     p = sub.add_parser("profiles", help="list profiles, rotate persona, or run 468-dim FP-Agent benchmark")
     p.add_argument("--configure", metavar="NAME", help="update a named profile; route changes close its tabs")
+    p.add_argument("--browser-mode", dest="patch_browserMode", choices=("original", "compat", "kernel"),
+                   help="with --configure: use the original engine policy, compatibility mode, or the local pinned kernel")
     p.add_argument("--park", metavar="NAME", help="release an idle named profile browser; keep tabs for lazy restoration")
     hints = {"engine": " (auto, chrome, edge, chromium, camoufox, firefox, electron)", "persona": " (auto, on, off)", "languages": ", most wanted first (zh-CN,zh,ja-JP); the time zone still follows geo", "device": ': JSON, or "gpu=RTX 5070,RTX 5080; screen=1536x864@1.25; cores=16; change=exit" (docs/profiles.md)'}
     hints["extensions"] = ": extension ids, comma-separated (--list-extensions); empty to take them all off"
@@ -191,6 +193,8 @@ def run_scripts_cmd(client: Client, args: argparse.Namespace, emit: Callable[[An
 
 def run_profiles_cmd(client: Client, args: argparse.Namespace, as_json: bool, emit: Callable[[Any, bool], None]) -> int:
     patch = {k[6:]: v for k, v in vars(args).items() if k.startswith("patch_") and v is not None}
+    if patch.get("browserMode") == "original":
+        patch["browserMode"] = ""
     if "directHosts" in patch:
         patch["directHosts"] = [host.strip() for host in patch["directHosts"].split(",") if host.strip()]
     if wants_lifecycle(args):

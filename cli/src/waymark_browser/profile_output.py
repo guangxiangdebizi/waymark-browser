@@ -17,6 +17,8 @@ def show_profiles(profiles: list, settings: dict | None = None) -> str:
         label = f" ({item['label']})" if item.get("label") and item.get("label") != item.get("name") else ""
         tabs = item.get("tabs", 0)
         engine = f" [{item['engine']}]" if item.get("engine") else ""
+        if item.get("browserMode"):
+            engine += f" (mode: {item['browserMode']})"
         lines.append(f"{item.get('name', '?'):<{width}}{tabs} tab{'' if tabs == 1 else 's'}{label}{engine}")
         node = "" if not item.get("poolNode") else " (no node now; it gets one when it opens a page)" if item["poolNode"] == CLOSED else f" ({item['poolNode']})"
         lines.append(f"{indent}network: {item.get('proxy')}{node}")

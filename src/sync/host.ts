@@ -39,6 +39,7 @@ export function hostOf(s: RuntimeState, name: string, changed: (event: SyncEvent
       profileStoreOf(config).update(name, { group: group ?? '' });
     },
     async browser() {
+      if (config.profiles?.[name]?.browserMode === 'kernel') throw new Error('A local kernel profile cannot be synced. Restore its original mode first.');
       const external = s.externalEngines.chooseExternal(name, undefined, Boolean(s.driver)), engine = external ?? (s.driver ? 'electron' : 'chromium'), folder = external ? `engine-${external}` : '';
       const exe = executable(engine, folder), version = exe ? (await engineRegistry.probe(engine, exe).catch(() => undefined))?.version : undefined;
       return { engine, folder, ...(version ? { version } : {}) };

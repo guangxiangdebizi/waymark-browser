@@ -30,6 +30,7 @@ import { attachClaimsApi } from './claimsApi.js';
 import { attachSafetyApi, type SafetyApiHooks } from './safetyApi.js';
 import { attachSignInsApi } from './signInsApi.js';
 import { SETTING_DEFAULTS } from './settingDefaults.js';
+import { checkedNewProfileMode, kernelStatus, requireProfileKernel } from '../browser/engine/browserModes.js';
 
 export type SettingsHooks = SafetyApiHooks;
 /** What the console posts: the settings somebody has changed. */
@@ -89,6 +90,7 @@ function changeOf(config: AppConfig, runtime: BrowserRuntime, body: Body) {
   if (wrong) throw new Error(`${wrong}.`);
   return {
     tasks: tasksPatch(config, body), idleGating: idleGatingPatch(body), typing: typingPatch(body), slots: slotsPatch(runtime, body),
+    newProfileMode: checkedNewProfileMode(body.newProfileMode),
     ambientMouse: typeof ambientMouseEnabled === 'boolean' ? ambientMouseEnabled : undefined, modulesAtOnce: modulesAtOnce as number | undefined,
     schedules: SCHEDULE_SETTINGS.patch(body.schedules), collecting: COLLECT_SETTINGS.patch(body.collecting), audit: AUDIT_SETTINGS.patch(body.audit), assistant: ASSISTANT_SETTINGS.patch(body.assistant), updates: UPDATE_SETTINGS.patch(body.updates), sessions: sessionsPatch(body.persistSessionCookies),
     hygiene: suspendAfter === undefined ? undefined : { idleAgentTabTtlMs: suspendAfter * 60_000 },
@@ -125,6 +127,7 @@ export function attachSettingsApi(
       suspendIdleTabsMinutes: Math.round(hygieneSettings(config).idleAgentTabTtlMs / 60_000),
       ...config.taskSettings,
       profiles: publicProfileSettings(config, runtime),
+      newProfileMode: config.browser.newProfileMode ?? 'original',
       phoneModels,
       settingsProvenance: provenance,
       settingsFile: config.settingsFile,
@@ -138,20 +141,22 @@ export function attachSettingsApi(
     runAs(LOCAL_UI_ACTOR, () => runtime.setPaused(req.body.paused));
     res.json({ ok: true, paused: runtime.isPaused() });
   });
-  app.get('/api/settings', (_req, res) => res.json(currentSettings()));
+  const consoleSettings = async () => ({ kernelStatus: await kernelStatus(config), ...currentSettings() });
+  app.get('/api/settings', async (_req, res) => res.json(await consoleSettings()));
   const changeTo = (body: Body) => {
     const change = changeOf(config, runtime, body);
     changeSettings(config, settings => write(settings, change));
     apply(config, runtime, change);
     hooks?.settingsChanged?.();
   };
-  app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, () => {
+  app.post('/api/settings', (req, res) => runAs(LOCAL_UI_ACTOR, async () => {
     try {
       // One is of the person at this browser alone, and in no file. The other windows of theirs are told like of any change.
       const { readerTimezone, ...shared } = req.body ?? {}, own = readerTimezone === undefined ? undefined : checkedZone(readerTimezone, 'readerTimezone');
+      if (shared.newProfileMode === 'kernel') await requireProfileKernel(config);
       if (own === undefined || Object.keys(shared).length) changeTo(shared);
       if (own !== undefined) { chooseZone(res, own); hooks?.settingsChanged?.(); }
-      res.json({ ok: true, ...currentSettings() });
+      res.json({ ok: true, ...await consoleSettings() });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
     }
@@ -161,7 +166,8 @@ export function attachSettingsApi(
 }
 
 /** What the running Waymark does from now on. */
-function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone, newProfileMode }: Change): void {
+  if (newProfileMode !== undefined) config.browser.newProfileMode = newProfileMode;
   if (ambientMouse !== undefined) runtime.setAmbientMouseEnabled(ambientMouse);
   if (idleGating) runtime.setIdleGating(idleGating);
   if (typing) config.browser.typing = { ...config.browser.typing, ...typing };
@@ -180,7 +186,7 @@ function apply(config: AppConfig, runtime: BrowserRuntime, { tasks, idleGating, 
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /** The same for the next start: only what the request names (settingsFile.ts). */
-function write(settings: StoredSettings, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone }: Change): void {
+function write(settings: StoredSettings, { tasks, idleGating, typing, slots, ambientMouse, modulesAtOnce, schedules, collecting, audit, assistant, updates, sessions, hygiene, uiLanguage, uiTimezone, newProfileMode }: Change): void {
   Object.assign(settings, tasks, uiLanguage === undefined ? {} : { uiLanguage }, uiTimezone === undefined ? {} : { uiTimezone });
   // `tasks` and `taskSettings` are read after the top level, and `closeTabsOnEnd` after its other name: what one of them says would come back.
   for (const place of [settings, settings.tasks, settings.taskSettings].filter(record)) {
@@ -191,6 +197,7 @@ function write(settings: StoredSettings, { tasks, idleGating, typing, slots, amb
     ...(ambientMouse === undefined ? {} : { enabled: ambientMouse }), ...(ownerProtectedSites ? { protectedSites: ownerProtectedSites } : {}), ...(inactive === undefined ? {} : { agentInactiveMinutes: inactive })
   };
   const browser = {
+    ...(newProfileMode === undefined ? {} : { newProfileMode }),
     ...(Object.keys(idle).length ? { ambientMouse: { ...settings.browser?.ambientMouse, ...idle } } : {}), ...(typing ? { typing: { ...settings.browser?.typing, ...typing } } : {}),
     ...(hygiene ? { hygiene: { ...settings.browser?.hygiene, ...hygiene } } : {}), ...(sessions === undefined ? {} : { persistSessionCookies: sessions })
   };

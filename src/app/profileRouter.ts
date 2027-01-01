@@ -17,6 +17,7 @@ import {
   profileDataDir,
   profileSettings,
   resolveEnginePolicy,
+  engineStorageKey,
   type ConcreteEngine,
   type EngineKind,
 } from '../profiles.js';
@@ -60,6 +61,7 @@ export function resolveDesktopUsesElectron(
   profile: string,
   findExecutable: typeof findEngineExecutable = findEngineExecutable
 ): boolean {
+  if (config.profiles?.[profile]?.browserMode === 'kernel') return false;
   const own = profileSettings(config).profiles.get(profile)?.engine;
   if (own && own !== 'auto') return own === 'electron';
   if (config.browser.engineRules?.some(r => r.engine === 'electron')) return true;
@@ -319,7 +321,7 @@ export class ProfileTabRouter<T extends RoutedTabState> {
     this.iconsOf.set(state, url);
     for (const wait of ICON_LOOKS_MS) {
       if (wait) await new Promise<void>(resolve => { setTimeout(resolve, wait).unref(); });
-      const icon = here() ? await browsersIcon(join(profileDataDir(this.d.config, state.profile), `engine-${engine}`), url) : undefined;
+      const icon = here() ? await browsersIcon(join(profileDataDir(this.d.config, state.profile), `engine-${engineStorageKey(this.d.config, state.profile, engine)}`), url) : undefined;
       if (!here()) return;
       if (icon && icon.address !== state.icon?.address) { state.icon = icon; this.d.publish(); }
     }

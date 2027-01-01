@@ -1,6 +1,6 @@
 """Command-line companion for Waymark, the open-source browser for AI agents."""
 
-__version__ = "0.45.0"
+__version__ = "0.46.0"
 
 
 def __getattr__(name):

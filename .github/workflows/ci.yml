@@ -44,6 +44,10 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: npm run build
+      - if: matrix.part == 1
+        run: python -B -m unittest discover -s test/kernel -v
+      - if: matrix.part == 1
+        run: node --import tsx --test "test/engine-integrity/*.test.ts"
       - run: node scripts/ci-unit.mjs ${{ matrix.part }}/${{ matrix.parts }}
 
   app:
@@ -77,6 +81,8 @@ jobs:
           $version = if ($IsWindows) { (Get-Item $chrome).VersionInfo.ProductVersion } else { & $chrome --version }
           Write-Output "Chrome: $chrome ($version)"
           "WAYMARK_CHROME=$chrome" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Account browser modes, settings and isolated data in Chrome
+        run: npm run test:browser-modes
       - name: What agents are told after acting (opened tabs, type focus, field values, icon names) in Chrome
         run: npm run test:feedback
       - name: Agent tools (read offset/grep, screenshot maxWidth, fast input sites, page scripts) in Chrome

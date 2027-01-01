@@ -31,10 +31,11 @@ import { engineEchoReader, engineHostGpu, fitWindowToScreen } from './cdpEcho.js
 import type { LaunchGate } from './LaunchGate.js';
 import { askToClose, folderFree, noteFolder, stopOwnedBrowser } from './ownedProcess.js';
 import { browserOwnedSwitches, type BrowserOwned } from './targetOwners.js';
-import { kernelOwned, launchFlags, type EngineCapability } from '../../core/engineProvider.js';
-import { engineRegistry } from './EngineProviderRegistry.js';
-import { KERNEL_ID, verifiedKernel } from './providers/moltskinProvider.js';
+import { kernelOwned, launchFlags, type EngineCapability, type KernelSource } from '../../core/engineProvider.js';
+import { engineRegistry, sameExecutable } from './EngineProviderRegistry.js';
+import { KERNEL_ID, verifiedKernel, verifyKernelFile } from './providers/moltskinProvider.js';
 import { takeOver, type TakenOver } from './handover/adopt.js';
+import { modeKernel, requireProfileKernel, syncedProfile } from './browserModes.js';
 
 export type { LaunchedStealthChromium } from './attachedBrowser.js';
 
@@ -61,7 +62,7 @@ export interface LaunchStealthChromiumInput {
 type SpawnInput = LaunchStealthChromiumInput & BrowserOwned & Omit<AtStart, 'screen'> & { /** A phone: without the interfaces only a computer has (#181). */ phone?: boolean; dpr?: number; screen?: { width: number; height: number }; screenInfo?: string; engineArgs?: string[] };
 
 /** The binary a launch starts and what its provider said about it (#99): switches for probed capabilities, kernel-owned ones. */
-interface EngineBinary { exe: string; provider: string; args: string[]; owned: EngineCapability[]; blockWorkers: boolean }
+interface EngineBinary { exe: string; provider: string; pin?: KernelSource; args: string[]; owned: EngineCapability[]; blockWorkers: boolean }
 
 interface SpawnedCdpBrowser {
   proc: ChildProcess;
@@ -87,9 +88,30 @@ export function findChromiumFamilyExecutable(kind: 'chrome' | 'edge' | 'chromium
 }
 
 /** The executable an engine starts: a pinned, verified kernel serves `chromium` when browser.kernel is set (#99). */
-async function engineExecutable(input: Pick<LaunchStealthChromiumInput, 'config' | 'engine' | 'executablePath'>): Promise<{ exe?: string; provider: string }> {
+async function engineExecutable(input: Pick<LaunchStealthChromiumInput, 'config' | 'profile' | 'userDir' | 'engine' | 'executablePath'>): Promise<{ exe?: string; provider: string; pin?: KernelSource }> {
   const kernel = input.config.browser.kernel;
-  if (input.engine === 'chromium' && kernel && !input.executablePath) return { exe: await verifiedKernel(kernel), provider: KERNEL_ID };
+  const mode = input.config.profiles?.[input.profile]?.browserMode;
+  if (mode === 'kernel') {
+    const dir = join(profileDataDir(input.config, input.profile), 'engine-kernel');
+    if (input.engine !== 'chromium' || input.userDir !== dir || syncedProfile(input.config, input.profile)) {
+      throw new WaymarkError('USAGE', 'Kernel mode requires a local, dedicated browser directory.');
+    }
+    await requireProfileKernel(input.config);
+    const pin = { ...modeKernel(input.config) };
+    // Use the standard Chromium interface. Do not run capability commands outside the selected account.
+    return { exe: await verifyKernelFile(pin), provider: 'chromium', pin };
+  }
+  if (mode === 'compat' && input.engine === 'chromium') {
+    const exe = findChromiumFamilyExecutable('chromium', input.executablePath ?? input.config.browser.executablePath);
+    if (exe && [kernel, modeKernel(input.config)].some(source => source?.path && sameExecutable(exe, source.path))) {
+      throw new WaymarkError('USAGE', 'Compatibility mode requires a browser other than the pinned kernel.');
+    }
+    return { exe, provider: 'chromium' };
+  }
+  if (input.engine === 'chromium' && kernel && (!input.executablePath || (kernel.path && sameExecutable(kernel.path, input.executablePath)))) {
+    const pin = { ...kernel };
+    return { exe: await verifiedKernel(pin), provider: KERNEL_ID, pin };
+  }
   return { exe: findChromiumFamilyExecutable(input.engine, input.executablePath ?? input.config.browser.executablePath), provider: input.engine };
 }
 
@@ -147,7 +169,7 @@ function blinkSwitches(phone: boolean, headless: boolean): string[] {
   return [...(off.length ? [`--disable-blink-features=${off.join()}`] : []), ...(phone ? [`--enable-blink-features=${PHONE_FEATURES.on.join()}`] : [])];
 }
 
-async function spawnCdpOnce(input: SpawnInput, exe: string): Promise<SpawnedCdpBrowser> {
+async function spawnCdpOnce(input: SpawnInput, exe: string, pin?: KernelSource): Promise<SpawnedCdpBrowser> {
   mkdirSync(input.userDir, { recursive: true });
   const opts = await chromeLaunchOptions(input.config, input.profile, exe, input.managedProxyPort);
   // This profile's extensions, in its own browser only (#120).
@@ -164,6 +186,8 @@ async function spawnCdpOnce(input: SpawnInput, exe: string): Promise<SpawnedCdpB
   ]));
   // Detached everywhere: on Windows a child that is not ends with its parent, and a handover (#142) needs it to stay.
   // A crash is the lifeline's business.
+  // The launch queue, extension preparation and retries can outlive the selected file.
+  if (pin) await verifyKernelFile(pin, exe);
   const proc = spawn(exe, args, { stdio: 'ignore', detached: true, env: { ...process.env, ...birth.env } });
   noteFolder(input.userDir, proc);
   proc.once('exit', ownLoopbackPort(port));
@@ -184,15 +208,15 @@ async function spawnCdpOnce(input: SpawnInput, exe: string): Promise<SpawnedCdpB
   }
 }
 
-async function spawnCdpBrowser(input: SpawnInput, exe: string): Promise<SpawnedCdpBrowser> {
+async function spawnCdpBrowser(input: SpawnInput, exe: string, pin?: KernelSource): Promise<SpawnedCdpBrowser> {
   await folderFree(input.userDir);
   // A profile that starts again (another exit, #60) can find its folder still held by helpers of the browser just closed.
   for (const pause of [300, 700, 1400]) {
-    try { return await spawnCdpOnce(input, exe); }
+    try { return await spawnCdpOnce(input, exe, pin); }
     catch (error) { if (!(error instanceof WaymarkError) || error.data?.exitCode !== 21) throw error; }
     await new Promise(r => setTimeout(r, pause));
   }
-  return await spawnCdpOnce(input, exe);
+  return await spawnCdpOnce(input, exe, pin);
 }
 
 /** Browsers taken over from the Waymark before this one, until their profile asks for its browser (#142). */
@@ -203,7 +227,7 @@ export async function reopenKept(input: Pick<LaunchStealthChromiumInput, 'config
   const taken = await takeOver({
     restoreListener: input.restoreListener,
     config: input.config, profile: input.profile, userDir: input.userDir,
-    executablePath: input.engine && (await engineExecutable({ config: input.config, engine: input.engine, executablePath: input.executablePath })).exe,
+    executablePath: input.engine && (await engineExecutable({ ...input, engine: input.engine })).exe,
     record: (engine, launched, version) => recordApplied(input.profile, engine, launched, version, { config: input.config, route: routeOf(input.config, input.profile), egress: launched.egress })
   });
   if (taken?.browser) kept.set(input.userDir, taken.browser);
@@ -216,7 +240,7 @@ export async function reopenKept(input: Pick<LaunchStealthChromiumInput, 'config
  * with bound Persona identity, Geo-IP probe, and bounded cold-spawn concurrency (#42, #43, #44).
  */
 export async function launchStealthChromium(input: LaunchStealthChromiumInput): Promise<LaunchedStealthChromium> {
-  const { exe: found, provider } = await engineExecutable(input);
+  const { exe: found, provider, pin } = await engineExecutable(input);
   if (!found) {
     throw new WaymarkError('USAGE', `Browser engine "${input.engine}" is not installed on this machine (profile ${input.profile}).`, {
       profile: input.profile, engine: input.engine
@@ -226,14 +250,14 @@ export async function launchStealthChromium(input: LaunchStealthChromiumInput): 
   kept.delete(input.userDir);
   if (open) return open;
   await beforeSync(input, found, provider);
-  try { return await launchFound(input, found, provider); }
+  try { return await launchFound(input, found, provider, pin); }
   catch (error) { await syncGateOf(input.config)?.watch(input.profile, input.userDir)?.closed(true).catch(() => undefined); throw error; }
 }
 
-async function launchFound(input: LaunchStealthChromiumInput, found: string, provider: string): Promise<LaunchedStealthChromium> {
-  const probe = provider === KERNEL_ID ? await engineRegistry.probe(provider, found).catch(() => undefined) : undefined;
+async function launchFound(input: LaunchStealthChromiumInput, found: string, provider: string, pin?: KernelSource): Promise<LaunchedStealthChromium> {
+  const probe = provider === KERNEL_ID ? await engineRegistry.probe(provider, found) : undefined;
   const isolation = isolationOf(input.config, input.profile);
-  const exe: EngineBinary = { exe: found, provider, args: [...(probe ? launchFlags(probe) : []), ...isolation.extraArgs], owned: kernelOwned(probe), blockWorkers: isolation.serviceWorkers === 'block' };
+  const exe: EngineBinary = { exe: found, provider, pin, args: [...(probe ? launchFlags(probe) : []), ...isolation.extraArgs], owned: kernelOwned(probe), blockWorkers: isolation.serviceWorkers === 'block' };
   // Inspect existing storage for persona: "auto" before mkdirSync/spawn writes into userDir (#15, #42).
   prepareIdentityMode(input.config, input.profile);
   const change = deviceSettingsOf(input.config, input.profile)?.change.on ?? 'never';
@@ -257,7 +281,7 @@ async function launchFound(input: LaunchStealthChromiumInput, found: string, pro
 /** A profile kept in sync with other computers (#123) starts only once its lease is here and its folder is up to date. */
 async function beforeSync({ config, profile, engine, userDir }: LaunchStealthChromiumInput, executablePath: string, provider: string): Promise<void> {
   const gate = syncGateOf(config);
-  if (gate) await gate.before({ profile, engine, userDir, executablePath, version: (await engineRegistry.probe(provider, executablePath).catch(() => undefined))?.version });
+  if (gate) await gate.before({ profile, engine, userDir, executablePath, version: config.profiles?.[profile]?.browserMode === 'kernel' ? undefined : (await engineRegistry.probe(provider, executablePath).catch(() => undefined))?.version });
   else if (existsSync(join(profileDataDir(config, profile), SYNC_STATE_FILE))) throw new WaymarkError('SYNC_NEEDS_PERSON', `Profile ${profile} is kept in sync with other computers, and this process does not do that (engine shards do not yet). Turn sync off for it, or turn the shards off. Nothing was opened.`, { profile, reason: 'not-served' });
 }
 
@@ -280,11 +304,12 @@ async function startWithPersona(input: LaunchStealthChromiumInput, exe: EngineBi
   const bornPersona = born.mode === 'persona' ? born.persona : undefined;
   const shaped = bornPersona && withDeviceShape(bornPersona, deviceSettingsOf(input.config, input.profile));
   // Without it, shared and service workers tell the computer's browser.
-  const userAgent = shaped && (shaped.phone || input.config.browser.headless) ? await headlessUserAgent(shaped, input.engine, exe.exe, exe.provider) : undefined;
+  const allowVersionProbe = input.config.profiles?.[input.profile]?.browserMode !== 'kernel';
+  const userAgent = allowVersionProbe && shaped && (shaped.phone || input.config.browser.headless) ? await headlessUserAgent(shaped, input.engine, exe.exe, exe.provider) : undefined;
   const told = shaped ? atStart(input.config, shaped) : {}, { screen: screenInfo, ...place } = told;
   // A screen of the browser's own has its scale. Given twice, Chrome divides its size by both.
   const dpr = screenInfo ? undefined : windowDpr(shaped);
-  const boot = () => spawnCdpBrowser({ ...input, phone: Boolean(shaped?.phone), dpr, userAgent, ...place, screen: shaped?.screen, screenInfo, engineArgs: exe.args }, exe.exe);
+  const boot = () => spawnCdpBrowser({ ...input, phone: Boolean(shaped?.phone), dpr, userAgent, ...place, screen: shaped?.screen, screenInfo, engineArgs: exe.args }, exe.exe, exe.pin);
   const { proc, port, engineChrome, stopLifeline } = await (input.launchGate ? input.launchGate.run(boot) : boot());
   try {
     const read = input.config.network?.checkEgress === false ? undefined : input.readEcho ?? engineEchoReader(port);
